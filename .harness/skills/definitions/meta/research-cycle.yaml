@@ -1,0 +1,26 @@
+---
+id: S-585
+name: "research-cycle"
+description: "Run the rolling-feature-pool research cycle: harvest new external signal (vLLM merged PRs, SGLang merged PRs, arXiv, HF Daily Papers) via .harness/scripts/research_cycle.py, drop anything already tracked in docs/features/feature-registry.yaml or already seen in docs/features/feature-pool.md, then run the mandatory two-step Fit-Check stage -- Step 0 (gating): does independent evidence show LAIATH needs the underlying FEATURE, without citing what some upstream project built as the evidence; Step 1 (only if Step 0 passes): read the full source (not the abstract/title), separate the paper's core algorithmic contribution from incidental ablation-table engineering optimizations (fused kernels, graph capture, a vendor-specific compiler stack), and code-verify only the core contribution's precondition against LAIATH's actual source -- and append a scored, dated section to feature-pool.md. Distinct from feature-registry-audit/feature-registry-update, which operate on the registry itself, not the pre-triage pool."
+domain: meta
+scope:
+  read:
+    - "docs/features/feature-registry.yaml"
+    - "docs/features/feature-pool.md"
+    - ".harness/scripts/research_cycle.py"
+  write:
+    - "docs/features/feature-pool.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python .harness/scripts/research_cycle.py"
+tags:
+  - "features"
+  - "research"
+  - "external-signal"
+  - "feature-pool"
+  - "triage"
+status: active
+source: "skills/governance/research-cycle.md"
+---

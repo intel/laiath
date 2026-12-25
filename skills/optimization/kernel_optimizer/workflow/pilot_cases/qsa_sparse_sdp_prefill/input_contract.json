@@ -1,0 +1,123 @@
+{
+ "meta": {
+  "contract_version": "1.0",
+  "kernel": {
+   "name": "qsa_sparse_sdp_chunk_prefill",
+   "op_kind": "sdp",
+   "combination": [
+    "qsa_sparse_sdp_chunk_prefill"
+   ],
+   "axes": {
+    "batch": 1,
+    "seq_q": 4096,
+    "n_q_heads": 24,
+    "n_kv_heads": 2,
+    "head_dim": 256,
+    "context_len": 131072,
+    "tokens_selected_per_query": 2048
+   }
+  },
+  "platform": {
+   "device": "Xe2-BMG B70",
+   "backend": "sycl-esimd",
+   "gpu_ids": "0"
+  },
+  "precision": {
+   "dtype": "bfloat16",
+   "accum_dtype": "fp32"
+  },
+  "baseline": {
+   "kind": "reference_impl",
+   "source_path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\baseline_qsa_sparse_sdp.py",
+   "callable": "baseline_qsa_sparse_sdp:run"
+  },
+  "tolerance": {
+   "metric": "default",
+   "value": 0.01
+  },
+  "io_buffers": {
+   "format": "bin",
+   "input_bins": [
+    {
+     "name": "q",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\buffers/q.bin",
+     "shape": [
+      4096,
+      24,
+      256
+     ],
+     "dtype": "bfloat16"
+    },
+    {
+     "name": "k",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\buffers/k.bin",
+     "shape": [
+      131072,
+      2,
+      256
+     ],
+     "dtype": "bfloat16"
+    },
+    {
+     "name": "v",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\buffers/v.bin",
+     "shape": [
+      131072,
+      2,
+      256
+     ],
+     "dtype": "bfloat16"
+    },
+    {
+     "name": "block_indices",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\buffers/block_indices.bin",
+     "shape": [
+      4096,
+      512
+     ],
+     "dtype": "int32"
+    }
+   ],
+   "output_bins": [
+    {
+     "name": "output",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\qsa_sparse_sdp_prefill\\buffers/output.bin",
+     "shape": [
+      4096,
+      24,
+      256
+     ],
+     "dtype": "bfloat16"
+    }
+   ]
+  },
+  "pipeline": {
+   "type": "pytorch",
+   "integration_point": "standalone_pilot:qsa_sparse_sdp_chunk_prefill",
+   "paths": {
+    "harness_repo": "<WORK_DIR>\\flashinfer-bench",
+    "kernel_package": "<WORK_DIR>\\ai_kernel\\lightx2v_kernel_xpu",
+    "python_env": "<MINIFORGE_ROOT>\\envs\\lightx2v_kernel"
+   }
+  },
+  "budget": {
+   "attempts": 30
+  },
+  "optimization_strategy": {
+   "mode": "exhaust_budget_pick_best",
+   "target_speedup": 1.1,
+   "partial_credit_speedup": 1.03,
+   "roofline_ceiling_pct": 97
+  },
+  "hints": [
+   "STRATEGY HOME: skills/kernel/kernel-developing/kernel_specific_skills/dsa-qsa-sparse-attention/SKILL.md -- read it BEFORE designing anything. This pilot is the execution vehicle for that skill's Form A.",
+   "SELECTION SEMANTICS: block_indices [4096, 512] int32 gives each query's 512 selected 4-token block START positions (token index of the block's first token; spans the full [0, SKV-4] range). Rows are sorted ascending and deduped. The frozen baseline consumes ALL 4 tokens of every selected block with NO causal masking (causal is OFF for this pilot -- just compute the selected blocks); do NOT cut blocks at the query's prefix length plen, or the own-block tail mismatches the reference. Selections are ONE frozen random draw -- cross-query overlap is random, so union/W-gated reuse is NOT expected to pay; per-query execution is the expected shape.",
+   "MEMORY-BOUND BY CONSTRUCTION: ~25 MFLOP vs ~4 MB KV per query (both kv-head groups) ~= 12 FLOP/B, far below ridge. Bytes are the target: never read unselected K/V, never re-read K/V per q head (all 12 heads of a kv-head group share one selection; M-tile = GQA group).",
+   "GATHER STRATEGY: Form A (sorted-run coalescing + uniform-base SLM block loads) is the default first bet; a per-lane varying-index gather inner loop is NOT prohibited -- it is the measured fallback worth building when coalescing yield is poor or achieved BW lands far under roofline. Both stream identical DRAM bytes; decide by realized roofline_pct.",
+   "GRF: head_dim=256 makes the AV accumulator [16,256] fp32 = 16KB the hog. Q lives in SLM (6KB, per-query constant); head_dim half-split (two [.,128] fp32 AV passes over the same SLM-resident V) halves it to 8KB. DPAS k=16 fixed; m/n are {4-8, 16} swappable (never put heads on N -- AV's A operand needs P as [heads x tokens]).",
+   "ROOFLINE MATH: FLOPs = SQ * 2048tokens * 24heads * 256 * 2 * 2 (QK+AV) ~ 257 GFLOP. Bytes ~= SQ * 2048 * 2kvheads * 256 * 2B * 2(K,V) ~ 16.4 GB. At B70 ~581 GB/s the KV-bytes roofline is ~28 ms; the eager baseline gathers through torch indexing and lands far above it.",
+   "NON-PAGED KV: K/V are plain contiguous [131072, 2, 256] bf16 -- no page table indirection. Gather is purely by token offset.",
+   "Output layout must match buffers/output.bin: [4096, 24, 256] bf16, heads ordered 0..23 with kv-head group g owning heads g*12..g*12+11."
+  ]
+ }
+}

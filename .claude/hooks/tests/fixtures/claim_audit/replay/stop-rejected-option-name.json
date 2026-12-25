@@ -1,0 +1,143 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "block",
+  "kind": "rejected",
+  "reason": "claim-main-stop: blocked (rejected) — a decision record was refused; a refusal counts as one block, except a second record for a claim that already has a decision, which is told here and not counted.\nNEXT: correct only the claims named as refused below, as each reason says, and resend a claim-decisions block of just those (never one already decided), in the format of the file named on the DETAIL line below.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.\nDETAIL: [rejected] a decision record was refused; a refusal counts as one block, except a second record for a claim that already has a decision, which is told here and not counted. correct only the claims named as refused below, as each reason says, and resend a claim-decisions block of just those (never one already decided), in the format of the file named on the DETAIL line below.\nDETAIL: - claim c1 refused (option_name): an option name is not one of fix-full, fix-staged, contain, defer, hold-step, re-audit, refute. use only those seven names. To amend the wording of a claim that a refutation shows is worded wrongly, choose fix-full: it covers amending the claim under its own id, so there is no separate amend option.\nDETAIL: [reminder] a claim still needs your decision and your last reply carried no valid claim-decisions block for it. end your reply with the fenced claim-decisions block in the format of the file named on the DETAIL line below; the hold ends after 3 blocks.\nDETAIL: - claim c1 (AWAITING_MAIN, handed-main); block 2 of 3 for this claim; route R6, re-audit owner: main; cause refuted; debt 1 at (s1:main, ''); options: fix-full, fix-staged, contain, defer, refute\nDETAIL: still undecided: c1; a claim not named here needs no decision\nDETAIL: main-stop notices this session: 2\nDETAIL: ```claim-decisions\nDETAIL: {\"claim_followups\": [{\"claim_id\": \"<id>\", \"options\": [{\"option\": \"fix-full | fix-staged | contain | defer | hold-step | re-audit | refute\", \"risk\": \"LOW | MED | HIGH\", \"income\": \"FULL | PARTIAL | NONE\", \"cost\": \"S | M | L\", \"reversible\": true}],\nDETAIL:   \"chosen\": \"<option name>\", \"containment\": \"<text>\", \"revisit\": \"<text>\", \"downstream_type\": \"<agent type, hold-step only, optional: defaults to the claim's downstream>\", \"successor\": \"<id of the fix claim you already registered, fix-full or fix-staged only; it closes this claim>\"}]}\nDETAIL: ```\nDETAIL: The first claim-decisions block of your last reply is read. List every option you weighed. chosen must be the winner of the order: income FULL, PARTIAL, NONE; then risk LOW, MED, HIGH; then cost S, M, L; then option name. An irreversible option of an irreversible claim counts as HIGH; HIGH never wins.\nc1 refused (option_name): an option name is not one of fix-full, fix-staged, contain, defer, hold-step, re-audit, refute.\nstill undecided: c1",
+  "rows": [
+   [
+    "ladder_rejected",
+    "c1",
+    "s1:main",
+    {
+     "rec_hash": "58ea0b54380b18d7",
+     "why": "option_name"
+    },
+    null
+   ],
+   [
+    "main_block",
+    "c1",
+    "s1:main",
+    {
+     "cause": "rejected",
+     "headless": false,
+     "n": 2,
+     "target": "main"
+    },
+    null
+   ]
+  ],
+  "skipped": 0,
+  "system": null
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {},
+   "kind": "ladder_requested",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "notice",
+    "headless": false,
+    "n": 1,
+    "target": "main"
+   },
+   "kind": "main_block",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-rejected-option-name",
+ "now": 10602.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done\n```claim-decisions\n{\"claim_followups\": [{\"claim_id\": \"c1\", \"options\": [{\"option\": \"fix\", \"risk\": \"LOW\", \"income\": \"FULL\", \"cost\": \"S\", \"reversible\": true}], \"chosen\": \"fix\"}]}\n```\n",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

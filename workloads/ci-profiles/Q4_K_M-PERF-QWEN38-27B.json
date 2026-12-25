@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, AR-only 32K perf sweep (ADR-007 Phase 5). max-ctx=37888 covers 32000 input + 1024 output with headroom (mirrors the Qwen3.6 BF16 32K case, Q4_K_M-RADIX-MTP-PERF.json). No --gdn-snapshot-slots / --prefill-chunk-size override: this model's steady-state resident footprint (~16.85 GB) is LESS than the Qwen3.6-35B-A3B incumbent's (~21 GB) it mirrors, so there is no memory pressure justifying the reduced-slot/chunk profile an earlier run used. That earlier attempt (slots=6) hit `capture_from_buffers: pool exhausted` mid-run: pool_cap = num_slots-2 = 4 exactly equals BOUNDARY_CAP_PER_ENTRY's default of 4, leaving zero concurrency headroom. The cap is now computed by `max_boundary_snaps_for` in laiath-engine-base `model/session_cache.rs` as min(num_slots-2, boundary cap, cache region) with cache region = num_slots - reserved_live, so a small region lowers it further; read those symbols, not line numbers, before reusing this slots=6 figure. Use engine defaults (16 slots, arch-auto chunk = 4096 for this dense arch) same as the incumbent's own perf profile. per_wl_restart=true for cold-start isolation, matching Q4_K_M-PERF-GEMMA4.",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "AR",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.8-27B-Q4_K_M"
+}

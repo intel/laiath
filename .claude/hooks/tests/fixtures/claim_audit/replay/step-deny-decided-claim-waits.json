@@ -1,0 +1,153 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "step_wait",
+  "rows": [
+   [
+    "step_denied",
+    "c1",
+    "s1:main",
+    {
+     "blockers": [
+      "c1"
+     ],
+     "caller": "main",
+     "kind": "step_wait",
+     "standing": false,
+     "type": "implement"
+    },
+    1070.0
+   ],
+   [
+    "hold_opened_step",
+    "c1",
+    "s1:main",
+    {
+     "source": "deny",
+     "type": "implement"
+    },
+    1070.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-step-gate: denied (step_wait) — a claim that gates this dispatch is registered, pending or decided, so no decision can be taken for it now and the dispatch is held.\nNEXT: register a replacement claim through claim-audit-dispatcher with the same downstream agent; after fix-full or fix-staged, a fix claim with the same evidence set links itself at registration and needs no second decision.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: dispatch to implement: 1 blocking claim(s) hold it; filter: none (no claim file): every claim of this session\nDETAIL: after hold-step, or for a fix with other evidence, record fix-full or fix-staged with successor=<id> once the fix claim is PASS.\nDETAIL: in a task whose claims carry covers_wp the fix inherits the failed claim's covers_wp at the link unless it states its own, the union when it fixes several claims.\nDETAIL: otherwise the hold ends at hold_until (at most 1800s; check `python3 .laiath/scripts/claim_funnel.py status <id>`).\nc1 (AWAITING_MAIN, decided, reversible)\n  hold_until: 1970-01-01T00:47:50Z (claim_funnel.py status c1)\n  decided (fix-full): register a replacement claim through claim-audit-dispatcher with the same downstream agent"
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1060,
+   "claim_id": "c1",
+   "data": {
+    "accepted_risk": false,
+    "chosen": "fix-full",
+    "containment": "",
+    "downstream_type": null,
+    "forced": false,
+    "options": [],
+    "rec_hash": "aaaaaaaaaaaaaaaa",
+    "revisit": "",
+    "winner": "fix-full"
+   },
+   "kind": "decision",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "step-deny-decided-claim-waits",
+ "now": 1070.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "do the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

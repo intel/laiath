@@ -1,0 +1,6 @@
+{
+  "zh_prose": "茶起源于中国，至今已有数千年的历史。最早的时候，人们把茶叶当作药材使用，后来才逐渐成为日常饮品。唐代陆羽写成《茶经》，系统地记录了茶的种植、采摘、制作和饮用方法。宋代流行点茶，明代以后散茶冲泡成为主流。下面我们从茶的种类、产地和冲泡方法三个方面，详细介绍中国茶文化的发展过程。首先，",
+  "zh_code": "# 工具函数：合并两个有序列表\n# 要求：不使用 sort()，时间复杂度为 O(n + m)\n\ndef merge_sorted(a, b):\n    \"\"\"合并两个已经排好序的列表，返回一个新的有序列表。\n\n    参数：\n        a: 第一个有序列表\n        b: 第二个有序列表\n    返回：\n        合并后的有序列表\n    \"\"\"\n    # 初始化结果列表和两个指针\n",
+  "en_prose": "Explain in three short paragraphs why the sky is blue during the day and why sunsets look red.",
+  "en_code": "Write a Python function that merges two sorted lists into one sorted list without using sort(). Include a docstring and two example calls with their outputs."
+}

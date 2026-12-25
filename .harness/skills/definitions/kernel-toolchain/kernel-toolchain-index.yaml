@@ -1,0 +1,8 @@
+---
+id: S-301
+name: "kernel-toolchain-index"
+description: "Kernel Toolchain Skills"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/SKILL.md"
+status: active
+---

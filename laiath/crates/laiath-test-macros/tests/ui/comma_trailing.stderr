@@ -1,0 +1,5 @@
+error: trailing comma in value `WL-04,` is not allowed (plan §3 LOCKED)
+ --> tests/ui/comma_trailing.rs:6:20
+  |
+6 | #[laiath_test(wl = "WL-04,", suite = "CI", tier = "T2", status = "active", needs_gpu = "no")]
+  |                    ^^^^^^^^

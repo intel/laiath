@@ -1,0 +1,69 @@
+# Pre-fix text of V25, restored verbatim from a local harness run (path omitted):1
+# (record `case_def`, outcome FAIL, def_hash 645756f7acfa); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC5"
+      ],
+      "after": [
+        "V10"
+      ],
+      "baseline": "run --at-base (WP-V step 2)",
+      "covered_early_by": [
+        "V11"
+      ],
+      "deps": [
+        "laiath/crates/laiath-engine-base/src/model/**",
+        "laiath/crates/laiath-kernels/**",
+        "laiath/crates/laiath-api/src/**",
+        "workloads/tests_e2e/test_perf_sweep.py",
+        "workloads/perf-sweep/prompts.json"
+      ],
+      "est_min": 50,
+      "evidence_required": [
+        {
+          "pattern": "passed",
+          "why": "pytest prints passed only when the selected points pass"
+        },
+        {
+          "expect": {
+            "tol_pct": 0,
+            "value": 37888
+          },
+          "formula_ref": "workloads/tests_e2e/test_perf_sweep.py:45",
+          "pattern": "--max-ctx (?P<v>\\d+)",
+          "why": "server argv echo carries the profile max_ctx that the 32K point needs"
+        }
+      ],
+      "id": "V25",
+      "latency_reason": "R14 (AC5): mandatory FE perf sweep over every CASES_BF16 point (test_perf_sweep.py:39-46)",
+      "machine": "gpu",
+      "new": false,
+      "pass": "pytest PASS for 6 points; each point decode tok/s >= 0.97 x the run --at-base median of 2 base samples (same box)",
+      "passes": 2,
+      "passes_reason": "perf: decode tok/s varies run to run on the same code",
+      "provenance": {
+        "anchors": [
+          "workloads/tests_catalog.csv:90",
+          "workloads/tests_catalog.csv:95",
+          "workloads/tests_e2e/test_perf_sweep.py:817"
+        ],
+        "pid": "suite/perf/e2e/test_perf_sweep.py::test_perf_sweep_bf16@Q4_K_M-RADIX-MTP-PERF",
+        "pool": "perf-sweep"
+      },
+      "run": {
+        "cmd": "export ONEAPI_DEVICE_SELECTOR=level_zero:0; cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 -m pytest -s workloads/tests_e2e/test_perf_sweep.py -k test_perf_sweep_bf16"
+      },
+      "rung": "cheap",
+      "server": {
+        "formula": {
+          "max_ctx": 37888,
+          "page_size": 64,
+          "pool_blocks": 640
+        },
+        "profile": "Q4_K_M-RADIX-MTP-PERF"
+      },
+      "tier": "tier2",
+      "title": "perf sweep bf16, all six CASES_BF16 points, resident default config (no new flag) vs base"
+    }

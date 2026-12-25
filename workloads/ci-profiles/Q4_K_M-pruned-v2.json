@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B-pruned-v2 (REAP-pruned, 192 experts) Q4_K_M, no MTP (no pruned MTP gguf exists). Single-concurrent to avoid EWMA chunk shrink from JIT warm-up.",
+  "server_args": "--no-mtp --max-concurrent 1",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen36_35B-A3B-pruned-v2",
+  "report_model": "qwen36-pruned-v2",
+  "report_group": "AR",
+  "gguf": "Qwen36_35B-A3B-pruned-v2.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen36_35B-A3B-pruned-v2"
+}

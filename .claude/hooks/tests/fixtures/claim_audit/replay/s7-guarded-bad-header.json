@@ -1,0 +1,91 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "pass_denied",
+  "rows": [
+   [
+    "pass_denied",
+    null,
+    "s1:main",
+    {
+     "downstream": "kernel-design-impl",
+     "listed": [],
+     "why": "bad_header"
+    },
+    5000.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-pass-gate: denied (pass_denied) — the dispatch targets a guarded agent type and cites no claim that is a current PASS for that type.\nNEXT: register the claim with downstream_agent set to this type, dispatch it by id for review, and when it is PASS dispatch again citing its id on a first prompt line `claim_ids:` or under the brief's `## Claims`, at most 6 ids.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: the `claim_ids:` line or the brief's `## Claims` citation is malformed: the header list must be on that one line, ids of 1 to 80 characters without spaces, commas, brackets or quotes, no empty item; at most 6 ids (`cite_cap`) in either form.",
+  "updated_input": null
+ },
+ "kind": "pass_gate",
+ "ledger": [
+  {
+   "at": 1100,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "kernel-design-impl",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1101,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1102,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1103,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "s7-guarded-bad-header",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "claim_ids: c1,,c2\nwork",
+   "subagent_type": "kernel-design-impl"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

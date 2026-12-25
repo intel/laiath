@@ -1,0 +1,201 @@
+{
+ "expect": {
+  "cause": "ceiling",
+  "decision": "handed",
+  "kind": null,
+  "rows": [
+   [
+    "author_released_unverified",
+    null,
+    "s1:a1",
+    {
+     "cause": "ceiling",
+     "claims": [
+      "c1",
+      "c2"
+     ],
+     "lost_seat": false,
+     "round": 1,
+     "seat_verdicts": 2,
+     "stops": 5
+    },
+    null
+   ],
+   [
+    "handed_to_main",
+    null,
+    "s1:a1",
+    {
+     "cause": "ceiling",
+     "claims": [
+      "c1",
+      "c2"
+     ],
+     "lost_seat": false,
+     "round": 1,
+     "seat_verdicts": 2
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "M",
+     "impact": "irreversible",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "M",
+     "impact": "irreversible",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1010,
+   "claim_id": "c2",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c2"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1020.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1",
+     "c2"
+    ],
+    "owner": "s1:a1"
+   },
+   "kind": "hold_opened_author",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1021.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1"
+    ],
+    "kind": "author-grammar",
+    "n": 1
+   },
+   "kind": "hold_block",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1022.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1"
+    ],
+    "kind": "author-grammar",
+    "n": 2
+   },
+   "kind": "hold_block",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1023.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1"
+    ],
+    "kind": "author-grammar",
+    "n": 3
+   },
+   "kind": "hold_block",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1024.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1"
+    ],
+    "kind": "author-grammar",
+    "n": 4
+   },
+   "kind": "hold_block",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1025.0,
+   "claim_id": null,
+   "data": {
+    "claims": [
+     "c1"
+    ],
+    "kind": "author-grammar",
+    "n": 5
+   },
+   "kind": "hold_block",
+   "owner": "s1:a1"
+  }
+ ],
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "",
+  "session_id": "s1",
+  "waited": false
+ }
+}

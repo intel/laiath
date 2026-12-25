@@ -1,0 +1,16 @@
+[package]
+name = "ult_{{KERNEL_NAME}}"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "ult_{{KERNEL_NAME}}"
+path = "main.rs"
+
+# No dependency on laiath-kernels / laiath-core / any pipeline crate, and no
+# build.rs link directives -- the target DLL is loaded dynamically at
+# runtime (LoadLibraryW/GetProcAddress) in main.rs, so this project never
+# triggers a rebuild of the pipeline's kernel DLL and never needs to locate
+# its .lib import file.
+[profile.release]
+opt-level = 2

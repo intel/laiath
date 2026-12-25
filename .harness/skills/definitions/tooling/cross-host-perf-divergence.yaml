@@ -1,0 +1,33 @@
+---
+id: S-587
+name: "cross-host-perf-divergence"
+description: "Differential-diagnosis method to find WHY two machines diverge in perf/behavior on the same build: normalize the workload, snapshot the SAME runtime metric vector on both hosts (delivered vs requested clocks, all power domains incl PSys platform, thermal, CPU freq, EU/compute topology, engine occupancy, memory config, driver/firmware versions, cycles/unit-work), diff column-by-column, and causally confirm the one diverging column by flipping it. Records everything in an agent-read/write JSON ledger (<task>/reports/perf-divergence-*.json) to avoid repeat experiments. Not GPU/PTL-specific and not a single-box perf study. Canonical worked example: an iGPU 40% gap that was delivered-clock throttled by a PSys platform power cap (25W vs 230W), with driver/GuC/memory/EU/containers all ruled out."
+domain: profiling
+scope:
+  read:
+    - "workloads/perf-sweep/prompts.json"
+    - "workloads/ci-profiles/*.json"
+    - "skills/profiling/cross-host-perf-divergence.md"
+  write:
+    - ".laiath/tasks/<task>/reports/perf-divergence-*.json"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "clinfo"
+    - "ssh"
+outputs:
+  - "A filled divergence ledger (<task>/reports/perf-divergence-*.json) with the single confirmed diverging variable, its causal-confirm test, and next steps"
+tags:
+  - profiling
+  - perf-triage
+  - differential-diagnosis
+  - cross-host
+  - power-limit
+  - psys
+  - rapl
+  - frequency-throttle
+  - metrics-ledger
+status: active
+source: "skills/profiling/cross-host-perf-divergence.md"
+---

@@ -1,0 +1,23 @@
+[package]
+name = "laiath-grammar"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# No debug-only reads in this crate; declared so a workspace-wide `--features diagnostics` resolves.
+diagnostics = []
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+llguidance = { workspace = true }
+toktrie = { workspace = true }
+lru = { workspace = true }
+laiath-model = { path = "../laiath-model" }
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

@@ -1,0 +1,39 @@
+{
+ "schema": "laiath.instruction-edit-tests/v1",
+ "note": "One table: instruction-file path globs -> test files to run (run_tests.py manifest keys) -> docs to load. Read by pre-push-harness-check.py (--instruction-tests), the rule .claude/rules/instruction-file-edits.md and Build+ULT rows. `**` crosses directories, `*` does not. A row with tests_from_budget lists the verified_by test of every injection-budget.json hook whose file matches.",
+ "rows": [
+  {
+   "name": "always-loaded",
+   "globs": ["CLAUDE.md", "AGENTS.md", ".claude/rules/**", ".laiath/workflow*.md", ".claude/hooks/injection-budget.json"],
+   "tests": [
+    "core_gates/test_injection_budget.py",
+    "core_gates/test_rule_card.py",
+    "core_gates/test_rule_sentence_sync.py",
+    "core_gates/test_context_injection_limits.py"
+   ],
+   "docs": ["docs/harness/hook-injection-methodology.md", "docs/harness/self-contained-references.md", ".laiath/scripts/ref_lint.py"]
+  },
+  {
+   "name": "agent-cards",
+   "globs": [".claude/agents/**"],
+   "tests": [
+    ".laiath/scripts/tests/test_agent_definitions.py",
+    ".laiath/scripts/tests/test_executor_alignment.py",
+    "meta/test_runner_manifest.py"
+   ],
+   "docs": ["docs/harness/executor-vs-runner.md", "docs/harness/self-contained-references.md", ".laiath/scripts/ref_lint.py"]
+  },
+  {
+   "name": "commands",
+   "globs": [".claude/commands/**"],
+   "tests": ["core_gates/test_context_injection_limits.py", "core_gates/test_rule_sentence_sync.py"],
+   "docs": ["docs/harness/design-alignment-playbook.md", "docs/harness/self-contained-references.md", ".laiath/scripts/ref_lint.py"]
+  },
+  {
+   "name": "hook-message-sources",
+   "globs": [".claude/hooks/*.py"],
+   "tests_from_budget": true,
+   "docs": ["docs/harness/hook-injection-methodology.md", "docs/harness/self-contained-references.md", ".laiath/scripts/ref_lint.py"]
+  }
+ ]
+}

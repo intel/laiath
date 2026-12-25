@@ -1,0 +1,28 @@
+---
+id: S-512
+name: "add-skill-or-knowledge"
+description: "Register a skill / doc artifact into the `.harness/` tree (INDEX + YAML manifest + cross-links)"
+domain: commands
+scope:
+  read:
+    - ".harness/INDEX.md"
+    - ".harness/INDEX-kernel.md"
+    - ".harness/skills/definitions/**/*.yaml"
+  write:
+    - ".harness/INDEX.md"
+    - ".harness/INDEX-kernel.md"
+    - ".harness/skills/definitions/**/*.yaml"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "grep -ohP 'S-\\d+' .harness/INDEX.md .harness/INDEX-kernel.md"
+tags:
+  - "commands"
+  - "harness"
+  - "knowledge"
+  - "registration"
+  - "meta"
+status: active
+source: ".claude/commands/laiath/add-skill-or-knowledge.md"
+---

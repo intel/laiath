@@ -1,0 +1,31 @@
+---
+id: S-012
+name: "laiath-gguf-forward-pass"
+description: "End-to-end GGUF inference pipeline: model loading, tokenization, 40-layer transformer forward, prefill/decode, KV cache, generation loop"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/model/*.rs"
+    - "laiath/crates/laiath-cache/src/*.rs"
+    - "laiath/crates/laiath-kernels/sycl/*.cpp"
+    - "laiath/crates/laiath-kernels/src/*.rs"
+  write:
+    - "laiath/crates/laiath-engine-base/src/model/*.rs"
+    - "laiath/crates/laiath-cache/src/*.rs"
+prerequisites:
+  knowledge:
+    - "K-010 -- deleted, no replacement, see issue #1177"
+    - "K-001 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "cargo build --features sycl --release"
+    - "cargo test -p laiath-core --features sycl --test e2e_forward_test"
+tags:
+  - inference
+  - gguf
+  - forward-pass
+  - transformer
+  - kv-cache
+  - generation
+status: active
+source: "skills/pipeline/laiath-gguf-forward-pass.md"
+---

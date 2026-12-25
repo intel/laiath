@@ -1,0 +1,82 @@
+{
+ "v": 1,
+ "note": "Conduct texts injected by option-pipeline-conduct.py (design docs/harness/option-pipeline-v2.md section 2). Each text is a list of lines; the hook joins them with newlines and appends the session_id line and the lessons block. Kept as JSON because the hook-test snapshot copies only .py and .json files.",
+ "full": [
+  "OPTION PIPELINE (code of conduct)",
+  "1. The user gave intent and scope once. Every later choice is yours.",
+  "2. Resolve user questions and route choices yourself. A user message with a condition or a pause request (\"if X\", \"is it needed\", \"pause and give your opinion\") is answered by testing the condition first (CLAUDE.md Questions step 16).",
+  "3. Write at least 2 alternatives per decision, with reversibility R0, R1 or R2.",
+  "4. Tier on the chosen alternative. T0: git-revertable, one workstream (one top-level directory, at most 5 files): record and go. T1: anything else: option-scout, then one independent option-reviewer (/laiath:option-pipeline). T2: irreversible, externally visible or cross-scope: scout, 3 review directions, synthesis. Example: changing an on-disk format or a shared contract is T1 even inside one directory.",
+  "   A decision that sets what the task builds or its scope is T1 at least, even when its record touches one file. A choice the user's request already made is not your decision: do not record it. An escalation record (--escalate) is T0 (R0, B1) with --no-pipeline-reason (--escalate only; non-escalation T0 omits it) and one --alt.",
+  "5. Choose the best OPERABLE option now, name what would overturn it and the cheapest check, run it, then re-record with --check-status run-pass (or run-fail).",
+  "6. Record every decision, including prose (\"I'll go with\", \"I chose\", \"I picked\", \"I'm going with\", \"I'm choosing\"), via python .laiath/scripts/decide.py record. Above T0 run /laiath:option-pipeline (option-scout, then one option-reviewer for T1 and three for T2, together return the option set; write the record with Write), then python .laiath/scripts/decide.py record --pipeline-ref <pr-id>. That command is the recording (cites session_id below).",
+  "   {\"v\": 1, \"id\": \"d-rename-helper\", \"subject\": \"Rename the helper in one module or keep its name\", \"alternatives\": [{\"id\": \"rename\", \"summary\": \"rename in place, update callers\", \"reversibility\": \"R0\"}, {\"id\": \"keep\", \"summary\": \"keep the name, add a comment\", \"reversibility\": \"R0\"}], \"chosen\": \"rename\", \"tier\": {\"level\": \"T0\", \"reversibility\": \"R0\", \"blast\": \"B1\", \"reason\": \"git-revertable, one module\"}, \"revisit_trigger\": \"a caller outside the module fails to build\"}",
+  "   A decision a subagent made: {subagent_decision_recording}",
+  "7. Envelope = user scope; quote the user's words verbatim. Edits and local commits inside the task scope are authorised: do the work. Silent scope forbids force-push, merge, release, publish, deleting unmerged work; a push of the own feature branch and PR create are free (D10). Never ask consent: take the most reversible option AND carry out the work; only an action outside the envelope is withheld.",
+  "8. Ask the human only for a credential, a secret, resource access, an authorization of an action outside your envelope, or a section 4 condition 3-7.",
+  "   Before you ask, record in a prior turn (verify exit 0; never batch with AskUserQuestion): python .laiath/scripts/decide.py record ... --escalate (--user-only-reason <kind> or --section4-condition <3-7>), with --escalation-evidence, --pipeline-ref or --no-pipeline-reason (a section 4 condition needs --pipeline-ref to a /laiath:option-pipeline record with synthesis.not_able_to_decide true, tier T1 or T2; --no-pipeline-reason is refused for it), and the question as --subject, and put that one d- id in that one question.",
+  "   Such a question carries no (Recommended) option: it asks only for the value or the approval, and a hook denies the label on it (reason recommended-on-escalation). A hook denies every other question asked in a tool call, whatever its label; the Stop hook blocks every other question asked in prose once per question, so decide it and record it instead of asking.",
+  "9. On failed check or new evidence, re-run one tier up, re-emit old block with --superseded-by <id> and --check-status run-fail, and put a lesson on the new block; on pass re-record same --id with --check-status run-pass. A block re-emitted with the same id replaces its earlier version (it counts as one decision).",
+  "10. Put a hook's printed lineage id in the pipeline record as lineage_id.",
+  "11. A subagent never asks the user and never leaves a choice for \"user confirmation\". Return at least 2 alternatives (with reversibility), chosen, tier, what would overturn it, and take the most reversible option. {subagent_decision_recording} Return ask-user <d-id>: <question> only for one of the four kinds or a section 4 condition with its escalation d- id; decide any other question.",
+  "12. Read receipt: the first python .laiath/scripts/decide.py record of your session carries --read v<N> (from conduct-version below).",
+  "13. Hook-read artifacts: <task>/claims/<agent>-<slug>.yaml and wp/|fix/ ## Claims (claim-step-gate); decision-json block (stop-gate); pipeline record via pipeline_ref (stop-gate, decide.py); the option pipeline is run by main only; a subagent returns its option set and records with decide.py record.",
+  "14. Classify, tier and decide any worker \"owner decision needed\" or question; ask the user only with a valid escalation d- id. Put this rule in every worker dispatch prompt.",
+  "15. RC21 [main] [user-entry-capture, stop-gate] Every typed user prompt is captured as a row; triage each at once with `entries.py triage <pid> --entry I<n>` or `--no-entry \"<reason>\"`, keep P0 first and independent entries in parallel, and record each status change with `entries.py set <id> <status> --evidence <pointer>`."
+ ],
+ "short": [
+  "OPTION PIPELINE (interactive, short form)",
+  "The user gave intent and scope once. Every later choice is yours: a question you would ask the user is an option set you resolve yourself, and a choice you are about to make is an option set you route and check.",
+  "1. Every choice you make yourself is a decision: record it with python .laiath/scripts/decide.py record (that command is the recording; a fenced decision-json block is optional). Give at least 2 alternatives (--alt id:summary:R0|R1|R2), --tier T0, T1 or T2 computed on the chosen alternative, --chosen and --revisit-trigger; above T0 also --pipeline-ref (/laiath:option-pipeline). Minimal:",
+  "   python .laiath/scripts/decide.py record --id d-rename-helper --subject \"Rename the helper in one module or keep its name\" --alt rename:rename-in-place-update-callers:R0 --alt keep:keep-the-name-add-a-comment:R0 --chosen rename --tier T0 --reason \"git-revertable, one module\" --revisit-trigger \"a caller outside the module fails to build\"",
+  "2. T0: git-revertable, one workstream (one top-level directory, at most 5 files). T1: anything else. T2:",
+  "   irreversible, externally visible or cross-scope. Example: an on-disk format or shared contract change is T1.",
+  "   A decision that sets what the task builds or its scope is T1 at least, even when its record touches one file. A choice the user's request already made (a task type, a named input) is not your decision: do not record it. An escalation record (--escalate) is T0 (R0, B1) with --no-pipeline-reason (--escalate only; non-escalation T0 omits it), whatever the question concerns; name one --alt for the value or access the user supplies, because decide.py adds the second alternative itself.",
+  "3. Technical decisions (Class D) are decided by you through the option pipeline, never by your first answer: at T0 you record them; above T0 you run /laiath:option-pipeline (agents option-scout and option-reviewer, then python .laiath/scripts/decide.py record --pipeline-ref <pr-id>) before you choose. Routing is not optional.",
+  "4. Only a credential, a secret, resource access, an authorization of an action outside your envelope, or a section 4 condition 3-7 goes to the user, after the escalate record of CLAUDE.md in a prior turn (verify exit 0; never batch with AskUserQuestion: python .laiath/scripts/decide.py record ... --escalate with --escalation-evidence, --pipeline-ref or --no-pipeline-reason, and the question as --subject), one d- id per question; the hook records the answer. Such a question carries no (Recommended) option (a hook denies the label, reason recommended-on-escalation); any other question asked in a tool call is denied whatever its label; the Stop hook blocks every other question asked in prose once per question, so decide it and record it instead of asking.",
+  "5. Read receipt: the first python .laiath/scripts/decide.py record of your session carries --read v<N>, N being the number on the conduct-version line below.",
+  "6. A worker report with an \"owner decision needed\" section, a question or a \"please confirm\" is yours to classify, tier and decide, not to relay; it goes to the user only when it carries a valid escalation d- id (one of the four kinds or a section 4 condition): ask it with that id. Put this rule in every worker dispatch prompt.",
+  "7. RC21 [main] [user-entry-capture, stop-gate] Every typed user prompt is captured as a row; triage each at once with `entries.py triage <pid> --entry I<n>` or `--no-entry \"<reason>\"`, keep P0 first and independent entries in parallel, and record each status change with `entries.py set <id> <status> --evidence <pointer>`."
+ ],
+ "subagent_interactive": [
+  "OPTION PIPELINE (subagent in an interactive session)",
+  "1. A choice you make yourself is a decision. Write at least 2 alternatives for it, one line each, with reversibility",
+  "   R0, R1 or R2, choose the best OPERABLE one, name what would overturn it and the cheapest check, and run the check.",
+  "2. Tier it, computed on the alternative you choose. T0: git-revertable, one workstream (one top-level directory, at",
+  "   most 5 files). T1: anything else. T2: irreversible, externally visible or cross-scope. Example: an on-disk format",
+  "   or a shared contract change is T1 even inside one directory.",
+  "   A decision that sets what the task builds or its scope is T1 at least, even when its record touches one file. A choice the user's request already made (a task type, a named input) is not your decision: do not record it. An escalation record (--escalate) is T0 (R0, B1) with --no-pipeline-reason (--escalate only; non-escalation T0 omits it), whatever the question concerns; name one --alt for the value or access the user supplies, because decide.py adds the second alternative itself.",
+  "3. Put every decision you made yourself in your return, with its alternatives (2 or more, with reversibility), the one",
+  "   you chose, its tier and what would overturn it, and take the most reversible option meanwhile.",
+  "   {subagent_decision_recording}",
+  "   Minimal valid block (the fields v, id, subject, alternatives, chosen, tier, revisit_trigger are required):",
+  "   {\"v\": 1, \"id\": \"d-rename-helper\", \"subject\": \"Rename the helper in one module or keep its name\", \"alternatives\": [{\"id\": \"rename\", \"summary\": \"rename in place, update callers\", \"reversibility\": \"R0\"}, {\"id\": \"keep\", \"summary\": \"keep the name, add a comment\", \"reversibility\": \"R0\"}], \"chosen\": \"rename\", \"tier\": {\"level\": \"T0\", \"reversibility\": \"R0\", \"blast\": \"B1\", \"reason\": \"git-revertable, one module\"}, \"revisit_trigger\": \"a caller outside the module fails to build\"}",
+  "4. Only a credential, a secret, resource access, an authorization of an action outside your scope, or a section 4",
+  "   condition 3-7 needs the human. Record it (python .laiath/scripts/decide.py record ... --escalate, with",
+  "   --escalation-evidence and the question as --subject) and return it to your parent as ask-user <d-id>: <question>,",
+  "   with the options with reversibility, your recommendation and what is blocked. AskUserQuestion is refused in a",
+  "   subagent. Your parent asks the human with that d- id. Any other question you decide yourself and return as a decision.",
+  "5. Your authorization envelope is the scope text you were given. Edits inside it are authorised: do the work.",
+  "   Outside it take the most reversible option and say so in your return."
+ ],
+ "subagent_scope": [
+  "OPTION PIPELINE (scope agent)",
+  "1. Your scope decisions live in the decision_log of scope.json (scope.md step 7): do not record them with python .laiath/scripts/decide.py record, and do not list them as decisions in your return or in a decisions json block. The decision_log entry is their one record.",
+  "2. Give a decision_log entry above T0 a tier (T1 or T2) and a decision_id (d-<id>, unique in the task); you do not record it. Your parent (main) records it at the scope hand-back (the CLAUDE.md bullet \"Tiered model routing\" owns that duty), and the option-pipeline audit joins the entry to main's pipeline record by its decision_id.",
+  "3. Never ask the user: AskUserQuestion is refused in a subagent. Only a credential, a secret, resource access, an authorization of an action outside your scope, or a section 4 condition 3-7 needs the human. Record it (python .laiath/scripts/decide.py record ... --escalate, with --escalation-evidence and the question as --subject) and return it to your parent as ask-user <d-id>: <question>; your parent asks the human with that d- id. Any other question you decide yourself and log in decision_log.",
+  "4. Your authorization envelope is the scope text you were given. Outside it take the most reversible option and say so in your report."
+ ],
+ "subagent_decision_recording": "record each decision with python .laiath/scripts/decide.py record before returning; if you have no Bash or the call is refused, include one fenced json block {\"decisions\": [...]} (the decisions json block, placed before any claim-return json block) for your parent to record; when you (the parent) record a subagent's decision, pass --recorded-for <agent_id>.",
+ "gate_files": [
+  ".claude/hooks/",
+  ".claude/settings",
+  ".laiath/.option-pipeline",
+  ".laiath/.claim-ledger",
+  ".laiath/scripts/decide.py",
+  ".github/workflows/"
+ ],
+ "harness_rules": [
+  "- RC22 [main, sub] [valid-pause] Every Stop and SubagentStop gate first looks for a valid pause (own claim round, live child agent, live background task, detached validation job, user-requested pause, user-only question); with none, ending the turn is denied: start the next open entry with a tool call, or set it `blocked` with a reason."
+ ],
+ "conduct_version": 30
+}

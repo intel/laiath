@@ -1,0 +1,25 @@
+---
+id: S-310
+name: "kernel-validation"
+description: "MANDATORY PyTorch ground-truth validation workflow for SYCL kernels (CPU f64 ref -> GPU-vs-CPU -> export .npy -> PyTorch assert within bf16 tol ~1e-2)"
+domain: kernel_toolchain
+scope:
+  read:
+    - "laiath/crates/laiath-kernels/sycl/*.cpp"
+    - "laiath/crates/laiath-kernels/**/*.hpp"
+    - "laiath/crates/laiath-kernels/tests/**/*.rs"
+    - "laiath/reference_data_*/*.npy"
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "cargo test -p laiath-kernels --features sycl"
+tags:
+  - "kernel-toolchain"
+  - "validation"
+  - "sycl"
+  - "pytorch-reference"
+  - "numerical-correctness"
+status: active
+source: "skills/kernel/kernel_validation_skill.md"
+---

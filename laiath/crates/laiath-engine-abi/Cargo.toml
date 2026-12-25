@@ -1,0 +1,23 @@
+[package]
+name = "laiath-engine-abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Stable ABI surface (abi_stable) shared by laiath-api and every laiath_engine_*.dll. Carries cross-FFI types and the EngineRoot RootModule trait. Linked by both sides; never bundled into laiath-engine-base (allocator-vtable invariants — see DT-003 NEW-1)."
+
+[features]
+# No debug-only reads in this crate; declared so a workspace-wide `--features diagnostics` resolves.
+diagnostics = []
+
+[lib]
+# Plain rlib. NOT a cdylib. Must be linkable from both the api exe and
+# every engine DLL with identical type layouts; see DT-003.
+
+[dependencies]
+abi_stable = { workspace = true }
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

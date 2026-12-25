@@ -1,0 +1,38 @@
+[package]
+name = "laiath-npu-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "LAIATH NPU engine cdylib: public side of the NPU path; reaches the separate device DLL only by runtime loading. Empty unless built with --features npu."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Forwarded to `laiath-diag`; reported by the `engine_diagnostics_enabled` ABI verb.
+diagnostics = ["laiath-diag/diagnostics"]
+# Every dependency except `laiath-diag` is optional, so a build without `npu` compiles a crate with only the diagnostics report.
+npu = [
+    "dep:laiath-engine-abi",
+    "dep:abi_stable",
+    "dep:laiath-model",
+    "dep:laiath-sampling",
+    "dep:libloading",
+    "dep:anyhow",
+]
+
+[dependencies]
+laiath-engine-abi = { path = "../laiath-engine-abi", optional = true }
+abi_stable = { workspace = true, optional = true }
+laiath-model = { path = "../laiath-model", optional = true }
+laiath-sampling = { path = "../laiath-sampling", optional = true }
+# Runtime loading of the embargoed device DLL (no link-time dependency).
+libloading = { version = "0.7", optional = true }
+anyhow = { workspace = true, optional = true }
+laiath-diag = { workspace = true }
+
+[dev-dependencies]
+laiath-diag = { workspace = true, features = ["diagnostics"] }
+laiath-test-meta = { path = "../laiath-test-meta" }

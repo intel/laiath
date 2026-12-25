@@ -1,0 +1,17 @@
+ Downloading crates ...
+warning: spurious network error (3 tries remaining): [28] Timeout was reached (failed to download any data for `fastrand v2.4.1` within 30s)
+warning: spurious network error (3 tries remaining): [28] Timeout was reached (download of `linux-raw-sys v0.12.1` failed to transfer more than 10 bytes in 30s)
+warning: spurious network error (3 tries remaining): [28] Timeout was reached (failed to download any data for `rustix v1.1.4` within 30s)
+warning: spurious network error (3 tries remaining): [28] Timeout was reached (download of `tempfile v3.27.0` failed to transfer more than 10 bytes in 30s)
+warning: spurious network error (2 tries remaining): [28] Timeout was reached (failed to download any data for `fastrand v2.4.1` within 30s)
+warning: spurious network error (2 tries remaining): [28] Timeout was reached (download of `linux-raw-sys v0.12.1` failed to transfer more than 10 bytes in 30s)
+warning: spurious network error (2 tries remaining): [28] Timeout was reached (failed to download any data for `rustix v1.1.4` within 30s)
+warning: spurious network error (2 tries remaining): [28] Timeout was reached (download of `tempfile v3.27.0` failed to transfer more than 10 bytes in 30s)
+warning: spurious network error (1 tries remaining): [28] Timeout was reached (failed to download any data for `fastrand v2.4.1` within 30s)
+warning: spurious network error (1 tries remaining): [28] Timeout was reached (download of `linux-raw-sys v0.12.1` failed to transfer more than 10 bytes in 30s)
+warning: spurious network error (1 tries remaining): [28] Timeout was reached (failed to download any data for `rustix v1.1.4` within 30s)
+warning: spurious network error (1 tries remaining): [28] Timeout was reached (download of `tempfile v3.27.0` failed to transfer more than 10 bytes in 30s)
+error: failed to download from `https://static.crates.io/crates/fastrand/2.4.1/download`
+
+Caused by:
+  [28] Timeout was reached (failed to download any data for `fastrand v2.4.1` within 30s)

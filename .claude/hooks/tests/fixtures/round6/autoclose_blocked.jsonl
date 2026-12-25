@@ -1,0 +1,5 @@
+# ANONYMIZED from <session>/subagents/agent-a37fbb58f956754b1.jsonl
+{"type": "user", "message": {"content": "Do the work.\nSUBTASK: t1\n"}}
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "u0", "name": "Bash", "input": {"command": "echo hi"}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "u0", "is_error": true, "content": "HOOK-ERROR gate-a NameError: name 'X' is not defined [key=hook:gate-a:000000000000 n=1] denied to be safe. Recovery: fix the gate hook."}]}}
+{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "u1", "name": "SubagentHandback", "input": {"message": "WP is not done: every tool call was denied by the gate."}}]}}

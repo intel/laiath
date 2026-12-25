@@ -1,0 +1,15 @@
+# RECONSTRUCTED G03 block (newtest7 / #1490), run.cmd rewritten to the fixture scenarios dir.
+schema: validation-testset/v2
+cases:
+  - id: G03
+    title: "host tier live canary"
+    provenance: {pool: new, pid: "new/gpu/host_tier_live", anchors: []}
+    new: true
+    machine: gpu
+    tier: full
+    est_min: 5
+    prompt_source: "n/a"
+    run: {cmd: "bash scenarios/run_live.sh canary 2>&1"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "HOST_TIER ok", why: "w", expect: "restored_blocks >= 1"}

@@ -1,0 +1,12 @@
+{
+  "_comment": "Perf sweep (Qwen3.6-pruned-v2, 192-expert REAP-pruned): MTP via reused 256-expert draft head (issue #1007, PR #1031), bf16 KV, max-ctx=74752 (covers 8K/32K/64K — no TurboQuant needed since the pruned model's smaller footprint fits 64K bf16 KV directly). Radix prefix cache always enabled. per_wl_restart=true for cold-start isolation between context sizes (mirrors Q4_K_M-RADIX-MTP-PERF). mtp_gguf and gguf are colocated siblings in this same model_dir (the pruned-v2 gguf was copied here alongside the 256-expert MTP draft head, so no relative-path escape is needed).",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 74752 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36-pruned-v2",
+  "report_group": "MTP",
+  "gguf": "Qwen36_35B-A3B-pruned-v2.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen36_35B-A3B-pruned-v2"
+}

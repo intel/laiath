@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" width="1160" height="660" role="img" aria-labelledby="t d">
+<title id="t">How a LAIATH Harness Session Works</title>
+<desc id="d">A human gives a plain-language goal to the Main Orchestrator in Claude Code. Hook gates enforce stage order and boundaries while specialist subagents scope, design, implement, review, debug, and validate inside an isolated git worktree, recording durable artifacts under .laiath/tasks and live progress in the Harness Monitor.</desc>
+<style>
+  text { font-family: Arial, 'Liberation Sans', sans-serif; fill: #173b65; }
+  .white { fill: #ffffff; }
+  .body { fill: #375976; }
+  .tag { fill: #28679c; letter-spacing: 0.6px; }
+  .mono { font-family: Consolas, 'Liberation Mono', monospace; }
+  .pale { fill: #cae3ff; }
+  .warn { fill: #8a4b08; }
+  .ok { fill: #156235; }
+</style>
+
+<rect width="1160" height="660" fill="#ffffff"/>
+
+<!-- Title banner -->
+<text x="28" y="34" font-size="22" font-weight="700">How a LAIATH Harness Session Works</text>
+<text x="28" y="56" class="body" font-size="14">You state the goal; the orchestrator routes each stage to specialist subagents inside an isolated git worktree.</text>
+
+<!-- Row 1: Human User -> Main Orchestrator -> Live Monitor -->
+<rect x="28" y="76" width="248" height="96" rx="9" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.6"/>
+<text x="152" y="106" font-size="18" font-weight="700" text-anchor="middle">1. You (Human)</text>
+<text x="152" y="130" class="body" font-size="13.5" text-anchor="middle">State a plain-language goal</text>
+<text x="152" y="150" class="body" font-size="12" text-anchor="middle">Answer only creds &amp; confirms</text>
+
+<path d="M277 124h58m-7 -6 7 6 -7 6" stroke="#398fd5" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="306" y="114" class="tag" font-size="12" font-weight="700" text-anchor="middle">prompt</text>
+
+<rect x="338" y="76" width="484" height="96" rx="9" fill="#153861" stroke="#153861" stroke-width="1.6"/>
+<text x="580" y="106" class="white" font-size="16" font-weight="700" text-anchor="middle">2. Main Agent (Orchestrator · writes no code)</text>
+<text x="580" y="131" class="pale" font-size="13" text-anchor="middle">Classifies task type · Creates worktree · Tracks subtasks</text>
+<text x="580" y="152" class="pale" font-size="12.5" text-anchor="middle">Dispatches subagents · Logs decisions · Commits per stage</text>
+
+<path d="M823 124h56m-7 -6 7 6 -7 6" stroke="#1a8a4a" stroke-width="2.2" fill="none" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="851" y="114" class="ok" font-size="11.5" font-weight="700" text-anchor="middle">live feed</text>
+
+<rect x="882" y="76" width="250" height="96" rx="9" fill="#eafaf0" stroke="#7bc89a" stroke-width="1.6"/>
+<text x="1007" y="106" class="ok" font-size="17" font-weight="700" text-anchor="middle">Harness Monitor</text>
+<text x="1007" y="129" class="body mono" font-size="12.5" text-anchor="middle">/laiath:harness-monitor</text>
+<text x="1007" y="150" class="mono body" font-size="12.5" text-anchor="middle">http://127.0.0.1:18799/</text>
+
+<!-- Hook Gate strip between Main and Subagents -->
+<path d="M580 173v22m-6 -6 6 6 6 -6" stroke="#398fd5" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="28" y="198" width="1104" height="52" rx="8" fill="#fff6e8" stroke="#d99b43" stroke-width="1.5"/>
+<text x="50" y="219" class="warn" font-size="13.5" font-weight="700">Enforced Guardrails (Claude Code Hooks in .claude/hooks/)</text>
+<text x="50" y="239" class="warn" font-size="12.5">Stage order (scope before plan, red-team before code) · Kernel routing · Secret &amp; protected-path guards · Stop/audit gates</text>
+
+<!-- Fan-out arrows to 6 Specialist Subagent boxes -->
+<path d="M580 251v18M114 269h932" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M114 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M300 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M487 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M673 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M860 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1046 269v18m-5 -6 5 6 5 -6" stroke="#398fd5" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<!-- Row 3: 6 Specialist Subagents -->
+<rect x="28" y="290" width="172" height="118" rx="8" fill="#f0f6fc" stroke="#81b3df" stroke-width="1.5"/>
+<text x="114" y="315" class="mono" font-size="13.5" font-weight="700" text-anchor="middle">scope / research</text>
+<text x="114" y="336" class="tag" font-size="11.5" font-weight="700" text-anchor="middle">REQUIREMENTS</text>
+<text x="114" y="359" class="body" font-size="11.5" text-anchor="middle">Decides what is in/out</text>
+<text x="114" y="377" class="body" font-size="11.5" text-anchor="middle">Reads papers &amp; refs</text>
+<text x="114" y="395" class="body" font-size="11.5" text-anchor="middle">Writes scope.json</text>
+
+<rect x="214" y="290" width="172" height="118" rx="8" fill="#f0f6fc" stroke="#81b3df" stroke-width="1.5"/>
+<text x="300" y="315" class="mono" font-size="13.5" font-weight="700" text-anchor="middle">plan / red-team</text>
+<text x="300" y="336" class="tag" font-size="11.5" font-weight="700" text-anchor="middle">DESIGN &amp; TESTSET</text>
+<text x="300" y="359" class="body" font-size="11.5" text-anchor="middle">Writes plan &amp; briefs</text>
+<text x="300" y="377" class="body" font-size="11.5" text-anchor="middle">Designs tier0/1/2 tests</text>
+<text x="300" y="395" class="body" font-size="11.5" text-anchor="middle">Adversarial review</text>
+
+<rect x="401" y="290" width="172" height="118" rx="8" fill="#e7f2ff" stroke="#398fd5" stroke-width="1.6"/>
+<text x="487" y="315" class="mono" font-size="13.5" font-weight="700" text-anchor="middle">implement</text>
+<text x="487" y="336" class="tag" font-size="11.5" font-weight="700" text-anchor="middle">CODE &amp; KERNELS</text>
+<text x="487" y="359" class="body" font-size="11.5" text-anchor="middle">Writes code per brief</text>
+<text x="487" y="377" class="body" font-size="11.5" text-anchor="middle">SYCL kernels route to</text>
+<text x="487" y="395" class="mono body" font-size="11" text-anchor="middle">kernel-design-impl</text>
+
+<rect x="587" y="290" width="172" height="118" rx="8" fill="#f0f6fc" stroke="#81b3df" stroke-width="1.5"/>
+<text x="673" y="315" class="mono" font-size="13.5" font-weight="700" text-anchor="middle">check</text>
+<text x="673" y="336" class="tag" font-size="11.5" font-weight="700" text-anchor="middle">INDEPENDENT REVIEW</text>
+<text x="673" y="359" class="body" font-size="11.5" text-anchor="middle">Audits diff vs. plan</text>
+<text x="673" y="377" class="body" font-size="11.5" text-anchor="middle">Architecture &amp; quality</text>
+<text x="673" y="395" class="mono body" font-size="10.5" text-anchor="middle">+ task-done-audit</text>
+
+<rect x="774" y="290" width="172" height="118" rx="8" fill="#f0f6fc" stroke="#81b3df" stroke-width="1.5"/>
+<text x="860" y="315" class="mono" font-size="13.5" font-weight="700" text-anchor="middle">runner / executor</text>
+<text x="860" y="336" class="tag" font-size="11.5" font-weight="700" text-anchor="middle">TEST EXECUTION</text>
+<text x="860" y="359" class="body" font-size="11.5" text-anchor="middle">Runs prep/tier0/1/2</text>
+<text x="860" y="377" class="body" font-size="11.5" text-anchor="middle">Local or remote GPU</text>
+<text x="860" y="395" class="body" font-size="11.5" text-anchor="middle">Raw logs, zero spin</text>
+
+<rect x="960" y="290" width="172" height="118" rx="8" fill="#fff6e8" stroke="#d99b43" stroke-width="1.5"/>
+<text x="1046" y="315" class="mono warn" font-size="12.5" font-weight="700" text-anchor="middle">debug / profiling</text>
+<text x="1046" y="336" class="warn" font-size="11.5" font-weight="700" text-anchor="middle">FIX &amp; OPTIMIZE</text>
+<text x="1046" y="359" class="body" font-size="11.5" text-anchor="middle">Root-cause &amp; fix</text>
+<text x="1046" y="377" class="body" font-size="11.5" text-anchor="middle">Proves failing case</text>
+<text x="1046" y="395" class="mono body" font-size="9.5" text-anchor="middle">kernel-perf-optimization</text>
+
+<!-- Converging arrows to Bottom 3 durable outputs -->
+<path d="M114 409v20h932v-20M300 409v20M487 409v20M673 409v20M860 409v20" stroke="#398fd5" stroke-width="2" fill="none"/>
+<path d="M206 429v24m-6 -6 6 6 6 -6" stroke="#398fd5" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M580 429v24m-6 -6 6 6 6 -6" stroke="#398fd5" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M954 429v24m-6 -6 6 6 6 -6" stroke="#398fd5" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<!-- Row 4: 3 Durable Workspace Layers -->
+<rect x="28" y="456" width="356" height="130" rx="9" fill="#153861" stroke="#153861" stroke-width="1.5"/>
+<text x="46" y="484" class="white" font-size="16.5" font-weight="700">Isolated Git Worktree</text>
+<text x="46" y="507" class="pale mono" font-size="12">.laiath/tmp/worktrees/&lt;slug&gt;</text>
+<text x="46" y="532" class="white" font-size="12.5">• Branch: feat/&lt;slug&gt; (never edits main)</text>
+<text x="46" y="553" class="white" font-size="12.5">• One clean commit per stage or fix</text>
+<text x="46" y="574" class="white" font-size="12.5">• Safe to remove; branch stays intact</text>
+
+<rect x="402" y="456" width="356" height="130" rx="9" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.5"/>
+<text x="420" y="484" font-size="16.5" font-weight="700">Durable Task Artifacts</text>
+<text x="420" y="507" class="tag mono" font-size="12">.laiath/tasks/&lt;MM-DD-slug&gt;/</text>
+<text x="420" y="532" class="body" font-size="12.5">• Symlinked to primary (survives cleanup)</text>
+<text x="420" y="553" class="body" font-size="12.5">• prd.md, scope.json, plan.md, wp/, findings</text>
+<text x="420" y="574" class="body" font-size="11">• validation-testset.yaml &amp; validation-status.json</text>
+
+<rect x="776" y="456" width="356" height="130" rx="9" fill="#f0f6fc" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="794" y="484" font-size="16.5" font-weight="700">Target Hardware &amp; Ledgers</text>
+<text x="794" y="507" class="tag mono" font-size="12">Local / Remote Intel GPU + .laiath/</text>
+<text x="794" y="532" class="body" font-size="12.5">• Planning &amp; review run on any laptop</text>
+<text x="794" y="553" class="body" font-size="12.5">• Builds &amp; GPU tests: Panther Lake / B70</text>
+<text x="794" y="574" class="body" font-size="12">• .laiath/.option-pipeline/ledger.jsonl</text>
+
+<!-- Footer legend -->
+<rect x="28" y="604" width="1104" height="38" rx="6" fill="#f7fafd" stroke="#d5e3f0" stroke-width="1"/>
+<text x="46" y="627" class="body" font-size="12"><tspan font-weight="700" fill="#173b65">Safety rule:</tspan> Local commits, pushing feat/&lt;slug&gt;, and opening a PR run automatically. Merging to main, releasing, force-push, and purge stay with you.</text>
+</svg>

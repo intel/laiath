@@ -1,0 +1,192 @@
+# Fixture: a strict (v2 + FE) testset that satisfies every §4 lint rule with
+# zero errors and zero W2 warnings — canary C20, cheap C21, scaled C22a (1
+# session) -> C22b (2 sessions), full C22 (tier full) that C22a/C22b scale
+# down via `scale_of`. Server-block arithmetic (S1-S8) is self-consistent:
+# page_size=64, max_ctx=4096, pool_blocks=160 (10240 tokens >= 4096),
+# live_reserve_blocks=128 (32 free), kv_pool_bytes=160*4194304=671088640,
+# gdn_snapshot_slots(5)-gdn_reserved_live(3)=2, pin_budgets soft
+# 67108864 >= must_cover 55000000. Used by _test_validation_lint.py's
+# `legacy`-adjacent "ladder-good" checks and _test_validation_status.py's
+# `lintcli` suite as a known-clean v2 fixture.
+schema: validation-testset/v2
+task: fixture-ladder-good
+task_type: [FE]
+target:
+  model: "n/a — lint fixture, no GPU"
+  profiles: []
+  gpu: "n/a"
+deps: ["nope-this-path-does-not-exist/**"]
+deps_exclude: []
+coverage: []
+mandatory: {}
+
+cases:
+  - id: C20
+    title: "canary: server up, /ready, every endpoint the drivers use"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/canary@FIX", anchors: []}
+    new: true
+    prompt_source: "n/a — lint fixture"
+    tier: smoke
+    est_min: 2
+    machine: local
+    rung: canary
+    server:
+      profile: none
+      argv: ["--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "160", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "67108864"}
+      formula:
+        page_size: 64
+        max_ctx: 4096
+        pool_blocks: 160
+        max_concurrent: 2
+        live_reserve_blocks: 128
+        block_bytes: 4194304
+        kv_pool_bytes: 671088640
+        gdn_snapshot_slots: 5
+        gdn_reserved_live: 3
+        pin_budgets: [{name: soft, bytes: 67108864, must_cover_bytes: 55000000}]
+    run: {cmd: "echo canary_ok; exit 0"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "driver echoes effective argv"}
+      - {pattern: "soft_pin_budget_bytes=(?P<v>\\d+)", expect: {value: 67108864, tol_pct: 5},
+         why: "formula: soft budget = 10% x pool bytes"}
+
+  - id: C21
+    title: "cheap: 1K perf sweep proving environment health"
+    provenance: {pool: new, pid: "new/suite/perf/e2e/fixture[1k]@FIX", anchors: []}
+    new: true
+    prompt_source: "n/a — lint fixture"
+    tier: smoke
+    est_min: 1
+    machine: local
+    rung: cheap
+    after: [C20]
+    server:
+      profile: none
+      argv: ["--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "160", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "67108864"}
+      formula:
+        page_size: 64
+        max_ctx: 4096
+        pool_blocks: 160
+        max_concurrent: 2
+        live_reserve_blocks: 128
+        block_bytes: 4194304
+        kv_pool_bytes: 671088640
+        gdn_snapshot_slots: 5
+        gdn_reserved_live: 3
+        pin_budgets: [{name: soft, bytes: 67108864, must_cover_bytes: 55000000}]
+    run: {cmd: "echo cheap_ok; exit 0"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "driver echoes effective argv"}
+      - {pattern: "soft_pin_budget_bytes=(?P<v>\\d+)", expect: {value: 67108864, tol_pct: 5},
+         why: "formula: soft budget = 10% x pool bytes"}
+
+  - id: C22a
+    title: "scaled sub-case: 1 session (same code paths as the full scenario)"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/fixture_scaled@FIX", anchors: []}
+    new: true
+    prompt_source: "n/a — lint fixture"
+    tier: smoke
+    est_min: 3
+    machine: local
+    rung: scaled
+    scale_of: C22
+    after: [C21]
+    server:
+      profile: none
+      argv: ["--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "160", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "67108864"}
+      formula:
+        page_size: 64
+        max_ctx: 4096
+        pool_blocks: 160
+        max_concurrent: 2
+        live_reserve_blocks: 128
+        block_bytes: 4194304
+        kv_pool_bytes: 671088640
+        gdn_snapshot_slots: 5
+        gdn_reserved_live: 3
+        pin_budgets: [{name: soft, bytes: 67108864, must_cover_bytes: 55000000}]
+    run: {cmd: "echo scaled_1session_ok; exit 0"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "driver echoes effective argv"}
+      - {pattern: "soft_pin_budget_bytes=(?P<v>\\d+)", expect: {value: 67108864, tol_pct: 5},
+         why: "formula: soft budget = 10% x pool bytes"}
+
+  - id: C22b
+    title: "scaled sub-case: 2 sessions"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/fixture_scaled2@FIX", anchors: []}
+    new: true
+    prompt_source: "n/a — lint fixture"
+    tier: smoke
+    est_min: 3
+    machine: local
+    rung: scaled
+    scale_of: C22
+    after: [C22a]
+    server:
+      profile: none
+      argv: ["--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "160", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "67108864"}
+      formula:
+        page_size: 64
+        max_ctx: 4096
+        pool_blocks: 160
+        max_concurrent: 2
+        live_reserve_blocks: 128
+        block_bytes: 4194304
+        kv_pool_bytes: 671088640
+        gdn_snapshot_slots: 5
+        gdn_reserved_live: 3
+        pin_budgets: [{name: soft, bytes: 67108864, must_cover_bytes: 55000000}]
+    run: {cmd: "echo scaled_2session_ok; exit 0"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "driver echoes effective argv"}
+      - {pattern: "soft_pin_budget_bytes=(?P<v>\\d+)", expect: {value: 67108864, tol_pct: 5},
+         why: "formula: soft budget = 10% x pool bytes"}
+
+  - id: C22
+    title: "full-size scenario (the case C22a/C22b scale down)"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/fixture_full@FIX", anchors: []}
+    new: true
+    prompt_source: "n/a — lint fixture"
+    tier: full
+    est_min: 15
+    machine: local
+    rung: full
+    after: [C22b]
+    server:
+      profile: none
+      argv: ["--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "160", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "67108864"}
+      formula:
+        page_size: 64
+        max_ctx: 4096
+        pool_blocks: 160
+        max_concurrent: 2
+        live_reserve_blocks: 128
+        block_bytes: 4194304
+        kv_pool_bytes: 671088640
+        gdn_snapshot_slots: 5
+        gdn_reserved_live: 3
+        pin_budgets: [{name: soft, bytes: 67108864, must_cover_bytes: 55000000}]
+    run: {cmd: "echo full_ok; exit 0"}
+    pass: "exit 0"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "driver echoes effective argv"}
+      - {pattern: "soft_pin_budget_bytes=(?P<v>\\d+)", expect: {value: 67108864, tol_pct: 5},
+         why: "formula: soft budget = 10% x pool bytes"}
+
+smoke:
+  rationale: "canary + cheap + scaled sub-cases only; full scenario stays in full."
+  cases: [C20, C21, C22a, C22b]
+  budget_min: 25
+  est_total_min: 9
+full:
+  est_total_min: 24
+fail_followup: "n/a — lint fixture"

@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-Flash-Next GSQ-RCO IQ2_XS (arch qwen4exp) with MTP speculative decode, run on card 2 of the remote box through container laiath-ci-port (Level-Zero device 0 inside it). Same argv as the AR profile IQ2_XS-QWEN4EXP plus --mtp-gguf. The MTP head is a separate file (strata-mtp/mtp-q2_0.gguf, relative to the model dir), not part of the IQ2_XS GGUF (see plan.md section 9 and gguf-analysis.md).",
+  "server_args": "--device 0 --max-concurrent 1 --max-ctx 8192 --pool-blocks 136",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-Flash-Next-IQ2-XS",
+  "report_model": "qwen4exp",
+  "report_group": "MTP",
+  "gguf": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+  "mtp_gguf": "strata-mtp/mtp-q2_0.gguf",
+  "model_id": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS"
+}

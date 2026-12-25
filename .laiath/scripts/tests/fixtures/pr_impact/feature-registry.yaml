@@ -1,0 +1,6 @@
+features:
+  - feature_id: gemma4-mtp-speculative-decoding
+    feature_name: Gemma 4 MTP Speculative Decoding
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/drafts/gemma4_mtp.rs

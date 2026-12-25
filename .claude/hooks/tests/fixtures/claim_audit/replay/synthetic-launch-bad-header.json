@@ -1,0 +1,41 @@
+{
+ "caller": "subagent",
+ "expect": {
+  "decision": "deny",
+  "kind": "header",
+  "rows": [
+   [
+    "launch_denied",
+    null,
+    "replay-session:d1",
+    {
+     "call": "toolu_01",
+     "cause": "claim_ids/round header or claim block line is malformed",
+     "kind": "header",
+     "tool_name": "Agent"
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "launch",
+ "ledger": [],
+ "name": "synthetic-launch-bad-header",
+ "payload": {
+  "agent_id": "d1",
+  "agent_type": "claim-audit-dispatcher",
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "prompt": "nonsense",
+   "subagent_type": "claim-reviewer"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "prove": "subagent:Agent",
+ "tool": "Agent"
+}

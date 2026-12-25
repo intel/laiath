@@ -1,0 +1,29 @@
+---
+id: S-608
+name: "telemetry-forensics"
+description: "Multi-dimensional LAIATH telemetry archive forensics scanner (scripts/telemetry_forensics.py, D1-D10 across encrypted thinking, sidechain compaction, pipe-masked errors, user-prompt hazards, sibling branches, subagent stalls, and indirect corrections) and mandatory fix-plan policy reference (P-IMPL, P-ADMIT, P-ZERO-FP, P-ALIGN) with cold-start behavioral trajectory analysis. Stage playbooks references/01-fetch.md through 06-close.md, pause/stop gate TP/FP/IB/VB outcome replay (references/pause-stop-verify-replay.md), and the suite self-check scripts/suite_check.py."
+domain: meta
+scope:
+  read:
+    - "skills/governance/telemetry-forensics/"
+    - ".claude/hooks/"
+    - ".laiath/scripts/"
+    - "docs/harness/"
+    - "CLAUDE.md"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python3 -I skills/governance/telemetry-forensics/scripts/telemetry_forensics.py"
+    - "python3 -I skills/governance/telemetry-forensics/scripts/suite_check.py"
+tags:
+  - "harness"
+  - "telemetry"
+  - "forensics"
+  - "governance"
+  - "verification"
+status: active
+source: "skills/governance/telemetry-forensics/SKILL.md"
+---

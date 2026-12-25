@@ -1,0 +1,50 @@
+{
+ "calls": [
+  "bash -lc '[ -f /opt/intel/oneapi/setvars.sh ] && . /opt/intel/oneapi/setvars.sh >/dev/null 2>&1; \ncd /r/t || { echo '\"'\"'KULT-STAMP STAMP-MISSING'\"'\"'; exit 0; }\necho \"KULT-STAMP $(cat .synced_commit 2>/dev/null || echo STAMP-MISSING)\"\necho \"KULT-SHIP $(cat .synced_ship 2>/dev/null)\"\necho \"KULT-GPU $(sycl-ls 2>/dev/null | grep -c -E level_zero:gpu)\"\nfor t in icpx cargo; do if command -v \"$t\" >/dev/null 2>&1; then echo \"KULT-TOOL $t ok\"; else echo \"KULT-TOOL $t absent\"; fi; done\nfor f in laiath/crates/laiath-kernels/tests/*_ult.rs laiath/crates/laiath-kernels/tests/*_test.rs; do [ -f \"$f\" ] && basename \"$f\" .rs; done | sort -u | sed '\"'\"'s/^/KULT-TARGET /'\"'\"'\n'"
+ ],
+ "job_cmd": null,
+ "kult_log": "SYNCED aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nEXEC cd '/r/t' && true\n",
+ "log_cb": [
+  "SYNCED aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "EXEC cd '/r/t' && true"
+ ],
+ "result": {
+  "gpu": "no",
+  "impl": "in-repo/1",
+  "stages": {
+   "kult": {
+    "counts": {},
+    "exit": null,
+    "failed_tests": [],
+    "log": "<ws>/logs/kult.log",
+    "quarantined_tests": [],
+    "reason": "probe-255",
+    "result": "infra-interrupted",
+    "wall_s": 0
+   },
+   "t1": {
+    "counts": {},
+    "exit": null,
+    "failed_tests": [],
+    "log": "",
+    "quarantined_tests": [],
+    "reason": "catalog-empty",
+    "result": "not-run",
+    "wall_s": 0
+   }
+  }
+ },
+ "sync_seen": [
+  [
+   "sync.sh",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "true"
+  ]
+ ],
+ "timeouts": [
+  [
+   true,
+   180.0
+  ]
+ ]
+}

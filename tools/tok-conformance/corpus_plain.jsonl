@@ -1,0 +1,12 @@
+{"messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": "Hello, how are you?"}], "thinking": false}
+{"messages": [{"role": "user", "content": "What is the capital of France?"}], "thinking": false}
+{"messages": [{"role": "system", "content": "You are concise."}, {"role": "user", "content": "Name a color."}, {"role": "assistant", "content": "Blue."}, {"role": "user", "content": "Name another one."}], "thinking": false}
+{"messages": [{"role": "user", "content": "Explain quantum entanglement briefly."}], "thinking": false}
+{"messages": [{"role": "system", "content": "Think step by step."}, {"role": "user", "content": "What's 17 * 23?"}, {"role": "assistant", "content": "391."}, {"role": "user", "content": "And 391 + 9?"}], "thinking": false}
+{"messages": [{"role": "user", "content": "Say hi."}], "thinking": false}
+{"messages": [{"role": "user", "content": "café résumé — don't stop, it's 你好世界!"}], "thinking": false}
+{"messages": [{"role": "user", "content": "Write two short paragraphs about the ocean.\n\nMake it vivid."}, {"role": "assistant", "content": "The ocean stretches endlessly, blue and restless.\n\nIt hides more than it reveals."}, {"role": "user", "content": "Now do the same for mountains."}], "thinking": false}
+{"messages": [{"role": "user", "content": "What does this do?\n```python\ndef f(x):\n    return x + 1\n```"}], "thinking": false}
+{"messages": [{"role": "user", "content": "Summarize: don't, it's, they've, I'll."}, {"role": "assistant", "content": "Those are common English contractions."}], "thinking": false}
+{"messages": [{"role": "user", "content": "Compute 980.0 + 12345 and show snake_case_result."}], "thinking": false}
+{"messages": [{"role": "system", "content": "You are terse."}, {"role": "user", "content": "Turn 0: say a number."}, {"role": "assistant", "content": "0"}, {"role": "user", "content": "Turn 1: say a number."}, {"role": "assistant", "content": "1"}, {"role": "user", "content": "Turn 2: say a number."}, {"role": "assistant", "content": "2"}, {"role": "user", "content": "Turn 3: say a number."}, {"role": "assistant", "content": "3"}, {"role": "user", "content": "Turn 4: say a number."}, {"role": "assistant", "content": "4"}, {"role": "user", "content": "Final turn: say done."}], "thinking": false}

@@ -1,0 +1,46 @@
+# Worktree flow config for .laiath/scripts/worktree_create.py / worktree_finish.py.
+# The scripts hold the same defaults in code; this file documents them.
+
+# Remote-tracking ref the feature branch starts from (never main). The value is derived, so normally nobody
+# edits it: `auto` makes .laiath/scripts/laiath_resolve.py detect the upstream from git remotes, for a direct
+# clone, a fork (origin = fork, upstream = parent) and a checkout whose origin is a personal fork.
+# A one-off override is `git config laiath.baseRemote <remote>` or env LAIATH_BASE_REMOTE / LAIATH_BASE_BRANCH.
+base: auto
+
+# Slug of the canonical public repository; a remote whose URL path matches is the base.
+canonical:
+  - intel/laiath
+
+# Slugs (owner/repo) of the canonical repositories; the resolver picks the remote whose URL path matches one,
+# `upstream` first, then listed order. The export keeps only the public slug.
+
+# Optional HF mirror endpoint (a public third-party mirror; read by laiath_resolve.hf_endpoint; env HF_ENDPOINT wins). The export drops this key.
+
+# Branch name is feat/<slug>; the worktree lives at <primary>/.laiath/tmp/worktrees/<slug>.
+branch_prefix: feat/
+
+# Sub-worktrees (worktree_create.py <slug> --wp <n>): branch wp/<slug>/<n> from feat/<slug> HEAD,
+# dir <primary>/.laiath/tmp/worktrees/<slug>--wp<n>; merged back with worktree_merge.py. Depth cap 3.
+wp_branch_prefix: wp
+
+# Copied from the primary checkout when present (gitignored per-developer files).
+copy:
+  - .laiath/.developer
+  - .laiath/.claim-audit-mode
+  - .claude/settings.local.json
+  - .laiath/reference-repos.json
+  - .laiath/platforms
+
+# Symlinked to the primary checkout so task artifacts outlive `git worktree remove`.
+symlink:
+  - .laiath/tasks
+  - .venv   # skipped when the primary has none; finish unlinks it (never the target)
+
+# Per-worktree state copied into <primary>/.laiath/tasks/<task>/worktree-archive/<slug>/ before
+# `worktree_finish.py --remove` deletes the worktree (files over 5 MB are listed in MANIFEST.json only).
+salvage:
+  - .laiath/.entries
+  - .laiath/.option-pipeline
+  - .laiath/.claim-ledger
+  - .laiath/.sessions
+  - .laiath/.hook-errors.jsonl

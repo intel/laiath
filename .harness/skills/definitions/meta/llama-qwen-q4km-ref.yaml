@@ -1,0 +1,25 @@
+---
+id: S-574
+name: "llama-qwen-q4km-ref"
+description: "llama.cpp Q4_K_M golden reference: stand up llama-cpp-python on a remote GPU box, dump per-layer hidden states via cb_eval, compare layer-by-layer against LAIATH to distinguish quantization noise from bugs"
+domain: meta
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge:
+    - "K-001 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "ssh"
+    - "python"
+    - "llama-cpp-python"
+tags:
+  - debugging
+  - model-comparison
+  - llama-cpp
+  - hidden-states
+  - golden-reference
+  - gguf
+status: active
+source: "skills/kernel/llama_debug.md"
+---

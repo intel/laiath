@@ -1,0 +1,12 @@
+{
+  "_comment": "S2 (11-09-dspine-qwen38-27b-s2-quality, validation case V12): copy of Q4_K_M-QWEN38-27B-DFLASH2-WL11.json with the DFlash2 draft replaced by the DSpine spec_solo draft (--dspine-draft {mtp_gguf}, mtp_gguf = Qwen3.8-27B-DSpine-b16-Q4_K_M.gguf). Workload shape, --max-concurrent 3, --max-ctx 190000, --pool-blocks 2969, --pool-cushion 1 and --prefill-chunk-size 512 are unchanged: WL-11 3-session shared-prefix row (workloads/def/wl-11-128k-3session-q4km.md), one DSpine spec slot (D37) and two AR slots under the DSpine engine. The memory fit for this configuration is the V00 BOX_MEM_CFG cfg=v12 line (plan RA-8 terms with 2969 pool blocks and 3 GDN session states); the box measures it.",
+  "server_args": "--max-concurrent 3 --max-ctx 190000 --kv-cache-dtype bf16 --pool-cushion 1 --pool-blocks 2969 --prefill-chunk-size 512 --no-mtp --dspine-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DSpine",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DSpine-b16-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DSpine"
+}

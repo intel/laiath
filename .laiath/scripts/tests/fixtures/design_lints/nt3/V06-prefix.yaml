@@ -1,0 +1,59 @@
+# Pre-fix text of V06, restored verbatim from a local harness run (path omitted):29
+# (record `case_def`, outcome INCONCLUSIVE, def_hash d7408b240385); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC6"
+      ],
+      "baseline": "n/a",
+      "deps": [
+        "laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs",
+        "laiath/crates/laiath-engine-base/src/model/cpu_experts.rs",
+        "laiath/crates/laiath-kernels/src/**",
+        "laiath/crates/laiath-kernels/cpu/**"
+      ],
+      "enroll": "todo-nightly",
+      "est_min": 4,
+      "evidence_required": [
+        {
+          "pattern": "test result: ok\\. [1-9]",
+          "why": "prints only when the filtered sycl lib run ends with failed == 0 and passed >= 1"
+        },
+        {
+          "pattern": "GPU_RAN=cpux_maint_seed_unpin_wait_on_open_window",
+          "why": "gpu_required prints it only when the test initialised the device and built a real DeviceTable"
+        },
+        {
+          "pattern": "cpux_maint_seed_unpin_wait_on_open_window \\.\\.\\. ok",
+          "why": "prints only when maintain/seed/unpin each defer with an Open window (maint.steps, seed_heat_seen, ring_host unchanged, deferred_* == 1, host slot bytes unchanged) and proceed after Idle"
+        },
+        {
+          "pattern": "cpux_init_line_reasons \\.\\.\\. ok",
+          "why": "prints only when the init line reasons gate_off / no_table match"
+        }
+      ],
+      "id": "V06",
+      "lands_at": "laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs",
+      "machine": "gpu",
+      "new": true,
+      "pass": "cargo test exit 0; all patterns",
+      "provenance": {
+        "anchors": [],
+        "pid": "new/harness/unit/rust/laiath-engine-base-sycl-cpux",
+        "pool": "new"
+      },
+      "required_by": [
+        "R8",
+        "R11"
+      ],
+      "run": {
+        "cmd": "export ONEAPI_DEVICE_SELECTOR=level_zero:0 LAIATH_TEST_GPU=1; cd laiath && cargo test -p laiath-engine-base --lib --features sycl cpux_ -- --test-threads=1"
+      },
+      "tier": "tier1",
+      "title": "engine-base sycl table tests: slot-lifetime waits on a real DeviceTable with an Open window; init line reasons",
+      "todo": "no CI job runs the engine-base --features sycl GPU lib tests (LAIATH_TEST_GPU=1) on a dGPU box",
+      "wp": [
+        "WP2a"
+      ]
+    }

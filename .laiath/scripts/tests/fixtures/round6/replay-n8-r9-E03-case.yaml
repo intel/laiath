@@ -1,0 +1,45 @@
+# ANONYMIZED from task-a/validation-testset.yaml E03 (newtest8 r9 E03) token map: engine knob -> LAIATH_KNOB_A, evidence tokens -> TOK_A..TOK_C
+cases:
+  - id: E03
+    title: "scaled-1: 7 sessions x 3 turns, sequential, hard+soft tok_d from start, tok_e, replay"
+    provenance: {pool: new, pid: "new/ci/api-test/sym_f::scaled1@Qwen3.8-27B-Q4_K_M", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#2K"
+    wp: [WP-V]
+    tier: smoke
+    est_min: 5
+    rung: scaled
+    after: [E02]
+    scale_of: E05
+    machine: gpu
+    server:
+      profile: none
+      argv: ["--no-mtp", "--kv-cache-dtype", "bf16", "--max-concurrent", "1", "--max-ctx", "2048", "--pool-blocks", "128"]
+      env: {LAIATH_KNOB_G: "4294967296", LAIATH_KNOB_H: "536870912", LAIATH_KNOB_I: "536870912", LAIATH_KNOB_A: "512", LAIATH_KNOB_J: "64", RUST_LOG: "info"}
+      formula: {page_size: 64, max_ctx: 2048, pool_blocks: 128, max_concurrent: 1}
+    run: {cmd: "bash .laiath/tasks/task-a/scenarios/run_live.sh scaled1"}
+    scenario: >-
+      sessions H (hard), S (soft), F1-F5 fillers; turn 1 for H,S then pin; 3 growing turns per session
+      (2K prompt + follow-ups) sequentially against a 128-block pool (plan.md F3: 147 > 128 from round 1)
+      until /v1/stats tok_k grows; then, immediately before each continuation replay, tok_e H
+      (refused) / tok_e S (-> TOK_A) with no S request in between (F13); replay H and S turn-1
+      prompts at temperature 0 as the verbatim prefix of a next-turn continuation [u1, assistant "OK.",
+      user PROBE] (FIX6/FIX7, plan.md F10, chunk 512),
+      byte-compared to a pre-pressure engine.sym_l cold reference; then the exact turn-1
+      prompts (informational: Patch R2 full-match cold).
+    pass: "SCENARIO PASS: tok_k>0, H zero transitions, S never tok_m, S continuation replay tok_n from host AND served warm from the turn-1 boundary (sym_o == floor((sym_p-7)/512)*512, plan.md F10), byte-exact vs cold reference"
+    baseline: n/a
+    evidence_required:
+      - {pattern: "MET_Q [1-9]", why: "real pool pressure occurred"}
+      - {pattern: "MET_R [1-9]", why: "AC2 live: real reactive chain reached TOK_A (reason=reactive, FIX3/FIX4)"}
+      - {pattern: "sym_s=(?P<v>\\d+)", why: "operator knob honoured", expect: {value: 536870912, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:168"}
+      - {pattern: "MET_T (?P<v>\\d+)", why: "hard pin never left VRAM", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:169"}
+      - {pattern: "MET_U (?P<v>\\d+)", why: "soft pin never on SSD", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:170"}
+      - {pattern: "MET_V source=host sym_w=true", why: "host->device tok_x, not a miss"}
+      - {pattern: "MET_Y warm=true", why: "tok_n KV actually used: sym_z in S replay window (not a cold recompute)"}
+      - {pattern: "MET_AA (?P<v>-?\\d+)", why: "turn-1 prefix recalled up to the last surviving chunk tok_ab: sym_o - floor((sym_p-7)/C)*C", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:173"}
+      - {pattern: "MET_AC (?P<v>-?\\d+)", why: "H turn-1 prefix reused up to the last surviving chunk tok_ab", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:173"}
+      - {pattern: "sym_ad source=LAIATH_KNOB_A value=(?P<v>\\d+)", why: "chunk knob honoured: tok_ae at multiples of 512 make a warm turn-1 replay possible (F10/F11)", expect: {value: 512, tol_pct: 0}, formula_ref: ".laiath/tasks/task-a/plan.md:174"}
+      - {pattern: "MET_AF warm=true", why: "H served from device KV, not recomputed"}
+      - {pattern: "SCENARIO PASS", why: "driver verdict"}
+    acs: [AC3, AC2]

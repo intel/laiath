@@ -1,0 +1,78 @@
+{
+ "exit": 1,
+ "kwargs_keys": [
+  "base_env",
+  "gpu_probe",
+  "kult_exempt",
+  "pr_review"
+ ],
+ "record": {
+  "base": "<sha>",
+  "base_src": "created",
+  "changed": [
+   "laiath/y.rs"
+  ],
+  "gpu": "yes",
+  "head": "<sha>",
+  "kind": "full",
+  "logs_dir": "<logs>",
+  "outcome": "fail",
+  "reason": "fail",
+  "schema": "laiath.repo-ult/v1",
+  "stages": {
+   "kult": {
+    "counts": {
+     "failed": 1,
+     "ignored": 0,
+     "missing": 0,
+     "passed": 5,
+     "quarantined": 0,
+     "results": 5,
+     "selected": 5,
+     "unmarked": 0,
+     "xfail": 0
+    },
+    "exit": 101,
+    "failed_tests": [
+     "a_ult::t1"
+    ],
+    "log": "runs/x/s.log",
+    "quarantined_tests": [],
+    "reason": "",
+    "result": "fail",
+    "wall_s": 3
+   },
+   "t1": {
+    "counts": {
+     "failed": 0,
+     "ignored": 0,
+     "missing": 0,
+     "passed": 5,
+     "quarantined": 0,
+     "results": 5,
+     "selected": 5,
+     "unmarked": 0,
+     "xfail": 0
+    },
+    "exit": 0,
+    "failed_tests": [],
+    "log": "runs/x/s.log",
+    "quarantined_tests": [],
+    "reason": "",
+    "result": "pass",
+    "wall_s": 3
+   }
+  },
+  "stages_impl": {
+   "impl": "in-repo/1"
+  },
+  "tree": "<sha>",
+  "ts": "<ts>"
+ },
+ "stdout": [
+  "REPO-ULT-STAGE t1 result=pass exit=0 selected=5 results=5 missing=0 passed=5 failed=0 xfail=0 quarantined=0 unmarked=0 wall_s=3 log=runs/x/s.log",
+  "REPO-ULT-STAGE kult result=fail exit=101 selected=5 results=5 missing=0 passed=5 failed=1 xfail=0 quarantined=0 unmarked=0 wall_s=3 log=runs/x/s.log",
+  "REPO-ULT-FAILED kult a_ult::t1",
+  "REPO-ULT fail head=<sha> kind=full gpu=yes reason=fail record=.laiath/tasks/t/repo-ult-runs.jsonl"
+ ]
+}

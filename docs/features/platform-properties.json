@@ -1,0 +1,85 @@
+{
+  "schema": "laiath.platform-properties/v1",
+  "engine_roots": [
+    "laiath/"
+  ],
+  "properties": [
+    {
+      "id": "uma",
+      "label": "Unified memory (UMA) allocation",
+      "kind": "platform",
+      "code_refs": [
+        "laiath/crates/laiath-engine/src/engine_mem_sampler.rs",
+        "laiath/crates/laiath-cache/src/shared_block_pool.rs"
+      ],
+      "applies_if": "The issue changes device/host memory placement, allocation or paging behaviour.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "swa",
+      "label": "Sliding-window attention",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-kernels/src/attention.rs",
+        "laiath/crates/laiath-cache/src/radix.rs",
+        "laiath/crates/laiath-engine-base/src/model/config.rs"
+      ],
+      "applies_if": "The issue touches attention windowing, KV eviction or models with sliding-window layers.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "attention-causality",
+      "label": "Attention causality (causal or bidirectional prompt attention)",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-kernels/src/attention.rs",
+        "laiath/crates/laiath-engine-base/src/model/config.rs"
+      ],
+      "applies_if": "The issue touches the attention mask, a model whose prompt attention is not causal, or a decision read-out without generation.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "tied-embeddings",
+      "label": "Tied input and output embeddings",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-engine-base/src/model/dense.rs",
+        "laiath/crates/laiath-engine-base/src/model/config.rs"
+      ],
+      "applies_if": "The issue touches the output projection (lm_head), weight loading of the embedding table or a model that sets tie_word_embeddings.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "hybrid-gdn",
+      "label": "Hybrid layers with gated delta net (GDN) state",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-engine-base/src/model/config.rs",
+        "laiath/crates/laiath-cache/src/shared_block_pool.rs"
+      ],
+      "applies_if": "The issue touches a model that mixes full-attention layers with GDN (recurrent state) layers, GDN state sizing or snapshots.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "looped-layers",
+      "label": "Looped layers (shared-weight layer reuse)",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/kv.rs",
+        "laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/forward.rs"
+      ],
+      "applies_if": "The issue touches a model whose layers are applied several times per token with shared weights, or the KV and conv-state slots such layers need.",
+      "added_by": "maintainers"
+    },
+    {
+      "id": "short-conv-state",
+      "label": "Short causal conv state per layer application",
+      "kind": "model",
+      "code_refs": [
+        "laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/driver.rs"
+      ],
+      "applies_if": "The issue touches prefix reuse, snapshot or restore of a model whose layer applications each carry a short causal conv state that must be saved and restored with the KV rows.",
+      "added_by": "maintainers"
+    }
+  ]
+}

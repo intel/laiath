@@ -1,0 +1,44 @@
+{
+ "caller": "main",
+ "env": {
+  "HOME": "/replay/home"
+ },
+ "expect": {
+  "decision": "deny",
+  "kind": "guard_denied",
+  "rows": [
+   [
+    "guard_denied",
+    null,
+    "s1:main",
+    {
+     "cmd_sha256": "79488f11708985c43acdfe68fde09509a5b4b0ae9ae09d71a49ad7df716bc00e",
+     "rule": "bash_marker",
+     "target": ".claim-ledger",
+     "tool": "Bash",
+     "tool_input_head": "rm -rf .laiath/.claim-ledger"
+    },
+    5000.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-integrity-guard: denied (guard_denied) — the call would write the claim ledger, the kill-switch file, the seal key or a settings file of `.claude/`, or start a guarded agent without a verified claim.\nNEXT: use only read-only commands on the ledger, kill-switch, seal key and mode files; read state with claim_funnel.py status, ids or standing, and see the DETAIL line for the part that is not read-only.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: rule bash_marker: .claim-ledger; not read-only: `rm -rf .laiath/.claim-ledger` is not a read-only program or form"
+ },
+ "kind": "integrity",
+ "ledger": [],
+ "name": "s6-g08-rm-ledger",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/replay/project",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "command": "rm -rf .laiath/.claim-ledger"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Write,main:Edit,main:MultiEdit,main:NotebookEdit,main:Bash,main:SendMessage,subagent:Write,subagent:Edit,subagent:MultiEdit,subagent:NotebookEdit,subagent:Bash,subagent:SendMessage",
+ "root": "/replay/project",
+ "tool": "Bash"
+}

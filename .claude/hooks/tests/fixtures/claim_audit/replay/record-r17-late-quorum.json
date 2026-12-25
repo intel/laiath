@@ -1,0 +1,179 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 1,
+     "seat": "__noseat1"
+    },
+    1610.0
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 1,
+     "seat": "__noseat2"
+    },
+    1610.0
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 2,
+     "seat": "__noseat1"
+    },
+    2210.0
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 2,
+     "seat": "__noseat2"
+    },
+    2210.0
+   ],
+   [
+    "round_complete",
+    "c1",
+    "s1:main",
+    {
+     "outcome": "no_quorum",
+     "revision": 1,
+     "round": 1,
+     "seats": 1
+    },
+    1610.0
+   ],
+   [
+    "round_complete",
+    "c1",
+    "s1:main",
+    {
+     "outcome": "no_quorum",
+     "revision": 1,
+     "round": 2,
+     "seats": 1
+    },
+    2210.0
+   ],
+   [
+    "verdict",
+    "c1",
+    "s1:main",
+    {
+     "finding": {
+      "cost": "M",
+      "detail": "the cache is not bounded at a.py:3",
+      "impact": "part",
+      "scope": "core"
+     },
+     "model": "claude-opus-4",
+     "prompt_ok": true,
+     "reason": "because store.py:12 says so",
+     "revision": 1,
+     "round": 2,
+     "seat": "late",
+     "verdict": "REFUTE"
+    },
+    2310.0
+   ],
+   [
+    "late_quorum",
+    "c1",
+    "s1:main",
+    {
+     "revision": 1,
+     "round": 2,
+     "seat": "late",
+     "verdict": "REFUTE"
+    },
+    2310.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1010.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "M",
+     "detail": "x",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "a1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1660.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "M",
+     "detail": "x",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 2,
+    "seat": "b1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "record-r17-late-quorum",
+ "now": 2310.0,
+ "payload": {
+  "agent_id": "late",
+  "agent_type": "claim-reviewer",
+  "model": "claude-opus-4",
+  "prompt": "claim_ids: c1\nround: 2\n\n--- claim c1 revision 1 ---\nclaim: the cache is bounded\nevidence:\n- cmd:pytest -q",
+  "report": "### Claim ID: c1\n\n### Verdict\nREFUTE\n\n### Reasoning\nbecause store.py:12 says so\n### Finding\nscope: core\nimpact: part\ncost: M\ndetail: the cache is not bounded at a.py:3\n\n",
+  "session_id": "s1"
+ },
+ "title": "R-17: a late second REFUTE in an UNRESOLVED claim writes late_quorum"
+}

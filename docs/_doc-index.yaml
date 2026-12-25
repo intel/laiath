@@ -1,0 +1,805 @@
+# Sidecar metadata for the doc resolver (.laiath/scripts/doc_resolve.py).
+# Keys: path, class (normative|guide|reference-only|archive), stage, agent, task-type, topics, paths, requires, verified.
+# An absent or empty stage/agent/task-type list means "any". Design: docs/architecture/jit-doc-loading.md.
+- path: docs/architecture/authoritative-architecture.md
+  class: normative
+  stage: [scope, design, implement, check, debug]
+  agent: [plan, implement, check, debug, scope, research]
+  topics: [architecture]
+  verified: 2026-12-22
+
+- path: .claude/commands/laiath/validation-testset.md
+  class: normative
+  stage: [design, implement, check]
+  agent: [plan, implement, check]
+  task-type: [model-enable, feature-enable, feature-lite, general]
+  topics: [validation, testset]
+  verified: 2026-12-22
+
+- path: .claude/commands/laiath/feature-registry-update.md
+  class: guide
+  stage: [design, implement]
+  agent: [plan, implement]
+  task-type: [feature-enable]
+  topics: [feature-registry]
+  paths: ["docs/features/feature-registry.yaml"]
+  verified: 2026-12-22
+
+- path: .claude/commands/laiath/pr-review.md
+  class: guide
+  stage: [review, check]
+  agent: [check, research]
+  task-type: [pr-review]
+  topics: [pr-review]
+  requires: [docs/harness/pr-review-pipeline.md]
+  verified: 2026-12-22
+
+- path: docs/harness/pr-review-pipeline.md
+  class: guide
+  stage: [review, check]
+  agent: [check, research]
+  task-type: [pr-review]
+  topics: [pr-review]
+  verified: 2026-12-22
+
+- path: .claude/commands/laiath/rules-reminder.md
+  class: reference-only
+  topics: [rules]
+  verified: 2026-12-22
+
+- path: .harness/INDEX.md
+  class: reference-only
+  topics: [skills, harness-index]
+  verified: 2026-12-22
+
+- path: .claude/agents/plan.md
+  class: guide
+  stage: [design]
+  agent: [plan]
+  task-type: [feature-lite, general]
+  topics: [plan]
+  verified: 2026-12-22
+
+- path: .claude/agents/debug.md
+  class: guide
+  stage: [debug]
+  agent: [debug]
+  task-type: [debug, experiment]
+  topics: [debug]
+  verified: 2026-12-22
+
+- path: .claude/agents/runner.md
+  class: guide
+  stage: [validate]
+  agent: [runner]
+  task-type: [experiment]
+  topics: [runner]
+  verified: 2026-12-22
+
+- path: .claude/agents/executor.md
+  class: guide
+  stage: [validate]
+  agent: [executor]
+  task-type: [experiment]
+  topics: [executor]
+  verified: 2026-12-23
+
+- path: docs/harness/executor-vs-runner.md
+  class: guide
+  stage: [validate]
+  agent: [runner, executor]
+  topics: [runner, executor, validation]
+  verified: 2026-12-23
+
+- path: .claude/agents/implement.md
+  class: guide
+  stage: [implement]
+  agent: [implement]
+  topics: [implement]
+  verified: 2026-12-22
+
+- path: .claude/agents/check.md
+  class: guide
+  stage: [check]
+  agent: [check]
+  topics: [check, review]
+  verified: 2026-12-22
+
+- path: docs/harness/scope-stage.md
+  class: guide
+  stage: [scope, design]
+  agent: [scope, plan]
+  topics: [scope]
+  verified: 2026-12-22
+
+- path: docs/harness/subtask-ledger.md
+  class: guide
+  stage: [design, implement]
+  agent: [plan, implement]
+  topics: [subtasks, ledger]
+  verified: 2026-12-22
+
+- path: docs/harness/self-contained-references.md
+  class: normative
+  stage: [implement, check]
+  agent: [implement, check, debug]
+  topics: [durable-text, references]
+  verified: 2026-12-22
+
+- path: docs/harness/repo-wide-ult-gate.md
+  class: guide
+  stage: [check, validate]
+  agent: [check, runner, executor]
+  topics: [ult, validation]
+  verified: 2026-12-22
+
+- path: docs/harness/option-pipeline-v2.md
+  class: guide
+  stage: [design]
+  agent: [plan, main]
+  topics: [decisions, option-pipeline]
+  verified: 2026-12-22
+
+- path: docs/harness/gap-recording-guidance.md
+  class: guide
+  agent: [plan, implement, check, debug]
+  topics: [harness-gap]
+  verified: 2026-12-22
+
+- path: docs/architecture/task-isolation-worktree.md
+  class: guide
+  stage: [design, implement, check]
+  agent: [plan, implement, check]
+  topics: [worktree, task-isolation]
+  paths: [".laiath/scripts/worktree_*.py"]
+  verified: 2026-12-22
+
+- path: docs/architecture/jit-doc-loading.md
+  class: guide
+  stage: [design, implement, check]
+  agent: [plan, implement, check]
+  topics: [doc-loading, resolver]
+  paths: [".laiath/scripts/doc_resolve.py", ".claude/hooks/inject-subagent-context.py"]
+  verified: 2026-12-22
+
+- path: docs/standards/context-injection-size-standard.md
+  class: guide
+  stage: [implement]
+  agent: [implement]
+  topics: [doc-loading, context-size]
+  paths: [".claude/hooks/inject-subagent-context.py"]
+  verified: 2026-12-22
+
+# Bulk tags by directory rule (features: guide with registry topics; models and modules: reference-only; provenance and changelog archives: archive).
+- path: docs/architecture/modules/authoritative-architecture-gaps-part1.md
+  class: reference-only
+  topics: [authoritative-architecture-gaps-part1]
+  verified: 2026-12-22
+
+- path: docs/architecture/modules/authoritative-architecture-gaps-part2.md
+  class: reference-only
+  topics: [authoritative-architecture-gaps-part2]
+  verified: 2026-12-22
+
+- path: docs/architecture/modules/session-aware-cache-questions-and-tests.md
+  class: reference-only
+  topics: [session-aware-cache-questions-and-tests]
+  verified: 2026-12-22
+
+- path: docs/features/README.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [feature-index]
+  verified: 2026-12-25
+
+- path: docs/features/cascade-attention.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [cascade-attention, performance]
+  verified: 2026-12-22
+
+- path: docs/features/chunked-prefill.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [chunked-prefill, performance]
+  verified: 2026-12-22
+
+- path: docs/features/completions-endpoint.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [completions-endpoint, performance]
+  verified: 2026-12-22
+
+- path: docs/features/continuous-batching.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [continuous-batching, performance]
+  verified: 2026-12-22
+
+- path: docs/features/dflash-speculative-decoding.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [dflash-speculative-decoding, performance]
+  verified: 2026-12-22
+
+- path: docs/features/dgpu-smoe-3tier-table-mode.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [dgpu-smoe-3tier-table-mode, memory]
+  verified: 2026-12-22
+
+- path: docs/features/dropkv-kv-eviction.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [dropkv-kv-eviction, memory]
+  verified: 2026-12-22
+
+- path: docs/features/dspark-speculative-decoding.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [dspark-speculative-decoding, performance]
+  verified: 2026-12-22
+
+- path: docs/features/feature-pool.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [feature-pool]
+  verified: 2026-12-22
+
+- path: docs/features/gdn-snapshot-retention-policy.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [gdn-snapshot-retention-policy, performance]
+  verified: 2026-12-22
+
+- path: docs/features/gemma4-mtp-speculative-decoding.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [gemma4-mtp-speculative-decoding, performance]
+  verified: 2026-12-22
+
+- path: docs/features/hadamard-rotated-weights.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [hadamard-rotated-weights, memory]
+  verified: 2026-12-22
+
+- path: docs/features/harness-monitor-perf-observability.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [harness-monitor-perf-observability, performance]
+  verified: 2026-12-22
+
+- path: docs/features/hashed-ngram-per-layer-embedding.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [hashed-ngram-per-layer-embedding, memory]
+  verified: 2026-12-22
+
+- path: docs/features/hierarchical-kv.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [hierarchical-kv, memory]
+  verified: 2026-12-22
+
+- path: docs/features/hyper-connections.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [hyper-connections, performance]
+  verified: 2026-12-22
+
+- path: docs/features/inkling2-concurrency.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [inkling2-concurrency, performance]
+  verified: 2026-12-22
+
+- path: docs/features/inkling2-loop-model-support.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [inkling2-loop-model-support, performance]
+  verified: 2026-12-22
+
+- path: docs/features/inkling2-mtp-spec.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [inkling2-mtp-spec, performance]
+  verified: 2026-12-22
+
+- path: docs/features/inkling2-vision-support.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [inkling2-vision-support, performance]
+  verified: 2026-12-22
+
+- path: docs/features/kv-lifecycle-placement-hints.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [kv-lifecycle-placement-hints, memory]
+  verified: 2026-12-22
+
+- path: docs/features/laiath-engine-feature-matrix.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [laiath-engine-feature-matrix]
+  verified: 2026-12-22
+
+- path: docs/features/looped-layers.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [looped-layers]
+  verified: 2026-12-22
+
+- path: docs/features/minicpm5-dspark-offload.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [minicpm5-dspark-offload, performance]
+  verified: 2026-12-22
+
+- path: docs/features/minicpm5-moe.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [minicpm5-moe, performance]
+  verified: 2026-12-22
+
+- path: docs/features/minicpm5-router-predictor.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [minicpm5-router-predictor, performance]
+  verified: 2026-12-22
+
+- path: docs/features/model-forward-contract.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [model-forward-contract]
+  verified: 2026-12-22
+
+- path: docs/features/modules/feature-pool-archive-2026-09.md
+  class: reference-only
+  topics: [feature-pool-archive-2026-09]
+  verified: 2026-12-22
+
+- path: docs/features/modules/feature-pool-archive-2026-10.md
+  class: reference-only
+  topics: [feature-pool-archive-2026-10]
+  verified: 2026-12-22
+
+- path: docs/features/modules/feature-pool-archive-2026-11-13.md
+  class: reference-only
+  topics: [feature-pool-archive-2026-11-13]
+  verified: 2026-12-22
+
+- path: docs/features/moe-expert-loading.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [moe-expert-loading, memory]
+  verified: 2026-12-22
+
+- path: docs/features/moe-expert-ssd-offload.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [moe-expert-ssd-offload, memory]
+  verified: 2026-12-22
+
+- path: docs/features/mtp-speculative-decoding.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [mtp-speculative-decoding, performance]
+  verified: 2026-12-22
+
+- path: docs/features/multicard-tp-ep.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [multicard-tp-ep, performance]
+  verified: 2026-12-22
+
+- path: docs/features/native-decisions-api.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [native-decisions-api, performance]
+  verified: 2026-12-22
+
+- path: docs/features/priority-scheduling.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [priority-scheduling, performance]
+  verified: 2026-12-22
+
+- path: docs/features/prompt-offset-gdn-pin-hint.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [prompt-offset-gdn-pin-hint, memory]
+  verified: 2026-12-22
+
+- path: docs/features/prompt-reuse-tokenize-table.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [prompt-reuse-tokenize-table, performance]
+  verified: 2026-12-22
+
+- path: docs/features/quant-iq-family.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [quant-iq-family, memory]
+  verified: 2026-12-22
+
+- path: docs/features/quant-nvfp4.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [quant-nvfp4, memory]
+  verified: 2026-12-22
+
+- path: docs/features/quant-ptq1-0.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [quant-ptq1-0, memory]
+  verified: 2026-12-22
+
+- path: docs/features/quant-q3-k.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [quant-q3-k, memory]
+  verified: 2026-12-22
+
+- path: docs/features/quant-q5-k-m.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [quant-q5-k-m, memory]
+  verified: 2026-12-22
+
+- path: docs/features/qwen3vl-vision-support.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen3vl-vision-support, performance]
+  verified: 2026-12-22
+
+- path: docs/features/qwen36-35b-a3b-video-mtp-radix.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen36-35b-a3b-video-mtp-radix, video, radix-cache, mtp]
+  verified: 2026-12-25
+
+- path: docs/features/qwen4moe-batched-decode.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen4moe-batched-decode, memory]
+  verified: 2026-12-22
+
+- path: docs/features/qwen4moe-igpu-ssd-ple.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen4moe-igpu-ssd-ple, memory]
+  verified: 2026-12-22
+
+- path: docs/features/qwen4moe-model-support.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen4moe-model-support, memory]
+  verified: 2026-12-22
+
+- path: docs/features/qwen4moe-mtp-batched.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [qwen4moe-mtp-batched, performance]
+  verified: 2026-12-22
+
+- path: docs/features/radix-attention.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [radix-attention, performance]
+  verified: 2026-12-22
+
+- path: docs/features/radix-nvme-offload.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [radix-nvme-offload, memory]
+  verified: 2026-12-22
+
+- path: docs/features/scheduler.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [scheduler]
+  verified: 2026-12-22
+
+- path: docs/features/session-management-api.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [session-management-api, performance]
+  verified: 2026-12-22
+
+- path: docs/features/smoe-cpu-expert-compute.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [smoe-cpu-expert-compute, performance]
+  verified: 2026-12-22
+
+- path: docs/features/split-gguf-loading.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [split-gguf-loading, memory]
+  verified: 2026-12-22
+
+- path: docs/features/swa-ring-radix-interaction.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [swa-ring-radix-interaction, performance]
+  verified: 2026-12-22
+
+- path: docs/features/test-metadata-registry.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [test-metadata-registry, performance]
+  verified: 2026-12-22
+
+- path: docs/features/tokendance-multi-agent-kv-sharing.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [tokendance-multi-agent-kv-sharing, performance]
+  verified: 2026-12-22
+
+- path: docs/features/tool-call-history-render.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [tool-call-history-render]
+  verified: 2026-12-22
+
+- path: docs/features/tool-call-render-parse.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [tool-call-render-parse, performance]
+  verified: 2026-12-22
+
+- path: docs/features/turboquant.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [turboquant, memory]
+  verified: 2026-12-22
+
+- path: docs/features/xgrammar-integration.md
+  class: guide
+  stage: [design, implement, check, debug]
+  agent: [plan, implement, check, debug]
+  topics: [xgrammar-integration, performance]
+  verified: 2026-12-22
+
+- path: docs/harness/modules/option-pipeline-v2-state-and-decisions.md
+  class: reference-only
+  topics: [option-pipeline-v2-state-and-decisions]
+  verified: 2026-12-22
+
+- path: docs/lang/changelog-archive/README.md
+  class: archive
+  verified: 2026-12-22
+
+- path: docs/models/MiniCPM-V-4.7-35B-A3B/MiniCPM-V-4.7-35B-A3B.requirements.md
+  class: reference-only
+  topics: [MiniCPM-V-4.7-35B-A3B.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/gemma-4-26b-a4b-it/gemma-4-26b-a4b-it_MTP_Roofline_Analysis.md
+  class: reference-only
+  topics: [gemma-4-26b-a4b-it_MTP_Roofline_Analysis]
+  verified: 2026-12-22
+
+- path: docs/models/inkling2-mini/inkling2-mini.requirements.md
+  class: reference-only
+  topics: [inkling2-mini.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+  class: reference-only
+  topics: [minicpm5-15b-a25b.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/minicpm5-2b/minicpm5-2b.requirements.md
+  class: reference-only
+  topics: [minicpm5-2b.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/minicpm5-2b/prefill-ffn-optimization-ideas.md
+  class: reference-only
+  topics: [prefill-ffn-optimization-ideas]
+  verified: 2026-12-22
+
+- path: docs/models/minicpm5-2b/s1-perf-optimization-knowledge.md
+  class: reference-only
+  topics: [s1-perf-optimization-knowledge]
+  verified: 2026-12-22
+
+- path: docs/models/nemotron-3.5-bolt-74b/roofline-analysis.md
+  class: reference-only
+  topics: [roofline-analysis]
+  verified: 2026-12-22
+
+- path: docs/models/qwen3.6-35b-a3b/qwen3.6-35b-a3b.requirements.md
+  class: reference-only
+  topics: [qwen3.6-35b-a3b.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/qwen3.6-35b-a3b/roofline/Qwen36_35B_A3B_MTP_Roofline_Analysis.md
+  class: reference-only
+  topics: [Qwen36_35B_A3B_MTP_Roofline_Analysis]
+  verified: 2026-12-22
+
+- path: docs/models/qwen3.6-35b-a3b/roofline/Qwen36_35B_A3B_TurboQuant_Analysis.md
+  class: reference-only
+  topics: [Qwen36_35B_A3B_TurboQuant_Analysis]
+  verified: 2026-12-22
+
+- path: docs/models/qwen3.8-27b/qwen3.8-27b.requirements.md
+  class: reference-only
+  topics: [qwen3.8-27b.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/qwen38-flash-next/qwen38-flash-next.requirements.md
+  class: reference-only
+  topics: [qwen38-flash-next.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+  class: reference-only
+  topics: [qwen4-35b-a3b.requirements]
+  verified: 2026-12-22
+
+- path: docs/models/ternary-bonsai-2.5-27b/ternary-bonsai-2.5-27b.requirements.md
+  class: reference-only
+  topics: [ternary-bonsai-2.5-27b.requirements]
+  verified: 2026-12-22
+
+- path: docs/standards/changelog-archive/README.md
+  class: archive
+  verified: 2026-12-22
+
+- path: docs/architecture/capability-gates.md
+  class: reference-only
+  verified: 2026-12-22
+
+- path: docs/harness/claim-option-gap-signals.md
+  class: reference-only
+  verified: 2026-12-22
+
+- path: docs/harness/claim-update-canary.md
+  class: reference-only
+  verified: 2026-12-22
+
+- path: docs/harness/harness-monitor-artifacts.md
+  class: reference-only
+  verified: 2026-12-22
+
+- path: docs/harness/waiting-time-playbook.md
+  class: normative
+  topics: [waiting, cache-ttl, executor, validation]
+  verified: 2026-12-24
+
+- path: docs/harness/waiting-time-evidence.md
+  class: reference-only
+  topics: [waiting, timing, evidence]
+  verified: 2026-12-24
+
+- path: docs/features/qwen4exp-mtp.md
+  class: reference-only
+  verified: 2026-12-24
+
+- path: docs/getting-started/try-the-harness.md
+  class: reference-only
+  topics: [getting-started, harness, onboarding]
+  verified: 2026-12-25
+
+- path: docs/getting-started/try-the-engine.md
+  class: reference-only
+  topics: [getting-started, engine, onboarding]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/README.md
+  class: reference-only
+  topics: [getting-started, harness, prompts]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/model-enable.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, model-enable]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/feature-enable.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, feature-enable]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/feature-lite.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, feature-lite]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/debug.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, debug]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/pr-review.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, pr-review]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/perf-optimize.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, perf]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/doc.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, doc]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/experiment.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, experiment]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/general.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, general]
+  verified: 2026-12-25
+
+- path: docs/getting-started/prompts/research.md
+  class: reference-only
+  topics: [getting-started, harness, prompts, research]
+  verified: 2026-12-25

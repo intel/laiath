@@ -1,0 +1,12 @@
+{
+  "_comment": "Perf profile for task 10-23-dropkv-qwen36-35b-a3b (embedded-MTP gguf, no --mtp-gguf, flag-off twin of Q4_K_M-PERF-QWEN36-35B-MTP-EMB-DROPKV): bf16 KV, max-ctx 37888.",
+  "server_args": "--max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "MTP",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M-MTP.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M-MTP"
+}

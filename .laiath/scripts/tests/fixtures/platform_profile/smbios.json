@@ -1,0 +1,8 @@
+{
+  "device": {"name": "Intel(R) Arc(TM) B390 Graphics", "eu_count": 192},
+  "driver": "32.0.101.8000",
+  "memory": [
+    {"DataWidth": 64, "Speed": 8533, "SMBIOSMemoryType": 34, "Capacity": 17179869184},
+    {"DataWidth": 64, "Speed": 8533, "SMBIOSMemoryType": 34, "Capacity": 17179869184}
+  ]
+}

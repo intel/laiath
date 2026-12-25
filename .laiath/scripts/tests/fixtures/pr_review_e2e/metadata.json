@@ -1,0 +1,9 @@
+{
+ "packages": [
+  {
+   "name": "laiath-engine-base",
+   "manifest_path": "@WT@/laiath/crates/laiath-engine-base/Cargo.toml",
+   "dependencies": []
+  }
+ ]
+}

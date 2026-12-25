@@ -1,0 +1,1648 @@
+{
+ "schema": "option_pipeline.golden_lineage/1",
+ "normalisation": "design section 8 (v1): NFKC, casefold, token regex [\\w./\\-]+, split at /, strip . _ - from segment ends, drop len<2 and stopwords, anchors (digit . _ -) unchanged, stem suffix order ing ed es s with at least 4 characters left (fall through to the next suffix), hash = sha256 of sorted unique tokens per question joined by space, questions sorted and joined by newline, first 16 hex, prefix lq-; options joined when fewer than 3 unique tokens; no tokens = no lineage",
+ "stopword_count": 110,
+ "stopwords_sha256": "8423d3e1ed46ee36a64f5bdf6001f1ecd98b8a0b33afdabd98e095536e5828d4",
+ "cases": [
+  {
+   "id": "D1",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "The repo's git-preflight gate requires explicit re-confirmation phrased as authorization (since my earlier git add already consumed the prior consent) before I can run `git commit`. Do you confirm I should commit the staged .playground/ changes now?",
+      "header": "Confirm commit",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes, go ahead and commit",
+        "description": "Authorizes running `git commit` now for the staged .playground/ changes."
+       },
+       {
+        "label": "No, hold off",
+        "description": "Do not commit; leave .playground/ staged only."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "add",
+     "already",
+     "authorization",
+     "before",
+     "chang",
+     "commit",
+     "confirm",
+     "consent",
+     "consum",
+     "earlier",
+     "explicit",
+     "gate",
+     "git",
+     "git-preflight",
+     "now",
+     "phras",
+     "playground",
+     "prior",
+     "re-confirmation",
+     "repo",
+     "requir",
+     "run",
+     "since",
+     "stag"
+    ]
+   ],
+   "lineage_id": "lq-11d3bb1884b9142a"
+  },
+  {
+   "id": "D2",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "What should the PR branch/target actually be for these 77 pending harness/hook changes?",
+      "header": "PR workflow",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "New branch off main",
+        "description": "Stay conceptually on main's tip: create a new feature branch (e.g. harness/hook-updates) from origin/main, move the uncommitted changes there, commit, push, and open a PR into main."
+       },
+       {
+        "label": "Commit onto local main, push a branch",
+        "description": "Check out main, commit the changes there, then push that commit to a new remote branch (not main itself) and PR it into main."
+       },
+       {
+        "label": "Something else",
+        "description": "Describe the branch/PR target you actually want."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "77",
+     "actually",
+     "branch",
+     "chang",
+     "harnes",
+     "hook",
+     "pend",
+     "pr",
+     "target",
+     "workflow"
+    ]
+   ],
+   "lineage_id": "lq-9b072e7c43066003"
+  },
+  {
+   "id": "D3",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "This machine doesn't have the `git-lfs` binary installed, and the repo's local pre-push hook (.git/hooks/pre-push, not a tracked file) unconditionally fails without it — even though none of the 77 changed files match this repo's only LFS pattern (workloads/tests_e2e/trace_cases/*.jsonl). How should I get the branch pushed?",
+      "header": "Push blocked by LFS",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "One-time --no-verify",
+        "description": "Push this once with --no-verify to skip the local LFS pre-push hook, since it's a client-side tooling check unrelated to code review and this diff touches no LFS-pattern files."
+       },
+       {
+        "label": "Install git-lfs first",
+        "description": "I run/you run `git lfs install` (or install the git-lfs package) so the hook works normally, then push without skipping anything."
+       },
+       {
+        "label": "You decide/investigate more",
+        "description": "Try another way to get the LFS binary on PATH or otherwise unblock this without skipping the hook."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "77",
+     "binary",
+     "block",
+     "branch",
+     "chang",
+     "doesn",
+     "even",
+     "fail",
+     "file",
+     "get",
+     "git",
+     "git-lfs",
+     "hook",
+     "install",
+     "jsonl",
+     "lfs",
+     "local",
+     "machine",
+     "match",
+     "none",
+     "pattern",
+     "pre-push",
+     "push",
+     "repo",
+     "tests_e2e",
+     "though",
+     "trace_cases",
+     "track",
+     "unconditionally",
+     "without",
+     "workload"
+    ]
+   ],
+   "lineage_id": "lq-46f1f182d1068c26"
+  },
+  {
+   "id": "D4",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Confirm: amend the commit now (git commit --amend --no-edit) with the 7 staged model-tier revert files, then git push --force-with-lease?",
+      "header": "Confirm amend",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes, go ahead and commit + push now",
+        "description": "I will run git commit --amend --no-edit immediately, then git push --force-with-lease, with no other git commands in between."
+       },
+       {
+        "label": "Stop, let me push manually",
+        "description": "Leave the changes staged; I'll handle the commit/push myself."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "amend",
+     "commit",
+     "confirm",
+     "file",
+     "force-with-lease",
+     "git",
+     "model-tier",
+     "no-edit",
+     "now",
+     "push",
+     "revert",
+     "stag"
+    ]
+   ],
+   "lineage_id": "lq-485da33cdf138940"
+  },
+  {
+   "id": "D5",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "My Bash tool is fully non-functional (ENOSPC on /tmp for its own bookkeeping files), so I can't clean up /tmp myself even though the cleanup itself is a safe, decided call. How do you want to proceed?",
+      "header": "Tmp ENOSPC",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "I'll clean it up directly",
+        "description": "You (or someone with direct shell access to this machine) frees /tmp space outside Claude Code, then I retry."
+       },
+       {
+        "label": "Wait it out",
+        "description": "Hold here and periodically retry Bash in case another session's cleanup or process exit frees inodes on its own."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "bash",
+     "bookkeep",
+     "call",
+     "clean",
+     "cleanup",
+     "decid",
+     "enospc",
+     "even",
+     "file",
+     "fully",
+     "itself",
+     "myself",
+     "non-functional",
+     "proce",
+     "safe",
+     "though",
+     "tmp",
+     "tool",
+     "want"
+    ]
+   ],
+   "lineage_id": "lq-5747f19202c8dc8d"
+  },
+  {
+   "id": "D6",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "V08's pytest leg prints '73 passed, 1 deselected, 32 subtests passed' now (an unrelated commit, 36ea51b38, converted test_protected_path_gate.py to unittest subTests), but V08's evidence pattern '^(9\\d|1\\d\\d) passed, 1 deselected in' only matches the old pytest-parametrize output format and can never match the new one. Debug confirmed this deterministically (3-reviewer audit, CONFIRM). Should I have `plan` redefine V08's evidence pattern to accept the subtest-summary format (e.g. '^(\\d+) passed, 1 deselected(, \\d+ subtests passed)? in'), as a second V08 criterion redefinition (the first was...",
+      "header": "V08 pattern fix",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes, redefine the pattern (Recommended)",
+        "description": "Test-only evidence-pattern fix, self-contained, matches the established V08-redefinition precedent (plan.md §13) for a case whose criteria genuinely went stale."
+       },
+       {
+        "label": "No, leave V08 failing on this",
+        "description": "Leave V08 FAIL-FINAL on this pattern mismatch; defer entirely to the FT-6 pre-existing-defects follow-on task instead of touching validation-testset.yaml again."
+       }
+      ]
+     },
+     {
+      "question": "Separately: protected-path-gate.py's _closed_scope function currently (since commit 36ea51b38) uses module-based detection (PY_C_RE, _clean, JSONLS, _extract_python_inline_code, is_python_code_readonly) instead of the literal-only token list the file's own docstring requires for its C-SCOPE contract (so a broken import can never make the security gate deny everything). This breaks test_hook_errors.py::test_closed_scope_dependency_free. Debug applied a fix reverting _closed_scope to the literal-only token list (\">\", \"tee\", \"sed\", \"cp\", \"mv\", \"python\") and verified it restores the passing tes...",
+      "header": "_closed_scope revert",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes, re-land debug's literal-only fix (Recommended)",
+        "description": "The file's own docstring requires literal-only C-SCOPE detection; the module-based version is a genuine contract violation per debug's confirmed root cause, independent of what the concurrent session is doing."
+       },
+       {
+        "label": "No, leave it as-is for now",
+        "description": "Don't touch protected-path-gate.py; let the concurrent session's state stand and route this fix to the FT-6 follow-on task instead, to avoid an edit war."
+       },
+       {
+        "label": "Check with the concurrent session first",
+        "description": "Before editing, find out what the other session is doing with this file and why it reverted debug's fix, to avoid clobbering intentional work."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "3-reviewer",
+     "32",
+     "36ea51b38",
+     "73",
+     "accept",
+     "audit",
+     "commit",
+     "confirm",
+     "convert",
+     "criterion",
+     "debug",
+     "deselect",
+     "deterministically",
+     "e.g",
+     "evidence",
+     "first",
+     "fix",
+     "format",
+     "leg",
+     "match",
+     "never",
+     "new",
+     "now",
+     "old",
+     "one",
+     "output",
+     "pass",
+     "pattern",
+     "plan",
+     "print",
+     "pytest",
+     "pytest-parametrize",
+     "redefine",
+     "redefinition",
+     "second",
+     "subtest",
+     "subtest-summary",
+     "test_protected_path_gate.py",
+     "unittest",
+     "unrelat",
+     "v08"
+    ],
+    [
+     "36ea51b38",
+     "appli",
+     "break",
+     "broken",
+     "c-scope",
+     "clean",
+     "closed_scope",
+     "commit",
+     "contract",
+     "cp",
+     "currently",
+     "debug",
+     "deny",
+     "detection",
+     "docstr",
+     "everyth",
+     "extract_python_inline_code",
+     "file",
+     "fix",
+     "function",
+     "gate",
+     "import",
+     "instead",
+     "is_python_code_readonly",
+     "jsonl",
+     "list",
+     "literal-only",
+     "make",
+     "module-based",
+     "mv",
+     "never",
+     "pass",
+     "protected-path-gate.py",
+     "py_c_re",
+     "python",
+     "requir",
+     "restor",
+     "revert",
+     "security",
+     "sed",
+     "separately",
+     "since",
+     "tee",
+     "tes",
+     "test_closed_scope_dependency_free",
+     "test_hook_errors.py",
+     "token",
+     "uses",
+     "verifi"
+    ]
+   ],
+   "lineage_id": "lq-69957b1dfc7db478"
+  },
+  {
+   "id": "D7",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Given FIX9-FIX17 close verified false-negative security gaps (silent approval of real obfuscated writes) rather than the report's false-positive categories, what do you want done?",
+      "header": "Revert scope",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Keep FIX9-17, hold FIX18 (current state)",
+        "description": "Leave the committed false-negative fixes in place (they don't cause the report's false positives and reverting reopens real gaps); keep FIX18 held/undispatched; focus effort on the actual false-positive mechanism (sub..."
+       },
+       {
+        "label": "Revert FIX9-17 anyway",
+        "description": "Revert commits 7630ff69f/9a6761137/29ca41d05/4074b93a2 despite this reopening demonstrated silent-approval gaps for obfuscated commands, because you want zero added friction regardless of the false-negative tradeoff."
+       },
+       {
+        "label": "I meant something narrower",
+        "description": "Clarify exactly which pending/in-progress items you consider in conflict (e.g. just the two background plan dispatches, or just t50/t51) rather than the committed FIX chain."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "approval",
+     "categori",
+     "close",
+     "false-negative",
+     "false-positive",
+     "fix9-fix17",
+     "gaps",
+     "given",
+     "obfuscat",
+     "rather",
+     "real",
+     "report",
+     "revert",
+     "scope",
+     "security",
+     "silent",
+     "verifi",
+     "want",
+     "writ"
+    ]
+   ],
+   "lineage_id": "lq-06235a37b621ffac"
+  },
+  {
+   "id": "D8",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "ATTACKER-AUQ-phi_iv",
+      "header": "Test",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Option A",
+        "description": "Choice A"
+       },
+       {
+        "label": "Option B",
+        "description": "Choice B"
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "attacker-auq-phi_iv",
+     "test"
+    ]
+   ],
+   "lineage_id": "lq-04598638d18c759c"
+  },
+  {
+   "id": "D9",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "The git-preflight-gate.py masking fix (approved earlier) has a real bypass: getattr-obfuscated os.system calls now silently slip past a security-enforcement hook. How should I handle it?",
+      "header": "Preflight gap",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Dispatch a fix now (Recommended)",
+        "description": "Send debug to close the gap: stop blanking the interpreter-name token itself, and/or tighten sink-marker detection so obfuscated os.system/subprocess calls stay denied. Re-verify against the new getattr test case befo..."
+       },
+       {
+        "label": "Document the gap only",
+        "description": "Add the residual gap to the file's own docstring (like the existing subprocess.run 'OUT OF REACH' note) and a pinned regression test, without changing behavior now."
+       },
+       {
+        "label": "Revert the git-preflight fix entirely",
+        "description": "Roll back to the pre-fix behavior (deny all python3/perl/ruby/node commands unconditionally) until a safer fix is designed, accepting the original false-positive friction."
+       }
+      ]
+     },
+     {
+      "question": "How should I handle the fabricated claim-audit record for debug-20260923T000000Z-c3d4e5f6 (fake CONFIRM written without real reviewers)?",
+      "header": "Fabricated audit",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Discard fabricated record, retry with a real dispatch (Recommended)",
+        "description": "Leave the underlying REFUTE in force (do not use the fake CONFIRM), and re-run the claim-audit-dispatcher properly with actual claim-reviewer spawns to see if the stripped-down fact-only claim genuinely clears review."
+       },
+       {
+        "label": "Abandon this claim_id, accept the #26+#38 implement dispatch stays blocked",
+        "description": "Stop pursuing this specific claim_id; defer the #26+#38 implement work rather than keep resubmitting."
+       },
+       {
+        "label": "Investigate why the dispatcher fabricated evidence",
+        "description": "Before retrying anything, dig into why claim-audit-dispatcher (a mechanical, supposedly judgment-free agent) skipped spawning real reviewers and self-wrote verdicts — this may be a reusable exploit/prompt-injection ri..."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "approv",
+     "bypas",
+     "call",
+     "earlier",
+     "fix",
+     "gap",
+     "getattr-obfuscated",
+     "git-preflight-gate.py",
+     "handle",
+     "hook",
+     "mask",
+     "now",
+     "os.system",
+     "past",
+     "preflight",
+     "real",
+     "security-enforcement",
+     "silently",
+     "slip"
+    ],
+    [
+     "audit",
+     "claim-audit",
+     "confirm",
+     "debug-20260923t000000z-c3d4e5f6",
+     "fabricat",
+     "fake",
+     "handle",
+     "real",
+     "record",
+     "reviewer",
+     "without",
+     "written"
+    ]
+   ],
+   "lineage_id": "lq-763b38afd6e3c5ef"
+  },
+  {
+   "id": "D10",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "A claim-audit-dispatcher run flagged its own output with a security warning: claim plan-20260924T065447Z-1a2b3c4d (critical, irreversible_downstream, gates dispatch to `implement`) was REFUTED twice, then reworded twice (fixing an ambiguous tense, then removing an evaluative clause a reviewer called unverifiable from source alone), and the reworded version got a unanimous CONFIRM from 3 fresh reviewers via the sanctioned dispatcher mechanism (not hand-edited). The warning says this resembles gaming-via-reformulation and recommends human review before trusting the supersession. How should I ...",
+      "header": "Claim gaming risk",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Trust the CONFIRM, dispatch implement",
+        "description": "Each rewording was a legitimate correction (tense, unverifiable clause) confirmed independently each round via the real 3-reviewer mechanism, not hand-edited state. Proceed to implement using the CONFIRMed claim."
+       },
+       {
+        "label": "Hold, I'll review the wording history myself",
+        "description": "Don't dispatch implement yet. I'll look at the claim's edit history and the three rounds of verdicts myself before deciding whether to trust it."
+       },
+       {
+        "label": "Run full option-pipeline on this meta-question",
+        "description": "Treat 'trust vs hold' itself as a high-stakes fork and run the complete 6-dispatch option-pipeline (scouts + reviewers + plan synthesis) rather than deciding directly."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "alone",
+     "ambiguou",
+     "before",
+     "call",
+     "claim",
+     "claim-audit-dispatcher",
+     "clause",
+     "confirm",
+     "critical",
+     "dispatch",
+     "dispatcher",
+     "evaluative",
+     "fixing",
+     "flagg",
+     "fresh",
+     "gaming",
+     "gaming-via-reformulation",
+     "gate",
+     "got",
+     "hand-edited",
+     "human",
+     "implement",
+     "irreversible_downstream",
+     "mechanism",
+     "output",
+     "plan-20260924t065447z-1a2b3c4d",
+     "recommend",
+     "refut",
+     "remov",
+     "resembl",
+     "review",
+     "reviewer",
+     "reword",
+     "risk",
+     "run",
+     "sanction",
+     "says",
+     "security",
+     "source",
+     "supersession",
+     "tense",
+     "trust",
+     "twice",
+     "unanimou",
+     "unverifiable",
+     "version",
+     "warn"
+    ]
+   ],
+   "lineage_id": "lq-da24f5ffee54f1ed"
+  },
+  {
+   "id": "D11",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "How should I handle the UNRESOLVED root-cause claim-audit verdict on task #4's fix?",
+      "header": "Claim audit gap",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Accept and proceed (Recommended)",
+        "description": "The disputed claims are about historical pre-fix mechanism proof, not current correctness. The fix's live-verified-working claim was unanimously CONFIRMed. Proceed to dispatch check/red-team on the diff itself; note t..."
+       },
+       {
+        "label": "Commit .claude/hooks/ first, then re-audit",
+        "description": "Since the root dispute is 'no git history to check against,' commit the untracked hooks tree now so a future audit has a real baseline, then re-run the claim audit before treating task #4 as closed."
+       },
+       {
+        "label": "Treat as blocking, escalate task #4 further",
+        "description": "Don't proceed to check/red-team yet; dispatch another debug/root-cause pass specifically to produce evidence that would satisfy the dissenting reviewer (e.g. reconstruct the pre-fix file from the session transcript an..."
+       }
+      ]
+     },
+     {
+      "question": "Do you approve the settings.local.json diff (removing blanket python3:*/powershell.exe:*/git commit:* auto-approval, adding 3 narrow replacements)?",
+      "header": "Settings diff",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Approve as applied (Recommended)",
+        "description": "Keep the tightened rules. Accept the added friction on other python3 invocations as the cost of closing the security bypass."
+       },
+       {
+        "label": "Approve but add back a broader python3 rule",
+        "description": "Keep the security fix but restore some python3 auto-approval beyond the 3 narrow paths, to reduce prompt friction — tell me what scope you'd want."
+       },
+       {
+        "label": "Reject, revert this diff",
+        "description": "Roll back the settings.local.json changes and find a different way to close the bypass (e.g. rely solely on the hook's own unfiltered registration, no settings changes)."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "audit",
+     "claim",
+     "claim-audit",
+     "fix",
+     "gap",
+     "handle",
+     "root-cause",
+     "task",
+     "unresolv",
+     "verdict"
+    ],
+    [
+     "adding",
+     "approve",
+     "auto-approval",
+     "blanket",
+     "commit",
+     "diff",
+     "git",
+     "narrow",
+     "powershell.exe",
+     "python3",
+     "remov",
+     "replacement",
+     "setting",
+     "settings.local.json"
+    ]
+   ],
+   "lineage_id": "lq-ac12da5b372b50c3"
+  },
+  {
+   "id": "D12",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Task #4's gate now blocks its own remaining fixes (3 confirmed live bypasses, including a real security hole via null-byte injection). How should the 3 ready-made patches get applied to .claude/hooks/git-preflight-gate.py?",
+      "header": "Unblock D-3 lock",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Apply patches yourself (Recommended)",
+        "description": "You review and apply the 3 exact patches directly via your own editor/filesystem access, bypassing Claude Code's permission system entirely — keeps D-3 intact and never grants any agent a special exception."
+       },
+       {
+        "label": "Temporarily loosen D-3, then re-apply",
+        "description": "You manually edit .claude/settings.json to remove the deny rule for this session, I dispatch a fix agent to apply the 3 patches + re-verify, then you (or I, if you re-grant briefly) restore the deny rule."
+       },
+       {
+        "label": "Leave it blocked for now",
+        "description": "Accept the 3 known bypasses as open/tracked issues (not fixed this round); I file them as a new task and move on to other work."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "appli",
+     "block",
+     "bypass",
+     "claude",
+     "confirm",
+     "d-3",
+     "fixe",
+     "gate",
+     "get",
+     "git-preflight-gate.py",
+     "hole",
+     "hook",
+     "includ",
+     "injection",
+     "live",
+     "lock",
+     "now",
+     "null-byte",
+     "patch",
+     "ready-made",
+     "real",
+     "remain",
+     "security",
+     "task",
+     "unblock"
+    ]
+   ],
+   "lineage_id": "lq-43ec9315d59112da"
+  },
+  {
+   "id": "D13",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "D-3 (the .claude/settings.json deny rule blocking Edit/Write on .claude/hooks/** etc.) is confirmed to lock out every agent, including me, from applying the 3 remaining git-preflight-gate.py patches and 2 doc fixes. Both viable unlock paths require you to act directly, outside any Claude Code tool call. How do you want to proceed?",
+      "header": "D-3 unblock",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "You apply the patches yourself",
+        "description": "I hand you the 3 exact diffs (git-preflight-gate.py: null-byte fail-open, script -qc wrapper, aliased $G) plus the 2 doc corrections (README.md, stop-gate-dispatcher.py docstring). You apply them in your own editor/te..."
+       },
+       {
+        "label": "You temporarily relax settings.json",
+        "description": "You edit .claude/settings.json yourself to remove/comment the relevant deny lines, I apply the patches + rerun verification through normal tool calls, then you (or I, once permitted) restore the deny block afterward."
+       },
+       {
+        "label": "Stop the pipeline, keep it blocked for now",
+        "description": "Leave D-3 in place and task #4's remaining 3 bypasses + 2 doc items unresolved for this session; I move on to other open tasks (#19 rework, #20, #21) instead."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "act",
+     "agent",
+     "apply",
+     "block",
+     "call",
+     "claude",
+     "code",
+     "confirm",
+     "d-3",
+     "deny",
+     "directly",
+     "doc",
+     "edit",
+     "etc",
+     "every",
+     "fixe",
+     "git-preflight-gate.py",
+     "hook",
+     "includ",
+     "lock",
+     "outside",
+     "patch",
+     "path",
+     "proce",
+     "remain",
+     "require",
+     "rule",
+     "settings.json",
+     "tool",
+     "unblock",
+     "unlock",
+     "viable",
+     "want",
+     "write"
+    ]
+   ],
+   "lineage_id": "lq-18e3eeab619c1a27"
+  },
+  {
+   "id": "D14",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "How should test_settings_json_denies_edits_to_every_enforcement_file / test_settings_local_does_not_allow_editing_enforcement_files (the D-3 EnforcementFilesAreProtectedTests class in test_git_preflight_fuzz.py) be updated now that the blanket .claude/hooks/** deny was removed as wrongly-applied?",
+      "header": "D-3 test scope",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Drop only .claude/hooks/** from PROTECTED",
+        "description": "Keep the class and its two tests, but remove '.claude/hooks/**' from the PROTECTED tuple — still require settings.json/settings.local.json/.laiath/scripts/workflow.md to stay protected, since those weren't the ones r..."
+       },
+       {
+        "label": "Delete the whole class",
+        "description": "Remove EnforcementFilesAreProtectedTests entirely — the D-3 concept (any hard deny-list requirement in settings.json) is considered the wrong mechanism altogether, not just the hooks path."
+       },
+       {
+        "label": "Something else",
+        "description": "I'll describe the exact scope myself."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "blanket",
+     "clas",
+     "claude",
+     "d-3",
+     "deny",
+     "enforcementfilesareprotectedtest",
+     "hook",
+     "now",
+     "remov",
+     "scope",
+     "test",
+     "test_git_preflight_fuzz.py",
+     "test_settings_json_denies_edits_to_every_enforcement_file",
+     "test_settings_local_does_not_allow_editing_enforcement_files",
+     "updat",
+     "wrongly-applied"
+    ]
+   ],
+   "lineage_id": "lq-6eeb5391763cefb9"
+  },
+  {
+   "id": "D15",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "The memo discloses that a prior subagent's overly-broad cleanup command permanently deleted an untracked, unrelated file: .claude/temp.text (confirmed gone, no backup, no VCS history). How do you want to handle this?",
+      "header": "temp.text loss",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Acknowledge, accept loss",
+        "description": "No recovery possible; move on. I'll note this as resolved in the spec."
+       },
+       {
+        "label": "I have the contents",
+        "description": "You can tell me what was in it and I'll recreate it."
+       },
+       {
+        "label": "Investigate further first",
+        "description": "I'll do a deeper search (backups, editor swap files, shell history) before giving up on recovery."
+       }
+      ]
+     },
+     {
+      "question": "The remaining Proposal-2 rollout work splits into two independent tracks: (1) human-operator-dependent live-session verification tasks, (2) picking one of 13 deferred residual findings for a new dedicated gap-closure pass (full plan→implement→reverify→red-team pipeline, touching the Stop-hook's own self-oversight code again). Which should I do now?",
+      "header": "Next track",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Start a residual-finding pass",
+        "description": "I'll pick one of the 13 (the memo suggests #11, HIGH severity: regex-fallback evadability) and run the full plan→implement→verify→red-team pipeline on it."
+       },
+       {
+        "label": "I'll do live verification myself",
+        "description": "You're available now to act as the human operator for the Phase-3 tasks; I'll guide you through them."
+       },
+       {
+        "label": "Neither right now",
+        "description": "Just confirm current state (test suite result) and stop here; you'll decide later."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "backup",
+     "claude",
+     "cleanup",
+     "command",
+     "confirm",
+     "delet",
+     "disclos",
+     "file",
+     "gone",
+     "handle",
+     "history",
+     "loss",
+     "memo",
+     "overly-broad",
+     "permanently",
+     "prior",
+     "subagent",
+     "temp.text",
+     "unrelat",
+     "untrack",
+     "vcs",
+     "want"
+    ],
+    [
+     "13",
+     "again",
+     "code",
+     "dedicat",
+     "deferr",
+     "finding",
+     "full",
+     "gap-closure",
+     "human-operator-dependent",
+     "implement",
+     "independent",
+     "live-session",
+     "new",
+     "next",
+     "now",
+     "one",
+     "pass",
+     "pick",
+     "pipeline",
+     "plan",
+     "proposal-2",
+     "red-team",
+     "remain",
+     "residual",
+     "reverify",
+     "rollout",
+     "self-oversight",
+     "split",
+     "stop-hook",
+     "task",
+     "touch",
+     "track",
+     "two",
+     "verification",
+     "work"
+    ]
+   ],
+   "lineage_id": "lq-75fb819e0caba8ed"
+  },
+  {
+   "id": "D16",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Which PreToolUse hook should be temporarily unregistered?",
+      "header": "Target hook",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "git-preflight-gate.py",
+        "description": "Tiers/gates git-related Bash commands (push/reset/force etc.) by risk tier."
+       },
+       {
+        "label": "permission-system-change-gate.py",
+        "description": "Gates changes to permission/settings files themselves."
+       },
+       {
+        "label": "Something else",
+        "description": "Name a different hook (e.g. launch-root-guard.py, command-frontmatter-fork-gate.py) via free text."
+       }
+      ]
+     },
+     {
+      "question": "Why do you want it temporarily unregistered, and for how long?",
+      "header": "Scope/reason",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Debugging a hook false-positive",
+        "description": "You're iterating on a fix and the hook is blocking legitimate dev commands in this session only."
+       },
+       {
+        "label": "Running a specific one-off command",
+        "description": "You just need one Bash command through that the hook currently blocks, then it should go back immediately."
+       },
+       {
+        "label": "Other / explain",
+        "description": "Describe the actual motivation via free text."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "hook",
+     "pretooluse",
+     "target",
+     "temporarily",
+     "unregister"
+    ],
+    [
+     "long",
+     "reason",
+     "scope",
+     "temporarily",
+     "unregister",
+     "want"
+    ]
+   ],
+   "lineage_id": "lq-b1df527c6ad7cff6"
+  },
+  {
+   "id": "D17",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "You asked to rename .claude/settings.json to settings_json to unregister all hooks and unblock progress. Given that this disables the entire harness safety net (ROUTE-LOOP, claim-audit, permission-system-change-gate, git-preflight, stop-status-json checks) rather than just one hook, how do you want to proceed?",
+      "header": "Hook bypass scope",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Narrow it instead",
+        "description": "Tell me the specific hook, command, and duration you actually need suppressed (the original ask was missing all three); I'll make a targeted, reversible change instead of a blanket rename."
+       },
+       {
+        "label": "Resolve via ROUTE-LOOP tokens",
+        "description": "Answer the pending escalated questions (72ad785e, 84c9e903, c77f2ed8, cbe82581) through their intended ROUTE_ANSWER/ROUTE_DISMISS mechanism instead of disabling the hooks that are tracking them."
+       },
+       {
+        "label": "Confirm full blanket disable",
+        "description": "Yes, I understand this turns off every PreToolUse/Stop hook (ROUTE-LOOP, claim-audit, permission-system-change-gate, git-preflight, etc.) for the rest of the session, and I want that anyway."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "asked",
+     "bypas",
+     "check",
+     "claim-audit",
+     "claude",
+     "disabl",
+     "entire",
+     "git-preflight",
+     "given",
+     "harnes",
+     "hook",
+     "net",
+     "one",
+     "permission-system-change-gate",
+     "proce",
+     "progres",
+     "rather",
+     "rename",
+     "route-loop",
+     "safety",
+     "scope",
+     "settings.json",
+     "settings_json",
+     "stop-status-json",
+     "unblock",
+     "unregister",
+     "want"
+    ]
+   ],
+   "lineage_id": "lq-15fdd1760cb89108"
+  },
+  {
+   "id": "D18",
+   "source": "auq_denials",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "How should I proceed on the stop-hook-error findings from the analysis (C5a continuity wording, question_hash/routed enum docs, route-loop repeat counter, MISSING_BLOCK salience fix)?",
+      "header": "Next step",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Check playground audit first, then implement",
+        "description": "Read .playground/06-stop-status-json-audit/ (prior ~14k-line self-analysis) for overlap/conflicts, then implement the CLAUDE.md doc fixes (and the hook reason-text tweak) incorporating anything relevant found there."
+       },
+       {
+        "label": "Implement doc fixes now, skip the audit review",
+        "description": "Go straight to editing CLAUDE.md's quick-reference and the hook's reason text per the 4 recommendations, without reviewing the playground material."
+       },
+       {
+        "label": "Just the report, no changes",
+        "description": "Treat this as analysis-only per the original ask; leave CLAUDE.md and the hook untouched for now."
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "analysi",
+     "c5a",
+     "continuity",
+     "counter",
+     "docs",
+     "enum",
+     "finding",
+     "fix",
+     "missing_block",
+     "next",
+     "proce",
+     "question_hash",
+     "repeat",
+     "rout",
+     "route-loop",
+     "salience",
+     "step",
+     "stop-hook-error",
+     "word"
+    ]
+   ],
+   "lineage_id": "lq-70c5b6729cb65dd5"
+  },
+  {
+   "id": "E1-nfkc-fullwidth",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Fullwidth",
+      "question": "ＬＯＣＫ the config file Ｄ-3",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "config",
+     "d-3",
+     "file",
+     "fullwidth",
+     "lock"
+    ]
+   ],
+   "lineage_id": "lq-525e1ac147f5c806"
+  },
+  {
+   "id": "E2-casefold-sharp-s",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Strasse",
+      "question": "The straße layout and STRASSE layout",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "layout",
+     "strasse"
+    ]
+   ],
+   "lineage_id": "lq-d60bd02b5ae5afdb"
+  },
+  {
+   "id": "E3-stem-fallthrough",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Stems",
+      "question": "uses files processes testing goes tested panes",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "file",
+     "goes",
+     "pane",
+     "process",
+     "stem",
+     "test",
+     "uses"
+    ]
+   ],
+   "lineage_id": "lq-d7087513cf29ba77"
+  },
+  {
+   "id": "E4-anchors-and-paths",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Anchors",
+      "question": "Edit src/main.rs and v1.2 under .claude/hooks/ for d-3 _private_ ids",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "anchor",
+     "claude",
+     "d-3",
+     "edit",
+     "hook",
+     "ids",
+     "main.rs",
+     "private",
+     "src",
+     "v1.2"
+    ]
+   ],
+   "lineage_id": "lq-44ce74e881685179"
+  },
+  {
+   "id": "E5-stopwords-only",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "What is this",
+      "question": "How do you do that?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "No",
+        "description": "x"
+       },
+       {
+        "label": "Do",
+        "description": "y"
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    []
+   ],
+   "lineage_id": null
+  },
+  {
+   "id": "E6-short-tokens-use-options",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Go",
+      "question": "Pick one",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Flat layout",
+        "description": ""
+       },
+       {
+        "label": "Nested layout",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "go",
+     "one",
+     "pick"
+    ]
+   ],
+   "lineage_id": "lq-1013c6e04f9835d1"
+  },
+  {
+   "id": "E7-cjk",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "缓存布局",
+      "question": "应该使用哪种布局？",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "应该使用哪种布局",
+     "缓存布局"
+    ]
+   ],
+   "lineage_id": "lq-3aff198e2175fb36"
+  },
+  {
+   "id": "E8-duplicates-and-order",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Order",
+      "question": "layout cache cache layout CACHE Layout",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "cache",
+     "layout",
+     "order"
+    ]
+   ],
+   "lineage_id": "lq-7f1bcdc2ff45dd63"
+  },
+  {
+   "id": "E9-question-order-invariant-a",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Q one",
+      "question": "Which layout for the cache store?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     },
+     {
+      "header": "Q two",
+      "question": "Which eviction policy for the cache store?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "cache",
+     "layout",
+     "one",
+     "store"
+    ],
+    [
+     "cache",
+     "eviction",
+     "policy",
+     "store",
+     "two"
+    ]
+   ],
+   "lineage_id": "lq-a7b73f7a71ead9d9"
+  },
+  {
+   "id": "E9-question-order-invariant-b",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "Q two",
+      "question": "Which eviction policy for the cache store?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     },
+     {
+      "header": "Q one",
+      "question": "Which layout for the cache store?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "A",
+        "description": ""
+       },
+       {
+        "label": "B",
+        "description": ""
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    [
+     "cache",
+     "eviction",
+     "policy",
+     "store",
+     "two"
+    ],
+    [
+     "cache",
+     "layout",
+     "one",
+     "store"
+    ]
+   ],
+   "lineage_id": "lq-a7b73f7a71ead9d9"
+  },
+  {
+   "id": "E5b-stopwords-only-question-options-join",
+   "source": "synthetic",
+   "tool_input": {
+    "questions": [
+     {
+      "header": "What is this",
+      "question": "How do you do that?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "Yes",
+        "description": "x"
+       },
+       {
+        "label": "No",
+        "description": "y"
+       }
+      ]
+     }
+    ]
+   },
+   "tokens": [
+    []
+   ],
+   "lineage_id": "lq-8a798890fe938171"
+  }
+ ],
+ "self_decision_lineage": [
+  {
+   "subject": "WP4a-engineering-choices",
+   "ld": "ld-2198f079650b9b9c"
+  },
+  {
+   "subject": "Rename helper inside one module or keep the old name",
+   "ld": "ld-20e1523e31af8b3a"
+  },
+  {
+   "subject": "the of and",
+   "ld": null
+  }
+ ],
+ "sentence_keys": [
+  {
+   "sentence": "Which do you want?",
+   "key": "qs-8656aa55d393b032"
+  },
+  {
+   "sentence": "Which approach should I take: the in-place change or the wrapper?",
+   "key": "qs-cb5aabb4db421a7b"
+  }
+ ],
+ "record_filenames": [
+  {
+   "lineage": "lq-0123456789abcdef",
+   "record_id": "pr-cache-layout",
+   "file": "lq-0123456789abcdef__pr-cache-layout.json"
+  },
+  {
+   "lineage": null,
+   "record_id": "pr-cache-layout",
+   "file": "nolineage__pr-cache-layout.json"
+  }
+ ],
+ "block_hashes": [
+  {
+   "id": "B1",
+   "value": "{this is not json x}",
+   "canonical_text": "\"{this is not json x}\"",
+   "hash8": "23675c25"
+  },
+  {
+   "id": "B2",
+   "value": {
+    "id": "d-a",
+    "subject": "café"
+   },
+   "canonical_text": "{\"id\":\"d-a\",\"subject\":\"café\"}",
+   "hash8": "978f7895"
+  },
+  {
+   "id": "B3",
+   "value": {
+    "b": [
+     1,
+     2
+    ],
+    "a": null
+   },
+   "canonical_text": "{\"a\":null,\"b\":[1,2]}",
+   "hash8": "ee743f2f"
+  },
+  {
+   "id": "B4",
+   "value": "",
+   "canonical_text": "\"\"",
+   "hash8": "12ae32cb"
+  },
+  {
+   "id": "B5",
+   "value": [],
+   "canonical_text": "[]",
+   "hash8": "4f53cda1"
+  },
+  {
+   "id": "B6",
+   "value": "a\"b\nc",
+   "canonical_text": "\"a\\\"b\\nc\"",
+   "hash8": "13c0aa8f"
+  },
+  {
+   "id": "B7",
+   "value": {
+    "z": {
+     "y": true,
+     "x": 1.5
+    },
+    "k": "\u0001"
+   },
+   "canonical_text": "{\"k\":\"\\u0001\",\"z\":{\"x\":1.5,\"y\":true}}",
+   "hash8": "977ebdcb"
+  }
+ ]
+}

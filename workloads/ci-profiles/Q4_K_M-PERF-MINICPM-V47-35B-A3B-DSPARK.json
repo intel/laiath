@@ -1,0 +1,12 @@
+{
+  "_comment": "MiniCPM-V-4.7-35B-A3B text-only DSpark (block 15) 1K/2K/4K/8K/16K/32K perf sweep: same server config as Q4_K_M-PERF-MINICPM-V47-35B-A3B (AR twin) plus --dspark-draft/--dspark-block-size 15. --no-mtp: this GGUF ships no NextN tensors. --max-concurrent 1 is the standing ModelEnable config. per_wl_restart=true for cold-start isolation.",
+  "server_args": "--no-mtp --dspark-draft {mtp_gguf} --dspark-block-size 15 --max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "MiniCPM-V-4.7",
+  "report_model": "minicpm-v47",
+  "report_group": "DSpark",
+  "gguf": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
+  "mtp_gguf": "MiniCPM-V-4.7-35B-A3B-DSpark-bf16.gguf",
+  "model_id": "MiniCPM-V-4_7-35B-A3B-Q4_K_M-DSpark"
+}

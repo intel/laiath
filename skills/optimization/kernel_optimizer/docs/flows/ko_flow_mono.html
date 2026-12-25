@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kernel Optimizer — from fragmented ops to a fused, roofline-guided kernel</title>
+<style>
+  :root{ --bg:#0b1020; --grid:#26314f; --ink:#e8ecf8; --muted:#8a96b8; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:radial-gradient(ellipse at 40% 0%,#18224a 0%,var(--bg) 62%);color:var(--ink);
+    font-family:"Inter","Segoe UI","Noto Sans CJK SC","Microsoft YaHei",sans-serif;overflow:hidden}
+  header{display:flex;align-items:baseline;gap:16px;padding:12px 28px 0}
+  h1{font-size:21px;margin:0;font-weight:700}
+  h1 small{color:var(--muted);font-weight:500;font-size:13.5px;margin-left:10px}
+  #tag{margin-left:auto;font-size:12px;color:#ffb703;border:1px solid #6b5220;border-radius:999px;padding:3px 12px;background:#2a2140}
+  #stage{display:block;width:100%;height:calc(100% - 168px)}
+  footer{position:absolute;left:0;right:0;bottom:0;height:126px;padding:4px 28px 10px;display:grid;grid-template-columns:1fr 380px;gap:22px}
+  #caption{background:rgba(18,26,51,.88);border:1px solid var(--grid);border-radius:14px;padding:10px 16px;font-size:14.5px;line-height:1.6;overflow:hidden}
+  #caption b{color:#fff}
+  .ctrl{display:flex;flex-direction:column;gap:8px;justify-content:center}
+  .row{display:flex;gap:8px;align-items:center}
+  button.b{background:#1b2547;color:var(--ink);border:1px solid #33427a;border-radius:10px;padding:7px 12px;cursor:pointer;font-size:14px}
+  button.b:hover{border-color:#6d7fd0}
+  #bLoop{white-space:nowrap;padding:7px 10px;flex:none}
+  button.b.on{background:#2c3f86;border-color:#9fb0ff;color:#fff;box-shadow:0 0 10px #6d7fd088}
+  input[type=range]{width:100%;accent-color:#7b8cff}
+  .lbl{font-size:12px;color:var(--muted)}
+  #chapters{display:flex;gap:4px}
+  #chapters span{flex:1;font-size:10.5px;color:#8a96b8;text-align:center;border-top:3px solid #2a3566;padding-top:3px;cursor:pointer}
+  #chapters span.on{border-color:#7ee787;color:#e8ecf8}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kernel Optimizer <small>fragmented ops → KO decides what to fuse → roofline-guided iterations → a growing memory tree</small></h1>
+</header>
+<svg id="stage" viewBox="0 0 1600 860" preserveAspectRatio="xMidYMid meet"></svg>
+<footer>
+  <div id="caption"></div>
+  <div class="ctrl">
+    <div class="row">
+      <button class="b" id="bPrev" title="previous step (←)">⏮</button>
+      <button class="b" id="bPlay" title="play / pause (space)">⏸</button>
+      <button class="b" id="bNext" title="next step (→)">⏭</button>
+      <button class="b" id="bReset" title="restart (R)">↺</button>
+      <button class="b" id="bLoop" title="loop playback (L)">⟳ loop</button>
+      <span class="lbl" style="margin-left:auto">speed</span>
+      <input type="range" id="speed" min="0.25" max="3" step="0.25" value="1" style="width:90px">
+    </div>
+    <input type="range" id="scrub" min="0" max="1000" value="0">
+    <div id="chapters"></div>
+  </div>
+</footer>
+<script>
+(() => {
+const NS="http://www.w3.org/2000/svg", svg=document.getElementById("stage");
+const C={blue:"#4cc9f0",violet:"#9d8cff",amber:"#ffb703",teal:"#2ec4b6",pink:"#ff7ab6",green:"#7ee787",red:"#ff6b6b",
+         ink:"#e8ecf8",muted:"#8a96b8",dim:"#5c6a90",card:"#141c38",card2:"#1b2547",edge:"#34436e"};
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2, clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)), lerp=(a,b,p)=>a+(b-a)*p;
+function el(tag,a={},p=svg){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+function tx(p,x,y,s,a={}){const t=el("text",Object.assign({x,y,"dominant-baseline":"central"},a),p);t.textContent=s;return t;}
+const set=(e,a)=>{for(const k in a)e.setAttribute(k,a[k]);};
+
+// ------------------------------------------------------------------ model (illustrative)
+const OPS=[
+ {id:"hc0",  n:"hC #0",        g:"P", c:C.blue,   d:14, f:.70},
+ {id:"proj", n:"qkv·idx proj", g:"P", c:C.blue,   d:30, f:.75},
+ {id:"iq",   n:"index q",      g:"I", c:C.violet, d:10, f:.08},
+ {id:"score",n:"score",        g:"I", c:C.violet, d:30, f:.10},
+ {id:"topk", n:"top-k",        g:"I", c:C.violet, d:28, f:.05},
+ {id:"prep", n:"prepare",      g:"I", c:C.violet, d:12, f:.05},
+ {id:"sattn",n:"sparse attn",  g:"K", c:C.amber,  d:34, f:.15},
+ {id:"merge",n:"merge",        g:"K", c:C.amber,  d:12, f:.10},
+ {id:"oproj",n:"out-proj",     g:"K", c:C.blue,   d:22, f:.70},
+ {id:"ar1",  n:"all-reduce",   g:"K", c:C.pink,   d:10, f:.30},
+ {id:"hc1",  n:"hC #1",        g:"K", c:C.blue,   d:18, f:.70},
+ {id:"moe",  n:"MoE",          g:"K", c:C.teal,   d:60, f:.75},
+ {id:"down", n:"down",         g:"K", c:C.teal,   d:26, f:.70},
+ {id:"ar2",  n:"all-reduce",   g:"K", c:C.pink,   d:10, f:.30},
+];
+const NODES=[
+ {id:0, parent:null, acc:true, cls:"—",     idea:"baseline · 14 launches", mode:"frag"},
+ {id:1, parent:0, acc:true,  cls:"macro", idea:"fuse all → 1 kernel",           mode:"serial", why:"removes the 13 launch gaps"},
+ {id:2, parent:1, acc:false, cls:"macro", idea:"side-stream split P | I",       cand:+34, why:"two resident kernels fight for cores; the boundary sync costs too much"},
+ {id:3, parent:1, acc:true,  cls:"macro", idea:"2 launches: Spec(P‖I) + K3",    mode:"spec", why:"the indexer runs beside the projections; the back half is its own kernel"},
+ {id:4, parent:3, acc:true,  cls:"micro", idea:"I: L2-prefetch score tiles",    d:{score:18}},
+ {id:5, parent:4, acc:true,  cls:"micro", idea:"I: preload norm / RoPE",        d:{iq:4,prep:4}},
+ {id:6, parent:5, acc:true,  cls:"micro", idea:"1-WG top-k: wider SIMD",        d:{topk:26}, why:"top-k is now the critical path of the I lane"},
+ {id:7, parent:6, acc:false, cls:"micro", idea:"1-WG top-k: SLM histogram",     cand:+3, why:"the single work-group select is still the wall"},
+ {id:8, parent:6, acc:false, cls:"micro", idea:"1-WG top-k: unrolled merge",    cand:0, why:"third try on the same single-WG select without a gain: this branch has hit a plateau"},
+ {id:9, parent:3, acc:true,  cls:"macro", idea:"distributed top-k select",      d:{topk:10}, revisit:true, dd:2.6,
+        why:"faster than its base #3, so it is a valid new branch, but not yet better than the best node #6"},
+ {id:10,parent:9, acc:true,  cls:"micro", idea:"graft #4 + #5 onto #9",         d:{score:18,iq:4,prep:4}, graft:[4,5],
+        why:"the two I-lane ideas from the old branch are re-applied from memory on the new structure"},
+ {id:11,parent:10,acc:true,  cls:"macro", idea:"sparse-attn tile rewrite",      d:{sattn:20,merge:3}},
+ {id:12,parent:11,acc:false, cls:"micro", idea:"I computes k/v columns",        cand:+9, why:"overloads the I role"},
+ {id:13,parent:11,acc:true,  cls:"micro", idea:"idle I prefetches out-proj W",  d:{oproj:17}},
+ {id:14,parent:13,acc:true,  cls:"micro", idea:"MoE double-buffered tiles",     d:{moe:48}},
+ {id:15,parent:14,acc:false, cls:"micro", idea:"hC down K-split",               cand:+6, why:"the extra reduction costs more than it saves"},
+ {id:16,parent:14,acc:true,  cls:"macro", idea:"all-reduce in epilogue (P2P)",  d:{ar1:4,ar2:4}},
+ {id:17,parent:16,acc:true,  cls:"micro", idea:"down-proj retile (DPAS)",       d:{down:20}},
+];
+const COST=n=> n.id===0?0:(n.cls==="macro"?2:1), BUDGET=24;
+const X0=90, SC=2.3, G=5;                      // timeline origin, px per µs, launch gap µs
+const LY=170, LH=84;                            // lane top & height
+
+function layout(dur,mode){
+  const R={}, groups=[]; let total=0;
+  if(mode==="frag"){
+    let x=G; for(const o of OPS){ R[o.id]={x:X0+x*SC,y:LY,w:dur[o.id]*SC,h:LH}; x+=dur[o.id]+G; } total=x;
+  } else if(mode==="serial"){
+    let x=0; for(const o of OPS){ R[o.id]={x:X0+x*SC,y:LY,w:dur[o.id]*SC,h:LH}; x+=dur[o.id]; } total=x;
+    groups.push({k:"one",label:"1 kernel",x:X0-4,w:total*SC+8});
+  } else {
+    let p=0,i=0; const hh=(LH-8)/2;
+    for(const o of OPS){ if(o.g==="P"){R[o.id]={x:X0+p*SC,y:LY,w:dur[o.id]*SC,h:hh}; p+=dur[o.id];}
+                         if(o.g==="I"){R[o.id]={x:X0+i*SC,y:LY+hh+8,w:dur[o.id]*SC,h:hh}; i+=dur[o.id];} }
+    const spec=Math.max(p,i)+4; let x=spec;
+    for(const o of OPS) if(o.g==="K"){ R[o.id]={x:X0+x*SC+6,y:LY,w:dur[o.id]*SC,h:LH}; x+=dur[o.id]; }
+    total=x; groups.push({k:"spec",label:`Spec  (P ‖ I)`,x:X0-4,w:spec*SC+6, crit: p>=i?"P":"I"});
+    groups.push({k:"k3",label:"K3",x:X0+spec*SC+2,w:(x-spec)*SC+10});
+  }
+  return {R,groups,total};
+}
+// every node's state derives from its PARENT (branches!), not from the latest node
+const D0=Object.fromEntries(OPS.map(o=>[o.id,o.d])); const STATE={};
+for(const n of NODES){
+  const pr = n.parent===null ? {dur:{...D0},mode:"frag"} : STATE[n.parent];
+  if(n.acc){ const dur={...pr.dur,...(n.d||{})}, mode=n.mode||pr.mode; STATE[n.id]={dur,mode,L:layout(dur,mode)}; n.total=STATE[n.id].L.total; }
+  else n.total = pr.L.total + n.cand;
+}
+// best-node history (the timeline always shows the best node)
+{ let best=null; for(const n of NODES){ if(n.acc && (!best || n.total<best.total)){ n.newBest=true; n.prevBest=best?best.id:n.id; best=n; } n.bestAfter=best.id; } }
+const LAST=NODES[NODES.length-1], FINAL=NODES.find(n=>n.id===LAST.bestAfter).total, BASE=STATE[0].L.total, ROOF=Math.round(FINAL*0.8);
+// per-op floors scaled so the critical-path floor sum equals ROOF (illustrative)
+{ const path=OPS.filter(o=>o.g!=="I").reduce((s,o)=>s+o.d*o.f,0); OPS.forEach(o=>o.floor=o.d*o.f*ROOF/path); }
+
+// ------------------------------------------------------------------ timeline of the story
+const T={in0:0, dir:4.5, ben:7.5, gap:10, loop:13, step:3.4};
+{ let t=T.loop; NODES.forEach((n,k)=>{ if(k===0){ n.t0=T.ben; n.dd=0; n.tShow=9.4; n.tApply=9.4; n.dur=0; return; }
+  n.dd=n.dd||1.1; n.dur=T.step+(n.dd-1.1); n.t0=t; n.tShow=t+n.dd+1.8; n.tApply=n.tShow; t+=n.dur; }); T.sup=t+0.2; }
+T.int = T.sup+3.6; T.end = T.int+5;
+const CHAPTERS=[["Input",0],["Director",T.dir],["Benchmark",T.ben],["Gap analysis",T.gap],["Fusion",T.loop],["Iterations",NODES[4].t0],["Revisit",NODES[9].t0],["Support + ship",T.sup]];
+
+// ------------------------------------------------------------------ static scene
+function defs(){
+  const d=el("defs");
+  const f=el("filter",{id:"glow",x:"-50%",y:"-50%",width:"200%",height:"200%"},d);
+  el("feGaussianBlur",{stdDeviation:"5",result:"b"},f); const m=el("feMerge",{},f); el("feMergeNode",{in:"b"},m); el("feMergeNode",{in:"SourceGraphic"},m);
+  const p=el("pattern",{id:"hatch",width:"6",height:"6",patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},d);
+  el("rect",{width:6,height:6,fill:"rgba(8,12,26,.55)"},p); el("line",{x1:0,y1:0,x2:0,y2:6,stroke:"rgba(255,255,255,.55)","stroke-width":2},p);
+  const mk=el("marker",{id:"arr",viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"6",markerHeight:"6",orient:"auto-start-reverse"},d);
+  el("path",{d:"M0,0 L10,5 L0,10 z",fill:"#4a5a8c"},mk);
+  const mk2=el("marker",{id:"arrA",viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"6",markerHeight:"6",orient:"auto-start-reverse"},d);
+  el("path",{d:"M0,0 L10,5 L0,10 z",fill:C.amber},mk2);
+}
+const V={};
+function panel(x,y,w,h,title,color){
+  el("rect",{x,y,width:w,height:h,rx:18,fill:"rgba(14,21,48,.85)",stroke:C.edge,"stroke-width":1.2});
+  if(title) tx(svg,x+18,y+20,title,{fill:color||C.muted,"font-size":13,"font-weight":700});
+}
+function build(){
+  svg.innerHTML=""; defs();
+  // panels
+  panel(40,96,1000,290,"DECODER LAYER · ONE DECODE STEP   (time →)",C.blue);
+  panel(40,400,1000,150,"AGENTS",C.violet);
+  panel(1060,96,500,654,"MEMORY · tree of attempt nodes",C.amber);
+  // timeline axis
+  V.axis=el("g"); el("line",{x1:X0,y1:LY+LH+40,x2:1020,y2:LY+LH+40,stroke:"#2d3961","stroke-width":1.5},V.axis);
+  for(let us=0;us<=400;us+=50){ const x=X0+us*SC; if(x>1022)break;
+    el("line",{x1:x,y1:LY+LH+36,x2:x,y2:LY+LH+44,stroke:"#2d3961"},V.axis); tx(V.axis,x,LY+LH+56,`${us}`,{fill:C.dim,"font-size":10,"text-anchor":"middle"}); }
+  tx(V.axis,1024,LY+LH+40,"µs",{fill:C.dim,"font-size":10,"text-anchor":"start"});
+  // legend
+  const lg=[["GEMV / proj",C.blue],["indexer",C.violet],["sparse attn",C.amber],["MoE",C.teal],["all-reduce",C.pink],["roofline floor",null]];
+  lg.forEach(([n,c],i)=>{ const x=420+i*100; if(c) el("rect",{x,y:114,width:11,height:11,rx:3,fill:c}); else el("rect",{x,y:114,width:11,height:11,rx:2,fill:"url(#hatch)",stroke:"#aab"});
+    tx(svg,x+16,120,n,{fill:C.muted,"font-size":11}); });
+  // groups & bars
+  V.groupL=el("g"); V.barL=el("g"); V.fxL=el("g");
+  V.groups={};
+  for(const k of ["one","spec","k3"]){
+    const g=el("g",{opacity:0},V.groupL);
+    const r=el("rect",{x:0,y:LY-30,width:10,height:LH+44,rx:14,fill:"rgba(126,231,135,.05)",stroke:C.green,"stroke-width":1.5,"stroke-dasharray":"6 5"},g);
+    const t=tx(g,0,LY-18,"",{fill:C.green,"font-size":12.5,"font-weight":700});
+    const crit=tx(g,0,LY+LH+24,"",{fill:C.red,"font-size":11,"font-weight":700});
+    V.groups[k]={g,r,t,crit};
+  }
+  V.bars={};
+  for(const o of OPS){
+    const g=el("g",{opacity:0},V.barL);
+    const r=el("rect",{x:0,y:0,width:10,height:10,rx:5,fill:o.c,"fill-opacity":.88});
+    g.appendChild(r);
+    const fl=el("rect",{x:0,y:0,width:0,height:0,rx:4,fill:"url(#hatch)",opacity:0},g);
+    const hot=el("rect",{x:0,y:0,width:0,height:0,rx:7,fill:"none",stroke:C.red,"stroke-width":2.5,opacity:0,filter:"url(#glow)"},g);
+    const lab=tx(g,0,0,o.n,{fill:C.muted,"font-size":11,"text-anchor":"start"});
+    V.bars[o.id]={g,r,fl,hot,lab};
+  }
+  V.gapTxt=tx(V.fxL,X0,LY+LH+24,"",{fill:C.red,"font-size":11.5,"font-weight":700});
+  V.ghost=el("g",{opacity:0},V.fxL);
+  V.ghostR=el("rect",{x:X0,y:LY+LH+64,width:10,height:12,rx:6,fill:"none","stroke-width":2,"stroke-dasharray":"5 4"},V.ghost);
+  V.ghostT=tx(V.ghost,X0,LY+LH+70,"",{"font-size":11.5,"font-weight":700});
+  V.curR=el("rect",{x:X0,y:LY+LH+64,width:10,height:12,rx:6,fill:"rgba(126,231,135,.25)",opacity:0},V.fxL);
+  V.roofR=el("rect",{x:X0,y:LY+LH+82,width:ROOF*SC,height:6,rx:3,fill:"url(#hatch)",stroke:"#aab","stroke-width":.6,opacity:0},V.fxL);
+  V.roofT=tx(V.fxL,X0+ROOF*SC+8,LY+LH+85,"roofline floor of the layer · MEMORY-BOUND (decode reads weights / KV once): floor = bytes ÷ bandwidth",{fill:C.muted,"font-size":10.5,opacity:0});
+
+  // agents
+  const AG=[["director","Director",C.violet,"clock lock · roofline"],["benchmark","Benchmark",C.violet,"golden ULT · node 0"],
+            ["design","Design",C.amber,"pick base · one delta"],["impl","Impl",C.blue,"write · build · inner tries"],
+            ["verify","Verify",C.green,"correct first · perf"],["integration","Integration",C.pink,"wire · E2E · commit"]];
+  V.ag={};
+  AG.forEach(([k,n,c,sub],i)=>{
+    const x=56+i*163, g=el("g");
+    const halo=el("rect",{x:x-5,y:425,width:155,height:62,rx:16,fill:"none",stroke:c,"stroke-width":3,opacity:0,filter:"url(#glow)"},g);
+    const r=el("rect",{x,y:430,width:145,height:52,rx:13,fill:C.card2,stroke:c,"stroke-width":1.4,"stroke-opacity":.55},g);
+    const t=tx(g,x+72,449,n,{fill:c,"font-size":15,"font-weight":800,"text-anchor":"middle",opacity:.6});
+    const s=tx(g,x+72,469,sub,{fill:C.muted,"font-size":10,"text-anchor":"middle",opacity:.6});
+    if(i<5) el("line",{x1:x+145,y1:456,x2:x+163,y2:456,stroke:"#3a4770","stroke-width":2,"marker-end":"url(#arr)"},svg);
+    V.ag[k]={halo,r,t,s,x,c};
+  });
+  // loop-back arrow verify -> design
+  el("path",{d:`M ${56+4*163+72} 482 C ${56+4*163+72} 512, ${56+2*163+72} 512, ${56+2*163+72} 486`,fill:"none",stroke:"#3a4770","stroke-width":2,"marker-end":"url(#arr)"});
+  V.bubble=el("g",{opacity:0}); V.bubR=el("rect",{x:0,y:494,width:300,height:30,rx:15,fill:"#0f1730",stroke:C.amber,"stroke-width":1.4},V.bubble);
+  V.bubT=tx(V.bubble,0,509,"",{fill:C.ink,"font-size":12.5,"text-anchor":"middle"});
+
+  // bottom tiles: contract, latency, speedup, roofline, budget
+  V.contract=el("g",{opacity:0});
+  el("rect",{x:40,y:566,width:300,height:184,rx:16,fill:C.card,stroke:C.blue,"stroke-width":1.5,filter:"url(#glow)"},V.contract);
+  tx(V.contract,58,588,"INPUT CONTRACT",{fill:C.blue,"font-size":13,"font-weight":800});
+  const lines=[["kernel","QSA + MoE decoder layer"],["focus","ctx 32K, 1 token / step"],["support","ctx 128K · 256K"],["fusion_scope","mega  (≤ 8 launches)"],["tolerance","default 0.05"],["budget",`${BUDGET} attempts`]];
+  V.supMarks=[];
+  lines.forEach(([k,v],i)=>{ tx(V.contract,58,614+i*22,k,{fill:i===1||i===2?C.amber:C.ink,"font-size":12,"font-weight":700});
+    tx(V.contract,160,614+i*22,v,{fill:C.muted,"font-size":12});
+    if(i===2){ for(let j=0;j<2;j++) V.supMarks.push(tx(V.contract,288+j*22,614+i*22,"✓",{fill:C.green,"font-size":15,"font-weight":800,opacity:0})); } });
+  function tile(x,title,color){ el("rect",{x,y:566,width:160,height:184,rx:16,fill:C.card,stroke:C.edge,"stroke-width":1.2});
+    tx(svg,x+16,588,title,{fill:color,"font-size":12,"font-weight":800}); }
+  tile(352,"LAYER TIME",C.blue); tile(524,"SPEEDUP vs node 0",C.green); tile(696,"ROOFLINE-GUIDED",C.amber); tile(868,"BUDGET",C.violet);
+  V.lat=tx(svg,432,660,"—",{fill:C.ink,"font-size":40,"font-weight":800,"text-anchor":"middle"}); tx(svg,432,700,"µs",{fill:C.dim,"font-size":11,"text-anchor":"middle"});
+  V.lanch=tx(svg,432,724,"",{fill:C.muted,"font-size":11.5,"text-anchor":"middle"});
+  V.spd=tx(svg,604,660,"—",{fill:C.green,"font-size":40,"font-weight":800,"text-anchor":"middle"}); tx(svg,604,700,"best node, verified",{fill:C.dim,"font-size":11,"text-anchor":"middle"});
+  // ring
+  const RC=[776,672], RR=50, CIRC=2*Math.PI*RR;
+  el("circle",{cx:RC[0],cy:RC[1],r:RR,fill:"none",stroke:"#26314f","stroke-width":12});
+  V.ring=el("circle",{cx:RC[0],cy:RC[1],r:RR,fill:"none",stroke:C.amber,"stroke-width":12,"stroke-linecap":"round","stroke-dasharray":`0 ${CIRC}`,transform:`rotate(-90 ${RC[0]} ${RC[1]})`,filter:"url(#glow)"});
+  V.CIRC=CIRC; V.ringT=tx(svg,RC[0],RC[1],"—",{fill:C.ink,"font-size":22,"font-weight":800,"text-anchor":"middle"});
+  tx(svg,RC[0],736,"memory-bound roofline",{fill:C.dim,"font-size":11,"text-anchor":"middle"});
+  el("rect",{x:884,y:640,width:128,height:16,rx:8,fill:"#26314f"});
+  V.bud=el("rect",{x:884,y:640,width:0,height:16,rx:8,fill:C.violet});
+  V.budT=tx(svg,948,680,"0 / "+BUDGET,{fill:C.ink,"font-size":20,"font-weight":800,"text-anchor":"middle"});
+  tx(svg,948,705,"micro 1 · macro 2",{fill:C.dim,"font-size":11,"text-anchor":"middle"});
+  V.nodesT=tx(svg,948,726,"",{fill:C.muted,"font-size":11.5,"text-anchor":"middle"});
+
+  // memory tree
+  buildTree();
+  // output contract overlay
+  V.out=el("g",{opacity:0});
+  el("rect",{x:600,y:112,width:430,height:150,rx:16,fill:"#101a3a",stroke:C.pink,"stroke-width":1.8,filter:"url(#glow)"},V.out);
+  tx(V.out,620,136,"OUTPUT CONTRACT",{fill:C.pink,"font-size":13,"font-weight":800});
+  V.outLines=[]; for(let i=0;i<4;i++) V.outLines.push(tx(V.out,620,164+i*24,"",{fill:C.ink,"font-size":12.5}));
+}
+
+// ---- tree layout: one row per attempt (time goes down), one column per branch
+const COLX=[1078,1240,1402], TW=150, TH=28, rowY=r=>132+r*33.4;
+function colOf(n){ if(n.parent===null) return 0; const p=NODES[n.parent];
+  if(!n.acc) return colOf(p)+1; if(n.revisit) return colOf(p)+1; return colOf(p); }
+function buildTree(){
+  V.tree={}; const TL=el("g");
+  NODES.forEach((n,k)=>{ n.col=colOf(n); n.pos={x:COLX[n.col],y:rowY(k)}; });
+  tx(TL,1300,116,"■ accepted  ■ rejected  - - revisit / graft",{fill:C.dim,"font-size":10.5});
+  V.edges={};
+  for(const n of NODES){ if(n.parent===null) continue; const p=NODES[n.parent].pos, q=n.pos; let d, st={stroke:"#4a5a8c",mk:"arr",dash:""};
+    if(n.revisit){ d=`M ${p.x} ${p.y+TH/2} L ${p.x-11} ${p.y+TH/2} L ${p.x-11} ${q.y+TH/2} L ${q.x} ${q.y+TH/2}`; st={stroke:C.amber,mk:"arrA",dash:"6 4"}; }
+    else if(q.x===p.x) d=`M ${p.x+14} ${p.y+TH} L ${q.x+14} ${q.y}`;
+    else d=`M ${p.x+14} ${p.y+TH} L ${p.x+14} ${q.y+TH/2} L ${q.x} ${q.y+TH/2}`;
+    V.edges[n.id]=el("path",{d,fill:"none",stroke:st.stroke,"stroke-width":n.revisit?2:1.5,"stroke-dasharray":st.dash,"marker-end":`url(#${st.mk})`,opacity:0},TL);
+    if(n.graft) n.graft.forEach((gid,j)=>{ const s=NODES[gid].pos;
+      V.edges[`g${n.id}_${j}`]=el("path",{d:`M ${s.x+TW} ${s.y+TH/2} C ${1555-j*10} ${s.y+TH/2}, ${1555-j*10} ${q.y+TH/2}, ${q.x+TW} ${q.y+TH/2}`,fill:"none",stroke:C.amber,"stroke-width":1.6,"stroke-dasharray":"5 4","marker-end":"url(#arrA)",opacity:0},TL); });
+  }
+  for(const n of NODES){
+    const {x,y}=n.pos, g=el("g",{opacity:0,transform:`translate(${x},${y})`},TL);
+    const col = n.id===0 ? C.violet : (n.acc?C.green:C.red);
+    const fill= n.id===0 ? "#221b48" : (n.acc?"#123326":"#3a1a24");
+    const halo=el("rect",{x:-4,y:-4,width:TW+8,height:TH+8,rx:11,fill:"none",stroke:C.green,"stroke-width":2.5,filter:"url(#glow)",opacity:0},g);
+    el("rect",{width:TW,height:TH,rx:8,fill,stroke:col,"stroke-width":1.4},g);
+    tx(g,7,TH/2,`#${n.id}`,{fill:col,"font-size":11,"font-weight":800});
+    tx(g,33,TH/2,n.idea.length>18?n.idea.slice(0,17)+"…":n.idea,{fill:C.ink,"font-size":9.5});
+    tx(g,TW-6,TH/2-0.5,`${Math.round(n.total)}`,{fill:n.acc?C.green:C.red,"font-size":10.5,"font-weight":700,"text-anchor":"end"});
+    if(n.cls==="macro") el("rect",{x:TW-40,y:-6,width:34,height:12,rx:6,fill:C.amber},g), tx(g,TW-23,0,"macro",{fill:"#0b1020","font-size":8,"font-weight":800,"text-anchor":"middle"});
+    V.tree[n.id]={g,halo};
+  }
+  // plateau marker next to the stalled branch, branch labels
+  const p7=NODES[7].pos, p8=NODES[8].pos;
+  V.plateau=el("g",{opacity:0},TL);
+  el("path",{d:`M ${p7.x+TW+8} ${p7.y+2} q 8 0 8 8 L ${p7.x+TW+16} ${p8.y+TH-10} q 0 8 -8 8`,fill:"none",stroke:C.amber,"stroke-width":1.6},V.plateau);
+  tx(V.plateau,p7.x+TW+24,(p7.y+p8.y+TH)/2-7,"plateau",{fill:C.amber,"font-size":11,"font-weight":800});
+  tx(V.plateau,p7.x+TW+24,(p7.y+p8.y+TH)/2+8,"3 tries, no gain",{fill:C.amber,"font-size":10});
+  V.brA=tx(TL,COLX[0]+TW/2,rowY(4)-0,"",{});
+}
+
+// ------------------------------------------------------------------ render(t)
+function stateAt(t){
+  // the timeline shows the BEST node; tween when a new best appears
+  let curN=NODES[0], prevN=NODES[0];
+  for(const n of NODES) if(n.newBest && t>=n.tApply){ prevN=NODES[n.prevBest]; curN=n; }
+  const p = curN.id===0 ? 1 : ease(clamp((t-curN.tApply)/0.7));
+  return {curN,prevN,p};
+}
+function render(t){
+  const {curN,prevN,p}=stateAt(t);
+  const A=STATE[prevN.id].L, B=STATE[curN.id].L;
+  // bars
+  OPS.forEach((o,i)=>{
+    const v=V.bars[o.id], a=A.R[o.id], b=B.R[o.id];
+    const r={x:lerp(a.x,b.x,p),y:lerp(a.y,b.y,p),w:lerp(a.w,b.w,p),h:lerp(a.h,b.h,p)};
+    const appear = clamp((t-(1.2+i*0.16))/0.4);
+    set(v.g,{opacity:appear, transform:`translate(0,${(1-ease(appear))*-30})`});
+    set(v.r,{x:r.x,y:r.y,width:Math.max(2,r.w),height:r.h});
+    // floors (Director onwards)
+    const fo=clamp((t-T.dir-1)/1.0); const fw=Math.min(r.w,o.floor*SC);
+    set(v.fl,{x:r.x,y:r.y+r.h-Math.min(10,r.h*.3),width:fw,height:Math.min(10,r.h*.3),opacity:fo});
+    // label: only readable in fragmented layout
+    const fragness = curN.id===0 ? 1 : (curN.id===1 ? 1-p : 0);
+    set(v.lab,{x:r.x+2,y:r.y-12-(i%2)*14,opacity:fragness*appear});
+    // hot spots (gap analysis) and changed ops
+    let hot=0;
+    if(t>=T.gap && t<T.loop+0.5 && (o.g==="I"||o.id==="sattn"||o.id==="merge")) hot=0.55+0.45*Math.sin((t-T.gap)*6);
+    for(const n of NODES){ if(n.id===0) continue;
+      const keys=Object.keys(n.d||n.probe||{});
+      if(keys.includes(o.id) && t>=n.t0 && t<n.tApply+1.0) hot=Math.max(hot, t<n.tApply? 0.5+0.5*Math.sin((t-n.t0)*7) : 1-(t-n.tApply));
+    }
+    set(v.hot,{x:r.x-3,y:r.y-3,width:r.w+6,height:r.h+6,opacity:clamp(hot), stroke: hot && t>=T.loop ? C.amber : C.red});
+  });
+  // groups
+  for(const k in V.groups){
+    const gv=V.groups[k]; const ga=A.groups.find(g=>g.k===k), gb=B.groups.find(g=>g.k===k);
+    let op=0, gx=0, gw=0;
+    if(gb && ga){ op=1; gx=lerp(ga.x,gb.x,p); gw=lerp(ga.w,gb.w,p); }
+    else if(gb){ op=p; gx=gb.x; gw=gb.w; }
+    else if(ga){ op=1-p; gx=ga.x; gw=ga.w; }
+    set(gv.g,{opacity:op}); set(gv.r,{x:gx,width:gw}); set(gv.t,{x:gx+12}); gv.t.textContent=(gb||ga||{}).label||"";
+    const crit=(gb||ga||{}).crit; gv.crit.textContent = crit ? `critical path: ${crit} lane` : ""; set(gv.crit,{x:gx+12, opacity: k==="spec" && t>NODES[4].tApply ? 1:0});
+  }
+  // gap annotation
+  const gapOn = t>=T.gap && t<T.loop+0.6;
+  V.gapTxt.textContent = gapOn ? "red boxes: indexer chain + sparse attn sit far above their roofline floor · gaps between bars = 14 launches" : "";
+  // ghost candidate (verify phase)
+  let gh=0;
+  for(const n of NODES){ if(n.id===0) continue;
+    const vs=n.t0+n.dd+0.9;
+    if(t>=vs && t<n.tShow+0.5){ gh=clamp(Math.min((t-vs)/0.3,(n.tShow+0.5-t)/0.3));
+      const col=n.acc?C.green:C.red;
+      set(V.ghostR,{width:n.total*SC,stroke:col}); set(V.ghostT,{x:Math.min(X0+n.total*SC+10,700),fill:col});
+      V.ghostT.textContent = `#${n.id} candidate ${Math.round(n.total)} µs  ${n.acc?(n.newBest?"✓ new best":`✓ faster than base #${n.parent}, best is still #${NODES[n.id-1].bestAfter}`):"✗ "+(n.cand===0?"no gain":"slower")}`; }
+  }
+  set(V.ghost,{opacity:gh});
+  const total = lerp(A.total,B.total,p);
+  set(V.curR,{width:total*SC,opacity:t>=9.4?0.9:0});
+  set(V.roofR,{opacity:clamp((t-T.dir-1.5)/1)}); set(V.roofT,{opacity:clamp((t-T.dir-1.5)/1)});
+
+  // agents
+  let act=null, bub="", bubCol=C.amber;
+  if(t>=T.dir && t<T.ben){ act="director"; bub="lock clock · probe BW / XMX · roofline floor per op → memory-bound"; }
+  else if(t>=T.ben && t<T.gap){ act="benchmark"; bub="reproduce the 14 kernels on real data · freeze golden ULT · node 0"; }
+  else if(t>=T.gap && t<T.loop){ act="design"; bub="gap analysis: what is farthest from roofline? how big are the launch gaps?"; }
+  else if(t>=T.sup && t<T.int){ act="verify"; bub="support shapes 128K / 256K: correct ✓  within 1.5x ✓"; }
+  else if(t>=T.int){ act="integration"; bub="wire into the framework · E2E check · commit"; }
+  else for(const n of NODES){ if(n.id===0) continue; const u=t-n.t0; if(u<0||u>=n.dur) continue;
+    if(u<n.dd){ act="design"; bub = n.revisit ? (u<1.3?"branch #3→#8 stalled (3 tries, no gain) · backtrack in memory":`revisit old node #3 · macro · “${n.idea}”`) : `base #${n.parent} · ${n.cls} · “${n.idea}”`; }
+    else if(u<n.dd+0.9){ act="impl"; bub=`write kernel · build · self-test (${n.cls==="macro"?"12":"5"} inner tries)`; }
+    else { act="verify"; bub = n.acc ? `correct ✓ · ${Math.round(n.total)} µs · ${n.newBest?"new best":"accepted as a branch"}` : `correct ✓ · ${n.cand===0?"no gain":"slower"} → rejected, kept as a leaf`; }
+  }
+  for(const k in V.ag){ const a=V.ag[k], on=k===act;
+    const pulse=on?0.55+0.45*Math.sin(t*6):0;
+    set(a.halo,{opacity:pulse}); set(a.r,{"stroke-opacity":on?1:.55,fill:on?"#24306a":C.card2}); set(a.t,{opacity:on?1:.6}); set(a.s,{opacity:on?1:.6}); }
+  if(act){ const a=V.ag[act]; const w=Math.min(560,Math.max(260,bub.length*12.5)); let cx=a.x+72; cx=clamp(cx,40+w/2+10,1040-w/2-10);
+    set(V.bubble,{opacity:1}); set(V.bubR,{x:cx-w/2,width:w,stroke:a.c}); set(V.bubT,{x:cx}); V.bubT.textContent=bub; }
+  else set(V.bubble,{opacity:0});
+
+  // contract
+  const ci=clamp(t/1.0); set(V.contract,{opacity:ci,transform:`translate(${(1-ease(ci))*-120},0)`});
+  V.supMarks.forEach((m,j)=>set(m,{opacity:clamp((t-T.sup-0.8-j*0.9)/0.4)}));
+
+  // tiles
+  const shown = t>=9.4;
+  V.lat.textContent = shown ? Math.round(total) : "—";
+  V.lanch.textContent = shown ? (curN.id===0?"14 launches + gaps":(B.groups.length>1?"2 launches":"1 launch")) : "";
+  V.spd.textContent = shown ? (BASE/total).toFixed(2)+"x" : "—";
+  const pct = shown ? ROOF/total : (t>=T.dir+1.5? ROOF/BASE*clamp((t-T.dir-1.5)/1):0);
+  set(V.ring,{"stroke-dasharray":`${pct*V.CIRC} ${V.CIRC}`,opacity:pct>0?1:0}); V.ringT.textContent = pct>0? Math.round(pct*100)+"%" : "—";
+  let used=0, cnt=0; for(const n of NODES) if(t>=n.tShow){ used+=COST(n); cnt++; }
+  set(V.bud,{width:128*used/BUDGET}); V.budT.textContent=`${used} / ${BUDGET}`; V.nodesT.textContent = cnt? `${cnt} nodes in memory` : "";
+
+  // tree
+  for(const n of NODES){
+    const o=clamp((t-n.tShow)/0.45), tv=V.tree[n.id];
+    set(tv.g,{opacity:o, transform:`translate(${n.pos.x+(1-ease(o))*30},${n.pos.y})`});
+    const isBest = n.id===curN.id && t>=n.tShow;
+    const N9=NODES[9], revisitOn = n.id===3 && t>=N9.t0+0.6 && t<N9.tShow+0.4;
+    set(tv.halo,{opacity:isBest||revisitOn?0.6+0.4*Math.sin(t*5):0, stroke: revisitOn?C.amber:C.green});
+    if(V.edges[n.id]) set(V.edges[n.id],{opacity: n.revisit ? clamp((t-n.t0-1.3)/0.6) : o});
+    if(n.graft) n.graft.forEach((_,j)=>set(V.edges[`g${n.id}_${j}`],{opacity:clamp((t-n.t0-0.2-j*0.4)/0.5)}));
+  }
+  set(V.plateau,{opacity:clamp((t-NODES[8].tShow)/0.5)});
+  // output contract
+  const oo=clamp((t-T.int-1.2)/0.6); set(V.out,{opacity:oo});
+  const L=[`status: integrated  (commit)`,`launches: 14 → 2`,`speedup ${(BASE/FINAL).toFixed(2)}x vs node 0`,`memory: ${NODES.length} nodes, 2 branches, report.html`];
+  V.outLines.forEach((e,i)=>e.textContent=L[i]);
+  caption(t,curN);
+  // chapters + scrub
+  document.querySelectorAll("#chapters span").forEach((s,i)=>s.classList.toggle("on", t>=CHAPTERS[i][1] && (i===CHAPTERS.length-1 || t<CHAPTERS[i+1][1])));
+  document.getElementById("scrub").value=Math.round(1000*t/T.end);
+}
+
+function caption(t,curN){
+  const c=document.getElementById("caption"); let h="";
+  if(t<T.dir) h=`<b>Input.</b> An upstream agent hands over an Input Contract: one decode layer built from <b>14 fragmented kernels</b> (projections, indexer scoring, top-k, sparse attention, MoE, all-reduce …). Focus = 32K context, support = 128K / 256K, fusion allowed up to ≤ 8 launches.`;
+  else if(t<T.ben) h=`<b>Director.</b> Checks the contract, locks the GPU clock, measures bandwidth and XMX throughput, and computes a <b>roofline floor</b> for every op (hatched part of each bar). Decode reads every weight and the selected KV once per token, so the work is <b>memory-bound</b>: the floor is bytes ÷ bandwidth. Every later step is guided by the distance to that floor.`;
+  else if(t<T.gap) h=`<b>Benchmark.</b> Reproduces the existing kernel chain on real data and freezes a golden ULT, the only judge of correctness and speed. The baseline becomes the root of the memory tree: <b>node 0</b>.`;
+  else if(t<T.loop) h=`<b>Gap analysis.</b> Projections and MoE are already near their floor. The waste is in the <b>indexer chain</b> and <b>sparse attention</b> (far above their floor) and in the gaps between 14 launches. So the first moves are structural: fusion.`;
+  else if(t<NODES[4].t0) h=`<b>KO decides how much to fuse.</b> #1 fuses everything into 1 kernel and removes the gaps. #2 splits into two parallel resident kernels: slower, rejected, but kept in the tree. #3 settles on <b>2 launches</b>: in Spec the projections (P) and the indexer (I) run side by side; the back half K3 is its own kernel.`;
+  else if(t<T.sup){
+    const n=NODES.filter(n=>n.id>0 && t>=n.t0).pop();
+    const done = t>=n.tShow-0.9;
+    if(n.revisit) h=`<b>Revisit an old node.</b> The branch #3 → #8 kept tuning one single-work-group top-k and stalled (three tries, no gain). Design does not push the stuck leaf: it goes back in memory to <b>node #3</b> and opens a new branch with a different structure, “${n.idea}”.`;
+    else h=`<b>Iteration #${n.id}</b> (${n.cls}) · Design picks base node #${n.parent} from memory and proposes one change: “${n.idea}”. Impl writes and builds it; Verify measures it independently`;
+    if(!n.revisit) h += !done?" …": n.acc ? (n.newBest?`: <b>${Math.round(n.total)} µs</b>, faster → accepted, the new best node.`:`: faster than its base → accepted.`) : `: ${n.cand===0?"no gain":"slower"} → rejected, but kept in memory as a leaf.`;
+    if(n.why && done) h+=`<br><span style="color:${n.revisit||n.graft?"#ffb703":"#8a96b8"}">${n.why}</span>`;
+    if(n.graft && done) h+=`<br><span style="color:#ffb703">Why a tree: the old branch was not wasted. Its ideas are grafted onto the new structure, and the new branch overtakes the stalled one.</span>`;
+  }
+  else if(t<T.int) h=`<b>Support shapes.</b> The same kernel must also be correct at 128K and 256K, and no more than 1.5x slower than before there. Passed.`;
+  else h=`<b>Integrate and report.</b> Integration wires the winner back into the framework, runs E2E and commits, then emits the Output Contract and report.html (memory tree + every agent's flow). From 14 fragmented kernels to 2 launches, over two branches of the tree; roofline share from about ${Math.round(ROOF/BASE*100)}% to about 80%.`;
+  c.innerHTML=h;
+}
+
+// ------------------------------------------------------------------ controls
+let S={t:0,playing:true,speed:1,target:null}, last=null;
+const STOPS=[0,T.dir,T.ben,T.gap,...NODES.slice(1).map(n=>n.t0),T.sup,T.int,T.end];
+function frame(ts){ if(last===null) last=ts; const dt=(ts-last)/1000; last=ts;
+  if(S.target!==null){ const d=S.target-S.t, st=dt*8; if(Math.abs(d)<=st){S.t=S.target;S.target=null;} else S.t+=Math.sign(d)*st; }
+  else if(S.playing){ S.t+=dt*S.speed; if(S.t>=T.end){ S.t=T.end; if(LOOP.on){ LOOP.hold+=dt; if(LOOP.hold>=2.5){ S.t=0; LOOP.hold=0; } } else { S.playing=false; setPlay(); } } }
+  render(S.t); requestAnimationFrame(frame); }
+function setPlay(){ document.getElementById("bPlay").textContent=S.playing?"⏸":"▶"; }
+const toggle=()=>{ if(!S.playing&&S.t>=T.end) S.t=0; S.playing=!S.playing; setPlay(); };
+const step=d=>{ S.playing=false; setPlay(); let tg;
+  if(d>0) tg=STOPS.find(s=>s>S.t+0.05); else tg=[...STOPS].reverse().find(s=>s<S.t-0.05);
+  S.target = tg===undefined ? (d>0?T.end:0) : tg; };
+document.getElementById("bPlay").onclick=toggle;
+document.getElementById("bNext").onclick=()=>step(1);
+document.getElementById("bPrev").onclick=()=>step(-1);
+document.getElementById("bReset").onclick=()=>{S.t=0;S.playing=true;S.target=null;setPlay();};
+document.getElementById("speed").oninput=e=>S.speed=+e.target.value;
+document.getElementById("scrub").oninput=e=>{S.playing=false;setPlay();S.target=null;S.t=(+e.target.value/1000)*T.end;};
+window.addEventListener("keydown",e=>{ if(e.code==="Space"){e.preventDefault();toggle();} else if(e.code==="ArrowRight")step(1); else if(e.code==="ArrowLeft")step(-1); else if(e.key==="r"||e.key==="R"){S.t=0;S.playing=true;setPlay();} });
+const chap=document.getElementById("chapters");
+CHAPTERS.forEach(([n,t0])=>{ const s=document.createElement("span"); s.textContent=n; s.onclick=()=>{S.playing=false;setPlay();S.target=null;S.t=t0+0.01;}; chap.appendChild(s); });
+build();
+const LOOP={on:false,hold:0};
+function setLoop(v){ LOOP.on=v; LOOP.hold=0; document.getElementById("bLoop").classList.toggle("on",v); if(v&&!S.playing){ if(S.t>=T.end) S.t=0; S.playing=true; setPlay(); } }
+document.getElementById("bLoop").onclick=()=>setLoop(!LOOP.on);
+window.addEventListener("keydown",e=>{ if(e.key==="l"||e.key==="L") setLoop(!LOOP.on); });
+const qp=new URLSearchParams(location.search); if(qp.get("loop")==="1") setLoop(true); if(qp.has("t")){S.t=+qp.get("t");S.playing=false;setPlay();}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

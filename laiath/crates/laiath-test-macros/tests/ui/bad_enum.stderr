@@ -1,0 +1,5 @@
+error: `wl="WL-99"` is not in the allowed set; permitted values per marker vocabulary (test-markers-schema): WL-01, WL-02, WL-03, WL-04, WL-05, WL-06, WL-07, WL-08, WL-09, WL-10, WL-11, WL-12, WL-13, WL-14, WL-15, WL-16, WL-17, PERF-SWEEP, OFFLOAD-NODEBB, OFFLOAD-RESTART, ALL
+ --> tests/ui/bad_enum.rs:6:20
+  |
+6 | #[laiath_test(wl = "WL-99", suite = "CI", tier = "T2", status = "active", needs_gpu = "no")]
+  |                    ^^^^^^^

@@ -1,0 +1,166 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "step_wait",
+  "rows": [
+   [
+    "step_denied",
+    "c1",
+    "replay-session:main",
+    {
+     "blockers": [
+      "c1"
+     ],
+     "caller": "main",
+     "kind": "step_wait",
+     "standing": false,
+     "type": "implement"
+    },
+    1100.0
+   ],
+   [
+    "hold_opened_step",
+    "c1",
+    "replay-session:main",
+    {
+     "source": "deny",
+     "type": "implement"
+    },
+    1100.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-step-gate: denied (step_wait) — a claim that gates this dispatch is registered, pending or decided, so no decision can be taken for it now and the dispatch is held.\nNEXT: no round is open for it; launch the dispatcher again or decide; send the by-id dispatch prompt below.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: dispatch to implement: 1 blocking claim(s) hold it; filter: none (no claim file): every claim of this session\nDETAIL: otherwise the hold ends at hold_until (at most 1800s; check `python3 .laiath/scripts/claim_funnel.py status <id>`).\nc1 (REGISTERED, none, reversible)\n  hold_until: 1970-01-01T00:48:20Z (claim_funnel.py status c1)\n  no round is open for it; launch the dispatcher again or decide\n  by-id dispatch prompt for c1:\n```json\n[{\"claim_id\": \"c1\"}]\n```\n\nCLAIM-BLOCKS: .laiath/.claim-ledger/blocks/replay-session"
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-1",
+    "text": "seven-claim guard claim seven-claim-guard-1"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c2",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-2",
+    "text": "seven-claim guard claim seven-claim-guard-2"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c3",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-3",
+    "text": "seven-claim guard claim seven-claim-guard-3"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c4",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-4",
+    "text": "seven-claim guard claim seven-claim-guard-4"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1004,
+   "claim_id": "c5",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-5",
+    "text": "seven-claim guard claim seven-claim-guard-5"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1005,
+   "claim_id": "c6",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-6",
+    "text": "seven-claim guard claim seven-claim-guard-6"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "at": 1006,
+   "claim_id": "c7",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:rg -n x"
+    ],
+    "label": "seven-claim-guard-7",
+    "text": "seven-claim guard claim seven-claim-guard-7"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  }
+ ],
+ "name": "step-seven-claim-02-twin-deny",
+ "now": 1100.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "replay-session",
+  "tool_input": {
+   "prompt": "claim_ids: []",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_02"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

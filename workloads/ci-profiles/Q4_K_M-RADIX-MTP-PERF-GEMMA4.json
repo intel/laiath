@@ -1,0 +1,12 @@
+{
+  "_comment": "Gemma 4 26B-A4B-it MTP perf sweep profile (1K-8K). K=2 chained drafting + MainEmbed are the api defaults set in PR #625 (Phase 13b). max-ctx=10240 covers 8K input + 1024 output. per_wl_restart=true for cold-start isolation between context sizes. Radix prefix cache always on. The `gemma-4-26B-A4B-it-MTP.gguf` filename does NOT match the api's sibling auto-detect rule (`<stem>-MTP.gguf` would expect `gemma-4-26B-A4B-it-UD-Q4_K_M-MTP.gguf`), so we pass `--mtp-gguf` explicitly via the {mtp_gguf} substitution.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 10240 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "gemma-4-26B-A4B-it-GGUF",
+  "report_model": "gemma4",
+  "report_group": "MTP",
+  "gguf": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+  "mtp_gguf": "gemma-4-26B-A4B-it-MTP.gguf",
+  "model_id": "gemma-4-26B-A4B-it-UD-Q4_K_M"
+}

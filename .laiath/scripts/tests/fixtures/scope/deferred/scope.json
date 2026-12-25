@@ -1,0 +1,151 @@
+{
+  "conclusions": {
+    "must_do": [
+      {
+        "component": "C1",
+        "name": "widget cache layer",
+        "deliverables": [
+          {
+            "id": "D1",
+            "what": "Add a widget cache layer to the request path"
+          }
+        ]
+      }
+    ],
+    "not_done": [],
+    "not_done_note": "nothing is excluded; the two remaining prd lines are deferred, see deferred",
+    "reference": {
+      "used": [],
+      "not_used": [],
+      "conclusion": "Nothing referenced - the change needs no reference engine"
+    },
+    "assumptions": [],
+    "user_questions": [],
+    "deferred": [
+      {
+        "id": "Q1",
+        "component": "C2",
+        "question": "does the export mode ship with the cache layer?",
+        "route": "design",
+        "missing": "which request-path modules the cache layer touches",
+        "why_scope_cannot": "the touched module list is only known once the cache layer design exists",
+        "design_will_have": "the design stage lists the touched modules and can see whether export needs them",
+        "options": [
+          "include",
+          "exclude"
+        ],
+        "default": "exclude",
+        "plan_decision": {
+          "choice": "exclude",
+          "outcome": "exclude",
+          "basis": "the design lists the touched modules; export needs none of them yet",
+          "by": "auto-decide",
+          "revision": 1
+        }
+      },
+      {
+        "id": "Q2",
+        "component": "C3",
+        "question": "should cached widgets expire?",
+        "route": "user",
+        "missing": "the retention period the requester expects",
+        "why_scope_cannot": "no retention period appears in the prd or in code scope can read",
+        "why_user_only": "the retention period is a product choice the prd does not settle either way",
+        "options": [
+          "include",
+          "exclude"
+        ],
+        "default": "exclude"
+      }
+    ]
+  },
+  "schema": "laiath.scope/v2",
+  "task": "deferred-fixture",
+  "prd_sha256": "5b2b13b46bc78437716ac1dafbee449190ffda8512ee268f673ef2b60b8221fe",
+  "revision": 1,
+  "produced_by": {
+    "agent": "scope",
+    "model": "fixture",
+    "started_at": "2026-10-18T00:00:00Z",
+    "ended_at": "2026-10-18T00:01:00Z",
+    "tool_calls": 1
+  },
+  "decision_log": [],
+  "components": [
+    {
+      "id": "C1",
+      "name": "widget cache layer",
+      "kind": "other",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "Add a widget cache layer"
+        }
+      ],
+      "decision": "include",
+      "rationale": "the first prd line asks for the cache layer",
+      "evidence": [
+        "prd.md:1"
+      ],
+      "deliverables": [
+        {
+          "id": "D1",
+          "what": "Add a widget cache layer to the request path",
+          "source": {
+            "lines": "1",
+            "quote": "Add a widget cache layer"
+          },
+          "requires": [],
+          "requires_reason": "stands alone; needs neither deferred component"
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "synthetic fixture, no reference engine involved"
+      }
+    },
+    {
+      "id": "C2",
+      "name": "export mode",
+      "kind": "other",
+      "source": [
+        {
+          "lines": "3",
+          "quote": "Add an optional export mode"
+        }
+      ],
+      "decision": "deferred",
+      "rationale": "export depends on module information the design stage will have",
+      "evidence": [
+        "prd.md:3"
+      ],
+      "deliverables": [],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "synthetic fixture, no reference engine involved"
+      }
+    },
+    {
+      "id": "C3",
+      "name": "retention setting",
+      "kind": "other",
+      "source": [
+        {
+          "lines": "4",
+          "quote": "Add a retention setting"
+        }
+      ],
+      "decision": "deferred",
+      "rationale": "the retention period is a product choice",
+      "evidence": [
+        "prd.md:4"
+      ],
+      "deliverables": [],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "synthetic fixture, no reference engine involved"
+      }
+    }
+  ],
+  "non_requirement_lines": []
+}

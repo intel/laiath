@@ -1,0 +1,135 @@
+{
+ "expect": {
+  "decision": "block",
+  "free": false,
+  "kind": "author-grammar",
+  "reason": "claim-author-hold: blocked (author-grammar) — the final report has no usable json block with a claims array, a claim-dispositions array and a status object, or one has the wrong shape.\nNEXT: the hook finds nothing of yours running now (a round or child you waited for has ended, or its wait bound is spent), so an empty reply no longer fits; end the report with one fenced json block: {\"claims\": [\"<claim id>\"], \"claim-dispositions\": [], \"status\": {\"state\": \"done\", \"artifact\": \"<repo-relative path of an existing file>\"}}\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.",
+  "rows": [
+   [
+    "bypass",
+    null,
+    null,
+    {
+     "kind": "flag-invalid",
+     "source": "env",
+     "value": "x"
+    },
+    null
+   ],
+   [
+    "hold_opened_author",
+    null,
+    "s1:a1",
+    {
+     "claims": [
+      "c1"
+     ],
+     "owner": "s1:a1"
+    },
+    1100.0
+   ],
+   [
+    "hold_block",
+    null,
+    "s1:a1",
+    {
+     "claims": [
+      "c1"
+     ],
+     "kind": "author-grammar",
+     "n": 1
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ks": [
+  false,
+  "",
+  [
+   [
+    "bypass",
+    {
+     "kind": "flag-invalid",
+     "source": "env",
+     "value": "x"
+    },
+    [
+     "flag-invalid",
+     "x"
+    ]
+   ]
+  ]
+ ],
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "",
+  "session_id": "s1",
+  "waited": false
+ }
+}

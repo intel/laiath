@@ -1,0 +1,8 @@
+---
+id: S-109
+name: "xe2-nbarrier-pipelining"
+description: "name: xe2-nbarrier-pipelining"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/esimd-nbarrier-pipelining/SKILL.md"
+status: active
+---

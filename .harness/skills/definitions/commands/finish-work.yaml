@@ -1,0 +1,27 @@
+---
+id: S-511
+name: "finish-work"
+description: "Pre-commit checklist — lint + test + docs-updated verification before shipping"
+domain: commands
+scope:
+  read:
+    - "**/*.rs"
+    - "**/*.py"
+    - "docs/architecture/authoritative-architecture.md"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "cargo clippy -- -D warnings"
+    - "cargo test"
+    - "git status"
+tags:
+  - "commands"
+  - "pre-commit"
+  - "checklist"
+  - "quality-gate"
+status: active
+source: ".claude/commands/laiath/finish-work.md"
+---

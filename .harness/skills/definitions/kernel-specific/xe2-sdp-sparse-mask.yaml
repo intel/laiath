@@ -1,0 +1,8 @@
+---
+id: S-233
+name: "xe2-sdp-sparse-mask"
+description: "name: xe2-sdp-sparse-mask"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sdp-sparse-mask/SKILL.md"
+status: active
+---

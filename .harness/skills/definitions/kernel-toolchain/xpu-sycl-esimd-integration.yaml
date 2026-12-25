@@ -1,0 +1,8 @@
+---
+id: S-309
+name: "xpu-sycl-esimd-integration"
+description: "name: lightx2v-sycl-esimd-integration"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/xpu-sycl-esimd-integration/SKILL.md"
+status: active
+---

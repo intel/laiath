@@ -1,0 +1,11 @@
+{
+  "shape": [
+    4096,
+    8192
+  ],
+  "dtype": "float16",
+  "latency_ms": 3.319533685,
+  "bandwidth_gbps": 40.43764116826547,
+  "warmup": 20,
+  "iters": 800
+}

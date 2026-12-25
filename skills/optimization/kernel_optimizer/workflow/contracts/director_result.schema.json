@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "director_result.schema.json",
+  "title": "director_agent output — `meta` shape",
+  "description": "Per plan.md item 2: director_agent benchmarks HW and checks whether the input format/content satisfies the Input Contract. Implements the 'machine-checkable, with a refusal path' design principle.",
+  "type": "object",
+  "required": ["verdict", "checks", "hw_benchmark", "pipeline_type", "profiler_tools"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "type": "string", "enum": ["accept", "refuse"] },
+    "refusal_reason": { "type": "string", "description": "Required (non-empty) when verdict='refuse'; omitted/empty on 'accept'." },
+    "pipeline_type": { "type": "string", "enum": ["LAIATH", "flashinfer_bench"], "description": "Echoed straight from INPUT_CONTRACT.meta.pipeline.type after validating it is one of the two supported pipelines -- a shape/value check, not pipeline reasoning. Downstream pipeline-aware roles (benchmark_agent, integration_agent) branch their procedure on this field instead of re-deriving it." },
+    "checks": {
+      "type": "object",
+      "description": "Per-field pass/fail against the Input Contract, so the caller can see exactly what was validated.",
+      "required": ["kernel_combination_valid", "tolerance_well_formed", "tolerance_compatible_with_search", "io_buffers_present", "platform_supported"],
+      "additionalProperties": false,
+      "properties": {
+        "kernel_combination_valid": { "type": "boolean", "description": "No new op/fusion type appears (scope rule)." },
+        "tolerance_well_formed": { "type": "boolean" },
+        "tolerance_compatible_with_search": { "type": "boolean", "description": "false only when the contract pairs an effectively-bit-identical tolerance (cosine_sim >= 0.99999, max_rel_err <= 1e-7, or max_abs_err <= 1e-9) with an op whose arithmetic has an XMX-computable or reduction-heavy core (matmul-family or any reduction over a contracted dimension) -- the classes where a correct optimized candidate may legitimately change summation order (DPAS systolic reordering, fused dequant-dot, split-K) and bit-identity is therefore NOT guaranteeable. false => verdict must be refuse with refusal_recommendation filled. True on either condition alone (XMX-class op with loose tolerance, or bit-identical tolerance on a non-reduce op) is not a refusal." },
+        "io_buffers_present": { "type": "boolean", "description": "All declared .bin files exist and their sizes match shape*dtype." },
+        "platform_supported": { "type": "boolean" },
+        "module_contract_valid": { "type": "boolean", "description": "Module contracts only (kernel.stages present, or a module-class op_kind): stages listed, fusion_scope valid, and a perf yardstick exists -- baseline.stage_chain, or baseline.kind existing_kernel, or baseline.no_chain_reason. false => refuse (director_agent.md step 1.6). Omitted for single-kernel contracts." },
+        "tp_ready": { "type": "boolean", "description": "platform.tp contracts only: tp.size devices of the declared platform present, peer access between every pair confirmed by the probe, each card's PCIe link at its maximum speed/width, no foreign process on any rank's card, harness supported. false => refuse naming the failing item (director_agent.md step 1.7). Omitted without platform.tp." }
+      }
+    },
+    "mega_candidate": {
+      "type": "object",
+      "description": "Advisory, never a refusal (director_agent.md step 1.6): whether this contract is a candidate for ONE resident kernel per call (megakernel / monokernel). design_agent reads it; it does not override fusion_scope.",
+      "required": ["flag", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "flag": { "type": "boolean" },
+        "reason": { "type": "string", "description": "The signals behind the flag, in one or two sentences (e.g. 'whole decoder layer at decode, 1 token per step, 14 baseline kernels, gap 36% of the call')." },
+        "tokens_per_step": { "type": "integer", "description": "batch x seq_q (x draft tokens for a spec-decode verify) -- the megakernel's gain shrinks with rows, ~parity at 8 on Xe2." },
+        "blocked_by": { "type": "string", "enum": ["none", "fusion_scope_keep_stages", "device_core_count", "prefill_shape"], "description": "Why a flagged candidate cannot be followed in this run, if so." }
+      }
+    },
+    "refusal_recommendation": {
+      "type": "object",
+      "description": "Required (non-empty) when verdict='refuse' with checks.tolerance_compatible_with_search=false; omitted otherwise. Gives the upstream caller the concrete relaxation to discuss and re-trigger with -- director never picks the value unilaterally, it proposes and asks.",
+      "required": ["tolerance_current", "tolerance_recommended", "rationale"],
+      "additionalProperties": false,
+      "properties": {
+        "tolerance_current": { "type": "object", "description": "The contract's declared tolerance, echoed verbatim.", "properties": { "metric": { "type": "string" }, "value": { "type": "number" } } },
+        "tolerance_recommended": { "type": "object", "description": "A concrete proposal for upstream to discuss -- NOT a repo default, a discussion value. e.g. cosine_sim 0.999 (very loose: ~4.5% relative L2 budget vs DPAS-vs-scalar's measured ~1e-4..1e-3), or max_rel_err 1e-3 (NOT 1e-4: the golden ULT's rel-err formula has a 1e-4 absolute floor and DPAS-vs-scalar per-element deviation approaches 1e-4, so 1e-4 sits on the boundary and risks false failures), or max_abs_err 1e-3 x expected output magnitude.", "properties": { "metric": { "type": "string" }, "value": { "type": "number" } } },
+        "rationale": { "type": "string", "description": "Why the declared tolerance blocks legitimate search directions for this op class: reordered reduction / DPAS systolic summation / fused dequant-dot cannot be bit-identical, and a bit-identical gate silently confines the search to the baseline's scalar skeleton (the observed failure mode)." },
+        "bit_identical_hard_requirement": { "type": "boolean", "description": "Upstream must state this explicitly: if bit-identical output is a hard product constraint (e.g. an argmax-stability requirement), the contract should SAY so and the search will exclude DPAS/reorder directions by construction instead of discovering the conflict after burning attempts." }
+      }
+    },
+    "profiler_tools": {
+      "type": "object",
+      "description": "director_agent.md step 2.8: which profilers can run on the execution host, probed AFTER sourcing the build's oneAPI env, with real GPU collections on a probe exe (gpu-hotspots overview + source-analysis stall sampling, with -knob target-gpu=<dGPU> on a multi-adapter host), ocloc asm and vtune-lite as the alternative. The driver derives profiler_level (full = counters: vtune.gpu_collection_ok or vtune_lite.metrics_ok; stall_asm = stall sampling and/or asm; none) and passes it to benchmark / design / verify; shown in report.html and returned with profiler_warnings. Never a refusal reason; optimization_strategy.require_profiler=true makes the driver stop with final_status stopped_profiler_unavailable below full. Refused before the probe ran: probed=false with the reason.",
+      "required": ["probed"],
+      "additionalProperties": false,
+      "properties": {
+        "probed": { "type": "boolean" },
+        "reason": { "type": "string", "description": "Required when probed is false." },
+        "env_setup": { "type": "string", "description": "The exact environment command the probe ran after (e.g. source /opt/intel/oneapi/setvars.sh --force < /dev/null)." },
+        "vtune": { "type": "object", "additionalProperties": false, "required": ["available"], "properties": { "available": { "type": "boolean" }, "version": { "type": "string" }, "gpu_collection_ok": { "type": "boolean", "description": "A gpu-hotspots collect (characterization-mode=overview, the metric set measured to work on B70; compute-extended / full-compute may fail there) on the probe exe exited 0 and its computing-task export has a probe-kernel row with XVE / EU-array data." }, "stall_sampling_ok": { "type": "boolean", "description": "gpu-hotspots -knob profiling-mode=source-analysis -knob source-analysis=stall-sampling on the probe exe exited 0 with stall data." }, "metric_sets_ok": { "type": "array", "items": { "type": "string" }, "description": "Every characterization-mode that worked (overview, instruction-count, global-memory-accesses, compute-extended, ...): verify collects these." }, "target_gpu": { "type": "string", "description": "The -knob target-gpu value used (multi-adapter hosts)." }, "reason": { "type": "string", "description": "Required when available is false or the collection check failed: where it was looked for after setvars, or the exit code and first error line." } } },
+        "vtune_lite": { "type": "object", "additionalProperties": false, "required": ["available"], "properties": { "available": { "type": "boolean" }, "version": { "type": "string" }, "device_timing_ok": { "type": "boolean", "description": "vtune-lite --device-timing on the probe exe printed a per-kernel timing table." }, "metrics_ok": { "type": "boolean", "description": "vtune-lite -q -g ComputeBasic on the probe exe produced metric rows." }, "stall_ok": { "type": "boolean", "description": "--metric-list lists EuStallSampling and --stall-sampling produced a stall CSV." }, "reason": { "type": "string", "description": "Required when available is false or the collection check failed: where it was looked for after setvars, or the exit code and first error line." } } },
+        "count_launches": { "type": "object", "additionalProperties": false, "properties": { "ur_trace_ok": { "type": "boolean", "description": "count_launches.py --probe-exe printed COUNT_LAUNCHES_PROBE ok=1." }, "reason": { "type": "string" } } },
+        "asm_ok": { "type": "boolean", "description": "ocloc disasm of the probe exe's zebin produced a .asm file." },
+        "level": { "type": "string", "enum": ["full", "stall_asm", "none"], "description": "director's own reading; the driver re-derives it from the booleans above." },
+        "preflight": { "type": "string", "description": "tools/profiler_preflight.sh summary (PREFLIGHT_EXPECTED_LEVEL + every MISSING line); full output in TRACE_DIR/profiler_preflight.txt." },
+        "profiler_warnings": {
+          "type": "array",
+          "description": "One entry per item missing for the full level, with the exact fix and who can apply it (sudo / docker = the user before the run; agent = KO itself, e.g. a vtune-lite build or -knob target-gpu). Returned in every final result; the calling pipeline must report them (user_discipline.md Rule 15).",
+          "items": { "type": "object", "additionalProperties": false, "required": ["item", "fix"], "properties": { "item": { "type": "string" }, "missing": { "type": "string" }, "fix": { "type": "string" }, "needs": { "type": "string", "enum": ["sudo", "docker", "agent", "none"] } } }
+        }
+      }
+    },
+    "cache_lint": { "type": "array", "items": { "type": "string" }, "description": "director_agent.md step 1.8 (advisory, never a refusal): shared golden-ULT inputs (sweep:false, or a stated touched_bytes_per_call below 4 x L3) without sweep_justification. benchmark_agent must make their touched slice cold or justify it; the driver rejects a warm unjustified one after the benchmark." },
+    "hw_benchmark": {
+      "type": "object",
+      "description": "The HW benchmark director_agent runs to confirm the declared platform is actually reachable/consistent: frequency-locks the GPU, measures real BW/XVE/XMX throughput via native probes, and validates against the resolved skills/HW/<platform>/SKILL.md's locked-clock numbers (bmg-b70 @2600 MHz for Xe2-BMG B70, xe3-ptl-12xe-b390 @2100 MHz for Xe3-PTL 12XE, bmg-b60 @2400 MHz for Xe2-BMG B60, bmg-b65 @2000 MHz for Xe2-BMG B65).",
+      "required": ["ran", "device_detected"],
+      "additionalProperties": false,
+      "properties": {
+        "ran": { "type": "boolean" },
+        "device_detected": { "type": "string" },
+        "matches_declared_platform": { "type": "boolean" },
+        "locked_freq_mhz": { "type": "number", "description": "The frequency the lock converged on (B70: target 2600; PTLH: target 2100; B60: target 2400; B65: target 2000). On Linux the lock is tools/lock_freq.sh on the DRM card of the run's device (tools/xpu_card/xpu_card.exe). On Windows without a frequency-lock tool, the clock actually observed." },
+        "freq_stable": { "type": "boolean", "description": "The frequency lock reported LOCK_OK (exit 0) at the target frequency; false when no lock tool was available and the probes ran at the unlocked clock. No live mid-run drop monitoring is performed -- clpeak (the only probe long/heavy enough to reproduce this box's transient throttling) is no longer run, see measured_xve_tflops." },
+        "measured_bw_gbps": { "type": "number", "description": "tools/bw_probe/bw_probe.exe's BW_PROBE_SUSTAINED_GBPS reading (256MB steady-state pass) -- not BW_PROBE_MIN_GBPS, which is a conservative all-buffer-sizes floor, not a peak-BW estimate." },
+        "measured_xve_tflops": { "type": "number", "description": "Derived as measured_xmx_tflops / 4 (a fixed architectural ratio approximation documented in the resolved skills/HW/<platform>/SKILL.md), NOT an independent measurement -- clpeak is no longer run (its long compute sweep was the sole recurring source of the old PTLH box's transient GPU throttling and dominated this step's wall-clock cost)." },
+        "measured_xmx_tflops": { "type": "number", "description": "tools/xmx_probe/xmx_probe.exe's XMX_PROBE_TFLOPS reading." },
+        "freq_lock": {
+          "type": "object",
+          "description": "Where the clock lock lives, so the driver undoes it on every exit path (director_agent.md step 1). locked=false when no lock was taken.",
+          "required": ["locked"],
+          "additionalProperties": false,
+          "properties": {
+            "locked": { "type": "boolean" },
+            "os": { "type": "string", "enum": ["linux", "windows"] },
+            "where": { "type": "string", "enum": ["local", "exec_container", "exec_host"] },
+            "state_file": { "type": "string" },
+            "card": { "type": "integer" },
+            "locked_mhz": { "type": "number" },
+            "tool_path": { "type": "string" },
+            "extra_locks": {
+              "type": "array",
+              "description": "platform.tp only: the locks of the other ranks' cards, same fields as this object (one state_file per card). The driver restores every one of them.",
+              "items": {
+                "type": "object",
+                "required": ["card", "state_file"],
+                "properties": {
+                  "card": { "type": "integer" },
+                  "state_file": { "type": "string" },
+                  "locked_mhz": { "type": "number" },
+                  "where": { "type": "string", "enum": ["local", "exec_container", "exec_host"] },
+                  "tool_path": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "within_expected_range": { "type": "boolean", "description": "All of measured_bw_gbps/measured_xve_tflops/measured_xmx_tflops fall within +-20% of the resolved skills/HW/<platform>/SKILL.md's locked-clock figures (bmg-b70 @2600 MHz: XMX ~155 TFLOPS, 4-chain probe; xe3-ptl-12xe-b390 @2100 MHz: XMX 50.4 TFLOPS; bmg-b65 @2000 MHz: XMX ~81.9 TFLOPS, BW ~589 GB/s)." }
+      }
+    },
+    "lite_mode_fit": {
+      "type": "object",
+      "description": "Only when the driver passed lite_mode_requested: true (user_discipline.md Rule 11): roofline.json's lite_mode_fit copied verbatim, plus a one-sentence warning when simple=false. Advisory only -- never affects verdict.",
+      "required": ["simple"],
+      "additionalProperties": false,
+      "properties": {
+        "simple": { "type": "boolean", "description": "max(compute_ms, memory_ms) / min(compute_ms, memory_ms) >= 100, i.e. ROI table rows 1-2 (extreme_mem_bound_100x/_1000x) or 12-15 (extreme_compute_bound_*)." },
+        "dominance_ratio": { "type": "number" },
+        "bound": { "type": "string", "enum": ["memory", "compute"] },
+        "rule": { "type": "string" },
+        "warning": { "type": "string", "description": "Set when simple=false: why lite mode will likely not reach the target on this kernel and that a full-mode run is recommended." }
+      }
+    }
+  }
+}

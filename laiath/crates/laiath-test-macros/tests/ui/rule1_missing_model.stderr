@@ -1,0 +1,13 @@
+error: `#[laiath_test]` missing required key `model` (per marker vocabulary test-markers-schema)
+  --> tests/ui/rule1_missing_model.rs:7:1
+   |
+7  | / #[laiath_test(
+8  | |     wl = "WL-04",
+9  | |     suite = "CI",
+10 | |     tier = "T2",
+11 | |     status = "active",
+12 | |     needs_gpu = "no"
+13 | | )]
+   | |__^
+   |
+   = note: this error originates in the attribute macro `laiath_test` (in Nightly builds, run with -Z macro-backtrace for more info)

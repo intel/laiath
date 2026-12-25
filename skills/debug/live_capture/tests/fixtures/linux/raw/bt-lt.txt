@@ -1,0 +1,714 @@
+[New LWP 145]
+[New LWP 144]
+[New LWP 143]
+[New LWP 142]
+[New LWP 141]
+[New LWP 140]
+[New LWP 139]
+[New LWP 138]
+[New LWP 137]
+[New LWP 136]
+[New LWP 135]
+[New LWP 134]
+[New LWP 133]
+[New LWP 132]
+[New LWP 131]
+[New LWP 128]
+[New LWP 123]
+[New LWP 118]
+[New LWP 116]
+[New LWP 114]
+[New LWP 107]
+[New LWP 106]
+[New LWP 103]
+[New LWP 99]
+[New LWP 98]
+[New LWP 96]
+[New LWP 94]
+[New LWP 92]
+[New LWP 88]
+[New LWP 86]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x00007c4a3dbbad71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+warning: Missing auto-load script at offset 0 in section .debug_gdb_scripts
+of file /exp/hang/target/lt/hang.
+Use `info auto-load python-scripts [REGEXP]' to list them.
+
+Thread 31 (Thread 0x7c4a3db1f6c0 (LWP 86) "spin-0"):
+#0  _mm_pause () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/../../stdarch/crates/core_arch/src/x86/sse2.rs:25
+#1  spin_loop () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/hint.rs:279
+#2  spin_worker () at src/main.rs:10
+#3  0x00005e8de6df6586 in {closure#1} () at src/main.rs:36
+#4  __rust_begin_short_backtrace<hang::main::{closure_env#1}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#5  0x00005e8de6df55ec in {closure#0}<hang::main::{closure_env#1}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#6  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#1}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#7  do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#1}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#8  try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#1}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#9  catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#1}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#10 {closure#1}<hang::main::{closure_env#1}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#11 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#1}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#12 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#13 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#14 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#15 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#16 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 30 (Thread 0x7c4a3d91e6c0 (LWP 88) "mtx-holder"):
+#0  0x00007c4a3dc0eadf in clock_nanosleep () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007c4a3dc1ba27 in nanosleep () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00005e8de6e142a0 in std::sys::pal::unix::thread::Thread::sleep () at library/std/src/sys/pal/unix/thread.rs:265
+#3  std::thread::sleep () at library/std/src/thread/mod.rs:887
+#4  0x00005e8de6df6eaa in mutex_holder () at src/main.rs:24
+#5  0x00005e8de6df6566 in {closure#2} () at src/main.rs:38
+#6  __rust_begin_short_backtrace<hang::main::{closure_env#2}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#7  0x00005e8de6df536c in {closure#0}<hang::main::{closure_env#2}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#8  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#2}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#9  do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#2}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#10 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#2}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#11 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#2}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#12 {closure#1}<hang::main::{closure_env#2}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#13 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#2}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#14 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#15 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#17 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#18 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 29 (Thread 0x7c4a3d7176c0 (LWP 92) "mtx-blocked"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6df2be6 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::mutex::futex::Mutex::lock_contended () at library/std/src/sys/sync/mutex/futex.rs:57
+#3  0x00005e8de6df7057 in lock () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/sync/mutex/futex.rs:29
+#4  lock<u32> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/mutex.rs:437
+#5  mutex_blocked () at src/main.rs:28
+#6  0x00005e8de6df65d6 in {closure#3} () at src/main.rs:40
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#3}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df586c in {closure#0}<hang::main::{closure_env#3}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#3}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#3}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#3}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#3}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#3}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#3}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 28 (Thread 0x7c4a3d5166c0 (LWP 94) "cv-3"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 27 (Thread 0x7c4a3d3156c0 (LWP 96) "cv-4"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 26 (Thread 0x7c4a3d1116c0 (LWP 98) "cv-5"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 25 (Thread 0x7c4a3cf0d6c0 (LWP 99) "cv-6"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 24 (Thread 0x7c4a3cd0c6c0 (LWP 103) "cv-7"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 23 (Thread 0x7c4a3cb086c0 (LWP 106) "cv-8"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 22 (Thread 0x7c4a3c9076c0 (LWP 107) "cv-9"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 21 (Thread 0x7c4a3c7066c0 (LWP 114) "cv-10"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 20 (Thread 0x7c4a3c4ff6c0 (LWP 116) "cv-11"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 19 (Thread 0x7c4a3c2f86c0 (LWP 118) "cv-12"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 18 (Thread 0x7c4a0bfff6c0 (LWP 123) "cv-13"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 17 (Thread 0x7c4a0bdfe6c0 (LWP 128) "cv-14"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 16 (Thread 0x7c4a0bbfd6c0 (LWP 131) "cv-15"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 15 (Thread 0x7c4a0b9fc6c0 (LWP 132) "cv-16"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 14 (Thread 0x7c4a0b7fb6c0 (LWP 133) "cv-17"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 13 (Thread 0x7c4a0b5fa6c0 (LWP 134) "cv-18"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 12 (Thread 0x7c4a0b3f96c0 (LWP 135) "cv-19"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 11 (Thread 0x7c4a0b1f86c0 (LWP 136) "cv-20"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 10 (Thread 0x7c4a0aff76c0 (LWP 137) "cv-21"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 9 (Thread 0x7c4a0adf66c0 (LWP 138) "cv-22"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 8 (Thread 0x7c4a0abf56c0 (LWP 139) "cv-23"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 7 (Thread 0x7c4a0a9f46c0 (LWP 140) "cv-24"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 6 (Thread 0x7c4a0a7f36c0 (LWP 141) "cv-25"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 5 (Thread 0x7c4a0a5f26c0 (LWP 142) "cv-26"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 4 (Thread 0x7c4a0a3f16c0 (LWP 143) "cv-27"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 3 (Thread 0x7c4a0a1f06c0 (LWP 144) "cv-28"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 2 (Thread 0x7c4a09fef6c0 (LWP 145) "cv-29"):
+#0  0x00007c4a3dc4928d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005e8de6e1d0d5 in std::sys::pal::unix::futex::futex_wait () at library/std/src/sys/pal/unix/futex.rs:72
+#2  std::sys::sync::condvar::futex::Condvar::wait_optional_timeout () at library/std/src/sys/sync/condvar/futex.rs:49
+#3  std::sys::sync::condvar::futex::Condvar::wait () at library/std/src/sys/sync/condvar/futex.rs:33
+#4  0x00005e8de6df6cc9 in wait<bool> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sync/poison/condvar.rs:191
+#5  condvar_waiter () at src/main.rs:18
+#6  0x00005e8de6df6576 in {closure#4} () at src/main.rs:44
+#7  __rust_begin_short_backtrace<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df5aec in {closure#0}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:559
+#9  call_once<(), std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/panic/unwind_safe.rs:272
+#10 do_call<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:589
+#11 try<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panicking.rs:552
+#12 catch_unwind<core::panic::unwind_safe::AssertUnwindSafe<std::thread::{impl#0}::spawn_unchecked_::{closure#1}::{closure_env#0}<hang::main::{closure_env#4}, ()>>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/panic.rs:359
+#13 {closure#1}<hang::main::{closure_env#4}, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:557
+#14 call_once<std::thread::{impl#0}::spawn_unchecked_::{closure_env#1}<hang::main::{closure_env#4}, ()>, ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#15 0x00005e8de6e1bcdb in alloc::boxed::{impl#28}::call_once<(), dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#16 alloc::boxed::{impl#28}::call_once<(), alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output=()>, alloc::alloc::Global>, alloc::alloc::Global> () at library/alloc/src/boxed.rs:1966
+#17 std::sys::pal::unix::thread::{impl#2}::new::thread_start () at library/std/src/sys/pal/unix/thread.rs:97
+#18 0x00007c4a3dbbeaa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007c4a3dc4ba64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 1 (Thread 0x7c4a3db20bc0 (LWP 83) "hang"):
+#0  0x00007c4a3dbbad71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007c4a3dbc07a3 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00005e8de6e1be31 in std::sys::pal::unix::thread::Thread::join () at library/std/src/sys/pal/unix/thread.rs:309
+#3  0x00005e8de6df3c55 in join<()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:1742
+#4  0x00005e8de6df79a3 in join<()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/thread/mod.rs:1897
+#5  main () at src/main.rs:46
+#6  0x00005e8de6df65c3 in call_once<fn(), ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/core/src/ops/function.rs:250
+#7  __rust_begin_short_backtrace<fn(), ()> () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/sys/backtrace.rs:152
+#8  0x00005e8de6df6559 in std::rt::lang_start::{{closure}} () at /rustc/6b00bc3880198600130e1cf62b8f8a93494488cc/library/std/src/rt.rs:199
+#9  0x00005e8de6e136c4 in core::ops::function::impls::{impl#2}::call_once<(), (dyn core::ops::function::Fn<(), Output=i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe)> () at library/core/src/ops/function.rs:284
+#10 std::panicking::try::do_call<&(dyn core::ops::function::Fn<(), Output=i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe), i32> () at library/std/src/panicking.rs:589
+#11 std::panicking::try<i32, &(dyn core::ops::function::Fn<(), Output=i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe)> () at library/std/src/panicking.rs:552
+#12 std::panic::catch_unwind<&(dyn core::ops::function::Fn<(), Output=i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe), i32> () at library/std/src/panic.rs:359
+#13 std::rt::lang_start_internal::{closure#0} () at library/std/src/rt.rs:168
+#14 std::panicking::try::do_call<std::rt::lang_start_internal::{closure_env#0}, isize> () at library/std/src/panicking.rs:589
+#15 std::panicking::try<isize, std::rt::lang_start_internal::{closure_env#0}> () at library/std/src/panicking.rs:552
+#16 std::panic::catch_unwind<std::rt::lang_start_internal::{closure_env#0}, isize> () at library/std/src/panic.rs:359
+#17 std::rt::lang_start_internal () at library/std/src/rt.rs:164
+#18 0x00005e8de6df7e4c in main ()
+[Inferior 1 (process 83) detached]

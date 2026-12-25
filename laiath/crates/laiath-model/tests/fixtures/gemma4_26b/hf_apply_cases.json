@@ -1,0 +1,851 @@
+[
+  {
+    "id": "c01",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c02",
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "get_time",
+          "description": "Get local time.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "timezone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "timezone"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c03",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "system",
+        "content": "Answer in one sentence."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c04",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\": \"Paris\", \"unit\": \"celsius\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "{\"temperature\": 18, \"condition\": \"cloudy\"}"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c05",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "user",
+        "content": "Weather in Paris and the time in Tokyo?"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\": \"Paris\", \"unit\": \"celsius\"}"
+            }
+          },
+          {
+            "id": "call_2",
+            "type": "function",
+            "function": {
+              "name": "get_time",
+              "arguments": "{\"timezone\": \"Asia/Tokyo\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_2",
+        "content": "09:30"
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "18 and cloudy"
+      },
+      {
+        "role": "assistant",
+        "content": "Paris is 18 C and cloudy; Tokyo is 09:30."
+      },
+      {
+        "role": "user",
+        "content": "Thanks, and what about Berlin?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "get_time",
+          "description": "Get local time.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "timezone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "timezone"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c06",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Book 3 days in Rome."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "book_trip",
+              "arguments": "{\"destination\": \"Rome\", \"days\": 3, \"budget\": 1200.5, \"refundable\": true, \"class\": \"economy\", \"traveler\": {\"name\": \"Ann\", \"age\": 41, \"address\": {\"city\": \"Oslo\", \"zip\": \"0150\"}}, \"stops\": [\"Milan\", \"Florence\"], \"scores\": [1.5, 2]}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "booked"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "book_trip",
+          "description": "Book a trip.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "destination": {
+                "type": "string",
+                "description": "Where to go"
+              },
+              "days": {
+                "type": "integer",
+                "description": "Number of days"
+              },
+              "budget": {
+                "type": "number"
+              },
+              "refundable": {
+                "type": "boolean"
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "economy",
+                  "business",
+                  "first"
+                ]
+              },
+              "traveler": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "age": {
+                    "type": "integer"
+                  },
+                  "address": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      },
+                      "zip": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              },
+              "stops": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scores": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "destination",
+              "days"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c07",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\": \"Paris\", \"unit\": \"celsius\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "{\"temperature\": 18, \"condition\": \"cloudy\", \"wind\": {\"kph\": 12, \"dir\": \"NW\"}, \"alerts\": []}"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c08",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are a weather assistant. Use the tools when needed."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true,
+    "enable_thinking": false
+  },
+  {
+    "id": "c09",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are reviewing the following Python codebase. ```python\ndef binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Find target in sorted array, return index or -1.\"\"\"\n    lo, hi = 0, len(arr) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if arr[mid] == target:\n            return mid\n        elif arr[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1\n\ndef merge_sort(arr: list[int]) -> list[int]:\n    \"\"\"Sort array using merge sort algorithm.\"\"\"\n    if len(arr) <= 1:\n        return arr\n    mid = len(arr) // 2\n    left = merge_sort(arr[:mid])\n    right = merge_sort(arr[mid:])\n    return _merge(left, right)\n\ndef _merge(left: list[int], right: list[int]) -> list[int]:\n    result = []\n    i = j = 0\n    while i < len(left) and j < len(right):\n        if left[i] <= right[j]:\n            result.append(left[i])\n            i += 1\n        else:\n            result.append(right[j])\n            j += 1\n    result.extend(left[i:])\n    result.extend(right[j:])\n    return result\n\nfrom collections import deque\n\ndef bfs_shortest_path(graph: dict[str, list[str]], start: str, end: str) -> list[str]:\n    \"\"\"Find shortest path in unweighted graph using BFS.\"\"\"\n    if start == end:\n        return [start]\n    visited = {start}\n    queue = deque([(start, [start])])\n    while queue:\n        node, path = queue.popleft()\n        for neighbor in graph.get(node, []):\n            if neighbor == end:\n                return path + [neighbor]\n            if neighbor not in visited:\n                visited.add(neighbor)\n                queue.append((neighbor, path + [neighbor]))\n    return []\n\ndef bfs_connected_components(graph: dict[str, list[str]]) -> list[set[str]]:\n    \"\"\"Find all connected components in undirected graph.\"\"\"\n    visited = set()\n    components = []\n    for node in graph:\n        if node not in visited:\n            component = set()\n            queue = deque([node])\n            while queue:\n                current = queue.popleft()\n                if current in visited:\n                    continue\n                visited.add(current)\n                component.add(current)\n                for neighbor in graph.get(current, []):\n                    if neighbor not in visited:\n                        queue.append(neighbor)\n            components.append(component)\n    return components\n\ndef knapsack_01(weights: list[int], values: list[int], capacity: int) -> int:\n    \"\"\"Solve 0/1 knapsack problem using dynamic programming.\"\"\"\n    n = len(weights)\n    dp = [[0] * (capacity + 1) for _ in range(n + 1)]\n    for i in range(1, n + 1):\n        for w in range(capacity + 1):\n            dp[i][w] = dp[i - 1][w]\n            if weights[i - 1] <= w:\n                dp[i][w] = max(dp[i][w], dp[i - 1][w - weights[i - 1]] + values[i - 1])\n    # Backtrack to find selected items\n    selected = []\n    w = capacity\n    for i in range(n, 0, -1):\n        if dp[i][w] != dp[i - 1][w]:\n            selected.append(i - 1)\n            w -= weights[i - 1]\n    return dp[n][capacity], selected[::-1]\n\ndef longest_increasing_subsequence(nums: list[int]) -> list[int]:\n    \"\"\"Find longest increasing subsequence using patience sorting.\"\"\"\n    if not nums:\n        return []\n    tails = []\n    indices = []\n    parent = [-1] * len(nums)\n    for i, num in enumerate(nums):\n        lo, hi = 0, len(tails)\n        while lo < hi:\n            mid = (lo + hi) // 2\n            if tails[mid] < num:\n                lo = mid + 1\n            else:\n                hi = mid\n        if lo == len(tails):\n            tails.append(num)\n            indices.append(i)\n        else:\n            tails[lo] = num\n            indices[lo] = i\n        parent[i] = indices[lo - 1] if lo > 0 else -1\n    result = []\n    idx = indices[len(tails) - 1]\n    while idx != -1:\n        result.append(nums[idx])\n        idx = parent[idx]\n    return result[::-1]\n\nclass TrieNode:\n    def __init__(self):\n        self.children: dict[str, \"TrieNode\"] = {}\n        self.is_end = False\n        self.count = 0\n\nclass Trie:\n    \"\"\"Prefix tree for efficient string operations.\"\"\"\n    def __init__(self):\n        self.root = TrieNode()\n\n    def insert(self, word: str) -> None:\n        node = self.root\n        for char in word:\n            if char not in node.children:\n                node.children[char] = TrieNode()\n            node = node.children[char]\n        node.is_end = True\n        node.count += 1\n\n    def search(self, word: str) -> bool:\n        node = self._find_node(word)\n        return node is not None and node.is_end\n\n    def starts_with(self, prefix: str) -> list[str]:\n        node = self._find_node(prefix)\n        if node is None:\n            return []\n        results = []\n        self._collect(node, prefix, results)\n        return results\n\n    def _find_node(self, prefix: str) -> TrieNode | None:\n        node = self.root\n        for char in prefix:\n            if char not in node.children:\n                return None\n            node = node.children[char]\n        return node\n\n    def _collect(self, node: TrieNode, prefix: str, results: list[str]) -> None:\n        if node.is_end:\n            results.append(prefix)\n        for char, child in sorted(node.children.items()):\n            self._collect(child, prefix + char, results)\n\n    def count_prefix(self, prefix: str) -> int:\n        node = self._find_node(prefix)\n        if node is None:\n            return 0\n        return self._count_all(node)\n\n    def _count_all(self, node: TrieNode) -> int:\n        total = node.count\n        for child in node.children.values():\n            total += self._count_all(child)\n        return total\n\ndef matrix_multiply(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:\n    \"\"\"Multiply two matrices.\"\"\"\n    rows_a, cols_a = len(a), len(a[0])\n    rows_b, cols_b = len(b), len(b[0])\n    assert cols_a == rows_b, \"Incompatible dimensions\"\n    result = [[0.0] * cols_b for _ in range(rows_a)]\n    for i in range(rows_a):\n        for j in range(cols_b):\n            for k in range(cols_a):\n                result[i][j] += a[i][k] * b[k][j]\n    return result\n\ndef matrix_transpose(m: list[list[float]]) -> list[list[float]]:\n    \"\"\"Transpose a matrix.\"\"\"\n    rows, cols = len(m), len(m[0])\n    return [[m[i][j] for i in range(rows)] for j in range(cols)]\n\ndef gaussian_elimination(matrix: list[list[float]]) -> list[float]:\n    \"\"\"Solve linear system using Gaussian elimination with partial pivoting.\"\"\"\n    n = len(matrix)\n    aug = [row[:] for row in matrix]\n    for col in range(n):\n        max_row = col\n        for row in range(col + 1, n):\n            if abs(aug[row][col]) > abs(aug[max_row][col]):\n                max_row = row\n        aug[col], aug[max_row] = aug[max_row], aug[col]\n        if abs(aug[col][col]) < 1e-12:\n            continue\n        for row in range(col + 1, n):\n            factor = aug[row][col] / aug[col][col]\n            for j in range(col, n + 1):\n                aug[row][j] -= factor * aug[col][j]\n    solution = [0.0] * n\n    for i in range(n - 1, -1, -1):\n        solution[i] = aug[i][n]\n        for j in range(i + 1, n):\n            solution[i] -= aug[i][j] * solution[j]\n        solution[i] /= aug[i][i]\n    return solution\n\nclass MinHeap:\n    \"\"\"Min-heap implementation with decrease-key support.\"\"\"\n    def __init__(self):\n        self._data: list[tuple[float, any]] = []\n        self._index_map: dict[any, int] = {}\n\n    def push(self, priority: float, item: any) -> None:\n        self._data.append((priority, item))\n        idx = len(self._data) - 1\n        self._index_map[item] = idx\n        self._bubble_up(idx)\n\n    def pop(self) -> tuple[float, any]:\n        if not self._data:\n            raise IndexError(\"heap is empty\")\n        self._swap(0, len(self._data) - 1)\n        priority, item = self._data.pop()\n        del self._index_map[item]\n        if self._data:\n            self._bubble_down(0)\n        return priority, item\n\n    def decrease_key(self, item: any, new_priority: float) -> None:\n        idx = self._index_map[item]\n        old_priority = self._data[idx][0]\n        if new_priority < old_priority:\n            self._data[idx] = (new_priority, item)\n            self._bubble_up(idx)\n\n    def _bubble_up(self, idx: int) -> None:\n        while idx > 0:\n            parent = (idx - 1) // 2\n            if self._data[idx][0] < self._data[parent][0]:\n                self._swap(idx, parent)\n                idx = parent\n            else:\n                break\n\n    def _bubble_down(self, idx: int) -> None:\n        n = len(self._data)\n        while True:\n            smallest = idx\n            left = 2 * idx + 1\n            right = 2 * idx + 2\n            if left < n and self._data[left][0] < self._data[smallest][0]:\n                smallest = left\n            if right < n and self._data[right][0] < self._data[smallest][0]:\n                smallest = right\n            if smallest != idx:\n       \n```\n\nRewrite all the above functions and classes in Rust. Use idiomatic Rust with proper error handling, struct definitions, and impl blocks. Translate each Python function into a corresponding Rust function."
+      },
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      },
+      {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\": \"Paris\", \"unit\": \"celsius\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "{\"temperature\": 18, \"condition\": \"cloudy\"}"
+      },
+      {
+        "role": "assistant",
+        "content": "It is 18 C and cloudy in Paris today."
+      },
+      {
+        "role": "user",
+        "content": "And should I take an umbrella?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c10",
+    "messages": [
+      {
+        "role": "system",
+        "content": "  Be brief.\n\n"
+      },
+      {
+        "role": "user",
+        "content": "\n  What is the weather in Paris?  \n"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c11",
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is the weather in Paris in celsius?"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "book_trip",
+          "description": "Book a trip.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "destination": {
+                "type": "string",
+                "description": "Where to go"
+              },
+              "days": {
+                "type": "integer",
+                "description": "Number of days"
+              },
+              "budget": {
+                "type": "number"
+              },
+              "refundable": {
+                "type": "boolean"
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "economy",
+                  "business",
+                  "first"
+                ]
+              },
+              "traveler": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "age": {
+                    "type": "integer"
+                  },
+                  "address": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      },
+                      "zip": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              },
+              "stops": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scores": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "destination",
+              "days"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "c12",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello, how are you?"
+      }
+    ],
+    "tools": null,
+    "add_generation_prompt": true
+  },
+  {
+    "id": "g4_developer_null_content_history",
+    "messages": [
+      {
+        "role": "developer",
+        "content": "be brief"
+      },
+      {
+        "role": "user",
+        "content": "weather in Oslo?"
+      },
+      {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\": \"Oslo\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "5C"
+      },
+      {
+        "role": "user",
+        "content": "thanks"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string",
+                "description": "City name"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "city",
+              "unit"
+            ]
+          }
+        }
+      }
+    ],
+    "add_generation_prompt": true
+  },
+  {
+    "id": "g4_history_reasoning_kept",
+    "messages": [
+      {
+        "role": "system",
+        "content": "s"
+      },
+      {
+        "role": "user",
+        "content": "hi"
+      },
+      {
+        "role": "assistant",
+        "content": "<think>x</think>ans"
+      },
+      {
+        "role": "user",
+        "content": "again"
+      }
+    ],
+    "tools": null,
+    "add_generation_prompt": true
+  }
+]

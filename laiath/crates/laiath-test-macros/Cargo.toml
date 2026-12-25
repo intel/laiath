@@ -1,0 +1,33 @@
+[package]
+name = "laiath-test-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# No debug-only reads in this crate; declared so a workspace-wide `--features diagnostics` resolves.
+diagnostics = []
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["parsing", "proc-macro"] }
+quote = "1"
+proc-macro2 = "1"
+serde = { workspace = true }
+yaml_serde = { workspace = true }
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+# Consumers MUST add `linkme = { workspace = true }` to their
+# `[dev-dependencies]`. linkme's `#[distributed_slice]` proc-macro internally
+# hardcodes a `::linkme` path lookup at the expansion site, so a re-export
+# under `laiath_test_meta::__linkme_reexport` is not sufficient (verified
+# experimentally during PR-0.1 fixup). This is documented in
+# `laiath-test-meta`'s lib.rs.
+linkme = { workspace = true }
+serde_json = { workspace = true }
+trybuild = "1"

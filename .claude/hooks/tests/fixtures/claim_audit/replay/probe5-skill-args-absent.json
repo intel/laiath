@@ -1,0 +1,36 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "hook_gap",
+    null,
+    null,
+    {
+     "kind": "field_unreadable",
+     "slice": "S1",
+     "what": "skill_args"
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "probe5-skill-args-absent",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "tool": "Skill"
+}

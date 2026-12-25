@@ -1,0 +1,11 @@
+{
+  "schema": "laiath.capabilities/v1",
+  "arch": "gemma4",
+  "model": "gemma-4-26b-a4b-it",
+  "capabilities": [
+    {"id": "ar_decode", "state": "include", "evidence": "engine:laiath/crates/laiath-engine-base/src/model/config.rs (ModelConfig gemma4 layer_types: SlidingWindow / FullAttention)"},
+    {"id": "tool_calling", "state": "include", "evidence": "engine:laiath/crates/laiath-model/src/arches.rs supports_tools(gemma4); GGUF chat template renders tools; parser laiath/crates/laiath-api/src/tool_parser/gemma4.rs"},
+    {"id": "logprobs", "state": "include", "evidence": "engine:laiath/crates/laiath-model/src/arches.rs supports_logprobs(gemma4)"}
+  ],
+  "platforms": []
+}

@@ -1,0 +1,28 @@
+---
+id: S-555
+name: "stop-laiath-api"
+description: "Canonical SAFE shutdown runbook for a running laiath-api HTTP server. Primary path: HTTP-driven graceful shutdown via `POST /shutdown` (handlers/health.rs:36 → axum `with_graceful_shutdown`). This stops accepting new connections, drains in-flight requests, flushes metrics, drops engine handles, and closes KV caches cleanly — all before the process exits. Required on Windows where bash background tasks have no TTY signal channel (Ctrl-C only works in interactive console; SIGTERM is unix-only in this codebase, server.rs:268-269 — non-unix has `pending::<()>()` so the SIGTERM branch never fires). Documents the verification sequence (process gone + port freed + `.laiath.lock` released) and the **last-resort** `taskkill //F` fallback with explicit warnings about losing tier-3 flush. Distinct from `start-laiath-api` (S-552) Step 5 which previously suggested `taskkill //F` as the default — that's now a fallback only. Trigger whenever the user asks to stop / kill / shutdown / restart the server, or when the agent needs to cleanly tear down between benchmark runs. Companion to `/laiath:start-laiath-api` (S-552) and `/laiath:feature-toggle` (S-554)."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-api/src/handlers/health.rs"
+    - "laiath/crates/laiath-api/src/server.rs"
+  write:
+    - "laiath/laiath_api_server.log"
+prerequisites:
+  knowledge:
+    []
+  skills:
+    - "start-laiath-api"
+  tools:
+    - "curl"
+tags:
+  - "runbook"
+  - "server"
+  - "api"
+  - "http"
+  - "shutdown"
+  - "graceful"
+status: active
+source: ".claude/commands/laiath/stop-laiath-api.md"
+---

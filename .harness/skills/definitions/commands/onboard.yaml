@@ -1,0 +1,25 @@
+---
+id: S-514
+name: "onboard"
+description: "Onboard a new team member to the AI-assisted workflow — walkthrough of workflow.md, architecture docs, tasks, knowledge base"
+domain: commands
+scope:
+  read:
+    - ".laiath/**/*.md"
+    - ".harness/INDEX.md"
+    - "README.md"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    []
+tags:
+  - "commands"
+  - "onboarding"
+  - "documentation"
+  - "walkthrough"
+status: active
+source: ".claude/commands/laiath/onboard.md"
+---

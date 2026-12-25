@@ -1,0 +1,12 @@
+{
+  "_comment": "MiniCPM-V-4.7-35B-A3B Q4_K_M SSD MoE offload (SMOE) profile for the BFCL/SMOE validation task (plan.md of 10-21-minicpm-v47-smoe-bfcl). --max-ctx 32768 --max-concurrent 1 gives the engine-default KV pool of ceil(32768/64)*2+8 = 1032 blocks (plan.md pool derivation). clear_kv_cache=false: the LAOF expert store (<gguf_stem>_expert_ssd) is built once on the first run and reused by later runs. --no-mtp: this GGUF ships no NextN head, so mtp_gguf is null.",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 32768 --kv-cache-dtype bf16 --ssd-moe-enable --ssd-pool-stats",
+  "clear_kv_cache": false,
+  "per_wl_restart": true,
+  "model_dir": "MiniCPM-V-4.7",
+  "report_model": "minicpm-v47",
+  "report_group": "SMoE",
+  "gguf": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "MiniCPM-V-4_7-35B-A3B-Q4_K_M"
+}

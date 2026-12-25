@@ -1,0 +1,21 @@
+---
+id: S-577
+name: debug-decision-tree
+description: "Symptom-routed debug decision tree for LAIATH correctness/quality bugs AND serving/orchestration symptoms. Lets the OBSERVED SYMPTOM pick the suspect layer first: AR-good-MTP-bad → verify; AR-bad-late-divergence → KV; AR-bad-uniform → kernel math (hardened, file:line-backed). Also routes perf regression / hang-timeout / startup-unhealthy (Branches G/H/I) to candidate directions where LAIATH lacks enough closed incidents for a hardened ruling yet. Branch 0 (the first fork) routes a validation-case FAIL/INCONCLUSIVE with no inference symptom to 'the signal itself is suspect' (signal, test, criterion, driver, env; hardened sub-forks VS1-VS6: guard, caller env, tier order, judge/constant, statistic, evidence format). Prevents opening the nearest/most-visible component and looping on the wrong layer."
+domain: inference
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools: []
+tags:
+  - quality
+  - debug
+  - decision-tree
+  - mtp
+  - kv
+  - kernel
+status: active
+source: "skills/debug/debug_decision_tree/SKILL.md"
+---

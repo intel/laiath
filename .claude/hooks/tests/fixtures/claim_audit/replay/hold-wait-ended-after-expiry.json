@@ -1,0 +1,113 @@
+{
+ "expect": {
+  "decision": "block",
+  "kind": "author-round-idle",
+  "reason": "claim-author-hold: blocked (author-round-idle) — an audit round of your own claim is open, but no reviewer was launched for it and no child of yours runs, so nothing will finish it.\nNEXT: send your second registration call (claim-audit-dispatcher, once) with exactly the dispatch prompt of your registration reply (the id array, one empty line, the CLAIM-BLOCKS line), unchanged, then stop again; amend the claim first if its evidence changed.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.",
+  "free": false,
+  "rows": [
+   [
+    "no_seat",
+    "c1",
+    "s1:a1",
+    {
+     "round": 1,
+     "seat": "__noseat0"
+    },
+    1601
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:a1",
+    {
+     "round": 1,
+     "seat": "__noseat1"
+    },
+    1601
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:a1",
+    {
+     "round": 1,
+     "seat": "__noseat2"
+    },
+    1601
+   ],
+   [
+    "round_complete",
+    "c1",
+    "s1:a1",
+    {
+     "round": 1,
+     "revision": 1,
+     "seats": 0,
+     "outcome": "no_quorum"
+    },
+    1601
+   ],
+   [
+    "hold_opened_author",
+    null,
+    "s1:a1",
+    {
+     "owner": "s1:a1",
+     "claims": [
+      "c1"
+     ]
+    },
+    2000.0
+   ],
+   [
+    "hold_block",
+    null,
+    "s1:a1",
+    {
+     "n": 1,
+     "kind": "author-round-idle",
+     "claims": [
+      "c1"
+     ],
+     "idle": true
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  }
+ ],
+ "now": 2000.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "Done.\n\n```json\n{\"claims\": [\"c1\"], \"claim-dispositions\": [], \"status\": {\"state\": \"done\", \"artifact\": \"out.md\"}}\n```\n",
+  "session_id": "s1",
+  "waited": true
+ }
+}

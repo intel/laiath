@@ -1,0 +1,46 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "SharedKvBacking::alloc allocates the KV pool slabs with GpuDevice::alloc. That function does not consult platform_kind() and by default calls laiath_gpu_malloc_device, w",
+     "evidence": [
+      "cmd:rg -n SharedKvBacking laiath/crates"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "seven-claim-guard-1",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "seven-claim-guard-1-registration",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"seven-claim-guard-1\", \"claim\": \"SharedKvBacking::alloc allocates the KV pool slabs with GpuDevice::alloc. That function does not consult platform_kind() and by default calls laiath_gpu_malloc_device, w\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:rg -n SharedKvBacking laiath/crates\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "source_claim_id": "plan-20261014T093334Z-1bd200b0",
+ "tool": "Skill"
+}

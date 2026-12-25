@@ -1,0 +1,8 @@
+---
+id: S-208
+name: "prefill-pattern"
+description: "name: infllmv2-prefill-pattern"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/prefill-pattern/SKILL.md"
+status: active
+---

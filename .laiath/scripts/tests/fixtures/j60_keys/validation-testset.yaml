@@ -1,0 +1,597 @@
+schema: validation-testset/v2
+task: 10-16-issue-1490
+task_type: [FE]
+pass_policy: explicit
+budget: {max_cases: 20, reserve_rt: 1}
+target:
+  model: Qwen3.8-27B-Q4_K_M
+  gguf: "${LAIATH_MODEL_DIR:-/models}/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q4_K_M.gguf"
+  profiles: [Q4_K_M-PERF-QWEN38-27B]
+  gpu: "Intel Arc Pro B70 (DiscreteVRAM), one card, via LAIATH_GPU_EXEC"
+sources:
+  laiath_3: fb5cfa3c
+  jenkins_ci: "unavailable on the planning host (/work/scripts is a non-git copy)"
+  benchmarks: "unavailable on the planning host"
+deps: ["laiath/**", "workloads/**", ".laiath/tasks/10-16-issue-1490/scenarios/**"]
+deps_exclude: ["doctor/**", "**/*.md"]
+
+coverage:
+  - {aspect: "A1 prerequisite: KV pool device-only on dGPU, UMA allocator unchanged, spill owned d2h on device-only pool", cases: [V06, V09, V10, V11]}
+  - {aspect: "A2 host tier reached via real alloc_n_with_evict -> evict_one_lru_inline on a real BlockPool", cases: [V02, V12, V13]}
+  - {aspect: "A3 host restore at the match-time seam, byte-exact; measured host<ssd<cold", cases: [V02, V09, V11, V12, V14]}
+  - {aspect: "A4 soft pin Resident|HostResident never OnDisk; hard pin never leaves Resident; no-mode pin = today pin (accepted, replay reuse); explicit demote respects both", cases: [V08, V03, V12, V13]}
+  - {aspect: "A5 mode through ABI/HTTP/verbs; no-mode pin byte-identical; hard budget fail-closed", cases: [V03, V04, V05, V10]}
+  - {aspect: "A6 UMA / host tier off: no behaviour change (pre-existing suites, gate non-overridable)", cases: [V01, V02, V06, V15, V16]}
+  - {aspect: "A7 live multi-session pressure, tier events bound by handle/path_tag and request windows (scenario 7)", cases: [V07, V12, V13]}
+  - {aspect: "A8 no perf / greedy-output regression vs base from the device-only KV pool", cases: [V15, V16]}
+
+mandatory:
+  perf_sweep: [V15, V16]   # every point of CASES_QWEN38 (workloads/tests_e2e/test_perf_sweep.py:77-80): 1K, 32K
+  t1_unit: [V01, V02, V08, V03, V04, V05, V06]
+  api_ladder: [V10, V11, V12, V13]
+  neighbours:
+    cases: [V15, V16]
+    rationale: >-
+      Rows sharing feature M2-cache-l2 on the Qwen3.8 family need DFlash2 draft GGUFs not confirmed on the box; the
+      perf-sweep rows (tests_catalog.csv:150) run with only the main GGUF. Radix/offload behaviour on the target is
+      exercised directly by V10-V13.
+
+cases:
+  # ------------------------------------------------------------------ local
+  - id: V01
+    title: "laiath-cache full suite (all pre-existing radix/offload tests + the new test files), two runs"
+    provenance: {pool: catalog, pid: "ci/t1-unit/rust/laiath-cache", anchors: ["workloads/tests_catalog.csv:106"]}
+    new: false
+    tier: smoke
+    est_min: 5
+    latency_reason: "R13 / AC4: the whole laiath-cache suite, every pre-existing radix/offload test, must pass twice"
+    passes: 2
+    passes_reason: "concurrency: AC4 needs two identical runs; radix_concurrency_test.rs is thread-timing dependent"
+    machine: local
+    required_by: [R13, R3]
+    run: {cmd: "cd laiath && cargo test -p laiath-cache 2>&1"}
+    pass: "exit 0, zero failures, no pre-existing test file edited; two recorded passes on the same code (AC4)"
+    evidence_required:
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: PASS
+    acs: [AC4, AC5]
+
+  - id: V02
+    title: "NEW deterministic laiath-cache tests: host tier (real BlockPool + alloc_n_with_evict), cascade, pressure paths"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-cache::radix_host_tier_test+radix_host_tier_pin_modes_test", anchors: []}
+    new: true
+    prompt_source: "n/a: synthetic token paths and per-block tag bytes; pool 320 blocks, soft budget 10%, hard 32 blocks, host 48 blocks (live V12 shape)"
+    tier: smoke
+    est_min: 1
+    passes: 1
+    machine: local
+    wp: [WP2a, WP2b, WP2d]
+    required_by: [R2, R3, R5, R6, R7, R11]
+    lands_at: laiath/crates/laiath-cache/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-cache --lib -- tests_host_tier:: --test-threads=1 2>&1"}
+    pass: "every listed test ok; no sleeps or timing in the tests"
+    evidence_required:
+      - {pattern: "host_resident_restore_round_trip \\.\\.\\. ok", why: "scenario 4 local twin: HostResident -> Resident swap, block contents preserved"}
+      - {pattern: "host_handle_released_once_on_every_exit_path \\.\\.\\. ok", why: "release exactly once on restore, drop, overwrite, detached-entry paths"}
+      - {pattern: "host_hooks_run_without_node_lock \\.\\.\\. ok", why: "F-1 lock discipline"}
+      - {pattern: "gdn_slots_kept_and_strip_preserves_host_tier \\.\\.\\. ok", why: "GDN dimension decision D2"}
+      - {pattern: "reactive_pressure_demotes_lru_to_host_resident_via_alloc_n_with_evict \\.\\.\\. ok", why: "scenario 3 via the real reactive chain (AC2)"}
+      - {pattern: "no_host_hook_eviction_is_unchanged \\.\\.\\. ok", why: "scenario 2 / AC5 at cache layer"}
+      - {pattern: "host_full_falls_back_to_existing_eviction \\.\\.\\. ok", why: "host full and nothing cascadable -> existing path (D12)"}
+      - {pattern: "host_hook_decline_falls_back_to_existing_path \\.\\.\\. ok", why: "HostSpill::Declined -> existing disk/delete path"}
+      - {pattern: "host_demote_mtp_filled_entry_round_trip \\.\\.\\. ok", why: "MTP entries reach the host tier; restore rebuilds mtp_block_refs"}
+      - {pattern: "soft_pinned_decline_is_skipped_not_a_dead_end \\.\\.\\. ok", why: "evict loop progress"}
+      - {pattern: "host_full_cascades_lru_host_entry_to_disk \\.\\.\\. ok", why: "D12 cascade: LRU unpinned host entry -> OnDisk or deleted, host id released once"}
+      - {pattern: "host_full_cascade_never_touches_pinned \\.\\.\\. ok", why: "D12: soft/legacy/hard pinned host entries never cascaded"}
+      - {pattern: "gdn_pressure_respects_pin_flavors_and_host_tier \\.\\.\\. ok", why: "GDN/AnyEvictable/reserve paths never spill or drop a pinned entry"}
+    baseline: "n/a (new)"
+    acs: [AC2, AC5]
+
+  - id: V08
+    title: "NEW deterministic laiath-cache pin-mode tests: Legacy/Soft/Hard, budgets, AC6 multi-session regression"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-cache::tests_pin_modes", anchors: []}
+    new: true
+    prompt_source: "n/a: synthetic token paths; pool 320 blocks, soft budget 10%, hard 32 blocks, host 48 blocks (live V12 shape)"
+    tier: full
+    est_min: 1
+    passes: 1
+    machine: local
+    wp: [WP2c]
+    required_by: [R7, R8, R10, R14]
+    lands_at: laiath/crates/laiath-cache/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-cache --lib -- tests_pin_modes:: --test-threads=1 2>&1"}
+    pass: "every listed test ok; no sleeps or timing in the tests"
+    evidence_required:
+      - {pattern: "soft_pin_survives_pressure_never_on_disk \\.\\.\\. ok", why: "scenario 5"}
+      - {pattern: "hard_pin_survives_same_pressure_stays_resident \\.\\.\\. ok", why: "scenario 6"}
+      - {pattern: "pin_at_start_multi_session_pressure_then_replay_finds_flavor_tier \\.\\.\\. ok", why: "AC6 permanent regression"}
+      - {pattern: "hard_pin_budget_fails_closed_by_default \\.\\.\\. ok", why: "scenario 8 at cache layer"}
+      - {pattern: "no_mode_pin_is_legacy_device_resident \\.\\.\\. ok", why: "scenario 9: no-mode pin = today's device-resident pin, host hook installed"}
+      - {pattern: "explicit_demote_refuses_hard_allows_soft_to_host \\.\\.\\. ok", why: "scenario 10 at cache layer"}
+      - {pattern: "pin_mode_conflict_is_rejected_unmutated \\.\\.\\. ok", why: "re-pin with the other mode"}
+      - {pattern: "pin_budget_accounting_by_mode_across_tiers \\.\\.\\. ok", why: "per-mode counters equal the PinRecord sums after every step"}
+    baseline: "n/a (new)"
+    acs: [AC6]
+
+  - id: V07
+    title: "driver selftests against a local stub server and recorded log fixtures"
+    provenance: {pool: new, pid: "new/harness/unit/issue1490-drivers-selftest", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K + workloads/perf-sweep/prompts.json#8K + workloads/prompts/wl-02-multi-turn-chat.json#turns"
+    tier: smoke
+    est_min: 1
+    passes: 1
+    machine: local
+    wp: [WP-Va, WP-Vb]
+    required_by: [R15, R12]
+    lands_at: none
+    landing_reason: "task-local driver contract check for the #1490 live cases; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no CI job runs task-local scenario selftests"
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/ensure_build.sh --selftest && bash .laiath/tasks/10-16-issue-1490/scenarios/run_live.sh --selftest && bash .laiath/tasks/10-16-issue-1490/scenarios/run_perf_case.sh --selftest && python .laiath/tasks/10-16-issue-1490/scenarios/host_tier_live.py --selftest && python .laiath/tasks/10-16-issue-1490/scenarios/s7_verdict.py --selftest && python .laiath/tasks/10-16-issue-1490/scenarios/restore_tier_bench.py --selftest && python .laiath/tasks/10-16-issue-1490/scenarios/perf_compare.py --selftest"}
+    pass: "exit 0; request bodies match the real handler request structs; verdict parser binds tags by handle (attach + pin events), FAILs doubly-bound tags, counts unbound tags as internal; negative fixtures FAIL: hard entry deleted, hard entry missing at replay, soft entry host-restored then recomputed; zero-reuse fixtures FAIL (cheap: reused(O1)=0; scaled/full: hard and soft resident reference reused=0, i.e. the vacuous 0 >= 0); positive fixture with unpinned C/D and internal-node demotes PASSes; full-rung legacy C (plan.md §9c): positive when C's pin is dropped by a same-path overwrite (tier events on C, Backed/HostResident replay, demote declined -> other), negative when C pin payload pinned != 1, C resident reference reused=0, C replay reuses less than its reference, C replay output mismatches, or C demote has no outcome ok; every hard/soft negative fixture still FAILs at both rungs"
+    evidence_required:
+      - {pattern: "BUILD SELFTEST PASS", why: "build script resolves both cargo targets (api bin + engine cdylib)"}
+      - {pattern: "LIVE SELFTEST PASS", why: "launcher + driver contract"}
+      - {pattern: "S7V SELFTEST PASS", why: "verdict parser contract incl. negative fixtures"}
+      - {pattern: "BENCH SELFTEST PASS", why: "bench contract"}
+      - {pattern: "PERF SELFTEST PASS", why: "perf/quality compare contract"}
+    baseline: "n/a (new)"
+    acs: [AC3]
+
+  - id: V03
+    title: "laiath-engine --lib unfiltered x2: verbs pin modes, hard budget env, legacy payload, demote host-first"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine::cache_session_verbs", anchors: ["laiath/crates/laiath-engine/src/cache_session_verbs.rs:1047"]}
+    new: true
+    prompt_source: "n/a: unit tests on a bare RadixTree"
+    tier: full
+    est_min: 8
+    latency_reason: "R13 (prd.md Acceptance: touched crates pass twice, zero regressions): whole laiath-engine lib suite, compile dominates"
+    passes: 2
+    passes_reason: "known-flaky: AC4 requires two identical runs of every touched crate; verbs tests share process-global latches"
+    machine: local
+    wp: [WP5a]
+    required_by: [R9, R10, R11, R13]
+    lands_at: laiath/crates/laiath-engine/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-engine --lib 2>&1"}
+    pass: "exit 0 twice; new tests ok; no test fails that passed in runs/base-tests.log at fb5cfa3c"
+    evidence_required:
+      - {pattern: "legacy_pin_variant_payload_unchanged \\.\\.\\. ok", why: "scenario 9: byte-identical legacy JSON"}
+      - {pattern: "pin_with_mode_hard_fails_closed_without_budget \\.\\.\\. ok", why: "scenario 8"}
+      - {pattern: "pin_with_mode_hard_accepted_with_budget \\.\\.\\. ok", why: "hard knob works"}
+      - {pattern: "hard_pin_budget_from_env_parses_and_fails_closed \\.\\.\\. ok", why: "unset/garbage env -> 0"}
+      - {pattern: "pin_with_mode_invalid_mode_outcome \\.\\.\\. ok", why: "invalid mode fails closed"}
+      - {pattern: "demote_session_reports_demoted_to_host_and_pinned_refused \\.\\.\\. ok", why: "scenario 10 verb"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: PASS
+    acs: [AC3, AC4]
+
+  - id: V04
+    title: "laiath-engine-abi tests: PinSessionWithMode round trip, legacy PinSession unchanged, ABI 0.24.0"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine-abi", anchors: ["laiath/crates/laiath-engine-abi/tests/cache_control_v022.rs:32"]}
+    new: true
+    prompt_source: "n/a: ABI type round trip"
+    tier: full
+    est_min: 2
+    passes: 2
+    passes_reason: "known-flaky: AC4 requires two identical runs of every touched crate's suite"
+    machine: local
+    wp: [WP5a]
+    required_by: [R9, R13]
+    lands_at: laiath/crates/laiath-engine-abi/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-engine-abi 2>&1"}
+    pass: "exit 0; cache_control_v022.rs version assert tracks the bump (it already fails at base: asserts 0.22.0, const is 0.23.0)"
+    evidence_required:
+      - {pattern: "pin_session_with_mode_round_trips \\.\\.\\. ok", why: "new variant crosses the FFI enum"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: "FAIL@fb5cfa3c expected (cache_control_v022.rs:32 vs lib.rs:217)"
+    acs: [AC4]
+
+  - id: V05
+    title: "laiath-api featureless lib: cache_pin request -> ABI variant mapping"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-api::cache_pin", anchors: ["workloads/tests_catalog.csv:105"]}
+    new: true
+    prompt_source: "n/a: pure mapping unit tests"
+    tier: full
+    est_min: 3
+    latency_reason: "R13 (prd.md Acceptance: touched crates pass twice): whole laiath-api featureless lib suite"
+    passes: 2
+    passes_reason: "known-flaky: AC4 requires two identical runs of every touched crate's suite"
+    machine: local
+    wp: [WP5b]
+    required_by: [R9, R13]
+    lands_at: laiath/crates/laiath-api/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-api --lib 2>&1"}
+    pass: "exit 0 twice; the 3 mapping tests run featureless; no test fails that passed in runs/base-tests.log"
+    evidence_required:
+      - {pattern: "cache_pin::tests::pin_request_without_mode_builds_legacy_variant \\.\\.\\. ok", why: "HTTP backcompat (scenario 9)"}
+      - {pattern: "cache_pin::tests::pin_request_mode_hard_builds_with_mode_variant \\.\\.\\. ok", why: "mode threaded to ABI"}
+      - {pattern: "cache_pin::tests::pin_request_invalid_mode_is_400 \\.\\.\\. ok", why: "invalid mode rejected"}
+    baseline: "n/a (new)"
+    acs: [AC4]
+
+  - id: V06
+    title: "laiath-engine-base --lib unfiltered x2: KV pool policy, host-tier gate + default budget, SWA stager owned enqueue"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine-base::kv_host_gate+swa_snapshot", anchors: ["workloads/tests_catalog.csv:109"]}
+    new: true
+    prompt_source: "n/a: pure-function tests"
+    tier: full
+    est_min: 6
+    latency_reason: "R13 (prd.md Acceptance: touched crates pass twice): whole engine-base featureless lib suite"
+    passes: 2
+    passes_reason: "known-flaky: AC4 requires two identical runs of every touched crate's suite"
+    machine: local
+    wp: [WP3a, WP1a]
+    required_by: [R1, R3, R13]
+    lands_at: laiath/crates/laiath-engine-base/src/
+    enroll: ci
+    run: {cmd: "cd laiath && cargo test -p laiath-engine-base --lib 2>&1"}
+    pass: "exit 0 twice; listed tests ok; no test fails that passed in runs/base-tests.log"
+    evidence_required:
+      - {pattern: "kv_pool_policy_uma_keeps_shared \\.\\.\\. ok", why: "UMA allocator unchanged (AC5)"}
+      - {pattern: "kv_pool_policy_discrete_is_device_only \\.\\.\\. ok", why: "dGPU policy (AC1)"}
+      - {pattern: "gate_rejects_integrated_uma_unconditionally \\.\\.\\. ok", why: "UMA gate first, no override (AC5)"}
+      - {pattern: "gate_rejects_non_device_only_pool \\.\\.\\. ok", why: "no host tier over a shared-USM fallback pool (AC1)"}
+      - {pattern: "gate_rejects_zero_budget \\.\\.\\. ok", why: "explicit 0 disables"}
+      - {pattern: "gate_accepts_discrete_device_only_budgeted \\.\\.\\. ok", why: "positive path"}
+      - {pattern: "host_tier_budget_defaults_to_pool_bytes \\.\\.\\. ok", why: "unset env -> pool bytes, 0 -> off, garbage -> off"}
+      - {pattern: "enqueue_owned_round_trips_bytes \\.\\.\\. ok", why: "owned SWA window capture path for a device-only pool"}
+    baseline: "n/a (new)"
+    acs: [AC1, AC5]
+
+  # ------------------------------------------------------------------ GPU unit
+  - id: V09
+    title: "GPU unit on B70: KV pool device-only, owned gather == zero-copy blob, KvHostStore pinned round trip bit-exact"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine-base::kv_pool+kv_host_store@B70", anchors: []}
+    new: true
+    prompt_source: "n/a: synthetic layer/block/element-distinct KV patterns"
+    tier: full
+    est_min: 8
+    passes: 2
+    passes_reason: "known-flaky: AC4 requires two identical runs of every touched crate (laiath-kernels runs here, its suite is gpu-classed)"
+    machine: gpu
+    wp: [WP1a, WP1b, WP3b]
+    required_by: [R1, R4, R6]
+    lands_at: laiath/crates/laiath-engine-base/src/
+    enroll: todo-nightly
+    todo: "future CI GPU stage: LAIATH_TEST_GPU=1 cargo test -p laiath-engine-base --features sycl --lib on a B70 node"
+    run: {cmd: "export LAIATH_TEST_GPU=1; cd laiath && cargo test -p laiath-kernels --lib 2>&1 && cargo test -p laiath-engine-base --features sycl --lib -- kv_pool_ kv_host_store:: owned_gather_ --test-threads=1 2>&1"}
+    pass: "exit 0 twice; laiath-kernels lib: no test fails that passed in runs/base-tests.log; new GPU tests panic (never silently return) when LAIATH_TEST_GPU=1 and GPU init fails"
+    evidence_required:
+      - {pattern: "kv_pool_alloc_is_device_only_on_discrete \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "AC1 on the B70: all 4 ctors incl. alloc_per_layer"}
+      - {pattern: "kv_pool_falls_back_to_shared_when_device_alloc_fails \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "bounded fallback, is_device_only()=false"}
+      - {pattern: "kv_pool_forced_uma_keeps_shared \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "forced IntegratedUMA seam takes today's gpu.alloc path (AC5)"}
+      - {pattern: "owned_gather_matches_zero_copy_slices \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "owned FA-window and SWA-only gathers == zero-copy blob bytes"}
+      - {pattern: "kv_host_store::tests::host_store_round_trip_bit_exact \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "pinned host round trip bit-exact (scenario 4 copy layer)"}
+      - {pattern: "kv_host_store::tests::host_store_declines_over_budget \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "budget decline signal"}
+      - {pattern: "kv_host_store::tests::host_store_uses_malloc_host \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "pinned host USM, not shared (sycl get_pointer_type == host)"}
+      - {pattern: "kv_host_store::tests::host_store_mtp_blob_matches_disk_blob \\.\\.\\. (?:\\[[^\\n]*\\n)*ok$", why: "MTP host blob == disk spill blob"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: "n/a (new)"
+    acs: [AC1, AC2, AC5]
+
+  # ------------------------------------------------------------------ GPU E2E ladder (B70)
+  - id: V10
+    title: "canary: build, boot with host tier on; allocator + gate logs; legacy pin ok; hard pin fails closed by default; bad mode 400"
+    provenance: {pool: new, pid: "new/nightly/t3-e2e/scenarios/host_tier_live[canary]@Q4_K_M-PERF-QWEN38-27B", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: canary
+    tier: smoke
+    est_min: 10
+    latency_reason: "R1/R15: includes the incremental sycl build of laiath-api + the laiath-engine cdylib (stale .so trap, prd.md Build note)"
+    passes: 1
+    machine: gpu
+    wp: [WP-Va]
+    required_by: [R1, R4, R9, R10, R15]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1490 on the B70; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no nightly job runs task-local scenario drivers"
+    replay: skip
+    replay_reason: "no recorded server log exists before the first GPU run; V07 replays the parser against stub fixtures copied from the D10 log formats"
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "8192", "--pool-blocks", "320", "--kv-cache-dtype", "bf16"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "201326592", LAIATH_USM_TRACE: "1", RUST_LOG: "info,laiath_cache::radix=debug,laiath_engine=debug"}
+      formula: {page_size: 64, max_ctx: 8192, pool_blocks: 320, max_concurrent: 2, live_reserve_blocks: 0, block_bytes: 4194304, kv_pool_bytes: 1342177280,
+                pin_budgets: [{name: soft, bytes: 134217728, must_cover_bytes: 71303168}]}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/ensure_build.sh 2>&1 && bash .laiath/tasks/10-16-issue-1490/scenarios/run_live.sh canary 2>&1"}
+    pass: "CANARY PASS; legacy no-mode pin outcome=pinned pinned>=1; mode=hard with no LAIATH_HARD_PIN_BUDGET_BYTES -> over_budget and pinned_nodes unchanged; mode=bogus -> HTTP 400; KV pool device-only; gate on"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "CANARY PASS", why: "driver verdict"}
+      - {pattern: "CANARY_RESULT .*legacy_pin=pinned ", why: "scenario 9 live"}
+      - {pattern: "CANARY_RESULT .*hard_pin_default=over_budget ", why: "scenario 8 live"}
+      - {pattern: "CANARY_RESULT .*hard_refused_pinned_nodes_unchanged=true", why: "refused hard pin not downgraded to soft"}
+      - {pattern: "CANARY_RESULT .*invalid_mode_http=400", why: "mode validation"}
+      - {pattern: "CANARY_RESULT .*usm_kv_shared_callers=0 ", why: "independent check: no shared-USM alloc from shared_kv_backing.rs in [USM_CALLER] trace"}
+      - {pattern: "\\[kv_pool\\] alloc=device_only platform=DiscreteVRAM total_bytes=(?P<v>\\d+)", why: "AC1 live; confirms block_bytes",
+         expect: {value: 1342177280, tol_pct: 1}, formula_ref: ".claude/commands/laiath/memory-formula.md:234"}
+      - {pattern: "\\[kv_host_tier\\] enabled=true reason=ok budget_bytes=(?P<v>\\d+)", why: "gate true on B70",
+         expect: {value: 201326592, tol_pct: 0}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:236"}
+      - {pattern: "\\[pin_budget\\] pin_budget_bytes=(?P<v>\\d+) hard_pin_budget_bytes=0\\b", why: "soft = 10% pool; hard unconfigured = 0",
+         expect: {value: 134217728, tol_pct: 1}, formula_ref: "laiath/crates/laiath-engine/src/cache_session_verbs.rs:88"}
+    baseline: "n/a (new)"
+    acs: [AC1, AC3]
+
+  - id: V11
+    title: "cheap: one 1K session cold, resident replay, explicit demote to host, host-restored replay (probe for A1/A2)"
+    provenance: {pool: new, pid: "new/nightly/t3-e2e/scenarios/host_tier_live[cheap]@Q4_K_M-PERF-QWEN38-27B", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: cheap
+    after: [V10]
+    tier: smoke
+    est_min: 4
+    passes: 1
+    machine: gpu
+    wp: [WP-Va]
+    required_by: [R1, R6, R15]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1490 on the B70; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no nightly job runs task-local scenario drivers"
+    replay: skip
+    replay_reason: "no recorded server log exists before the first GPU run; V07 covers the parser with stub fixtures"
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "8192", "--pool-blocks", "320", "--kv-cache-dtype", "bf16", "--prefill-chunk-size", "512"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "201326592", LAIATH_HARD_PIN_BUDGET_BYTES: "134217728", RUST_LOG: "info,laiath_cache::radix=debug,laiath_engine=debug"}
+      formula: {page_size: 64, max_ctx: 8192, pool_blocks: 320, max_concurrent: 2, live_reserve_blocks: 0, block_bytes: 4194304, kv_pool_bytes: 1342177280,
+                pin_budgets: [{name: soft, bytes: 134217728, must_cover_bytes: 71303168}, {name: hard, bytes: 134217728, must_cover_bytes: 71303168}]}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/run_live.sh cheap 2>&1"}
+    scenario: >-
+      open_session; turn 1 (temperature 0, max_tokens 32, extras engine.cache_session=<handle>) = cold output O0; replay
+      the same request = resident output O1 (restore_wrapper needs_restore=false); POST demote -> demoted_to_host=1 and a
+      radix_tier_transition to=HostResident reason=explicit_demote on the session's path_tag; replay again = O2 with
+      restore_wrapper restore_src=host + kv_host_restore_ok + radix_tier_transition from=HostResident reason=restore, all
+      inside the O2 request window. reused(R) = usage.prompt_tokens - laiath_metrics.actual_prefill_tokens of request R.
+    pass: "CHEAP PASS; O2 byte-identical to O1 or O0 (2 references, plan.md §7 A2); host restore proven by the 3 correlated events AND reused(O2) >= reused(O1) > 0 (A1: the restored prefix is reused, not recomputed)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "CHEAP PASS", why: "driver verdict"}
+      - {pattern: "CHEAP_RESULT .*explicit_host_demote=1 host_restore_events=3 ", why: "demote and restore observed for this path_tag in-window"}
+      - {pattern: "CHEAP_RESULT .*restored_output_matches=(resident|cold) ", why: "scenario 4 byte-exactness"}
+      - {pattern: "CHEAP_RESULT .*host_reuse_ok=true", why: "host-restored replay reuses as much as the resident replay"}
+      - {pattern: "\\[kv_pool\\] alloc=device_only platform=DiscreteVRAM total_bytes=(?P<v>\\d+)", why: "AC1 live",
+         expect: {value: 1342177280, tol_pct: 1}, formula_ref: ".claude/commands/laiath/memory-formula.md:234"}
+    baseline: "n/a (new)"
+    acs: [AC1]
+
+  - id: V12
+    title: "scaled scenario 7 (+3/4/5/6/10), no offload: A soft + B hard pinned at start, C/D growing-turn pressure, demote, replay"
+    provenance: {pool: new, pid: "new/nightly/t3-e2e/scenarios/host_tier_live[scaled]@Q4_K_M-PERF-QWEN38-27B", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K (turn 1, prefixed 'Session <X>.') + workloads/prompts/wl-02-multi-turn-chat.json#turns (growing turns)"
+    rung: scaled
+    after: [V11]
+    scale_of: V13
+    tier: smoke
+    est_min: 9
+    passes: 1
+    passes_reason: "verdict is event-based and bound by handle; replay output is checked against 2 references, so the client concurrency does not decide it"
+    machine: gpu
+    wp: [WP-Va]
+    required_by: [R5, R6, R7, R8, R11, R15]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1490 on the B70; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no nightly job runs task-local scenario drivers"
+    replay: skip
+    replay_reason: "no recorded server log exists before the first GPU run; V07 covers the parser with stub fixtures"
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "8192", "--pool-blocks", "320", "--kv-cache-dtype", "bf16", "--prefill-chunk-size", "512"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "201326592", LAIATH_HARD_PIN_BUDGET_BYTES: "134217728", RUST_LOG: "info,laiath_cache::radix=debug,laiath_engine=debug"}
+      formula: {page_size: 64, max_ctx: 8192, pool_blocks: 320, max_concurrent: 2, live_reserve_blocks: 0, block_bytes: 4194304, kv_pool_bytes: 1342177280,
+                pin_budgets: [{name: soft, bytes: 134217728, must_cover_bytes: 71303168}, {name: hard, bytes: 134217728, must_cover_bytes: 71303168}]}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/run_live.sh scaled 2>&1"}
+    scenario: >-
+      No --nvme-offload-dir: alloc_n_with_evict is the only evictor. open_session x4 (A,B,C,D). Turn 1 each = "Session <X>.\n"
+      + perf-sweep 1K (temperature 0, max_tokens 32, extras engine.cache_session=<handle>). Pin A mode=soft and B mode=hard
+      right after their own turn 1 (ttl_ms=3600000, pinned>=1 each), then replay A and B turn 1 once = resident reference
+      (output, reused tokens). Tags are bound to handles by cache_session_attach and cache_session_pin events. A, B idle; C
+      and D run wl-02 growing turns 2-concurrent, each rolling over to a fresh conversation ("Session C<k>.") when the next
+      turn would exceed max_ctx - 1024 tokens, printing PRESSURE turn=<n> evictions=<k>, until A has a to=HostResident
+      reason=reactive_alloc event AND a C/D path touched after B's last request was demoted, or a 40-turn cap -> FAIL
+      pressure_insufficient. GET /v1/stats evictions before/after. Demote B (pinned_refused) and A
+      (already_host|demoted_to_host). Replay every session's exact turn-1 request. A tag bound to >= 2 handles FAILs;
+      unbound tags (split/internal nodes) are counted internal_tier_events and never attributed to a pin.
+    pass: >-
+      S7 PASS: B no radix_tier_transition of any kind (host, OnDisk, deleted, gdn_strip) for the whole run and its replay
+      hit on device (restore_wrapper path_tag=B entry_tier=Resident needs_restore=false, reused >= B's resident reference > 0);
+      A reached HostResident by reactive pressure, never OnDisk/deleted, replay recalled from host (restore_src=host +
+      kv_host_restore_ok + transition reason=restore inside A's replay window, reused >= A's resident reference > 0); >=1
+      reactive host demote; evictions delta >= 1; every host-restored replay byte-identical to its resident reference or
+      cold turn-1 output.
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "S7 PASS", why: "driver verdict"}
+      - {pattern: "S7_RESULT .*pin_soft=pinned pin_hard=pinned ", why: "both pins landed at start"}
+      - {pattern: "S7_RESULT .*hard_tier_events=0 hard_replay_device_hit=true ", why: "scenario 6/7 hard flavour"}
+      - {pattern: "S7_RESULT .*lru_passed_hard=true ", why: "pressure reached past B, so the hard veto was exercised"}
+      - {pattern: "S7_RESULT .*soft_pressure_host=[1-9]\\d* soft_disk_events=0 soft_recall=host_restore ", why: "scenario 5/7 soft flavour"}
+      - {pattern: "S7_RESULT .*reactive_alloc_host_demotes=[1-9]", why: "AC2 live via alloc_n_with_evict"}
+      - {pattern: "S7_RESULT .*evictions_delta=[1-9]", why: "real evictions (cache metrics endpoint)"}
+      - {pattern: "S7_RESULT .*demote_hard=pinned_refused demote_soft=(demoted_to_host|already_host) ", why: "scenario 10 live"}
+      - {pattern: "S7_RESULT .*restored_outputs_match=true ", why: "scenario 4 live"}
+      - {pattern: "S7_RESULT .*ambiguous_tags=0", why: "events attributed by handle, not size/timestamp"}
+      - {pattern: "\\[pin_budget\\] pin_budget_bytes=(?P<v>\\d+)", why: "soft budget formula",
+         expect: {value: 134217728, tol_pct: 1}, formula_ref: "laiath/crates/laiath-engine/src/cache_session_verbs.rs:88"}
+      - {pattern: "\\[pin_budget\\] pin_budget_bytes=\\d+ hard_pin_budget_bytes=(?P<v>\\d+)", why: "operator hard knob read verbatim (logged at the first pin)",
+         expect: {value: 134217728, tol_pct: 0}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:142"}
+    baseline: "n/a (new)"
+    acs: [AC2, AC3]
+
+  - id: V13
+    title: "FULL scenario 7: 6 sessions x growing turns, 4 concurrent, offload on; A soft / B hard / C no-mode pinned at start"
+    provenance: {pool: new, pid: "new/nightly/t3-e2e/scenarios/host_tier_live[full]@Q4_K_M-PERF-QWEN38-27B", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#2K (turn 1) + workloads/prompts/wl-02-multi-turn-chat.json#turns + workloads/prompts/wl-06-concurrent-pressure.json#pressure_filler_prompts"
+    rung: full
+    after: [V12]
+    tier: full
+    est_min: 20
+    latency_reason: "R15 / prd.md Acceptance criteria bullet 3: several concurrent sessions x many growing turns on a small pool is the bar"
+    passes: 1
+    passes_reason: "verdict is event-based and bound by handle; replay output is checked against 2 references, so the client concurrency does not decide it"
+    machine: gpu
+    wp: [WP-Va]
+    required_by: [R5, R7, R8, R9, R15]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1490 on the B70; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no nightly job runs task-local scenario drivers"
+    replay: skip
+    replay_reason: "no recorded server log exists before the first GPU run; V07 covers the parser with stub fixtures"
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "4", "--max-ctx", "17920", "--pool-blocks", "1280", "--kv-cache-dtype", "bf16", "--prefill-chunk-size", "512", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "268435456", LAIATH_HARD_PIN_BUDGET_BYTES: "268435456", RUST_LOG: "info,laiath_cache::radix=debug,laiath_engine=debug"}
+      formula: {page_size: 64, max_ctx: 17920, pool_blocks: 1280, max_concurrent: 4, live_reserve_blocks: 1120, block_bytes: 4194304, kv_pool_bytes: 5368709120,
+                pin_budgets: [{name: soft, bytes: 536870912, must_cover_bytes: 276824064}, {name: hard, bytes: 268435456, must_cover_bytes: 138412032}]}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/run_live.sh full 2>&1"}
+    scenario: >-
+      As V12 but WITH offload (proactive reserve enforcer + SSD tier live), open_session x6 (A..F), turn 1 = "Session <X>.\n"
+      + perf-sweep 2K; pin A soft, B hard, C no mode right after each own turn 1 (ttl_ms=3600000), resident reference
+      replay of A/B/C; A/B/C idle; D/E/F add wl-06 filler and grow 4-concurrent (rollover as V12) until A pressure-demoted
+      to host, an unpinned D/E/F path newer than B and C was demoted, and >=1 unpinned entry reached OnDisk, or a 40-turn
+      cap -> FAIL; demote B / A / C; replay all six turn-1 requests. Binding and verdict rules as V12.
+    pass: "S7 PASS with the V12 fields (reuse floor reused >= resident reference > 0 for A, B and C; pressure demotes counted for reactive_alloc + proactive_reserve; A soft and B hard rules exactly as V12) plus C (no mode = today's legacy pin, prd.md:198-200): pin request accepted (http 200, outcome pinned, payload pinned == 1), replay output matches its resident reference or cold turn-1 output, reused(C replay) >= reused(C resident reference) > 0, demote C answered with outcome ok (classified pinned_refused, demoted_to_host or other; never no_response or an http error); C is not held to the hard rule (no tier-event or device-hit demand: today's no-mode pin is dropped when its path is re-inserted, plan.md §9c); unpinned SSD spills observed so the disk veto was exercised"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "S7 PASS", why: "driver verdict"}
+      - {pattern: "S7_RESULT .*pin_soft=pinned pin_hard=pinned legacy_pin=pinned ", why: "three pins landed at start"}
+      - {pattern: "S7_RESULT .*hard_tier_events=0 hard_replay_device_hit=true ", why: "hard never left VRAM"}
+      - {pattern: "S7_RESULT .*soft_disk_events=0 soft_recall=(host_restore|resident) ", why: "soft never on SSD"}
+      - {pattern: "S7_RESULT .*legacy_pin_nodes=1 legacy_reuse_ok=true ", why: "no-mode pin accepted on one node and its replay reuses at least the resident reference (today's pin, prd.md:198-200)"}
+      - {pattern: "S7_RESULT .*demote_legacy=(pinned_refused|demoted_to_host|other) ", why: "no-mode demote answered (outcome ok), any of today's outcomes"}
+      - {pattern: "S7_RESULT .*pressure_host_demotes=[1-9]", why: "reactive or proactive pressure reached host tier"}
+      - {pattern: "S7_RESULT .*unpinned_disk_spills=[1-9]", why: "SSD tier live, so the disk veto mattered"}
+      - {pattern: "S7_RESULT .*evictions_delta=[1-9]", why: "real evictions"}
+      - {pattern: "S7_RESULT .*ambiguous_tags=0", why: "events attributed by handle"}
+      - {pattern: "\\[pin_budget\\] pin_budget_bytes=(?P<v>\\d+)", why: "soft budget formula",
+         expect: {value: 536870912, tol_pct: 1}, formula_ref: "laiath/crates/laiath-engine/src/cache_session_verbs.rs:88"}
+      - {pattern: "\\[pin_budget\\] pin_budget_bytes=\\d+ hard_pin_budget_bytes=(?P<v>\\d+)", why: "operator hard knob read verbatim (logged at the first pin)",
+         expect: {value: 268435456, tol_pct: 0}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:142"}
+    baseline: "n/a (new)"
+    acs: [AC3]
+
+  - id: V14
+    title: "restore-tier bench: TTFT of the same 8K prefix after host restore vs SSD restore vs cold"
+    provenance: {pool: new, pid: "new/nightly/t3-e2e/scenarios/restore_tier_bench@Q4_K_M-PERF-QWEN38-27B", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#8K"
+    rung: cheap
+    after: [V10]
+    tier: full
+    est_min: 12
+    latency_reason: "R12 / prd.md Why host-RAM: measured host<ssd<cold needs two server configs x 3 reps at 8K"
+    passes: 2
+    passes_reason: "perf: TTFT medians vary run to run on the shared B70"
+    machine: gpu
+    wp: [WP-Vb]
+    required_by: [R12]
+    lands_at: none
+    landing_reason: "task-local benchmark for #1490's measured tier ordering; not permanent CI coverage"
+    enroll: todo-nightly
+    todo: "no nightly job runs task-local benchmarks"
+    replay: skip
+    replay_reason: "no recorded server log exists before the first GPU run; V07 covers the bench parser"
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "400", "--kv-cache-dtype", "bf16", "--nvme-offload-dir", "*"]
+      env: {LAIATH_KV_HOST_TIER_BYTES: "1073741824", RUST_LOG: "info,laiath_cache::radix=debug,laiath_engine=debug"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 400, max_concurrent: 1, live_reserve_blocks: 160, block_bytes: 4194304, kv_pool_bytes: 1677721600}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/ensure_build.sh 2>&1 && python3 .laiath/tasks/10-16-issue-1490/scenarios/restore_tier_bench.py 2>&1"}
+    pass: "3 reps per phase; median host_restore TTFT < median ssd_restore TTFT < median cold TTFT; each replay confirmed on its intended tier by its restore event (host phase: kv_host_restore_ok; SSD phase run with LAIATH_KV_HOST_TIER_BYTES=0: kv_restore_ok)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "BENCH_RESULT .*host_events=3 ssd_events=3 ", why: "each timed replay really used its tier"}
+      - {pattern: "PERF_RATIO host_restore_ttft_ms=\\S+ base=\\S+ ratio=0\\.", why: "host faster than SSD (base = ssd median)"}
+      - {pattern: "PERF_RATIO ssd_restore_ttft_ms=\\S+ base=\\S+ ratio=0\\.", why: "SSD faster than cold (base = cold median)"}
+      - {pattern: "RESTORE_ORDER host<ssd<cold", why: "prd.md tier ordering measured on the B70"}
+      - {pattern: "\\[kv_host_tier\\] enabled=true reason=ok budget_bytes=(?P<v>\\d+)", why: "host phase ran with the tier on",
+         expect: {value: 1073741824, tol_pct: 0}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:236"}
+    baseline: "n/a (host tier absent at base)"
+    acs: [AC2]
+
+  - id: V15
+    title: "perf-sweep Qwen3.8-27B 1K vs base + greedy-output tripwire (default config: host tier on, device-only pool)"
+    provenance: {pool: perf-sweep, pid: "nightly/perf/e2e/test_perf_sweep.py::test_perf_sweep_qwen38[1k]@Q4_K_M-PERF-QWEN38-27B",
+                 anchors: ["workloads/tests_e2e/test_perf_sweep.py:77-80", "workloads/tests_e2e/test_perf_sweep.py:909-919"]}
+    new: false
+    rung: cheap
+    after: [V10]
+    tier: full
+    est_min: 6
+    passes: 2
+    passes_reason: "perf: decode_tps ratio varies run to run on the shared B70"
+    machine: gpu
+    required_by: [R1, R3]
+    server:
+      profile: Q4_K_M-PERF-QWEN38-27B
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "37888", "--kv-cache-dtype", "bf16"]
+      env: {}
+      formula: {page_size: 64, max_ctx: 37888, pool_blocks: 1192, max_concurrent: 1, live_reserve_blocks: 0, block_bytes: 4194304, kv_pool_bytes: 4999610368}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/run_perf_case.sh 'test_perf_sweep_qwen38[1k]' 2>&1"}
+    pass: "pytest PASS; decode_tps ratio within 3% of the base-commit run on the same B70; greedy output identical to base"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "\\[kv_host_tier\\] enabled=true reason=ok budget_bytes=(?P<v>\\d+)", why: "default config: host tier on, budget = KV pool bytes",
+         expect: {value: 4999610368, tol_pct: 1}, formula_ref: ".claude/commands/laiath/memory-formula.md:228"}
+      - {pattern: "PERF_RATIO decode_tps=\\S+ base=\\S+ ratio=(?P<v>[0-9.]+)", why: "no decode regression vs base",
+         expect: {value: 1.0, tol_pct: 3}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:235"}
+      - {pattern: "PERF_RATIO ttft_ms=", why: "ttft ratio recorded"}
+      - {pattern: "QUALITY_MATCH identical", why: "greedy-output tripwire vs base"}
+      - {pattern: "1 passed", why: "pytest case passed"}
+    baseline: "PASS@fb5cfa3c (WP-V runner, run --at-base)"
+    acs: [AC1, AC5]
+
+  - id: V16
+    title: "perf-sweep Qwen3.8-27B 32K vs base + greedy-output tripwire"
+    provenance: {pool: perf-sweep, pid: "nightly/perf/e2e/test_perf_sweep.py::test_perf_sweep_qwen38[32k]@Q4_K_M-PERF-QWEN38-27B",
+                 anchors: ["workloads/tests_catalog.csv:150", "workloads/tests_e2e/test_perf_sweep.py:909-919"]}
+    new: false
+    rung: cheap
+    after: [V10]
+    tier: full
+    est_min: 9
+    passes: 2
+    passes_reason: "perf: decode_tps and ttft ratios vary run to run on the shared B70"
+    machine: gpu
+    required_by: [R1, R3]
+    server:
+      profile: Q4_K_M-PERF-QWEN38-27B
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "37888", "--kv-cache-dtype", "bf16"]
+      env: {}
+      formula: {page_size: 64, max_ctx: 37888, pool_blocks: 1192, max_concurrent: 1, live_reserve_blocks: 0, block_bytes: 4194304, kv_pool_bytes: 4999610368}
+    run: {cmd: "bash .laiath/tasks/10-16-issue-1490/scenarios/run_perf_case.sh 'test_perf_sweep_qwen38[32k]' 2>&1"}
+    pass: "pytest PASS; decode_tps within 3% and ttft not worse than 5% vs base; greedy output identical to base"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "\\[kv_pool\\] alloc=device_only platform=DiscreteVRAM total_bytes=(?P<v>\\d+)", why: "default-config KV pool device-only",
+         expect: {value: 4999610368, tol_pct: 1}, formula_ref: ".claude/commands/laiath/memory-formula.md:228"}
+      - {pattern: "PERF_RATIO decode_tps=\\S+ base=\\S+ ratio=(?P<v>[0-9.]+)", why: "no decode regression vs base",
+         expect: {value: 1.0, tol_pct: 3}, formula_ref: ".laiath/tasks/10-16-issue-1490/plan.md:235"}
+      - {pattern: "PERF_RATIO ttft_ms=\\S+ base=\\S+ ratio=(0\\.\\d+|1\\.0[0-4]\\d*|1\\.05(0*))\\b", why: "ttft ratio <= 1.05, one-sided"}
+      - {pattern: "QUALITY_MATCH identical", why: "greedy-output tripwire vs base"}
+      - {pattern: "1 passed", why: "pytest case passed"}
+    baseline: "PASS@fb5cfa3c (WP-V runner, run --at-base)"
+    acs: [AC1, AC5]
+
+smoke:
+  rationale: >-
+    One case per aspect: A2/A4/A6 V02 (+V01 suite, which also runs the V08 pin-mode module), A1 V10 + V11, A3 V11, A5 V10 (live HTTP path), A7 V12 (+V07 driver
+    contract). Perf points (A8) and the per-crate unit suites are full tier.
+  budget_min: 30
+  est_total_min: 30
+full:
+  est_total_min: 75
+fail_followup: "smoke fail -> debug (raw log + exit code) -> fix -> rerun smoke; full fail -> debug -> run <id> -> run --stale --target, one full pass at the end (S-591 §8)"

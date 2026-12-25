@@ -1,0 +1,18 @@
+{
+  "schema": "laiath.reference-repos/v1",
+  "repos": [
+    {
+      "id": "example-engine",
+      "url": "https://example.com/example-org/example-engine",
+      "branch": "main",
+      "focus": ["src/", "docs/design/"],
+      "enabled": true
+    },
+    {
+      "id": "example-runtime",
+      "url": "https://example.org/example-org/example-runtime.git",
+      "focus": [],
+      "enabled": true
+    }
+  ]
+}

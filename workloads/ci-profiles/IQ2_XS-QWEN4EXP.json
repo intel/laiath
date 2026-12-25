@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-Flash-Next GSQ-RCO IQ2_XS (arch qwen4exp), card0 single session. argv mirrors the srv8k server configuration of the source PR (intel-sandbox/LAIATH #1795); --max-ctx and --pool-blocks are overridden per pool case. GGUF is shard 1 of 2 under the read-only /models mount; the loader finds shard 2 next to it.",
+  "server_args": "--device 0 --max-concurrent 1 --max-ctx 8192 --pool-blocks 136",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-Flash-Next-IQ2-XS",
+  "report_model": "qwen4exp",
+  "report_group": "AR",
+  "gguf": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS"
+}

@@ -1,0 +1,59 @@
+# Developer identity (local only)
+.developer
+
+# Current task pointer (each dev works on different task)
+.current-task
+
+# Ralph Loop state file
+.ralph-state.json
+
+# Post-step audit state (tracks TodoWrite diffs across runs)
+.step-audit-state.json
+
+# Audit-loop state (tracks auto-fix iteration count per task)
+.audit-loop-state.json
+
+# Per-session loop state directories
+.audit-loop-state/
+.ralph-state/
+
+# Agent runtime files
+.agents/
+.agent-log
+.session-id
+
+# Task directory runtime files
+.plan-log
+
+# Task workspaces are local-only — never commit anything under tasks/.
+# Scripts recreate this tree as needed; per-task state and
+# reports stay on each developer's machine.
+tasks/
+# a worktree's .laiath/tasks is a symlink; `tasks/` matches directories only
+/tasks
+
+# Local scratch directory for ad-hoc artifacts (replaces hard-coded C:/tmp and /tmp use)
+tmp/
+cache/
+
+# Telemetry lines (hook.error, hook.deny, claim rows) are local-only.
+telemetry/
+
+# Atomic update temp files
+*.tmp
+
+# Update backup directories
+.backup-*
+
+# Conflict resolution temp files
+*.new
+
+# Python cache
+**/__pycache__/
+**/*.pyc
+
+# Per-session current-task pointers
+.sessions/
+
+# Per-worktree shared CARGO_TARGET_DIR hint
+.cargo-target

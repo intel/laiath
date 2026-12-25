@@ -1,0 +1,149 @@
+# LAIATH test marker schema -- Phase A.
+#
+# Single source of truth for LAIATH test metadata. Read by:
+#   - workloads/tests_e2e/conftest.py (registers + validates pytest markers)
+#
+# Per `laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md` P1: every test MUST declare wl (or wl=ALL).
+# Per plan §9 A5: status is REQUIRED.
+#
+# Model enum: the canonical source of truth for LAIATH-supported models is
+# Issue #54 (LuoIvan, "canonical E2E workloads + per-workload target proposal").
+# This YAML transcribes the model values currently observable in
+# the CI case catalog. When Issue #54 changes, this YAML must be updated
+# in the same PR.
+version: 1
+markers:
+  wl:
+    required: true
+    type: enum-list
+    values: [WL-01, WL-02, WL-03, WL-04, WL-05, WL-06, WL-07, WL-08, WL-09, WL-10, WL-11, WL-12, WL-13, WL-14, WL-15, WL-16, WL-17, PERF-SWEEP, OFFLOAD-NODEBB, OFFLOAD-RESTART, ALL]
+    source: laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md sec 3
+  suite:
+    required: true
+    type: enum-list
+    # Multiple suites joined with ';' in CSV (e.g. 'CI;Pre-Checkin;Nightly').
+    # 'none' means scheduled-by-no-suite (xfail / experimental / wrapper-only).
+    # 'API' is the GPU-based API-surface matrix quality suite.
+    values: [Pre-Checkin, CI, Nightly, API, none]
+  tier:
+    required: true
+    type: enum
+    # T1 = framework (CPU mock); T2 = kernel numerics (GPU synthetic);
+    # T3 = full E2E (GPU + GGUF). Plus legacy aggregate buckets:
+    # 'e2e' for current pytest, 'unit' for Rust crate aggregates,
+    # 'ext_bench' for external bench wrappers.
+    values: [T1, T2, T3, e2e, unit, ext_bench]
+    source: laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md sec 3
+  status:
+    required: true
+    type: enum
+    # `laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md` §P5 adds 'xfail-strict'
+    # (must fail; passing = bug) and 'blocked' (gated on an unmerged
+    # dependency / unimplemented feature).
+    values: [active, xfail, xfail-strict, skip, ignored, blocked]
+    source: plan §9 A5; laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md §P5
+  needs_gpu:
+    required: true
+    type: enum
+    # 'no' is quoted to avoid YAML 1.1 boolean coercion.
+    values: ["no", server-only, inference]
+  model:
+    required: true
+    type: enum-list
+    # Source of truth: Issue #54. Update when Issue #54 changes.
+    # Required per ADR-4 (marker semantics review).
+    # `model-agnostic` and `server-bound` are meta-values (NOT Issue #54 model ids):
+    #   - `model-agnostic`: test does not depend on which model is loaded (T1 framework, etc.).
+    #   - `server-bound`: test runs against whichever model the live server has loaded
+    #     at runtime (`LAIATH_MODEL`); test body asserts protocol shape, not model behavior.
+    #     Introduced in `laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md` R2 follow-ups; cross-ref `laiath/crates/laiath-test-macros/docs/test-markers-schema.md`
+    #     §"Marker keys". Issue #54 exception: meta-values are not subject to Issue #54 sync.
+    # gemma4 / qwen3.8: added 2026-10-28 for the T3 CB verify/decode equivalence tests (ADR-4 requires a
+    # named model for T3 inference tests; these load Gemma 4 26B-A4B and Qwen3.8-27B GGUFs). Not yet synced
+    # with Issue #54.
+    # minicpm5: added 2026-11-30 for the T3 MiniCPM5-15B-A2.5B DSpark verify-M invariance test (loads the
+    # MiniCPM5 GGUF; same ADR-4 reason). Not yet synced with Issue #54.
+    # qwen4-35b-a3b: added 2026-12-09 for the T3 qwen4moe N-row batched decode equivalence tests (load the
+    # Qwen4-35B-A3B GGUF; same ADR-4 reason). Not yet synced with Issue #54.
+    values: [model-agnostic, server-bound, qwen3.5-moe, qwen3-8b, qwen3-8b-dflash, qwen3.6, gemma4, qwen3.8, minicpm5, qwen4-35b-a3b]
+  feature:
+    required: false
+    type: enum-list
+    # `laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md` §2.5 axis: M1/M2 cache,
+    # M3 batching, M4 sparse-attn, M5 spec-decode (MTP), M6 grammar (core
+    # modules); plus §2.5 advanced features A1..A5.
+    values:
+      - M1-cache-l1
+      - M2-cache-l2
+      - M3-batching
+      - M4-sparse-attn
+      - M5-spec-decode
+      - M6-grammar
+      - A1-kv-quant
+      - A2-priority-sched
+      - A3-multi-lora
+      - A4-session-mgmt
+      - A5-cot
+      - A6-nvme-offload
+      - M7-ssd-moe
+      - VIT
+      # Per-feature regression-guard ids (docs/harness/feature-regression-guard-design.md §9).
+      # A guard is a Rust ULT tagged with one of these; the feature doc lists its run line.
+      - dropkv
+      - dspark
+      - dflash2
+      - dflash2-batch
+      - host-kv-tier
+      - kv-pool-vram
+      - moe-ssd-offload
+      - smoe-substitution
+      - dgpu-moe-3tier
+      - cpu-expert
+      - qwen4exp-arch
+      - qwen4exp-roles
+      - qwen4exp-kv
+      - qwen4exp-ple
+      - qwen4exp-moe
+      # Qwen4 MoE (35B-A3B) path: its own ids, not shared with the qwen4exp (Flash Next) ids above.
+      - qwen4moe-arch
+      - qwen4moe-kv
+      - qwen4moe-ple
+      - qwen4moe-moe
+      - qwen4moe-loader
+      - qwen4moe-prefill
+      - qwen4moe-mtp-head
+      - qwen4moe-mtp-forward
+      - qwen4moe-verify
+      - qwen4moe-mtp-snapshot
+      - qwen4moe-batched-decode
+      # Multi-card (2xB70 TP+EP, task 12-11-multicard-2xb70-enable): Level Zero peer push, per-card contexts.
+      - multicard
+      - kernel-tier-log
+      - none
+    source: laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md §2.5 (M1..M6 :232-239; A1..A5 :243-249; A6 NVMe KV/GDN offload, pool-redesign §6); per-feature ids see docs/harness/feature-regression-guard-design.md §9
+  quant:
+    required: false
+    type: enum-list   # laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md §P4 alt-quant column may need multi-value (e.g. WL-04 canonical=Q5_K_M, alternative=Q6_K)
+    values: [Q4_0, Q4_K_M, Q4_K_M-MTP, Q4_K_M-RADIX-MTP, Q4_K_M-RADIX-MTP-TQ, Q4_K_M-RADIX-MTP-CONCURRENT, Q4_K_M-RADIX-MTP-CONCURRENT-PREFIX-SHARING, Q4_K_M-RADIX-MTP-TQ-CONCURRENT, Q4_K_M-RADIX-MTP-TQ-WL11, Q4_K_M-RADIX-MTP-K8V4-WL11, Q4_K_M-RADIX-MTP-PERF, Q4_K_M-RADIX-MTP-TQ-PERF, Q4_K_M-RADIX-MTP-OFFLOAD, Q4_K_M-RADIX-MTP-OFFLOAD-BF16, Q4_K_M-RADIX-MTP-VIT, Q4_K_M-RADIX-MTP-SMOE, Q4_K_M-RADIX-MTP-SOAK-96K, Q4_K_M-QWEN38-27B-DFLASH2-WL15-SOAK, Q4_K_M-PERF-GEMMA4, Q4_K_M-RADIX-MTP-PERF-GEMMA4, Q4_K_M-RADIX-MTP-PERF-PRUNEDV2, Q4_K_M-RADIX-MTP-SMOE-PRUNEDV2, Q4_K_M-RADIX-MTP-PRUNEDV2, Q4_K_M-PERF-QWEN38-27B, Q4_K_M-MTP-QWEN38-27B, Q4_K_M-QWEN38-27B-DFLASH2-WL01, Q4_K_M-QWEN38-27B-DFLASH2-WL02, Q4_K_M-QWEN38-27B-DFLASH2-WL03, Q4_K_M-QWEN38-27B-DFLASH2-WL04, Q4_K_M-QWEN38-27B-DFLASH2-WL05, Q4_K_M-QWEN38-27B-DFLASH2-WL06, Q4_K_M-QWEN38-27B-DFLASH2-WL07, Q4_K_M-QWEN38-27B-DFLASH2-WL11, Q4_K_M-QWEN38-27B-DFLASH2-WL16, Q4_K_M-PERF-QWEN38-27B-DFLASH2, Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP, Q4_K_M-PERF-QWEN38-27B-DFLASH2-CB4-RADIX, Q4_K_M-RADIX-MTP-SMOE-PRUNEDV2-MC2, Q4_K_M-PERF-MINICPM-V47-35B-A3B, Q4_K_M-PERF-MINICPM-V47-35B-A3B-DSPARK, Q4_K_M-MINICPM-V47-WL01, Q4_K_M-QWEN38-27B-DSPINE-CB4, PTQ1_0-PERF-BONSAI27B, Q5_K_M, Q6_K, BF16, IQ2_XS, none]
+    source: laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md §P4
+  platform:
+    required: false
+    type: enum
+    # Hardware pool a case needs. Absent = runs on any pool (the LNL nodes, 32G). `ptl-64g` = only the 64G PTL
+    # node: the case needs its memory or its speed (e.g. a gate calibrated on PTL). Read by the CI
+    # Selected Regression stage (scripts/select_tests.py) through the catalog `platform` column.
+    values: [ptl-64g]
+  exe:
+    required: false
+    type: enum
+    values: [laiath-api, inspect_gguf, none]
+  api:
+    required: false
+    # Free-form path list joined with ';'. Common values:
+    #   OpenAI:/v1/chat/completions, Anthropic:/v1/messages,
+    #   /v1/models, /health, /ready, none.
+    type: free-text
+  judgment:
+    required: false
+    type: enum
+    values: [deterministic-assert, structural, LLM-judge, LLM-judge-planned]

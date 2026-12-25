@@ -1,0 +1,12 @@
+{"type": "user", "isSidechain": true, "message": {"role": "user", "content": "<redacted reviewer prompt>"}, "entrypoint": "sdk-cli", "version": "2.1.318"}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "hook_success"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "hook_additional_context"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "environment"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "model"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "instructions"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "session_context"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "date"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "remote_session_change"}}
+{"type": "attachment", "isSidechain": true, "attachment": {"type": "prompt_snapshot"}}
+{"type": "api-request-shape", "version": "2.1.318", "shape": {"tools": [{"name": "Read"}, {"name": "Glob"}, {"name": "Grep"}, {"name": "Bash"}]}}
+{"type": "assistant", "isSidechain": true, "message": {"role": "assistant", "model": "claude-sonnet-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "<redacted final report>"}]}, "entrypoint": "sdk-cli", "version": "2.1.318"}

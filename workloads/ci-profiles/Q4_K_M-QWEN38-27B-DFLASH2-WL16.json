@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, concurrent-session variant of Q4_K_M-QWEN38-27B-DFLASH2-WL02. Bumps --max-concurrent 1->4 (3 sessions + headroom) for WL-16's GQA-6 cascade/batch decode + radix-cache shared-prefix validation. This profile now enables DFlash2 speculative decode (not MTP -- DFlash2 and MTP are different mechanisms; the ADR-008 MTP-specific kv_pos bug concern doesn't automatically apply to DFlash2), but this combination -- DFlash2 + mc=4 -- has not been on-device verified either, same caveat as WL-07/WL-08/WL-11.",
+  "server_args": "--max-concurrent 4 --max-ctx 8192 --kv-cache-dtype bf16 --prefill-chunk-size 512 --no-mtp --dflash2-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

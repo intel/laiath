@@ -1,0 +1,7 @@
+{
+  "id": "10-25-issue-1662",
+  "createdTs": "2026-10-30T00:00:00Z",
+  "original_run": "a local harness run (path omitted)",
+  "original_createdAt": "2026-10-25",
+  "note": "task.json was not archived; createdTs is set after DESIGN_LINTS_SINCE so the C-CUT sink makes design-lint findings errors (plan.md:93-97); the original date is the task dir name"
+}

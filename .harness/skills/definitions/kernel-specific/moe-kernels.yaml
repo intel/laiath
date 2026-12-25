@@ -1,0 +1,8 @@
+---
+id: S-221
+name: "moe-kernels"
+description: "Master skill for MoE (Mixture-of-Experts) ESIMD kernels on Intel Xe2/Xe3 GPUs."
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/SKILL.md"
+status: active
+---

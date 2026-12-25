@@ -1,0 +1,20 @@
+---
+id: S-610
+name: xe-gpu-fault
+description: "Linux xe GPU page-fault (TDR) debugging: map the journal `Faulted Address` (48-bit GPU VA) to a USM buffer (out-of-bounds distance, use-after-free, wild) and rank the launched kernels, using an L0 tracing-layer shim (ze_fault_trace) and xe_fault.py. Trigger on Linux `xe ... Faulted Address`, CAT error, Timedout job, GPU reset, including when user space saw only UR/L0 OUT_OF_RESOURCES or DEVICE_LOST. Windows uses gather_tdr_info."
+domain: inference
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "xe_fault.py"
+tags:
+  - debug
+  - tdr
+  - page-fault
+  - xe
+status: active
+source: "skills/debug/xe_gpu_fault/SKILL.md"
+---

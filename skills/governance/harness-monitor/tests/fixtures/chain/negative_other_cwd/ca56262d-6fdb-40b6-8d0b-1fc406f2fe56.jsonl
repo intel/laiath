@@ -1,0 +1,11 @@
+{"type":"custom-title","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"ai-title","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"agent-name","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"mode","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"permission-mode","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"atis-latch","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56"}
+{"type":"queue-operation","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56","timestamp":"2026-10-17T06:37:57.420Z","content":"x"}
+{"type":"file-history-snapshot"}
+{"type":"system","subtype":"compact_boundary","uuid":"d534e31d-5ecd-4590-bba9-4c11bc457d8f","parentUuid":null,"logicalParentUuid":"c4fa40cd-92a7-4cca-96a8-77d0e112eb23","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56","cwd":"G:\\other\\proj","timestamp":"2026-10-17T06:20:55.174Z","isSidechain":false,"content":"x"}
+{"type":"user","uuid":"4bc7a1a5-6acf-447c-9fd0-f11d26a6191b","parentUuid":"7ca18825-7697-449e-9385-486c067ffb9f","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56","cwd":"G:\\other\\proj","timestamp":"2026-10-17T06:20:53.416Z","isSidechain":false,"message":{"role":"user"}}
+{"type":"attachment","uuid":"c4fa40cd-92a7-4cca-96a8-77d0e112eb23","parentUuid":"20016ef1-cdbd-4804-a50e-b266a595afcb","sessionId":"ca56262d-6fdb-40b6-8d0b-1fc406f2fe56","cwd":"G:\\other\\proj","timestamp":"2026-10-17T06:19:58.653Z","isSidechain":false}

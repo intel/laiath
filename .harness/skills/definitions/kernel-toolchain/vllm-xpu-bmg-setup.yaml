@@ -1,0 +1,8 @@
+---
+id: S-307
+name: "vllm-xpu-bmg-setup"
+description: "name: vllm-xpu-bmg-setup"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/vllm-xpu-bmg-setup/SKILL.md"
+status: active
+---

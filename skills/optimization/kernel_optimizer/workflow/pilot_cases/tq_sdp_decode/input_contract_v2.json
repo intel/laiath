@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "contract_version": "1.0",
+    "kernel": {
+      "name": "tq_sdp_decode_paged_k3v4_mtp3",
+      "op_kind": "sdp_decode_paged_quant",
+      "combination": ["tq_sdp_decode_paged_k3v4_mtp3"],
+      "axes": {
+        "batch": 1,
+        "seq_q": 3,
+        "n_q_heads": 16,
+        "n_kv_heads": 2,
+        "head_dim": 256,
+        "context_len": 65536
+      }
+    },
+    "platform": {
+      "device": "Xe3-PTL 12XE",
+      "backend": "sycl-esimd",
+      "gpu_ids": "0"
+    },
+    "precision": {
+      "dtype": "bf16",
+      "accum_dtype": "fp32"
+    },
+    "baseline": {
+      "kind": "reference_impl",
+      "source_path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/baseline_tq_sdp.py",
+      "callable": "baseline_tq_sdp:run"
+    },
+    "tolerance": {
+      "metric": "max_rel_err",
+      "value": 0.01
+    },
+    "io_buffers": {
+      "format": "bin",
+      "input_bins": [
+        { "name": "q", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/q.bin", "shape": [1, 3, 16, 256], "dtype": "bfloat16" },
+        { "name": "k_packed", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/k_packed.bin", "shape": [256, 256, 2, 96], "dtype": "uint8" },
+        { "name": "v_packed", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/v_packed.bin", "shape": [256, 256, 2, 128], "dtype": "uint8" },
+        { "name": "k_scale", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/k_scale.bin", "shape": [256, 256, 2], "dtype": "float16" },
+        { "name": "v_scale", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/v_scale.bin", "shape": [256, 256, 2], "dtype": "float16" },
+        { "name": "v_zero", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/v_zero.bin", "shape": [256, 256, 2], "dtype": "float16" },
+        { "name": "key_centroids", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/key_centroids.bin", "shape": [2, 8], "dtype": "float32" },
+        { "name": "block_table", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/block_table.bin", "shape": [1, 256], "dtype": "int32" },
+        { "name": "seq_lens", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/seq_lens.bin", "shape": [1], "dtype": "int32" },
+        { "name": "k_new", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/k_new.bin", "shape": [1, 3, 2, 256], "dtype": "bfloat16" },
+        { "name": "v_new", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/v_new.bin", "shape": [1, 3, 2, 256], "dtype": "bfloat16" }
+      ],
+      "output_bins": [
+        { "name": "output", "path": "<KO_ROOT>/workflow/pilot_cases/tq_sdp_decode/buffers/output.bin", "shape": [1, 3, 16, 256], "dtype": "bfloat16" }
+      ]
+    },
+    "pipeline": {
+      "type": "pytorch",
+      "integration_point": "flashinfer_bench.apply:tq_sdp_decode_paged_k3v4_mtp3",
+      "paths": {
+        "harness_repo": "<WORK_DIR>/flashinfer-bench",
+        "kernel_package": "<WORK_DIR>/kernel_package",
+        "laiath_root": "<WORK_DIR>/LAIATH_main/laiath"
+      }
+    },
+    "budget": {
+      "attempts": 100
+    },
+    "optimization_strategy": {
+      "mode": "exhaust_budget_pick_best",
+      "target_speedup": 1.1,
+      "partial_credit_speedup": 1.03
+    },
+    "hints": [
+      "K/V are heavily compressed at rest (96 bytes/128 bytes per cached token per KV head vs 1024 bytes for a bf16 head) -- real DRAM traffic per cached token stays low only if K/V are consumed directly in packed/quantized form, not decompressed to a bf16 scratch buffer first.",
+      "This box: ~105 GB/s peak bandwidth, ~12.6 TFLOPS XVE, ~50.4 TFLOPS XMX/DPAS at 2100MHz -- but a matmul-shaped op only reaches the XMX/DPAS path once its M dimension is >= 4.",
+      "Each cached K/V row is shared by 8 query heads (16 query heads : 2 KV heads GQA) -- re-reading or re-dequantizing the same physical K/V element once per query head instead of once per KV head throws away the compression ratio's entire point.",
+      "The KV-cache is paged via a block_table indirection -- re-deriving the physical page id on every single token access (rather than only at page-boundary crossings) is a known, measurable stall source on this class of kernel.",
+      "This kernel's roofline ceiling prices the attention QK^T+PV term against XMX/DPAS peak, not XVE peak, because m_eff = seq_q*group_size = 3*8 = 24 clears the generalized-M>=4 XMX gate (see roofline_calc.py's compute_attention_decode_hybrid_flops). A candidate that does the QK^T/PV arithmetic on XVE instead of XMX is comparing its own latency against a ceiling denominator that assumes ~4x higher matmul throughput than XVE alone can ever deliver, so a low roofline_pct on a non-XMX candidate is expected and is NOT itself evidence of exploitable headroom in that branch -- do not let it justify indefinitely deep micro-tuning of a pure-XVE line at the expense of retrying a properly-tuned XMX/DPAS candidate, which is structurally the only way to approach this kernel's true ceiling. If an early DPAS attempt regresses, that is much more likely a tuning/staging-overhead problem in that specific attempt than evidence the XMX direction itself is wrong."
+    ],
+    "task": "Optimize this K3V4-quantized, FWHT-rotated, paged-KV-cache MTP decode-attention kernel (seq_q=3, GQA 16:2, head_dim=256, 64K cached context) for this box's hardware. Consume K/V directly in packed/quantized form and avoid redundant re-work across the 8 query heads sharing each KV head and across the 65536-token context axis."
+  },
+  "description": "Pretend this is a kernel inside a flashinfer pipeline (same framing as the rmsnorm pilot): a TQ-SDP (TurboQuant scalar-dequant SDP) decode-attention kernel for MTP (multi-token-prediction) decode, seq_q=3, K3V4 KV-cache quantization (3-bit FWHT-domain centroid K, 4-bit affine V), paged KV-cache layout, GQA 16:2, head_dim=256, tested at a 64K cached context with random input data (functional correctness only, not a perf match to any external reference). Handed to the Design Loop tree search with a 100-attempt budget, starting from this PyTorch reference as baseline."
+}

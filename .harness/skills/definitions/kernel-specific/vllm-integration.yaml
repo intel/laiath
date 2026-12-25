@@ -1,0 +1,8 @@
+---
+id: S-225
+name: "vllm-integration"
+description: "name: moe-vllm-integration"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/vllm-integration/SKILL.md"
+status: active
+---

@@ -1,0 +1,2195 @@
+{
+ "base_commit": "3281d7fc5+feature-select",
+ "rows": [
+  {
+   "type": null,
+   "caps": [],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl11",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl11",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "wl11",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": null,
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "replay",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl11",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl11",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "wl11",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "linux-e2e",
+    "replay"
+   ]
+  },
+  {
+   "type": "model-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "quality-me-2a",
+    "quality-me-2b",
+    "quality-me-2c",
+    "quality-me-row5",
+    "conf-tier-a",
+    "conf-renderer",
+    "conf-tier-b",
+    "gpu-smoke",
+    "e2e-t3",
+    "wl11",
+    "wl-qwen38",
+    "replay"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "linux-e2e",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "mock-t2",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "mock-t2",
+    "e2e-t3",
+    "linux-e2e"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "mock-t2",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "e2e-t3",
+    "linux-e2e"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "e2e-t3",
+    "linux-e2e"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "e2e-t3"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "wl11"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "wl11",
+    "linux-e2e"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "wl11"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "perf-linux",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "linux-e2e",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "feature-enable",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": [
+    "perf-sweep",
+    "unit-t1",
+    "gpu-smoke",
+    "api-test",
+    "mock-t2",
+    "e2e-t3",
+    "wl11",
+    "unscheduled"
+   ]
+  },
+  {
+   "type": "bugfix",
+   "caps": [],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "bugfix",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "tool_calling"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "scheduler"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "batched_decode"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "max_concurrency"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "linux"
+    }
+   ],
+   "ids": []
+  },
+  {
+   "type": "debug",
+   "caps": [
+    "thinking",
+    "tool_calling",
+    "scheduler",
+    "batched_decode",
+    "max_concurrency",
+    "long_context"
+   ],
+   "platforms": [
+    {
+     "os": "windows"
+    }
+   ],
+   "ids": []
+  }
+ ]
+}

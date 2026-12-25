@@ -1,0 +1,68 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "block",
+  "kind": "step_hold",
+  "reason": "claim-main-stop: blocked (step_hold) — a dispatch step of a claim is held until the claim closes.\nNEXT: decide it with one of the options listed on its line: end your reply with the claim-decisions block in the format of the file named on the DETAIL line below; a reversible hold ends after 3 blocks or 1800 seconds, whichever comes first, an irreversible one stays denied until the claim closes.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.\nDETAIL: [step_hold] a dispatch step of a claim is held until the claim closes. decide it with one of the options listed on its line: end your reply with the claim-decisions block in the format of the file named on the DETAIL line below; a reversible hold ends after 3 blocks or 1800 seconds, whichever comes first, an irreversible one stays denied until the claim closes.\nDETAIL: - claim c1 (ORPHANED): dispatch of dstream-a is held (block 1 of 3); decide it with a claim-decisions block; options: fix-full, fix-staged, contain, defer, hold-step, re-audit; the hold ends by 03:26:30 UTC at the latest\nDETAIL: ```claim-decisions\nDETAIL: {\"claim_followups\": [{\"claim_id\": \"<id>\", \"options\": [{\"option\": \"fix-full | fix-staged | contain | defer | hold-step | re-audit | refute\", \"risk\": \"LOW | MED | HIGH\", \"income\": \"FULL | PARTIAL | NONE\", \"cost\": \"S | M | L\", \"reversible\": true}],\nDETAIL:   \"chosen\": \"<option name>\", \"containment\": \"<text>\", \"revisit\": \"<text>\", \"downstream_type\": \"<agent type, hold-step only, optional: defaults to the claim's downstream>\", \"successor\": \"<id of the fix claim you already registered, fix-full or fix-staged only; it closes this claim>\"}]}\nDETAIL: ```\nDETAIL: The first claim-decisions block of your last reply is read. List every option you weighed. chosen must be the winner of the order: income FULL, PARTIAL, NONE; then risk LOW, MED, HIGH; then cost S, M, L; then option name. An irreversible option of an irreversible claim counts as HIGH; HIGH never wins.",
+  "rows": [
+   [
+    "orphaned",
+    "c1",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    6800.0
+   ],
+   [
+    "main_block",
+    "c1",
+    "s1:main",
+    {
+     "cause": "step_hold",
+     "headless": false,
+     "n": 1,
+     "target": "dstream-a"
+    },
+    null
+   ]
+  ],
+  "skipped": 0,
+  "system": null
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 5000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "dstream-a",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10590.0,
+   "claim_id": "c1",
+   "data": {
+    "source": "deny",
+    "type": "dstream-a"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-step-hold-decidable",
+ "now": 10600.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

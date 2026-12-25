@@ -1,0 +1,16 @@
+[package]
+name = "laiath-diag"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Enables reads of debug-class environment variables (dumps, traces, fault
+# injection). Off in shipped builds.
+diagnostics = []
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

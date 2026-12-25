@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP + TurboQuant k8v4 KV compression (FP8 E4M3 keys + 4-bit values) + N=2 concurrent sessions (radix prefix cache always on). k8v4 is the near-lossless TQ preset (matches vLLM turboquant_k8v4; ref-vs-orig key cossim ~0.9997 vs ~0.97 for k3v4 3-bit keys) at ~2.6x KV compression vs bf16 (K 256B + V 128B + scales per head). Memory fits the WL-08 2x32K shape: --max-ctx 33280 = 32768 input + 512 output. clear_kv_cache=true for cross-WL isolation; per_wl_restart=true for radix cache freshness. Same shape as Q4_K_M-RADIX-MTP-TQ-CONCURRENT but with the k8v4 dtype for an A/B quality comparison against k3v4.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 2 --max-ctx 33280 --kv-cache-dtype turboquant_k8v4",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "TQ-K8V4-Concurrent",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

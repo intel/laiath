@@ -1,0 +1,38 @@
+---
+id: S-561
+name: "run-ci-local"
+description: "Run the LAIATH quality suite locally: select cases from workloads/tests_catalog.csv (tier, suite and quant columns), start laiath-api once per workloads/ci-profiles profile (resolve_run_case.py gives the launch line and pytest nodes), run pytest workloads/tests_e2e, and write JUnit XML plus a JSON summary into .laiath/tmp/run/quality-reports/. Includes the report-comparison note (decode tps and TTFT vary with GPU clock) and the regression rule (XFAIL counts as pass; only PASS to FAIL/ERROR is a regression). TRIGGER when a user wants to run the quality tests on a dev box, produce per-case report JSON, compare a branch with an earlier report directory, or verify no regression before a PR."
+domain: commands
+scope:
+  read:
+    - "workloads/ci-profiles/**"
+    - "workloads/tests_catalog.csv"
+    - "workloads/tests_e2e/**"
+    - "tools/server/**"
+  write:
+    - ".laiath/tmp/run/quality-reports/**"
+prerequisites:
+  knowledge:
+  skills:
+    - "build-laiath-api"
+    - "start-laiath-api"
+  tools:
+    - "laiath-api"
+    - "pytest"
+    - "workloads/ci-profiles/resolve_run_case.py"
+    - "workloads/ci-profiles/resolve_ci_profile.py"
+tags:
+  - laiath
+  - quality-tests
+  - e2e
+  - perf-sweep
+  - workloads
+  - quality-local
+  - regression
+  - ttft
+  - tps
+  - no-regression
+  - per-case-json
+status: active
+source: ".claude/commands/laiath/run-ci-local.md"
+---

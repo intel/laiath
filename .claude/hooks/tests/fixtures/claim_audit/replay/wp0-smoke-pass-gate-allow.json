@@ -1,0 +1,79 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [],
+  "system": null,
+  "text": "",
+  "updated_input": null
+ },
+ "kind": "pass_gate",
+ "ledger": [
+  {
+   "at": 1100,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "kernel-design-impl",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1101,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1102,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1103,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "wp0-smoke-pass-gate-allow",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "claim_ids: []\nwork",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

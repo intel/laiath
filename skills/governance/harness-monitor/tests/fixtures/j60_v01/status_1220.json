@@ -1,0 +1,51 @@
+{
+ "head_commit": "adf0abbaced93e2d94a32bacfa75c963c295c21c",
+ "summary": {
+  "total_cases": 3
+ },
+ "taxonomy": {
+  "ult/kernel": {
+   "ci/t1-unit": [
+    {
+     "id": "V01",
+     "title": "laiath-cache full suite (all pre-existing radix/offload tests + the new test files), two runs",
+     "tier": "smoke",
+     "smoke": true,
+     "pid": "ci/t1-unit/rust/laiath-cache",
+     "new": false,
+     "passes_needed": 2,
+     "state": "fresh",
+     "fresh_pass_count": 2,
+     "last_outcome": "PASS",
+     "last_commit": "adf0abbaced93e2d94a32bacfa75c963c295c21c",
+     "last_run_at": "2026-10-16T12:09:43.876829+00:00"
+    },
+    {
+     "id": "V05",
+     "title": "laiath-api featureless lib: cache_pin request -> ABI variant mapping",
+     "tier": "full",
+     "smoke": false,
+     "pid": "new/ci/t1-unit/rust/laiath-api::cache_pin",
+     "new": true,
+     "passes_needed": 2,
+     "state": "fresh",
+     "fresh_pass_count": 2,
+     "last_outcome": "PASS",
+     "last_commit": "ac877e5e0a3c27837d3e70c565077847ea2d840f",
+     "last_run_at": "2026-10-16T11:40:55.621380+00:00"
+    },
+    {
+     "id": "V15",
+     "title": "perf-sweep Qwen3.8-27B 1K vs base + greedy-output tripwire (default config: host tier on, device-only pool)",
+     "tier": "full",
+     "smoke": false,
+     "pid": "nightly/perf/e2e/test_perf_sweep.py::test_perf_sweep_qwen38[1k]@Q4_K_M-PERF-QWEN38-27B",
+     "new": false,
+     "passes_needed": 2,
+     "state": "not_run",
+     "fresh_pass_count": 0
+    }
+   ]
+  }
+ }
+}

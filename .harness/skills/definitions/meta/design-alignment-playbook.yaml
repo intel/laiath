@@ -1,0 +1,27 @@
+---
+id: S-614
+name: "design-alignment-playbook"
+description: "Agent-driven playbook for proposing a new design and aligning the whole repo to it: formal design doc, one research agent per old/new design bullet, bullet-driven search and correction of instructions, hook texts, scripts, code and comments, a stale-term re-sweep, tests and check review, with the pass criterion that no stale or conflicting statement is left. Includes the lessons log (pitfalls and user corrections) from the task-isolation session-pointer work."
+domain: meta
+scope:
+  read:
+    - "docs/harness/design-alignment-playbook.md"
+    - "docs/harness/design-alignment-lessons.md"
+    - "docs/architecture/task-isolation-worktree.md"
+  write:
+    - "docs/architecture/*.md"
+    - ".laiath/tasks/*/scope/*.md"
+prerequisites:
+  knowledge:
+    - "docs/harness/design-alignment-lessons.md"
+    - "docs/architecture/task-isolation-worktree.md"
+  tools:
+    - "git grep -n"
+tags:
+  - "design"
+  - "consistency"
+  - "playbook"
+  - "research"
+status: active
+source: "docs/harness/design-alignment-playbook.md"
+---

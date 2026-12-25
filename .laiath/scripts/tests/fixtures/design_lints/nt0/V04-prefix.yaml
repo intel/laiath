@@ -1,0 +1,44 @@
+# Pre-fix text of V04, restored verbatim from a local harness run (path omitted):5
+# (record `case_def`, outcome FAIL, def_hash ed9a9c175303); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC2"
+      ],
+      "baseline": "n/a (new)",
+      "deps": [
+        ".laiath/tasks/10-23-issue-1662/validation-testset.yaml"
+      ],
+      "est_min": 1,
+      "evidence_required": [
+        {
+          "pattern": "REPLAY V11 matched=(\\d+)/\\1 ",
+          "why": "live proof patterns match a real log"
+        }
+      ],
+      "id": "V04",
+      "landing_reason": "task-local replay of recorded B70 logs for the #1662 fixture; not permanent CI coverage",
+      "lands_at": "none",
+      "machine": "local",
+      "new": true,
+      "pass": "every REPLAY line matched=m/m",
+      "prompt_source": "n/a — fixtures copied from real GPU-run server logs",
+      "provenance": {
+        "anchors": [],
+        "pid": "new/harness/unit/issue1662-replay",
+        "pool": "new"
+      },
+      "required_by": [
+        "R9"
+      ],
+      "run": {
+        "cmd": "T=.laiath/tasks/10-23-issue-1662; for c in V09 V10 V11 V11b V12a V12 V13; do python .laiath/scripts/validation_status.py replay $T $c --output $T/fixtures/$c.server.log || exit 1; done"
+      },
+      "tier": "smoke",
+      "title": "replay recorded B70 server logs through every GPU scenario case's evidence patterns",
+      "wp": [
+        "WP-Va2",
+        "WP-Vb"
+      ]
+    }

@@ -1,0 +1,8 @@
+---
+id: S-231
+name: "xe2-sdp-hd256"
+description: "description: Use this skill when writing, optimizing, benchmarking, or debugging Flash Attention SDP"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sdp-hd256/SKILL.md"
+status: active
+---

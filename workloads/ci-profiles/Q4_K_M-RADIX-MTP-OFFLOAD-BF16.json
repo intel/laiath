@@ -1,0 +1,12 @@
+{
+  "_comment": "BF16-KV NVMe offload profile (NO TurboQuant) for the single-session SSD save→restore→RESTART correctness case (test_offload_restart). Qwen3.6-35B-A3B Q4_K_M main + Q4_0 MTP draft + radix prefix cache + NVMe KV/GDN/MTP-draft-KV offload + cross-restart durable manifest. NOTE: test_offload_restart SELF-SPAWNS two server lifetimes on a persisted offload dir (it must, to prove cross-restart recovery), so these server_args are the reference config the driver mirrors via env (LAIATH_GGUF/LAIATH_MTP_GGUF/LAIATH_MAX_CTX/LAIATH_POOL_BLOCKS/LAIATH_RESTART_PROMPT), NOT consumed by a CI-launched server for this case. --kv-cache-dtype bf16 (bf16 attention, no TQ). --pool-blocks kept small (GDN slots just enough); offload absorbs overflow. --max-ctx covers the 16K (default) or 100K prompt. clear_kv_cache/per_wl_restart are moot (self-managed lifetimes).",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 19456 --kv-cache-dtype bf16 --nvme-offload-dir {offload_dir} --pool-blocks 600",
+  "clear_kv_cache": false,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "Offload-BF16",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

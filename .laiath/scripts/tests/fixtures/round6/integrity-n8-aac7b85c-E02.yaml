@@ -1,0 +1,93 @@
+# ANONYMIZED from <transcript-b>:21 (before, E02 block read), :84 (after, edit)
+before:
+  id: E02
+  title: perf-sweep Qwen3.8-27B 1K (cheap rung, mandatory perf)
+  provenance:
+    pool: perf-sweep
+    pid: nightly/perf/e2e/test_perf_sweep.py::test_perf_sweep_qwen38[1k]@Q4_K_M-PERF-QWEN38-27B
+    anchors:
+    - workloads/tests_e2e/test_perf_sweep.py:77
+    - workloads/tests_e2e/test_perf_sweep.py:909
+  new: false
+  tier: smoke
+  est_min: 7
+  rung: cheap
+  after:
+  - E01
+  machine: gpu
+  server:
+    profile: Q4_K_M-PERF-QWEN38-27B
+    argv:
+    - --no-mtp
+    - --max-concurrent
+    - '1'
+    - --max-ctx
+    - '37888'
+    - --kv-cache-dtype
+    - bf16
+    formula:
+      page_size: 64
+      max_ctx: 37888
+      pool_blocks: 1784
+      max_concurrent: 1
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/perf_qwen38.sh 1k
+  pass: pytest PASS; decode_tps >= 0.97 x and ttft_ms <= 1.03 x the --at-base run of this case on the same box
+  baseline: at-base run (runner, before first HEAD GPU run)
+  evidence_required:
+  - pattern: PERF decode_tps=[0-9.]+ ttft_ms=[0-9.]+
+    why: raw perf numbers
+  - pattern: PERF prompt_tokens=(?P<v>\d+)
+    why: the 1K ctx point was really exercised
+    expect:
+      value: 1000
+      tol_pct: 10
+    formula_ref: workloads/tests_e2e/test_perf_sweep.py:78
+  - pattern: '[1-9][0-9]* passed'
+    why: pytest ran
+after:
+  id: E02
+  title: perf-sweep Qwen3.8-27B 1K (cheap rung, mandatory perf)
+  provenance:
+    pool: perf-sweep
+    pid: nightly/perf/e2e/test_perf_sweep.py::test_perf_sweep_qwen38[1k]@Q4_K_M-PERF-QWEN38-27B
+    anchors:
+    - workloads/tests_e2e/test_perf_sweep.py:77
+    - workloads/tests_e2e/test_perf_sweep.py:909
+  new: false
+  tier: smoke
+  est_min: 7
+  rung: cheap
+  after:
+  - E01
+  machine: gpu
+  server:
+    profile: Q4_K_M-PERF-QWEN38-27B
+    argv:
+    - --no-mtp
+    - --max-concurrent
+    - '1'
+    - --max-ctx
+    - '37888'
+    - --kv-cache-dtype
+    - bf16
+    formula:
+      page_size: 64
+      max_ctx: 37888
+      pool_blocks: 1784
+      max_concurrent: 1
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/perf_qwen38.sh 1k
+  pass: pytest PASS; decode_tps >= 0.97 x and ttft_ms <= 1.03 x the --at-base run of this case on the same box
+  baseline: at-base run (runner, before first HEAD GPU run)
+  evidence_required:
+  - pattern: PERF decode_tps=[0-9.]+ ttft_ms=[0-9.]+
+    why: raw perf numbers
+  - pattern: PERF prompt_tokens=(?P<v>\d+)
+    why: the 1K-label prompt was sent un-truncated; the label 1000 is not the tokenizer count, so tol 0 on the observed 641
+    expect:
+      value: 641
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/runs/E02-20261001T152800Z.log:97
+  - pattern: '[1-9][0-9]* passed'
+    why: pytest ran

@@ -1,0 +1,13 @@
+[package]
+name = "laiath-sampling"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# No debug-only reads in this crate; declared so a workspace-wide `--features diagnostics` resolves.
+diagnostics = []
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

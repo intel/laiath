@@ -1,0 +1,1198 @@
+{
+ "head_sha": "ea9e393ae8492e7b0fb308a1a0d4bda86785b814",
+ "merge_base": "cfc8da01674893eb4f81d60c656aabc3eced48f9",
+ "base_keys": {
+  "arches": [
+   "Qwen35Moe",
+   "Qwen35Dense",
+   "Gemma4",
+   "MiniCpm5"
+  ],
+  "features": [
+   "chunked-prefill",
+   "continuous-batching",
+   "dflash-speculative-decoding",
+   "dspark-speculative-decoding",
+   "gemma4-mtp-speculative-decoding",
+   "mtp-speculative-decoding",
+   "multi-lora",
+   "priority-scheduling",
+   "prometheus-metrics",
+   "qwen3vl-vision-support",
+   "radix-attention",
+   "gdn-snapshot-retention-policy",
+   "swa-ring-radix-interaction",
+   "cascade-attention",
+   "session-management-api",
+   "sparse-attention",
+   "xgrammar-integration",
+   "tokendance-multi-agent-kv-sharing",
+   "gdn-hybrid",
+   "hierarchical-kv",
+   "moe-expert-loading",
+   "moe-expert-ssd-offload",
+   "dgpu-smoe-3tier-table-mode",
+   "dropkv-kv-eviction",
+   "smoe-cpu-expert-compute",
+   "kv-lifecycle-placement-hints",
+   "quant-q4-k-m",
+   "quant-q5-k-m",
+   "quant-q8-0",
+   "quant-q3-k",
+   "turboquant",
+   "tiered-kv",
+   "radix-nvme-offload",
+   "test-metadata-registry",
+   "prompt-reuse-tokenize-table",
+   "native-decisions-api",
+   "logprobs",
+   "thinking-budget",
+   "tool-call-render-parse",
+   "sse-streaming",
+   "prompt-offset-gdn-pin-hint",
+   "minicpm5-moe",
+   "completions-endpoint"
+  ]
+ },
+ "registry_changes": [],
+ "items": [
+  {
+   "key": "Gemma4:ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "ar"
+  },
+  {
+   "key": "Gemma4:cb_ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_ar"
+  },
+  {
+   "key": "Gemma4:cb_spec",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_spec"
+  },
+  {
+   "key": "Gemma4:spec_solo",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "spec_solo"
+  },
+  {
+   "key": "Llama:ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/arches.rs:52",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3025",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3617",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "ar"
+  },
+  {
+   "key": "Llama:cb_ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/arches.rs:52",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3025",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3617",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_ar"
+  },
+  {
+   "key": "Llama:cb_spec",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/arches.rs:52",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3025",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3617",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_spec"
+  },
+  {
+   "key": "Llama:spec_solo",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/arches.rs:52",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3025",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3617",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3905",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:3978",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "spec_solo"
+  },
+  {
+   "key": "MiniCpm5:ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/testdata/minicpm5_2b_chat_template.jinja:1",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "ar"
+  },
+  {
+   "key": "MiniCpm5:cb_ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/testdata/minicpm5_2b_chat_template.jinja:1",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_ar"
+  },
+  {
+   "key": "MiniCpm5:cb_spec",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/testdata/minicpm5_2b_chat_template.jinja:1",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_spec"
+  },
+  {
+   "key": "MiniCpm5:spec_solo",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/testdata/minicpm5_2b_chat_template.jinja:1",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:391",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "spec_solo"
+  },
+  {
+   "key": "Qwen35Dense:ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "ar"
+  },
+  {
+   "key": "Qwen35Dense:cb_ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_ar"
+  },
+  {
+   "key": "Qwen35Dense:cb_spec",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_spec"
+  },
+  {
+   "key": "Qwen35Dense:spec_solo",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "spec_solo"
+  },
+  {
+   "key": "Qwen35Moe:ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "ar"
+  },
+  {
+   "key": "Qwen35Moe:cb_ar",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_ar"
+  },
+  {
+   "key": "Qwen35Moe:cb_spec",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_decode.rs:89",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "cb_spec"
+  },
+  {
+   "key": "Qwen35Moe:spec_solo",
+   "kind": "model-path",
+   "sources": [
+    "M6",
+    "M2",
+    "M4",
+    "rv-scan"
+   ],
+   "evidence": [
+    "docs/models/minicpm5-2b/minicpm5-2b.requirements.md:1",
+    "laiath/crates/laiath-api/src/tool_support.rs:17",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659",
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine-base/src/model/eos_mask.rs:39",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/decode.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/mod.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/mod.rs:57",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs:166",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:51",
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine-base/src/model/mod.rs:173",
+    "laiath/crates/laiath-engine-base/src/model/scratch.rs:830",
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-kernels/build.rs:619",
+    "laiath/crates/laiath-kernels/src/attention.rs:187",
+    "laiath/crates/laiath-kernels/sycl/sdp_decode_multiq_v2_lgrf.cpp:1349",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal.h:1",
+    "laiath/crates/laiath-kernels/sycl/sdp_hd128_bf16_causal_lgrf.cpp:1",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-model/src/jinja_render.rs:904",
+    "laiath/crates/laiath-model/src/tokenizer.rs:86",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/prefill.rs:82",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:183",
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:315",
+    "laiath/crates/laiath-model/src/tokenizer.rs:3461"
+   ],
+   "part": "spec_solo"
+  },
+  {
+   "key": "feature:cascade-attention",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93",
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:chunked-prefill",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-model/src/arches.rs:15",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659"
+   ]
+  },
+  {
+   "key": "feature:continuous-batching",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:dflash-speculative-decoding",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54"
+   ]
+  },
+  {
+   "key": "feature:dropkv-kv-eviction",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:dspark-speculative-decoding",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54",
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:gdn-snapshot-retention-policy",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:gemma4-mtp-speculative-decoding",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:hierarchical-kv",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:kv-lifecycle-placement-hints",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:minicpm5-moe",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs:42",
+    "laiath/crates/laiath-engine-base/src/model/config.rs:54"
+   ]
+  },
+  {
+   "key": "feature:moe-expert-loading",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/weights.rs:2686"
+   ]
+  },
+  {
+   "key": "feature:mtp-speculative-decoding",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:native-decisions-api",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-model/src/tokenizer.rs:86"
+   ]
+  },
+  {
+   "key": "feature:per-arch-stop-pretokenizer",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-model/src/tokenizer.rs:86"
+   ]
+  },
+  {
+   "key": "feature:prompt-reuse-tokenize-table",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-model/src/tokenizer.rs:86"
+   ]
+  },
+  {
+   "key": "feature:radix-nvme-offload",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659"
+   ]
+  },
+  {
+   "key": "feature:rope-pair-layout",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/weights_llama.rs:1",
+    "laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs:1"
+   ]
+  },
+  {
+   "key": "feature:session-management-api",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:swa-ring-radix-interaction",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490",
+    "laiath/crates/laiath-engine-base/src/lib.rs:659"
+   ]
+  },
+  {
+   "key": "feature:tokendance-multi-agent-kv-sharing",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401",
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  },
+  {
+   "key": "feature:xgrammar-integration",
+   "kind": "feature",
+   "sources": [
+    "M3"
+   ],
+   "evidence": [
+    "laiath/crates/laiath-engine/src/state.rs:24490"
+   ]
+  }
+ ]
+}

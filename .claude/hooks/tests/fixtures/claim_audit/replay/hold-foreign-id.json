@@ -1,0 +1,161 @@
+{
+ "expect": {
+  "decision": "block",
+  "free": false,
+  "reason": "claim-author-hold: blocked (author-foreign-id) — the claims array names an id that you did not register in this task.\nNEXT: list only the ids of claims you registered yourself: the ids in the registration replies you received in this task (the label -> claim id lines); an id another agent registered (`claim_funnel.py ids <task>` lists the task's ids) does not count.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.",
+  "kind": "author-foreign-id",
+  "rows": [
+   [
+    "hold_opened_author",
+    null,
+    "s1:a1",
+    {
+     "claims": [
+      "c1"
+     ],
+     "owner": "s1:a1"
+    },
+    1100.0
+   ],
+   [
+    "hold_block",
+    null,
+    "s1:a1",
+    {
+     "claims": [
+      "c2"
+     ],
+     "kind": "author-foreign-id",
+     "n": 1
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1010,
+   "claim_id": "c2",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c2"
+   },
+   "kind": "declared",
+   "owner": "s1:a2"
+  },
+  {
+   "at": 1011,
+   "claim_id": "c2",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a2"
+  },
+  {
+   "at": 1012,
+   "claim_id": "c2",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a2"
+  },
+  {
+   "at": 1013,
+   "claim_id": "c2",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a2"
+  }
+ ],
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "Done.\n\n```json\n{\"claims\": [\"c1\", \"c2\"], \"claim-dispositions\": [{\"claim_id\": \"c1\", \"finding_id\": \"f1.1.1\", \"action\": \"corrected\", \"ref\": \"fix.py\"}, {\"claim_id\": \"c1\", \"finding_id\": \"f1.1.2\", \"action\": \"corrected\", \"ref\": \"fix.py\"}], \"status\": {\"state\": \"done\", \"artifact\": \"out.md\"}}\n```\n",
+  "session_id": "s1",
+  "waited": false
+ }
+}

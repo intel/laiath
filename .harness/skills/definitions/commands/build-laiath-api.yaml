@@ -1,0 +1,34 @@
+---
+id: S-551
+name: "build-laiath-api"
+description: "Canonical build runbook for the laiath-api package (HTTP/OpenAI/Anthropic-compatible inference server). Codifies the three footguns that produce a non-functional exe/dll: (1) missing --features sycl,http silently produces an exe that compiles but exits at startup; (2) the laiath_engine.dll cdylib must be built separately or the api fails at engine load; (3) Intel oneAPI compiler bin must be on PATH before cargo build so laiath-kernels/build.rs can invoke icpx. Use whenever you need to produce a runnable laiath-api.exe + DLL bundle for HTTP serving."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-api/**"
+    - "laiath/crates/laiath-engine/**"
+    - "laiath/crates/laiath-kernels/**"
+    - "laiath/Cargo.toml"
+    - "laiath/engines.toml"
+    - "laiath/README.md"
+  write:
+    - "laiath/target/release/**"
+    - "laiath/target/debug/**"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "cargo"
+    - "icpx"
+    - "git-lfs"
+tags:
+  - "build"
+  - "api"
+  - "server"
+  - "sycl"
+  - "http"
+  - "deploy"
+  - "runbook"
+status: active
+source: ".claude/commands/laiath/build-laiath-api.md"
+---

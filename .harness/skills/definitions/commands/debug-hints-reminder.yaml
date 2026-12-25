@@ -1,0 +1,25 @@
+---
+id: S-573
+name: "debug-hints-reminder"
+description: "Loop-safe recall card of reusable root-cause DEBUG techniques, each paired with the symptom that should TRIGGER it (sibling to rules-reminder, which anchors conduct — this anchors method). Techniques are inlined so periodic /loop recall costs ~zero context. Seed entry H-1: layer-by-layer hidden-state comparison for decode divergence / non-determinism / faithfulness (teacher-force fixed tokens, dump per-layer hidden via engine LAIATH_DUMP_HIDDEN flags, diff LAIATH-vs-LAIATH to localize non-deterministic kernels and LAIATH-vs-bf16 to check Q4 faithfulness). Extend by appending H-N TRIGGER/TECHNIQUE/GOTCHA blocks."
+domain: commands
+scope:
+  read:
+    []
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    []
+tags:
+  - "commands"
+  - "meta"
+  - "debug"
+  - "root-cause"
+  - "loop"
+  - "self-check"
+status: active
+source: ".claude/commands/laiath/debug-hints-reminder.md"
+---

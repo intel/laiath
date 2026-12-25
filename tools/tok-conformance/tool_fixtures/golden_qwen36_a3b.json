@@ -1,0 +1,881 @@
+{
+  "key": "qwen36_a3b",
+  "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen36_a3b_chat_template.jinja",
+  "template_sha256": "55d4931433fe502b794226ee7f4d206a6bdd436ac9f80eb7d8ebb4c639f9ea0c",
+  "cases": [
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": true
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_bool>\n<parameter=p>\nTrue\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": false
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_bool>\n<parameter=p>\nFalse\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 0
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_int>\n<parameter=p>\n0\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": -7
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_int>\n<parameter=p>\n-7\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 42
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_int>\n<parameter=p>\n42\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 3.5
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_number>\n<parameter=p>\n3.5\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 9.0
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_number>\n<parameter=p>\n9.0\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": -0.25
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_number>\n<parameter=p>\n-0.25\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "hello"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_string>\n<parameter=p>\nhello\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "42"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_string>\n<parameter=p>\n42\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "true"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_string>\n<parameter=p>\ntrue\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "line1\nline2"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_string>\n<parameter=p>\nline1\nline2\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "héllo 世界"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_string>\n<parameter=p>\nhéllo 世界\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "celsius"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_enum>\n<parameter=p>\ncelsius\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "2"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_enum>\n<parameter=p>\n2\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "null",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_null",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_null",
+          "arguments": {
+            "p": null
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_null>\n<parameter=p>\nNone\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": [
+              1,
+              "a",
+              true,
+              null
+            ]
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_array>\n<parameter=p>\n[1, \"a\", true, null]\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": []
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_array>\n<parameter=p>\n[]\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {
+              "k": 1,
+              "s": "x"
+            }
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_object>\n<parameter=p>\n{\"k\": 1, \"s\": \"x\"}\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {}
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_object>\n<parameter=p>\n{}\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "nested",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_nested",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_nested",
+          "arguments": {
+            "p": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_nested>\n<parameter=p>\n{\"a\": {\"b\": [1, 2, {\"c\": null}]}}\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "optional",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {
+            "p": "7"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_optional>\n<parameter=p>\n7\n</parameter>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "optional",
+      "omitted": true,
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {}
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_optional>\n</function>\n</tool_call>"
+    },
+    {
+      "type": "combined",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_all",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "bool": {
+                  "type": "boolean"
+                },
+                "int": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "number"
+                },
+                "string": {
+                  "type": "string"
+                },
+                "enum": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                },
+                "null": {
+                  "type": "null"
+                },
+                "array": {
+                  "type": "array"
+                },
+                "object": {
+                  "type": "object"
+                },
+                "nested": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                },
+                "optional": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bool",
+                "int",
+                "number",
+                "string",
+                "enum",
+                "null",
+                "array",
+                "object",
+                "nested"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "f_str",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_all",
+          "arguments": {
+            "bool": true,
+            "int": 0,
+            "number": 3.5,
+            "string": "hello",
+            "enum": "celsius",
+            "null": null,
+            "array": [
+              1,
+              "a",
+              true,
+              null
+            ],
+            "object": {
+              "k": 1,
+              "s": "x"
+            },
+            "nested": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            },
+            "optional": "7"
+          }
+        },
+        {
+          "name": "f_str",
+          "arguments": {
+            "p": "second"
+          }
+        }
+      ],
+      "rendered": "<tool_call>\n<function=f_all>\n<parameter=bool>\nTrue\n</parameter>\n<parameter=int>\n0\n</parameter>\n<parameter=number>\n3.5\n</parameter>\n<parameter=string>\nhello\n</parameter>\n<parameter=enum>\ncelsius\n</parameter>\n<parameter=null>\nNone\n</parameter>\n<parameter=array>\n[1, \"a\", true, null]\n</parameter>\n<parameter=object>\n{\"k\": 1, \"s\": \"x\"}\n</parameter>\n<parameter=nested>\n{\"a\": {\"b\": [1, 2, {\"c\": null}]}}\n</parameter>\n<parameter=optional>\n7\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=f_str>\n<parameter=p>\nsecond\n</parameter>\n</function>\n</tool_call>"
+    }
+  ]
+}

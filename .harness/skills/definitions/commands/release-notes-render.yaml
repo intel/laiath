@@ -1,0 +1,30 @@
+---
+id: S-545
+name: "release-notes-render"
+description: "Step 4 of the release-notes pipeline (PRD #390). Substitutes the UNCHANGED release-notes-template.md with values derived from <run>/workload_validation_report.md, the per-WL JSONs <run>/runs/WL-*.json (cross-read fields the WVR summarizes but does not carry -- tps_max/median/min, ttft_cold/warm/ratio, per_session_tps, roofline_*, feature_gates, runtime_features), <run>/runs/_session.json, and README slices from <laiath-source-dir>/README.md (## What LAIATH is, ## The first engine, ## Supported hardware & models). Renders the trend-chart suppression sentence verbatim (release-notes.md:1009-1015 -- no historical <ci-reports-dir>/wl-history/runs/ cross-read). A1-A5 cells render as 'hourglass-not-done -' per release-notes.md:437-439. CLI flag --laiath-source-dir DIR (default '.')."
+domain: commands
+scope:
+  read:
+    - "<run>/workload_validation_report.md"
+    - "<run>/runs/WL-*.json"
+    - "<run>/runs/_session.json"
+    - "<run>/plans/_index.json"
+    - "<laiath-source-dir>/README.md"
+    - ".claude/commands/laiath/release-notes-template.md"
+  write:
+    - "<run>/release_notes.md"
+prerequisites:
+  skills:
+    - "release-notes-wl-analyze"
+  tools:
+    - "Read"
+    - "Write"
+tags:
+  - "commands"
+  - "release"
+  - "release-notes"
+  - "render"
+  - "pipeline"
+status: active
+source: ".claude/commands/laiath/release-notes-render.md"
+---

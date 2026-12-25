@@ -1,0 +1,9 @@
+{"schema": "laiath.epic-live-bar/v1", "issue": "74", "build": "16", "state": "running",
+ "flow_url": "https://ci.example/job/h/16/Epic_20Flow/", "current": 2,
+ "sessions": [
+  {"k": 0, "state": "done", "page": "https://ci.example/job/h/16/Epic_20Flow/sessions/s0/index.html",
+   "report": "https://ci.example/job/h/16/Epic_20Flow/sessions/s0/harness_report.html"},
+  {"k": 1, "state": "done", "page": "https://ci.example/job/h/16/Epic_20Flow/sessions/s1/index.html", "report": null},
+  {"k": 2, "state": "running", "page": null, "report": null},
+  {"k": 3, "state": "pending", "page": null, "report": null}
+ ]}

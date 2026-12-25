@@ -1,0 +1,421 @@
+// ============================================================================
+// ult_framework.cpp — IMMUTABLE GOLDEN ULT FRAMEWORK (template)
+// ============================================================================
+// This file is the frozen part of the golden ULT. NO AGENT MAY EDIT IT.
+// The ONLY mutable part of a ULT build is kernel_slot.cpp (separate TU).
+//
+// Contract:
+//   * benchmark_agent materializes this file verbatim into <RUN_DIR>/ult/
+//     (no placeholders — all run specifics live in ult_config.h, which
+//     benchmark_agent generates from the Input Contract and freezes).
+//   * All other agents (impl_agent / verify_agent) treat the materialized
+//     framework + config + build.bat as read-only. They recompile ONLY
+//     kernel_slot.cpp and relink.
+//   * Timing counts (ULT_WARMUP / ULT_ITERS) come from ult_config.h and are
+//     frozen per run — no agent may override them at compile or run time. The
+//     ONLY exception is build.bat's flavor=profile (sanctioned reduced counts
+//     for VTune/ocloc profiling exes; their numbers never feed verdicts).
+//   * The only compile knobs are -device (AOT target) and doubleGRF, both
+//     handled by build.bat — nothing else is negotiable.
+//   * Multi-phase solutions, intermediate buffers, and the buffer sweep are
+//     TRANSPARENT to this framework: the slot owns its phase decomposition
+//     and its intermediate-buffer lifecycle; the framework only (a) calls
+//     the slot's alloc/free hooks, and (b) rotates ULT_SWEEP_COPIES copies
+//     of the framework's OWN in/out buffers through the timed loop so the
+//     working set exceeds L3 and cache residency cannot pollute the number.
+//   * COLD TOUCHED SLICE of shared inputs (ult_config.h, gen_ult_config.py
+//     cache_state): a shared input (ULT_IN_SWEPT == 0) is one copy, so the
+//     rotation does not cool the slice one call reads from it. Two framework
+//     mechanisms do: per-copy input variants (ULT_IN_NVAR / ULT_IN_VAR_PATHS:
+//     copy c of a swept input is loaded from variant c % NVAR, e.g. routing
+//     ids that select other experts) and ULT_L3_FLUSH (an L3-flush kernel
+//     before every timed call; flush-only calls are timed too and subtracted,
+//     ULT_L3_FLUSH line). The correctness calls always use the contract inputs.
+//   * EVERY output is gated (ULT_REF_PATHS, one comparator per output),
+//     in-place outputs (ULT_OUT_INPLACE_OF) alias their input, very large
+//     inputs (ULT_IN_SWEPT == 0) are shared by all sweep copies, and the
+//     gates run on two dedicated calls on fresh inputs after the timed loop
+//     (README "Every output, from calls on fresh inputs").
+//   * QUEUE-FIDELITY CONTRACT (every timed task MUST enqueue on THIS q):
+//     this framework times and waits ONLY on the sycl::queue it passes to
+//     kernel_slot_run. A slot that launches work through a library adapter
+//     with its own default-queue convention (e.g. CUTLASS/sycl-tla's
+//     GemmUniversalAdapter::run() with no stream argument lands on
+//     compat::get_default_queue(), a DIFFERENT queue) silently escapes the
+//     timed window: the loop then measures host launch overhead (~5-10
+//     us/call, 20x too fast) while correctness and determinism still PASS
+//     (deterministic outputs make the post-loop D2H race benign). Found
+//     2026-09-09 after three runs measured impossible 450-750%-of-roofline
+//     numbers this way. sycl-tla slots MUST call adapter methods with the
+//     framework's q (run(&q) / initialize(args, ws, &q)) -- see
+//     sycl-tla-build/SKILL.md and verify_agent.md's queue-fidelity check.
+//   * KNOWN GAP + MANDATORY SELF-FIX (found 2026-09-09,
+//     q4k_gemv_sycltla_m48_n14336_k4096 run): the ULT_SWEEP_COPIES rotation
+//     above covers ONLY the framework-owned in/out buffers -- a solution's
+//     own `intermediate_buffers` (allocated once by
+//     kernel_slot_alloc_intermediates, before warmup) get NO such
+//     protection from this framework. A weight-stationary design that
+//     stashes its dominant memory traffic there (e.g. a precomputed/
+//     repacked quantized weight) will measure cache-resident rather than
+//     cold-DRAM performance -- NOT a realistic number (real inference
+//     serving evicts this buffer between calls via other requests/layers),
+//     confirmed once at 748% of the memory roofline with zero rotation.
+//     impl_agent.md now MANDATES that any such intermediate self-rotates
+//     through `N = max(2, floor(ULT_L3_BYTES / bytes_per_copy) + 2)` copies
+//     via an internal call counter (ULT_L3_BYTES is in ult_config.h) --
+//     entirely inside the slot's own TU, no framework/FFI change needed.
+//     verify_agent.md's mandatory cache-residency compliance check (step
+//     4a) verifies this was actually done, not just claimed, and refuses
+//     to accept an unrotated measurement as the node's perf.
+// ============================================================================
+
+#include <sycl/sycl.hpp>
+#include <cstdio>
+#include <cstdlib>
+#include <chrono>
+#include <cstring>
+#include <cmath>
+#include <vector>
+#include <string>
+
+// The framework TU defines the run-time shape functions ult_config.h declares
+// (ult_in_dim / ult_axis / ...); kernel_slot.cpp sees only the declarations.
+#define ULT_FRAMEWORK_TU 1
+#include "ult_config.h"
+#include "ult_compare.h"  // GENERATED by benchmark_agent (parse+compare per output dtype)
+#ifndef ULT_L3_FLUSH
+#define ULT_L3_FLUSH 0          // ult_config.h from an older generator: no flush
+#define ULT_L3_FLUSH_BYTES 0ULL
+#endif
+#if ULT_L3_FLUSH
+class ult_l3_flush_kernel;      // the flush kernel's name (VTune computing-task row)
+#endif
+
+// The mutable slot (defined in kernel_slot.cpp, separate TU).
+//   * kernel_slot_run            : one timed iteration — launch ALL phase
+//                                  kernels this solution needs, in order,
+//                                  on the in-order queue. MUST NOT allocate
+//                                  intermediate buffers (see the hooks).
+//   * kernel_slot_alloc_intermediates : allocate any intermediate buffers
+//                                  the solution needs (multi-phase scratch
+//                                  carriers). Called ONCE by the framework
+//                                  before warmup. Returns 0 when none.
+//   * kernel_slot_free_intermediates  : free what the hook above allocated.
+//                                  Called once after outputs are read back.
+// The empty-stub build leaves all three as no-ops.
+void kernel_slot_run(sycl::queue& q, void** dev_ptrs, int n);
+int  kernel_slot_alloc_intermediates(sycl::queue& q);
+void kernel_slot_free_intermediates(sycl::queue& q);
+
+// ---- timing counts resolved at compile time -------------------------------
+// Normal builds use the frozen canonical counts from ult_config.h
+// (ULT_WARMUP / ULT_ITERS). Profile builds (build.bat flavor=profile) carry
+// -DULT_PROFILE_WARMUP=2 -DULT_PROFILE_ITERS=32 instead -- the reduced-iteration
+// exes VTune/ocloc profiling runs against. Profile-build numbers are
+// NEVER used for correctness/perf verdicts (see README).
+#ifdef ULT_PROFILE_WARMUP
+#define ULT_FW_WARMUP ULT_PROFILE_WARMUP
+#define ULT_FW_ITERS  ULT_PROFILE_ITERS
+#else
+#define ULT_FW_WARMUP ULT_WARMUP
+#define ULT_FW_ITERS  ULT_ITERS
+#endif
+
+// ---------------------------------------------------------------------------
+// Correctness: candidate output vs the frozen reference output (max_rel_err).
+// Skipped (reports n/a) when ULT_EMPTY_STUB=1 — the empty-stub build exists
+// only to measure framework overhead and has no meaningful output.
+// ---------------------------------------------------------------------------
+static bool read_all(const char* path, std::vector<char>& buf) {
+  FILE* f = fopen(path, "rb");
+  if (!f) { fprintf(stderr, "ULT: cannot open %s\n", path); return false; }
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  buf.resize((size_t)n);
+  if (n > 0 && fread(buf.data(), 1, (size_t)n, f) != (size_t)n) {
+    fclose(f); return false;
+  }
+  fclose(f);
+  return true;
+}
+
+static bool correctness_check(const std::vector<std::vector<char>>& outs) {
+  if (ULT_EMPTY_STUB) { printf("ULT_CORRECTNESS: n/a (empty stub)\n"); return true; }
+  // EVERY output is gated against its own frozen reference (ULT_REF_PATHS[o],
+  // = the contract's output_bins[o].path), with its own generated comparator
+  // (ult_compare.h: dtype + tolerance per output). An in-place output's
+  // reference is the full post-call state of the input it aliases.
+  // The element-wise comparison itself is NOT template code: operators'
+  // outputs differ wildly (bf16 scores, fp32 logits, int8 quant tables,
+  // ...), so benchmark_agent GENERATES the parse+compare implementation
+  // (gen_ult_config.py -> ult_compare.h, same provenance as ult_config.h).
+  // The template stays dtype-agnostic; unknown dtypes are refused at config
+  // generation, so the gate can never silently miscompare (a bf16 buffer
+  // reinterpreted as fp32 previously masked a 272227x real error as
+  // "numerically healthy" -- the parse rules live in the generated file for
+  // exactly this reason).
+  // PASS/FAIL comes from the generated gate's verdict (the returned bool):
+  // for the default abs-OR-rel gate with outlier allowance the printed
+  // `worst` is diagnostic only (worst element combined error) and can
+  // legitimately exceed the value printed as `tol` while the gate passes
+  // (<= 3% failing elements). Never re-derive the verdict from worst<=tol.
+  bool all_ok = true;
+  double worst0 = 0.0;
+  for (int o = 0; o < ULT_N_OUT; ++o) {
+    std::vector<char> ref;
+    if (!read_all(ULT_REF_PATHS[o], ref)) {
+      fprintf(stderr, "ULT: reference output %d missing: %s\n", o, ULT_REF_PATHS[o]);
+      return false;
+    }
+    if (ref.size() != outs[o].size()) {
+      fprintf(stderr, "ULT: output %d size mismatch ref=%zu out=%zu\n", o, ref.size(), outs[o].size());
+      all_ok = false; continue;
+    }
+    double worst = 0.0;
+    bool ok = ult_compare_output(o, outs[o], ref, &worst);
+    if (ULT_N_OUT > 1)
+      printf("ULT_CORRECTNESS_OUT: %d %s worst=%.9f\n", o, ok ? "PASS" : "FAIL", worst);
+    if (o == 0) worst0 = worst;
+    all_ok = all_ok && ok;
+  }
+  // The summary line keeps its historical shape; max_rel_err/tol are output
+  // 0's diagnostic values, PASS/FAIL covers every output.
+  printf("ULT_CORRECTNESS: %s max_rel_err=%.9f tol=%.9f\n",
+         all_ok ? "PASS" : "FAIL", worst0, (double)ULT_TOL_VALUE);
+  return all_ok;
+}
+
+int main(int argc, char** argv) {
+  (void)argc; (void)argv;
+
+  // ---- 1. read inputs from files (preparation) ---------------------------
+  std::vector<std::vector<char>> ins(ULT_N_IN);
+  for (int i = 0; i < ULT_N_IN; ++i) {
+    if (!read_all(ULT_IN_PATHS[i], ins[i])) return 2;
+    if (ins[i].size() != ULT_IN_SIZES[i]) {
+      fprintf(stderr, "ULT: input %d size %zu != declared %llu\n",
+              i, ins[i].size(), (unsigned long long)ULT_IN_SIZES[i]);
+      return 2;
+    }
+  }
+
+  // ---- 2. in-order queue ------------------------------------------------
+  sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
+
+  // ---- 3. allocate buffers: ULT_SWEEP_COPIES copies of every in/out -------
+  // (intermediate buffers are the slot's own business — see the hooks.)
+  // Each copy holds the full input set + output set; the timed loop rotates
+  // through copies so the live working set = SWEEP x total-buffer-bytes,
+  // which benchmark_agent sized to exceed the HW L3 (cache-flush sweep).
+  // Two exceptions, both from ult_config.h (gen_ult_config.py decides):
+  //   * ULT_IN_SWEPT[i] == 0: an input far larger than L3 (an expert pool, a
+  //     KV cache) is allocated ONCE and shared by every copy -- it cannot be
+  //     cache-resident anyway, and SWEEP copies of it would not fit on the
+  //     card (module / megakernel contracts).
+  //   * ULT_OUT_INPLACE_OF[o] == i: output o IS input i after the call (an
+  //     in-place update, e.g. a KV-cache write). No separate buffer: the
+  //     output pointer aliases the input's, and the gate compares the input
+  //     buffer's post-call state with that output's reference.
+  //   * ULT_IN_NVAR[i] > 1: copy c of swept input i holds variant c % NVAR
+  //     (variant 0 = the contract file), so consecutive timed calls touch a
+  //     different slice of a shared input. Timed loop only; the correctness
+  //     calls below restore the contract inputs.
+  const int NB = ULT_N_IN + ULT_N_OUT;
+  std::vector<std::vector<std::vector<char>>> in_var(ULT_N_IN);
+#ifdef ULT_HAS_IN_VARIANTS
+  for (int i = 0; i < ULT_N_IN; ++i) {
+    for (int k = 1; k < ULT_IN_NVAR[i]; ++k) {
+      std::vector<char> b;
+      const char* vp = ULT_IN_VAR_PATHS[ULT_IN_VAR_OFF[i] + k - 1];
+      if (!read_all(vp, b) || b.size() != ULT_IN_SIZES[i]) {
+        fprintf(stderr, "ULT: input %d variant %d unreadable or wrong size: %s\n", i, k, vp);
+        return 2;
+      }
+      in_var[i].push_back(std::move(b));
+    }
+  }
+#endif
+  auto host_input = [&](int i, int c) -> const char* {
+    const int nv = 1 + (int)in_var[i].size();
+    const int v = c % nv;
+    return v == 0 ? ins[i].data() : in_var[i][v - 1].data();
+  };
+  std::vector<std::vector<void*>> dev(ULT_SWEEP_COPIES,
+                                      std::vector<void*>(NB, nullptr));
+  for (int c = 0; c < ULT_SWEEP_COPIES; ++c) {
+    for (int i = 0; i < ULT_N_IN; ++i) {
+      if (!ULT_IN_SWEPT[i] && c > 0) { dev[c][i] = dev[0][i]; continue; }
+      dev[c][i] = sycl::malloc_device(ULT_IN_SIZES[i], q);
+      if (!dev[c][i]) { fprintf(stderr, "ULT: malloc in %d copy %d failed\n", i, c); return 2; }
+      q.memcpy(dev[c][i], host_input(i, c), ULT_IN_SIZES[i]);
+    }
+    for (int o = 0; o < ULT_N_OUT; ++o) {
+      if (ULT_OUT_INPLACE_OF[o] >= 0) { dev[c][ULT_N_IN + o] = dev[c][ULT_OUT_INPLACE_OF[o]]; continue; }
+      dev[c][ULT_N_IN + o] = sycl::malloc_device(ULT_OUT_SIZES[o], q);
+      if (!dev[c][ULT_N_IN + o]) { fprintf(stderr, "ULT: malloc out %d copy %d failed\n", o, c); return 2; }
+    }
+  }
+  q.wait();
+
+  // ---- 4. slot-owned intermediate buffers (multi-phase scratch) -----------
+  int n_inter = kernel_slot_alloc_intermediates(q);
+  q.wait();
+
+  // ---- 5. warmup + timed loop; q.wait at each loop's boundaries -----------
+#if ULT_L3_FLUSH
+  // L3 flush before every call: a read of ULT_L3_FLUSH_BYTES (4 x L3) evicts
+  // whatever the previous call left in the cache, so the call's touched slice
+  // of every input is cold. The flush is never written (no dirty write-back);
+  // the conditional store keeps the read alive.
+  const size_t flush_n = (size_t)(ULT_L3_FLUSH_BYTES / sizeof(sycl::uint4));
+  sycl::uint4* flush_buf = sycl::malloc_device<sycl::uint4>(flush_n, q);
+  unsigned* flush_sink = sycl::malloc_device<unsigned>(1, q);
+  if (!flush_buf || !flush_sink) { fprintf(stderr, "ULT: L3 flush buffer allocation failed\n"); return 2; }
+  q.memset(flush_buf, 0, flush_n * sizeof(sycl::uint4));
+  q.memset(flush_sink, 0, sizeof(unsigned));
+  q.wait();
+  auto l3_flush = [&]() {
+    sycl::uint4* b = flush_buf;
+    unsigned* sink = flush_sink;
+    q.parallel_for<ult_l3_flush_kernel>(sycl::range<1>(flush_n), [=](sycl::id<1> i) {
+      const sycl::uint4 v = b[i];
+      if ((v.x() ^ v.y() ^ v.z() ^ v.w()) == 0x9E3779B9u) sink[0] = v.x();
+    });
+  };
+#endif
+  q.wait();
+  for (int w = 0; w < ULT_FW_WARMUP; ++w) {
+#if ULT_L3_FLUSH
+    l3_flush();
+#endif
+    kernel_slot_run(q, dev[w % ULT_SWEEP_COPIES].data(), NB);
+  }
+  q.wait();
+
+  // ULT_TIMED_BEGIN / ULT_TIMED_END bracket the timed loop in the log so
+  // workflow/tools/count_launches.py counts only the slot's enqueues there
+  // (with ULT_L3_FLUSH it subtracts the one flush launch per call it is told
+  // about by the ULT_L3_FLUSH_LAUNCHES_PER_CALL line).
+#if ULT_L3_FLUSH
+  printf("ULT_L3_FLUSH_LAUNCHES_PER_CALL: 1\n");
+#endif
+  printf("ULT_TIMED_BEGIN\n"); fflush(stdout);
+  auto t0 = std::chrono::high_resolution_clock::now();
+  q.wait();
+  for (int i = 0; i < ULT_FW_ITERS; ++i) {
+#if ULT_L3_FLUSH
+    l3_flush();
+#endif
+    kernel_slot_run(q, dev[i % ULT_SWEEP_COPIES].data(), NB);
+  }
+  q.wait();
+  auto t1 = std::chrono::high_resolution_clock::now();
+  fflush(stdout); printf("ULT_TIMED_END\n"); fflush(stdout);
+  double ms = std::chrono::duration<double, std::milli>(t1 - t0).count()
+              / (double)ULT_FW_ITERS;
+#if ULT_L3_FLUSH
+  // Flush-only calls, same count, outside the counting window: the reported
+  // latency is (flush + call) - flush per call.
+  auto tf0 = std::chrono::high_resolution_clock::now();
+  for (int i = 0; i < ULT_FW_ITERS; ++i) l3_flush();
+  q.wait();
+  auto tf1 = std::chrono::high_resolution_clock::now();
+  const double flush_ms = std::chrono::duration<double, std::milli>(tf1 - tf0).count()
+                          / (double)ULT_FW_ITERS;
+  printf("ULT_L3_FLUSH: flush_ms=%.6f flush_plus_call_ms=%.6f latency_ms=%.6f\n",
+         flush_ms, ms, ms - flush_ms);
+  ms -= flush_ms;
+  sycl::free(flush_buf, q);
+  sycl::free(flush_sink, q);
+#endif
+
+  // ---- 6. correctness runs on fresh inputs (copy 0, then copy 1) ----------
+  // The timed loop ran every copy many times; an in-place output (or any
+  // input the slot mutates) no longer holds a one-call state. So the gates
+  // use two dedicated calls: restore copy c's inputs from the host, fill its
+  // outputs with 0xFF bytes (NaN for float dtypes: an element the slot never
+  // writes fails the gate's NaN check instead of passing on stale data),
+  // run the slot ONCE, read every output back.
+  // Run 1 backs the MANDATORY run-to-run determinism gate: two independent
+  // executions on identical inputs must give byte-identical outputs -- any
+  // jitter (racing atomics, uninitialized reads, timing-dependent paths)
+  // fails the gate regardless of the tolerance config. Can never be disabled.
+  const bool check_determinism = (ULT_FW_ITERS >= 2) && !ULT_EMPTY_STUB;
+  const int n_runs = check_determinism ? 2 : 1;
+  std::vector<std::vector<std::vector<char>>> res(n_runs, std::vector<std::vector<char>>(ULT_N_OUT));
+  for (int run = 0; run < n_runs; ++run) {
+    const int c = run % ULT_SWEEP_COPIES;
+    for (int i = 0; i < ULT_N_IN; ++i) q.memcpy(dev[c][i], ins[i].data(), ULT_IN_SIZES[i]);
+    for (int o = 0; o < ULT_N_OUT; ++o)
+      if (ULT_OUT_INPLACE_OF[o] < 0) q.memset(dev[c][ULT_N_IN + o], 0xFF, ULT_OUT_SIZES[o]);
+    q.wait();
+    kernel_slot_run(q, dev[c].data(), NB);
+    q.wait();
+    for (int o = 0; o < ULT_N_OUT; ++o) {
+      res[run][o].resize(ULT_OUT_SIZES[o]);
+      q.memcpy(res[run][o].data(), dev[c][ULT_N_IN + o], ULT_OUT_SIZES[o]);
+    }
+    q.wait();
+  }
+  const std::vector<std::vector<char>>& outs = res[0];
+  for (int o = 0; o < ULT_N_OUT; ++o) {
+    FILE* f = fopen(ULT_OUT_WRITE_PATHS[o], "wb");
+    if (!f) { fprintf(stderr, "ULT: cannot write %s\n", ULT_OUT_WRITE_PATHS[o]); return 2; }
+    fwrite(outs[o].data(), 1, outs[o].size(), f);
+    fclose(f);
+  }
+
+  // ---- 7. MANDATORY run-to-run determinism, EVERY output -------------------
+  bool det_ok = !check_determinism;
+  if (check_determinism) {
+    det_ok = true;
+    size_t det_total = 0;
+    for (int o = 0; o < ULT_N_OUT; ++o) {
+      size_t diff = 0;
+      for (size_t i = 0; i < res[0][o].size(); ++i) diff += (res[0][o][i] != res[1][o][i]);
+      if (ULT_N_OUT > 1)
+        printf("ULT_DETERMINISM_OUT: %d %s bytes_diff=%zu\n", o, diff ? "FAIL" : "PASS", diff);
+      det_total += diff;
+    }
+    det_ok = (det_total == 0);
+    printf("ULT_DETERMINISM: %s bytes_diff=%zu (two independent executions on fresh inputs,"
+           " every output, byte-identical required)\n",
+           det_ok ? "PASS" : "FAIL", det_total);
+  } else {
+    printf("ULT_DETERMINISM: n/a (empty stub or iters<2)\n");
+  }
+
+  // ---- 8. correctness + perf result ---------------------------------------
+  bool ok = correctness_check(outs) && det_ok;
+  kernel_slot_free_intermediates(q);
+  for (int c = 0; c < ULT_SWEEP_COPIES; ++c) {
+    for (int i = 0; i < ULT_N_IN; ++i)
+      if (ULT_IN_SWEPT[i] || c == 0) sycl::free(dev[c][i], q);
+    for (int o = 0; o < ULT_N_OUT; ++o)
+      if (ULT_OUT_INPLACE_OF[o] < 0) sycl::free(dev[c][ULT_N_IN + o], q);
+  }
+  // profile_phase marks a profile-flavor build (reduced counts, never a
+  // verdict number): the flavor's own defines (-DULT_PROFILE_WARMUP=2
+  // -DULT_PROFILE_ITERS=32) are present only on such builds. The old
+  // per-phase variant (ULT_PROFILE_PHASE=<i>) was removed -- VTune's
+  // -group-by=computing-task gives per-phase attribution from one
+  // whole-kernel profile build, no phase-isolated exe needed.
+  const char* profile_phase =
+#ifdef ULT_PROFILE_WARMUP
+      "true";
+#else
+      "false";
+#endif
+#ifdef ULT_HAS_SHAPE_TABLE
+  printf("ULT_SHAPE_CASE: %s\n", ult_case_name());
+#endif
+  printf("ULT_RESULT: {\"correctness_passed\": %s, \"latency_ms\": %.6f, "
+         "\"warmup\": %d, \"iters\": %d, \"sweep_copies\": %d, "
+         "\"intermediate_buffers\": %d, \"empty_stub\": %s, \"profile_phase\": %s, "
+         "\"l3_flush\": %s}\n",
+         ok ? "true" : "false", ms, ULT_FW_WARMUP, ULT_FW_ITERS, ULT_SWEEP_COPIES,
+         n_inter, ULT_EMPTY_STUB ? "true" : "false", profile_phase,
+         ULT_L3_FLUSH ? "true" : "false");
+  return ok ? 0 : 1;
+}

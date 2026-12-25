@@ -1,0 +1,27 @@
+---
+id: S-023
+name: "model-match"
+description: "Model debug skill: HuggingFace forward hooks to capture all intermediate tensors, layer-by-layer comparison against custom implementation"
+domain: meta
+scope:
+  read:
+    - "laiath/scripts/export_*.py"
+    - "laiath/reference_data*/**"
+  write:
+    - "laiath/scripts/export_*.py"
+prerequisites:
+  knowledge:
+    - "K-001 -- deleted, no replacement, see issue #1177"
+    - "K-026 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "python"
+    - "transformers"
+    - "torch"
+tags:
+  - debugging
+  - model-comparison
+  - intermediate-tensors
+  - huggingface
+status: active
+source: "skills/kernel/model-match-skill.md"
+---

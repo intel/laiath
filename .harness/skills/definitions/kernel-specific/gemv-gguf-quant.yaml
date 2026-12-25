@@ -1,0 +1,8 @@
+---
+id: S-202
+name: "gemv-gguf-quant"
+description: "name: gemv-gguf-quant"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/gemv-gguf-quant/SKILL.md"
+status: active
+---

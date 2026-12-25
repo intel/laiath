@@ -1,0 +1,13 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP speculative decode (radix prefix cache always enabled) PLUS the Qwen3-VL vision tower (mmproj-BF16.gguf, 27-layer SigLIP2-SO400M ViT) for WL-13 (vision document classification). Same base model as Q4_K_M-RADIX-MTP.json plus --mmproj so WL-13's multi-image chat-completion requests can actually be served. --max-ctx is 16384 (not 32768): with the ViT weights resident, 32768 leaves 25010 MB live against a 0.95x device budget of 24730 MB, so GdnPertokPool::ensure_cap refuses the MTP verify scratch and every request ends after 1 token with finish_reason=error (decode_step_failed); WL-13 prompts are <= ~4.5K tokens. per_wl_restart=false: amortizes the server-load cost (now higher with the ViT weights) across WL-13's cases.",
+  "server_args": "--mtp-gguf {mtp_gguf} --mmproj {mmproj} --max-concurrent 1 --max-ctx 16384",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "VIT",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "mmproj": "mmproj-BF16.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

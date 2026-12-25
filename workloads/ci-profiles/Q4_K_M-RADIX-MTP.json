@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP speculative decode (radix prefix cache is always enabled — paged KV is the sole backend). Used by WL-02, WL-03, WL-04, WL-06 (all require M2 Radix + M5 MTP). per_wl_restart=false: amortizes the ~75s server-load cost across the 18 cases. --max-ctx 32768 gives WL-04[ar-baseline-tps]'s high-context spectrum (context_size=12288, prompts up to ~9200 tokens) enough headroom; 32768 measured at 23.2 GB peak device mem on PTL Arc B390 (26.09 GB visible), well within the VRAM budget. clear_kv_cache=true is now a no-op for KV (no SSD tier); kept for forward compatibility with profile schema.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 32768",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "MTP",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

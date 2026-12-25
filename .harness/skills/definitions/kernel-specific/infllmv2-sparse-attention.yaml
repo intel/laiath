@@ -1,0 +1,8 @@
+---
+id: S-203
+name: "infllmv2-sparse-attention"
+description: "name: infllmv2-sparse-attention"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/SKILL.md"
+status: active
+---

@@ -1,0 +1,6 @@
+# ANONYMIZED from a local harness run (path omitted):1,14,64,119,569 (diff header path names only)
+.claude/commands/laiath/validation-testset.md
+.laiath/scripts/gpu_env_probe.sh
+.laiath/scripts/tests/_test_validation_status.py
+.laiath/scripts/validation_status.py
+laiath/crates/laiath-api/Cargo.toml

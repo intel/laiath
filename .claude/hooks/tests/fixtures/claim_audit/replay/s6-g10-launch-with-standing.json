@@ -1,0 +1,81 @@
+{
+ "caller": "main",
+ "env": {
+  "HOME": "/replay/home"
+ },
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [],
+  "system": null,
+  "text": ""
+ },
+ "kind": "integrity",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "kernel-design-impl",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "t"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "s6-g10-launch-with-standing",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/replay/project",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "command": "claude -p 'claim_ids: c1\nimplement' --agent kernel-design-impl"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Write,main:Edit,main:MultiEdit,main:NotebookEdit,main:Bash,main:SendMessage,subagent:Write,subagent:Edit,subagent:MultiEdit,subagent:NotebookEdit,subagent:Bash,subagent:SendMessage",
+ "root": "/replay/project",
+ "tool": "Bash"
+}

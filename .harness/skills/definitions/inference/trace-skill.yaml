@@ -1,0 +1,45 @@
+---
+id: S-560
+name: "trace-skill"
+description: "Best-known-method (BKM) recipes for capturing and reading LAIATH performance traces on Intel XPU — the device-time and host-overhead trace workflows the perf close loop depends on. Two BKMs: (1) vtune_lite_device_time_BKM.md — how to capture device time with vtune-lite and avoid the pitfalls: the one-liner usage, the mandatory trace-capture protocol template the user must send to the AI, the 'trust only device time' red line (vtune-lite itself adds ~50-200 ms/round host idle; wall-clock > device sum does NOT always mean host is slow), buffer-sweep / L3-hit prevention for kernel-ULT roofline, multi-model parallel capture, handing chrome-json analysis to the AI, when you CANNOT use vtune-lite (must switch tool), and server-mode (laiath-api) graceful-shutdown capture (note: the §7.5 tier-3 SSD cache hazard was removed 2026-05-30). (2) host_trace_BKM.md — when vtune-lite's device sum stays far below wall-clock (verify wall-clock >> device, or K-quant decode lagging Q4_0 at identical device time): the three host probes ordered by intrusiveness (LAIATH_TRACE_KERNELS=1 RAII span tree first; manual Instant::now()+q.wait() surgical; VTune CPU-thread-on-L0 heavy), the common host-overhead patterns + fixes (redundant H↔D syncs violating invariant I2, GDN/conv1d multi D→H state backups, per-matmul malloc, K-quant page-table thrashing), and the five host-trace disciplines. TRIGGER when a user needs to capture a vtune-lite / device-time trace, set up the trace-capture protocol, diagnose a host bubble / wall-clock-vs-device-sum gap, or asks how to profile LAIATH decode/verify host overhead; or phrasings like capture a trace / capture vtune-lite / device time / host trace / host overhead / closed-loop measurement. Companion to laiath-perf-close-loop (S-025, which uses these recipes in its Observe phase) and perf-opt-manual-actions (S-559, the human runbook that points here). Summary: LAIATH performance trace capture + interpretation BKM: how to capture vtune-lite device time and avoid the pitfalls, and the three host-trace probes and fixes (host overhead / wall-clock gap); the closed-loop Observe phase depends on these recipes."
+domain: model_inference
+scope:
+  read:
+    - "skills/optimization/trace_skill/vtune_lite_device_time_BKM.md"
+    - "skills/optimization/trace_skill/host_trace_BKM.md"
+    - "laiath/crates/laiath-kernels/src/trace.rs"
+  write:
+    - "traces/"
+prerequisites:
+  knowledge:
+    - "docs/harness/host-tracer-and-vtune-lite.md"
+  tools:
+    - "vtune-lite --chrome-device-logging  # device-time-only protocol"
+    - "LAIATH_TRACE_KERNELS=1 LAIATH_TRACE_FILE=traces/host.jsonl  # host span tree"
+tags:
+  - inference
+  - performance
+  - tracing
+  - profiling
+  - vtune-lite
+  - device-time
+  - host-trace
+  - host-overhead
+  - host-bubble
+  - wall-clock-vs-device-sum
+  - laiath-trace-kernels
+  - span-tree
+  - buffer-sweep
+  - l3-hit-prevention
+  - chrome-device-logging
+  - argmax-boundary
+  - h2d-sync
+  - page-table-thrashing
+  - bkm
+  - close-loop-observe
+  - bilingual
+  - xe2
+  - xe3
+status: active
+source: "skills/optimization/trace_skill/vtune_lite_device_time_BKM.md"
+---

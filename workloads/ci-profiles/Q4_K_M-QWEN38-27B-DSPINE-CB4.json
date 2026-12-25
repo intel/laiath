@@ -1,0 +1,12 @@
+{
+  "_comment": "S3 (11-09-dspine-qwen38-27b-s3-quality, validation case V14): sibling of Q4_K_M-QWEN38-27B-DSPINE-WL11.json for the DSpine batch path (N co-batched spec sessions): --max-concurrent 4 at --max-ctx 16384 with the DSpine draft (--dspine-draft {mtp_gguf}, mtp_gguf = Qwen3.8-27B-DSpine-b16-Q4_K_M.gguf), the V14 server argv. The co-batch width is max_concurrent (plan C-WIDTH, no separate flag); the memory fit is the V00 BOX_MEM_CFG cfg=v17 line and BOX_NMAX.",
+  "server_args": "--max-concurrent 4 --max-ctx 16384 --kv-cache-dtype bf16 --no-mtp --dspine-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DSpine",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DSpine-b16-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DSpine"
+}

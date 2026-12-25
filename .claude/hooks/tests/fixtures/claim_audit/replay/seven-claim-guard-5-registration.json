@@ -1,0 +1,46 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "In radix.rs, `request_backup_node` is the only code path that sets Tier::Backed on an entry already in the tree. The insert-overwrite path near line 2734 sets Backed onl",
+     "evidence": [
+      "cmd:rg -n request_backup_node laiath/crates"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "seven-claim-guard-5",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "seven-claim-guard-5-registration",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"seven-claim-guard-5\", \"claim\": \"In radix.rs, `request_backup_node` is the only code path that sets Tier::Backed on an entry already in the tree. The insert-overwrite path near line 2734 sets Backed onl\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:rg -n request_backup_node laiath/crates\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "source_claim_id": "plan-20261014T110318Z-979851a5",
+ "tool": "Skill"
+}

@@ -1,0 +1,32 @@
+---
+id: S-599
+name: "staged-enable-tools"
+description: "Use when running a typed, staged enable: task_types.py (type and orchestration mode), model_intake.py (GGUF intake; HF input needs a user GGUF or --converter-cmd, else exit 3), capability_probe.py (draft capability table), epic.py (summary, create, prompts, context, stage-exit), stage_io.py (order, next, check: stage order and stage input/output check), task.py set-type (record the task type), roofline_basis.py (decode/prefill bounds; MoE needs per-layer expert_used_count; default pass 60% of the roofline basis)."
+domain: testing
+scope:
+  read:
+    - "docs/architecture/capability-model.md"
+    - "docs/architecture/epic-summary.md"
+    - "docs/architecture/feature-enable-paths.md"
+    - ".laiath/scripts/epic.py"
+    - ".laiath/scripts/stage_io.py"
+  write: []
+prerequisites:
+  tools:
+    - "python .laiath/scripts/capability_probe.py <model.gguf> --roadmap"
+    - "python .laiath/scripts/model_intake.py <input> --task-dir <dir>"
+    - "python .laiath/scripts/epic.py summary <parent>"
+    - "python .laiath/scripts/epic.py prompts <parent>"
+    - "python .laiath/scripts/epic.py context <child-task-dir>"
+    - "python .laiath/scripts/stage_io.py order [--brief]"
+    - "python .laiath/scripts/stage_io.py next <task-dir>"
+    - "python .laiath/scripts/stage_io.py check <stage> <task-dir>"
+    - "python .laiath/scripts/task.py set-type <task> <type>"
+    - "python .laiath/scripts/roofline_basis.py --platform <id> --model-info <file> --out <file>"
+tags:
+  - capability-table
+  - epic
+  - stage-io
+status: active
+source: "docs/architecture/epic-summary.md"
+---

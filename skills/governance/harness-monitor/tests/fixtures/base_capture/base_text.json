@@ -1,0 +1,643 @@
+{
+ "ca56262d_cut/MAIN": {
+  "last_text": "",
+  "text_before": [
+   [
+    1.0,
+    ""
+   ]
+  ]
+ },
+ "ca56262d_cut/agent-abbcd2bdd2f3ae7fe": {
+  "last_text": "",
+  "text_before": [
+   [
+    1.0,
+    ""
+   ]
+  ]
+ },
+ "make_fixture_debugging/MAIN": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996455.0,
+    ""
+   ],
+   [
+    1799996575.0,
+    ""
+   ],
+   [
+    1799996695.0,
+    "\n"
+   ],
+   [
+    1799996815.0,
+    "\n\n"
+   ],
+   [
+    1799996935.0,
+    "\n\n\n"
+   ],
+   [
+    1799997055.0,
+    "\n\n\n\n"
+   ],
+   [
+    1799997175.0,
+    "\n\n\n\n\n"
+   ],
+   [
+    1799997295.0,
+    "\n\n\n\n\n\n"
+   ],
+   [
+    1799997415.0,
+    "\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997535.0,
+    "\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997655.0,
+    "\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997775.0,
+    "\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997895.0,
+    "\n\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799998015.0,
+    "\n\n\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799998016.0,
+    "\n\n\n\n\n\n\n\n\n\n\n\n\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-achk1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997430.0,
+    ""
+   ],
+   [
+    1799997520.0,
+    ""
+   ],
+   [
+    1799997521.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-achk2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997670.0,
+    ""
+   ],
+   [
+    1799997760.0,
+    ""
+   ],
+   [
+    1799997761.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-adbg1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997910.0,
+    ""
+   ],
+   [
+    1799998000.0,
+    ""
+   ],
+   [
+    1799998001.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-adbg2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799998030.0,
+    ""
+   ],
+   [
+    1799998031.0,
+    ""
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aimpl1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997190.0,
+    ""
+   ],
+   [
+    1799997280.0,
+    ""
+   ],
+   [
+    1799997281.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aimpl2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997310.0,
+    ""
+   ],
+   [
+    1799997400.0,
+    ""
+   ],
+   [
+    1799997401.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aimpl3": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997550.0,
+    ""
+   ],
+   [
+    1799997640.0,
+    ""
+   ],
+   [
+    1799997641.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aplan1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996470.0,
+    ""
+   ],
+   [
+    1799996560.0,
+    ""
+   ],
+   [
+    1799996561.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aplan2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996710.0,
+    ""
+   ],
+   [
+    1799996800.0,
+    ""
+   ],
+   [
+    1799996801.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-aplan3": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997070.0,
+    ""
+   ],
+   [
+    1799997160.0,
+    ""
+   ],
+   [
+    1799997161.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-ares1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996830.0,
+    ""
+   ],
+   [
+    1799996920.0,
+    ""
+   ],
+   [
+    1799996921.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-ares2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996950.0,
+    ""
+   ],
+   [
+    1799997040.0,
+    ""
+   ],
+   [
+    1799997041.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-arteam1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996590.0,
+    ""
+   ],
+   [
+    1799996680.0,
+    ""
+   ],
+   [
+    1799996681.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_debugging/agent-arun1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997790.0,
+    ""
+   ],
+   [
+    1799997880.0,
+    ""
+   ],
+   [
+    1799997881.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/MAIN": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996455.0,
+    ""
+   ],
+   [
+    1799996575.0,
+    ""
+   ],
+   [
+    1799996695.0,
+    "\n"
+   ],
+   [
+    1799996815.0,
+    "\n\n"
+   ],
+   [
+    1799996935.0,
+    "\n\n\n"
+   ],
+   [
+    1799997055.0,
+    "\n\n\n\n"
+   ],
+   [
+    1799997175.0,
+    "\n\n\n\n\n"
+   ],
+   [
+    1799997295.0,
+    "\n\n\n\n\n\n"
+   ],
+   [
+    1799997415.0,
+    "\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997535.0,
+    "\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997655.0,
+    "\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997775.0,
+    "\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799997895.0,
+    "\n\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799998015.0,
+    "\n\n\n\n\n\n\n\n\n\n\n\n"
+   ],
+   [
+    1799998016.0,
+    "\n\n\n\n\n\n\n\n\n\n\n\n\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-achk1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997430.0,
+    ""
+   ],
+   [
+    1799997520.0,
+    ""
+   ],
+   [
+    1799997521.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-achk2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997670.0,
+    ""
+   ],
+   [
+    1799997760.0,
+    ""
+   ],
+   [
+    1799997761.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-adbg1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997910.0,
+    ""
+   ],
+   [
+    1799998000.0,
+    ""
+   ],
+   [
+    1799998001.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-adbg2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799998030.0,
+    ""
+   ],
+   [
+    1799998031.0,
+    ""
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aimpl1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997190.0,
+    ""
+   ],
+   [
+    1799997280.0,
+    ""
+   ],
+   [
+    1799997281.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aimpl2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997310.0,
+    ""
+   ],
+   [
+    1799997400.0,
+    ""
+   ],
+   [
+    1799997401.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aimpl3": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997550.0,
+    ""
+   ],
+   [
+    1799997640.0,
+    ""
+   ],
+   [
+    1799997641.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aplan1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996470.0,
+    ""
+   ],
+   [
+    1799996560.0,
+    ""
+   ],
+   [
+    1799996561.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aplan2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996710.0,
+    ""
+   ],
+   [
+    1799996800.0,
+    ""
+   ],
+   [
+    1799996801.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-aplan3": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997070.0,
+    ""
+   ],
+   [
+    1799997160.0,
+    ""
+   ],
+   [
+    1799997161.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-ares1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996830.0,
+    ""
+   ],
+   [
+    1799996920.0,
+    ""
+   ],
+   [
+    1799996921.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-ares2": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996950.0,
+    ""
+   ],
+   [
+    1799997040.0,
+    ""
+   ],
+   [
+    1799997041.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-arteam1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799996590.0,
+    ""
+   ],
+   [
+    1799996680.0,
+    ""
+   ],
+   [
+    1799996681.0,
+    "\n"
+   ]
+  ]
+ },
+ "make_fixture_events/agent-arun1": {
+  "last_text": "",
+  "text_before": [
+   [
+    1799997790.0,
+    ""
+   ],
+   [
+    1799997880.0,
+    ""
+   ],
+   [
+    1799997881.0,
+    "\n"
+   ]
+  ]
+ },
+ "texts.jsonl": {
+  "last_text": "first block\nsecond block",
+  "text_before": [
+   [
+    1792576801.0,
+    ""
+   ],
+   [
+    1792576802.0,
+    "  \n lead and trail  \n"
+   ],
+   [
+    1792576803.0,
+    "  \n lead and trail  \n\n"
+   ],
+   [
+    1792576804.0,
+    "  \n lead and trail  \n\n\nfirst block\nsecond block"
+   ],
+   [
+    1792576805.0,
+    "  \n lead and trail  \n\n\nfirst block\nsecond block\n"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,104 @@
+{
+ "expect": {
+  "decision": "block",
+  "free": false,
+  "reason": "claim-author-hold: blocked (author-empty-claims) — your return lists no claim, but you registered claims in this task.\nNEXT: list the ids of the claims you registered in the claims array of the final json block, then stop again.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.",
+  "kind": "author-empty-claims",
+  "rows": [
+   [
+    "hold_opened_author",
+    null,
+    "s1:a1",
+    {
+     "claims": [
+      "c1"
+     ],
+     "owner": "s1:a1"
+    },
+    1100.0
+   ],
+   [
+    "hold_block",
+    null,
+    "s1:a1",
+    {
+     "claims": [],
+     "kind": "author-empty-claims",
+     "n": 1
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "Done.\n\n```json\n{\"claims\": [], \"claim-dispositions\": [], \"status\": {\"state\": \"done\", \"artifact\": \"out.md\"}}\n```\n",
+  "session_id": "s1",
+  "waited": false
+ }
+}

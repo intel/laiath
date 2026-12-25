@@ -1,0 +1,103 @@
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.015 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29661.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+Error: Change all symbol paths attempts to access 'C:\nonexistent_sym' failed: 0x2 - 系统找不到指定的文件。
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Error                                          C:\nonexistent_sym
+Error: Change all symbol paths attempts to access 'C:\nonexistent_sym' failed: 0x2 - 系统找不到指定的文件。
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Error                                          C:\nonexistent_sym
+Symbol search path is: C:\nonexistent_sym
+Executable search path is: 
+
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+
+ModLoad: 00007ff6`e04b0000 00007ff6`e04e3000   C:\Users\user\dbgskill-exp\hangtest\target\release\hangtest.exe
+ModLoad: 00007ffa`b7960000 00007ffa`b7bc8000   C:\Windows\SYSTEM32\ntdll.dll
+ModLoad: 00007ffa`b63a0000 00007ffa`b646b000   C:\Windows\System32\KERNEL32.DLL
+ModLoad: 00007ffa`b4d60000 00007ffa`b5161000   C:\Windows\System32\KERNELBASE.dll
+ModLoad: 00007ffa`b53c0000 00007ffa`b550c000   C:\Windows\System32\ucrtbase.dll
+ModLoad: 00007ffa`92030000 00007ffa`9205c000   C:\Windows\SYSTEM32\VCRUNTIME140.dll
+ModLoad: 00007ffa`98990000 00007ffa`9899c000   C:\Windows\SYSTEM32\VCRUNTIME140_1.dll
+(54e4.16e4): Break instruction exception - code 80000003 (first chance)
+ntdll!DbgBreakPoint:
+00007ffa`b7a83f40 cc              int     3
+0:034> cdb: Reading initial command '~0k;~4k;qd'
+Child-SP          RetAddr               Call Site
+000000ba`1bcff628 00007ffa`b4d7be9f     ntdll!NtWaitForSingleObject+0x14
+*** WARNING: Unable to verify checksum for C:\Users\user\dbgskill-exp\hangtest\target\release\hangtest.exe
+000000ba`1bcff630 00007ff6`e04ba0f1     KERNELBASE!WaitForSingleObjectEx+0xaf
+000000ba`1bcff6d0 00007ff6`e04b3171     hangtest!std::sys::thread::windows::Thread::join+0x21 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\thread\windows.rs @ 65]
+000000ba`1bcff730 00007ff6`e04b68fd     hangtest!ZN3std6thread9lifecycle18JoinInner$LT$T$GT$4join17hf50d540d5c0b8090E+0x21
+000000ba`1bcff790 00007ff6`e04b4af6     hangtest!ZN8hangtest4main17h6157027afc2bef57E+0xbed
+000000ba`1bcff990 00007ff6`e04b4a6c     hangtest!ZN3std3sys9backtrace28__rust_begin_short_backtrace17h640577d47b8cfd5eE+0x16
+000000ba`1bcff9c0 00007ff6`e04bbae0     hangtest!ZN3std2rt10lang_start28_$u7b$$u7b$closure$u7d$$u7d$17h5395b7a52d33cd59E.llvm.12158087762432838486+0xc
+(Inline Function) --------`--------     hangtest!std::rt::lang_start_internal::closure$0+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 175]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind::do_call+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 581]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 544]
+(Inline Function) --------`--------     hangtest!std::panic::catch_unwind+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panic.rs @ 359]
+000000ba`1bcff9f0 00007ff6`e04b76bc     hangtest!std::rt::lang_start_internal+0xb0 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 171]
+000000ba`1bcffa80 00007ff6`e04cfa4f     hangtest!main+0x2c
+(Inline Function) --------`--------     hangtest!invoke_main+0x22 [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 78]
+000000ba`1bcffac0 00007ffa`b63cdda7     hangtest!__scrt_common_main_seh+0x10f [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 288]
+000000ba`1bcffb00 00007ffa`b79dee4c     KERNEL32!BaseThreadInitThunk+0x17
+000000ba`1bcffb30 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+Child-SP          RetAddr               Call Site
+000000ba`1c1ffb08 00007ffa`b79cca73     ntdll!ZwWaitForAlertByThreadId+0x14
+000000ba`1c1ffb10 00007ffa`b4e3e158     ntdll!RtlWaitOnAddress+0x213
+000000ba`1c1ffb80 00007ff6`e04ba1b3     KERNELBASE!WaitOnAddress+0x38
+(Inline Function) --------`--------     hangtest!std::sys::pal::windows::futex::wait_on_address+0x19 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\futex.rs @ 67]
+(Inline Function) --------`--------     hangtest!std::sys::pal::windows::futex::futex_wait+0x19 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\futex.rs @ 87]
+(Inline Function) --------`--------     hangtest!std::sys::sync::condvar::futex::Condvar::wait_optional_timeout+0x23 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\sync\condvar\futex.rs @ 49]
+000000ba`1c1ffbc0 00007ff6`e04b5af2     hangtest!std::sys::sync::condvar::futex::Condvar::wait+0x33 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\sync\condvar\futex.rs @ 33]
+000000ba`1c1ffc10 00007ff6`e04b4ad9     hangtest!ZN8hangtest11idle_waiter17hf309439e335f92feE+0x72
+000000ba`1c1ffc90 00007ff6`e04b354b     hangtest!ZN3std3sys9backtrace28__rust_begin_short_backtrace17h3e6fddb2e6185112E+0x9
+000000ba`1c1ffcc0 00007ff6`e04c022c     hangtest!ZN3std6thread9lifecycle18JoinInner$LT$T$GT$4join17hf50d540d5c0b8090E+0x3fb
+000000ba`1c1ffd90 00007ffa`b63cdda7     hangtest!std::sys::thread::windows::impl$0::new::thread_start+0x1cc [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\thread\windows.rs @ 58]
+000000ba`1c1ffe30 00007ffa`b79dee4c     KERNEL32!BaseThreadInitThunk+0x17
+000000ba`1c1ffe60 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

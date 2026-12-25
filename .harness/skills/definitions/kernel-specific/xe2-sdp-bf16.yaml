@@ -1,0 +1,8 @@
+---
+id: S-230
+name: "xe2-sdp-bf16"
+description: "description: Use this skill when writing, optimizing, or debugging BF16 Flash Attention SDP kernels "
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sdp-bf16/SKILL.md"
+status: active
+---

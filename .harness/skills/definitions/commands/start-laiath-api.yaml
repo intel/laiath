@@ -1,0 +1,35 @@
+---
+id: S-552
+name: "start-laiath-api"
+description: "Operational runbook for starting an already-built laiath-api HTTP server with a known-good environment. Distinct from build-laiath-api (S-551): that skill produces the binaries; this skill LAUNCHES them. Codifies four footguns observed 2026-05-28 when starting the server from git-bash / Claude Code: (1) Intel `setvars.bat` dispatcher is broken on at least one Panther Lake box — every per-component `vars.bat` fails with `'vars.bat' is not recognized`, so SYCL/dnnl/PI loader paths NEVER make it into PATH; workaround is to add each `oneAPI/<component>/latest/bin` directly. (2) MSYS bash strips `%SystemRoot%\\System32` from PATH when invoking `cmd.exe`, causing `cmd.exe: error while loading shared libraries: api-ms-win-core-delayload-l1-1-0.dll` OR (more subtly) laiath-api.exe exits with `STATUS_DLL_NOT_FOUND` (`0xC0000135` = `-1073741515`); restore System32 explicitly at the top of any launch .bat. (3) `cargo build -p laiath-api` does NOT rebuild `laiath_engine.dll` — it's a separate cdylib; an incremental edit to engine-base/engine code without `-p laiath-engine` ships a binary that runs the OLD cdylib while you think you're testing your new code; verify both timestamps. (4) The OpenAI-compatible API's model id is the GGUF stem (e.g. `Qwen3.6-35B-A3B-UD-Q4_K_M`), not `default`; requests with `\"model\": \"default\"` get HTTP 403 from request-validation middleware. Also documents that Python `urllib`'s default User-Agent gets 403 from some configurations — use curl for ad-hoc smoke tests. Use whenever you need to bring up the server, run a feature smoke test, or hand off a reproducer to another engineer."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-api/src/bin/laiath-api.rs"
+    - "laiath/target/release/laiath-api.exe"
+    - "laiath/target/release/laiath_engine.dll"
+    - "laiath/engines.toml"
+  write:
+    - "laiath/run_*.bat"
+    - "laiath/run_*.ps1"
+    - "laiath/*.log"
+    - "laiath/fire*.sh"
+prerequisites:
+  knowledge:
+    []
+  skills:
+    - "build-laiath-api"
+  tools:
+    - "cmd.exe"
+    - "curl"
+tags:
+  - "runbook"
+  - "server"
+  - "api"
+  - "http"
+  - "sycl"
+  - "smoke-test"
+  - "deploy"
+status: active
+source: ".claude/commands/laiath/start-laiath-api.md"
+---

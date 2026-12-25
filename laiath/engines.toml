@@ -1,0 +1,44 @@
+# LAIATH engines manifest (Task 05-02 δ-2).
+#
+# Purpose: declare which engine cdylibs the api exe is allowed to load
+# and what each is the preferred path for. Read by laiath-api at
+# startup; see `crates/laiath-api/src/engine_loader.rs`.
+#
+# Resolution order for the manifest itself (γ-3):
+#   1. --engines-manifest <path> CLI flag.
+#   2. <exe-dir>/engines.toml (this file, when shipped next to exe).
+#   3. <APPDATA>/laiath/engines.toml on Windows
+#      <XDG_CONFIG_HOME>/laiath/engines.toml on Linux/Mac
+#      ~/.config/laiath/engines.toml as fallback.
+#   4. Zero-config fallback: if exactly one laiath_engine_*.dll sits
+#      next to the exe, register it as `default`. Two or more without
+#      a manifest is a startup error.
+#
+# Engine selection cascade (γ-4 / D-3):
+#   1. --engine <id> CLI flag (highest).
+#   2. GGUF metadata autodetect against the per-engine
+#      `supported_quants` list below.
+#   3. The `default = "..."` field at the top of this file.
+#   4. None resolves → fatal error.
+#
+# Per-engine `path` resolution: relative-to-this-file → relative-to-exe
+# → absolute. After resolution the path is canonicalised and re-checked
+# against directory traversal (`..` rejected, escapes outside the
+# manifest+exe tree rejected).
+
+default = "laiath"
+
+# `min_abi_version = "M.m"` (per-engine) declares the minimum required
+# laiath-engine-abi minor version that engine demands. abi_stable's
+# `RootModule::load_from_file` already enforces `dll.minor >= api.minor`
+# at load time; this manifest field is belt-and-suspenders so a manifest
+# can demand a tighter floor in future releases. Floor introduced by
+# δ-3 commit 3.1 (ADR-4=A): "0.2".
+
+[engines.laiath]
+# BF16 activation + SOA weight layout forward path.
+# Covers Q4_0, Q4_K_M, Q5_K_M (all with MTP support).
+path = "laiath_engine.dll"
+description = "BF16 SOA forward path (Q4_0 + Q4_K_M + Q5_K_M with MTP)"
+supported_quants = ["Q4_0", "Q4_K_M", "Q4_K_S", "Q5_K_M", "Q5_K_S"]
+min_abi_version = "0.2"

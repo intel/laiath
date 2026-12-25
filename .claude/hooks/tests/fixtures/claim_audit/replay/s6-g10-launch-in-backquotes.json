@@ -1,0 +1,44 @@
+{
+ "caller": "main",
+ "env": {
+  "HOME": "/replay/home"
+ },
+ "expect": {
+  "decision": "deny",
+  "kind": "guard_denied",
+  "rows": [
+   [
+    "guard_denied",
+    null,
+    "s1:main",
+    {
+     "cmd_sha256": "dd59db30c22ed07f51fe0f7efe1aa06a2b38fbea97b134d8e36999f943c35866",
+     "rule": "child_launch",
+     "target": "kernel-implement",
+     "tool": "Bash",
+     "tool_input_head": "echo `claude -p x --agent kernel-implement`"
+    },
+    5000.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-integrity-guard: denied (guard_denied) — the call would write the claim ledger, the kill-switch file, the seal key or a settings file of `.claude/`, or start a guarded agent without a verified claim.\nNEXT: start a kernel-design-impl or kernel-implement agent with a first prompt line claim_ids: naming a current PASS for that type (claim_funnel.py standing <type> --task <task> lists them).\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: no claim with standing for kernel-implement is listed in a `claim_ids:` header."
+ },
+ "kind": "integrity",
+ "ledger": [],
+ "name": "s6-g10-launch-in-backquotes",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/replay/project",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "command": "echo `claude -p x --agent kernel-implement`"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Write,main:Edit,main:MultiEdit,main:NotebookEdit,main:Bash,main:SendMessage,subagent:Write,subagent:Edit,subagent:MultiEdit,subagent:NotebookEdit,subagent:Bash,subagent:SendMessage",
+ "root": "/replay/project",
+ "tool": "Bash"
+}

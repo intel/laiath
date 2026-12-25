@@ -1,0 +1,21 @@
+---
+id: S-598
+name: "platform-measure"
+description: "Use when declaring the platform before scope (platform_measure.py declare writes <task>/platforms-input.json) or filling the scope.json platforms[] entry from the local GPU:platform_measure.py parses sycl-ls --verbose into a source:tool entry (memory_gb, eu_count, pcie_link; missing fields stay absent). The bandwidth/compute microbenchmark is a separate kernel-design-impl item and is not part of this skill yet."
+domain: testing
+scope:
+  read:
+    - "skills/test/platform-measure.md"
+    - ".laiath/scripts/platform_measure.py"
+  write: []
+prerequisites:
+  tools:
+    - "python .laiath/scripts/platform_measure.py declare --task <task-dir> --id <id> --os linux|windows --exec local|remote:<ref> --quote <text> [--measure]"
+    - "python .laiath/scripts/platform_measure.py --id <id> --kind dGFX"
+tags:
+  - platforms
+  - sycl-ls
+  - scope-json
+status: active
+source: "skills/test/platform-measure.md"
+---

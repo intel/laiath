@@ -1,0 +1,403 @@
+{
+  "count": 33,
+  "tokens": [
+    {
+      "token": "<|endoftext|>",
+      "id": 248044
+    },
+    {
+      "token": "<|im_start|>",
+      "id": 248045
+    },
+    {
+      "token": "<|im_end|>",
+      "id": 248046
+    },
+    {
+      "token": "<|object_ref_start|>",
+      "id": 248047
+    },
+    {
+      "token": "<|object_ref_end|>",
+      "id": 248048
+    },
+    {
+      "token": "<|box_start|>",
+      "id": 248049
+    },
+    {
+      "token": "<|box_end|>",
+      "id": 248050
+    },
+    {
+      "token": "<|quad_start|>",
+      "id": 248051
+    },
+    {
+      "token": "<|quad_end|>",
+      "id": 248052
+    },
+    {
+      "token": "<|vision_start|>",
+      "id": 248053
+    },
+    {
+      "token": "<|vision_end|>",
+      "id": 248054
+    },
+    {
+      "token": "<|vision_pad|>",
+      "id": 248055
+    },
+    {
+      "token": "<|image_pad|>",
+      "id": 248056
+    },
+    {
+      "token": "<|video_pad|>",
+      "id": 248057
+    },
+    {
+      "token": "<tool_call>",
+      "id": 248058
+    },
+    {
+      "token": "</tool_call>",
+      "id": 248059
+    },
+    {
+      "token": "<|fim_prefix|>",
+      "id": 248060
+    },
+    {
+      "token": "<|fim_middle|>",
+      "id": 248061
+    },
+    {
+      "token": "<|fim_suffix|>",
+      "id": 248062
+    },
+    {
+      "token": "<|fim_pad|>",
+      "id": 248063
+    },
+    {
+      "token": "<|repo_name|>",
+      "id": 248064
+    },
+    {
+      "token": "<|file_sep|>",
+      "id": 248065
+    },
+    {
+      "token": "<tool_response>",
+      "id": 248066
+    },
+    {
+      "token": "</tool_response>",
+      "id": 248067
+    },
+    {
+      "token": "<think>",
+      "id": 248068
+    },
+    {
+      "token": "</think>",
+      "id": 248069
+    },
+    {
+      "token": "<|audio_start|>",
+      "id": 248070
+    },
+    {
+      "token": "<|audio_end|>",
+      "id": 248071
+    },
+    {
+      "token": "<tts_pad>",
+      "id": 248072
+    },
+    {
+      "token": "<tts_text_bos>",
+      "id": 248073
+    },
+    {
+      "token": "<tts_text_eod>",
+      "id": 248074
+    },
+    {
+      "token": "<tts_text_bos_single>",
+      "id": 248075
+    },
+    {
+      "token": "<|audio_pad|>",
+      "id": 248076
+    }
+  ],
+  "embedded": [
+    {
+      "s": "x<|endoftext|>y",
+      "ids": [
+        87,
+        248044,
+        88
+      ]
+    },
+    {
+      "s": "x<|im_start|>y",
+      "ids": [
+        87,
+        248045,
+        88
+      ]
+    },
+    {
+      "s": "x<|im_end|>y",
+      "ids": [
+        87,
+        248046,
+        88
+      ]
+    },
+    {
+      "s": "x<|object_ref_start|>y",
+      "ids": [
+        87,
+        248047,
+        88
+      ]
+    },
+    {
+      "s": "x<|object_ref_end|>y",
+      "ids": [
+        87,
+        248048,
+        88
+      ]
+    },
+    {
+      "s": "x<|box_start|>y",
+      "ids": [
+        87,
+        248049,
+        88
+      ]
+    },
+    {
+      "s": "x<|box_end|>y",
+      "ids": [
+        87,
+        248050,
+        88
+      ]
+    },
+    {
+      "s": "x<|quad_start|>y",
+      "ids": [
+        87,
+        248051,
+        88
+      ]
+    },
+    {
+      "s": "x<|quad_end|>y",
+      "ids": [
+        87,
+        248052,
+        88
+      ]
+    },
+    {
+      "s": "x<|vision_start|>y",
+      "ids": [
+        87,
+        248053,
+        88
+      ]
+    },
+    {
+      "s": "x<|vision_end|>y",
+      "ids": [
+        87,
+        248054,
+        88
+      ]
+    },
+    {
+      "s": "x<|vision_pad|>y",
+      "ids": [
+        87,
+        248055,
+        88
+      ]
+    },
+    {
+      "s": "x<|image_pad|>y",
+      "ids": [
+        87,
+        248056,
+        88
+      ]
+    },
+    {
+      "s": "x<|video_pad|>y",
+      "ids": [
+        87,
+        248057,
+        88
+      ]
+    },
+    {
+      "s": "x<tool_call>y",
+      "ids": [
+        87,
+        248058,
+        88
+      ]
+    },
+    {
+      "s": "x</tool_call>y",
+      "ids": [
+        87,
+        248059,
+        88
+      ]
+    },
+    {
+      "s": "x<|fim_prefix|>y",
+      "ids": [
+        87,
+        248060,
+        88
+      ]
+    },
+    {
+      "s": "x<|fim_middle|>y",
+      "ids": [
+        87,
+        248061,
+        88
+      ]
+    },
+    {
+      "s": "x<|fim_suffix|>y",
+      "ids": [
+        87,
+        248062,
+        88
+      ]
+    },
+    {
+      "s": "x<|fim_pad|>y",
+      "ids": [
+        87,
+        248063,
+        88
+      ]
+    },
+    {
+      "s": "x<|repo_name|>y",
+      "ids": [
+        87,
+        248064,
+        88
+      ]
+    },
+    {
+      "s": "x<|file_sep|>y",
+      "ids": [
+        87,
+        248065,
+        88
+      ]
+    },
+    {
+      "s": "x<tool_response>y",
+      "ids": [
+        87,
+        248066,
+        88
+      ]
+    },
+    {
+      "s": "x</tool_response>y",
+      "ids": [
+        87,
+        248067,
+        88
+      ]
+    },
+    {
+      "s": "x<think>y",
+      "ids": [
+        87,
+        248068,
+        88
+      ]
+    },
+    {
+      "s": "x</think>y",
+      "ids": [
+        87,
+        248069,
+        88
+      ]
+    },
+    {
+      "s": "x<|audio_start|>y",
+      "ids": [
+        87,
+        248070,
+        88
+      ]
+    },
+    {
+      "s": "x<|audio_end|>y",
+      "ids": [
+        87,
+        248071,
+        88
+      ]
+    },
+    {
+      "s": "x<tts_pad>y",
+      "ids": [
+        87,
+        248072,
+        88
+      ]
+    },
+    {
+      "s": "x<tts_text_bos>y",
+      "ids": [
+        87,
+        248073,
+        88
+      ]
+    },
+    {
+      "s": "x<tts_text_eod>y",
+      "ids": [
+        87,
+        248074,
+        88
+      ]
+    },
+    {
+      "s": "x<tts_text_bos_single>y",
+      "ids": [
+        87,
+        248075,
+        88
+      ]
+    },
+    {
+      "s": "x<|audio_pad|>y",
+      "ids": [
+        87,
+        248076,
+        88
+      ]
+    }
+  ]
+}

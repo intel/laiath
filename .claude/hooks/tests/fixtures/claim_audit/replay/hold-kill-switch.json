@@ -1,0 +1,108 @@
+{
+ "expect": {
+  "decision": "flag_off",
+  "kind": null,
+  "rows": [
+   [
+    "flag_off",
+    null,
+    null,
+    {
+     "slice": "S3",
+     "source": "env",
+     "value": "S3:9999999999"
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "hold",
+ "ks": [
+  true,
+  "env",
+  [
+   [
+    "flag_off",
+    {
+     "slice": "S3",
+     "source": "env",
+     "value": "S3:9999999999"
+    },
+    [
+     "S3",
+     "S3:9999999999"
+    ]
+   ]
+  ]
+ ],
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "t c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "agent_type": "debug",
+  "background": false,
+  "files": {
+   "fix.py": 5000.0,
+   "out.md": 5000.0
+  },
+  "report": "",
+  "session_id": "s1",
+  "waited": false
+ }
+}

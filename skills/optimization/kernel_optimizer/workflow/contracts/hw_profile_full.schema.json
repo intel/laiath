@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "hw_profile_full.schema.json",
+  "title": "hw_profile_full.json — complete per-node VTune metric set + assembly summary",
+  "description": "Written by verify_agent alongside the existing zebin_dump/ULT/asm scratch artifacts, one per verify attempt, at <SCRATCH_DIR>/verify_node<node_id>/hw_profile_full.json. Referenced from the node's verify_result.hw_profile.full_profile_path. Contains every VTune column from the user-confirmed CSV-column-to-field mapping (Sampler section explicitly excluded), including both the fields already curated into the node file's inline hw_profile (repeated here for a single complete reference point) and every field that has no home in the curated summary. This file is the deep-dive reference for a specific stall/bandwidth/occupancy/instruction-mix question the curated inline summary can't answer -- see hw-profile-and-asm-analysis/SKILL.md for when to read it.",
+  "type": "object",
+  "required": ["xve", "instructions", "stalls", "instruction_cache_miss_ratio_pct", "memory", "asm"],
+  "additionalProperties": false,
+  "properties": {
+    "xve": {
+      "type": "object",
+      "description": "Complete Xe Vector Engine occupancy/pipeline activity set (VTune compute-extended characterization pass).",
+      "additionalProperties": false,
+      "properties": {
+        "active_pct": { "type": "number" },
+        "stalled_pct": { "type": "number" },
+        "idle_pct": { "type": "number" },
+        "occupancy_pct": { "type": "number", "description": "'XVE Threads Occupancy' -- actual occupancy achieved." },
+        "peak_occupancy_pct": { "type": "number", "description": "'Peak XVE Threads Occupancy' -- max achievable given WG size/SLM/barriers, distinct from the actual occupancy_pct." },
+        "thread_dispatcher_active_pct": { "type": "number", "description": "'Thread Dispatcher Active' -- not present in the curated inline hw_profile." },
+        "alu0_active_pct": { "type": "number" },
+        "alu1_active_pct": { "type": "number" },
+        "xmx_active_pct": { "type": "number" },
+        "alu0_alu1_active_pct": { "type": "number", "description": "'ALU0 and ALU1 active' -- one of the three distinct VTune pipeline-overlap categories." },
+        "alu0_xmx_active_pct": { "type": "number", "description": "'ALU0 and XMX active' -- splits out from the curated inline hw_profile's single, ambiguously-named alu_xmx_overlap_pct." },
+        "multiple_pipes_active_pct": { "type": "number", "description": "'Multiple pipes active' -- the third distinct overlap category." }
+      }
+    },
+    "instructions": {
+      "type": "object",
+      "description": "Complete per-pipe instruction counts.",
+      "additionalProperties": false,
+      "properties": {
+        "alu0": { "type": "integer" },
+        "alu1": { "type": "integer" },
+        "xmx": { "type": "integer" },
+        "send": { "type": "integer" },
+        "control": { "type": "integer" },
+        "barrier_sync": { "type": "integer", "description": "'Barrier and Sync Instructions' -- not present in the curated inline hw_profile." }
+      }
+    },
+    "stalls": {
+      "type": "object",
+      "description": "Complete stall-reason percentage breakdown, all 8 VTune stall reasons.",
+      "additionalProperties": false,
+      "properties": {
+        "instruction_fetch_pct": { "type": "number" },
+        "barrier_pct": { "type": "number" },
+        "sbid_pct": { "type": "number" },
+        "dist_or_acc_pct": { "type": "number" },
+        "send_pct": { "type": "number" },
+        "pipe_pct": { "type": "number" },
+        "control_pct": { "type": "number" },
+        "other_pct": { "type": "number", "description": "The 8th VTune stall reason, 'Other' -- not present in the curated inline hw_profile (which only has the other 7)." }
+      }
+    },
+    "instruction_cache_miss_ratio_pct": {
+      "type": "number",
+      "description": "'Instruction Cache Miss Ratio' -- appears as both a general column and an L3-instruction-side column in the VTune export, but is one metric. Top-level here (I-cache, not a data-cache metric, so not nested under memory)."
+    },
+    "memory": {
+      "type": "object",
+      "description": "Complete GPU memory-hierarchy metric set (L3/DRAM), from the global-memory-accesses characterization pass. Sampler section deliberately excluded per explicit instruction.",
+      "additionalProperties": false,
+      "properties": {
+        "l3_hit_rate_pct": { "type": "number", "description": "Inverse of l3_miss_ratio_pct; kept for continuity with the curated inline hw_profile." },
+        "slm_bandwidth_gbs": { "type": "number" },
+        "lsc_miss_ratio_pct": { "type": "number" },
+        "l3_busy_pct": { "type": "number", "description": "'GPU L3:Busy(%)'." },
+        "l3_stalled_pct": { "type": "number", "description": "'GPU L3:Stalled(%)'." },
+        "l3_sq_full_pct": { "type": "number", "description": "'GPU L3:SQ Full(%)' -- stall-queue-full saturation signal." },
+        "l3_bandwidth_read_gbs": { "type": "number", "description": "Splits the curated inline hw_profile's single l3_bandwidth_gbs into its real Read component." },
+        "l3_bandwidth_write_gbs": { "type": "number", "description": "Splits the curated inline hw_profile's single l3_bandwidth_gbs into its real Write component." },
+        "l3_input_available_pct": { "type": "number", "description": "'GPU L3:Input Available(%)' -- low alongside high l3_busy_pct means L3 itself is the bottleneck, not its neighbors." },
+        "l3_output_ready_pct": { "type": "number", "description": "'GPU L3:Output Ready(%)'." },
+        "l3_miss_ratio_pct": { "type": "number", "description": "'GPU L3:Miss Ratio(%)' -- VTune's own raw miss-ratio column, kept alongside its inverse l3_hit_rate_pct since both are genuinely reported." },
+        "l3_tlb_misses": { "type": "integer", "description": "'TLB Misses' -- page-table miss count, high = scattered/non-sequential access across pages." },
+        "dram_busy_pct": { "type": "number", "description": "'GPU Memory Bandwidth:Busy(%)'." },
+        "dram_bandwidth_read_gbs": { "type": "number", "description": "Splits the curated inline hw_profile's single dram_bandwidth_gbs into its real Read component." },
+        "dram_bandwidth_write_gbs": { "type": "number", "description": "Splits the curated inline hw_profile's single dram_bandwidth_gbs into its real Write component." }
+      }
+    },
+    "asm": {
+      "type": "object",
+      "description": "Disassembled kernel ISA summary, copied in verbatim from the same collection step that populates the curated inline hw_profile.asm, so this file is self-contained without cross-referencing the node JSON.",
+      "additionalProperties": false,
+      "properties": {
+        "asm_path": { "type": "string" },
+        "dpas_count": { "type": "integer" },
+        "mov_count": { "type": "integer" },
+        "send_count": { "type": "integer" },
+        "spill_fill_detected": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

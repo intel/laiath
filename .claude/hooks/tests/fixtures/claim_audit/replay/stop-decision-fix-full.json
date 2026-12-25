@@ -1,0 +1,154 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "notes": "[exec] your decision was recorded. carry it out now: for fix-full or fix-staged amend the claim under its own id, or register the fix as a new entry with the same evidence and downstream agent (it becomes the claim's successor and closes it as CORRECTED, superseded), and say so, for contain or defer carry out the containment you named, for hold-step the step stays held until the claim closes, for re-audit the claim is REGISTERED again: dispatch it by id.\n- claim c1: fix-full (requires fix or re-decision with successor=<id>)",
+  "rows": [
+   [
+    "decision",
+    "c1",
+    "s1:main",
+    {
+     "accepted_risk": false,
+     "chosen": "fix-full",
+     "containment": "",
+     "downstream_type": null,
+     "forced": false,
+     "options": [
+      {
+       "cost": "S",
+       "income": "FULL",
+       "option": "fix-full",
+       "reversible": true,
+       "risk": "LOW"
+      }
+     ],
+     "rec_hash": "76f0304c38d20fef",
+     "revisit": "",
+     "winner": "fix-full"
+    },
+    null
+   ],
+   [
+    "exec_block",
+    "c1",
+    "s1:main",
+    {
+     "chosen": "fix-full"
+    },
+    null
+   ]
+  ],
+  "skipped": 0
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {},
+   "kind": "ladder_requested",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "notice",
+    "headless": false,
+    "n": 1,
+    "target": "main"
+   },
+   "kind": "main_block",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-decision-fix-full",
+ "now": 10601.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done\n```claim-decisions\n{\"claim_followups\": [{\"claim_id\": \"c1\", \"options\": [{\"option\": \"fix-full\", \"risk\": \"LOW\", \"income\": \"FULL\", \"cost\": \"S\", \"reversible\": true}], \"chosen\": \"fix-full\"}]}\n```\n",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

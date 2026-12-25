@@ -1,0 +1,56 @@
+# LAIATH toolchain pin (Task 05-02 δ-4 — round-2 audit).
+#
+# Hard pin to 1.88.0 (the `channel` below; the workspace MSRV stays 1.85).
+#
+# Rationale:
+# - DT-003 §"Implementation Notes" requires api.exe + every engine
+#   cdylib to share the same rustc + linker ABI. abi_stable's
+#   RVec/RString/NonExhaustive<E> binary layout is sensitive to
+#   rustc's repr(C) discipline; a layout drift between the loader
+#   side and the loaded side is undefined behaviour at drop time.
+#   Hard-pinning the rustc channel is the only way to guarantee
+#   parity across `cargo build` invocations on different developer
+#   machines.
+#
+# - Some transitive deps advertise rust-version 1.87 / 1.88 in their
+#   manifests (time-core@0.1.8, toktrie@1.7.4 as of 2026-05). These
+#   advertisements are SOFT requirements — `cargo` warns but does
+#   not refuse to build, and the deps in question do not actually
+#   use any 1.87+ language feature at LAIATH's called surface.
+#   A workspace build against 1.85.0 passed on 2026-05-03 (checked with
+#   `cargo build --release && ls target/release/laiath_engine_*.dll`),
+#   before the pin moved to 1.88.0.
+#
+# - Workspace `Cargo.toml [workspace.package] rust-version = "1.85"`
+#   is the declared MSRV and is lower than this pin (1.88.0). The
+#   pinned toolchain does not exercise the MSRV, so an MSRV regression
+#   is not caught by builds on this pin.
+#
+# To bump rustc:
+#   1. Update `channel` below.
+#   2. Review `rust-version` in workspace Cargo.toml (the MSRV, now 1.85)
+#      in the same commit.
+#   3. Run `cargo build --release` for laiath-api + every engine cdylib.
+#   4. Run γ-7 boundary suite end-to-end.
+
+[toolchain]
+# 1.88.0: minimum stable that satisfies the FULL workspace dep graph.
+# Specifically:
+#   - llguidance@1.7.4, toktrie@1.7.4 require rustc >= 1.87
+#   - time@0.3.47, time-core@0.1.8 require rustc >= 1.88
+# Workspace MSRV (1.85) was retained when nothing called those deps;
+# round-2 audit revealed the dep graph moved past it.
+# CI must pre-install this specific toolchain via:
+#   `rustup toolchain install 1.88.0 --component rustfmt --component clippy`
+channel = "1.88.0"
+components = ["rustfmt", "clippy"]
+
+# Note on linker: rust-toolchain.toml does not directly pin the
+# Windows MSVC `link.exe` version. The MSVC linker is selected from
+# the Visual Studio install on the operator's machine. CI/release
+# pipelines should pin the VS toolchain via vcvarsall.bat
+# version stamping at workflow level — that is a CI concern, not a
+# rust-toolchain.toml concern. The abi_stable handshake at runtime
+# rejects layout-mismatched binaries, so a linker-version-skewed
+# build fails fast at first DLL load rather than silently producing
+# corrupted binaries.

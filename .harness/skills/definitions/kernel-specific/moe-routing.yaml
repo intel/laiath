@@ -1,0 +1,8 @@
+---
+id: S-224
+name: "moe-routing"
+description: "Fused sigmoid+topK+renormalize ESIMD kernel for MoE routing on Intel Xe2 GPU."
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/moe-routing/SKILL.md"
+status: active
+---

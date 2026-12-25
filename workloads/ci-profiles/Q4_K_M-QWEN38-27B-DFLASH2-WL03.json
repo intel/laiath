@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, WL-03 validation with DFlash2 speculative decode. --max-concurrent 1, --max-ctx 32768 mirrors the Qwen3.6 Q4_K_M-RADIX-MTP.json lineage shared by WL-03/04/05/06.",
+  "server_args": "--max-concurrent 1 --max-ctx 32768 --no-mtp --dflash2-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

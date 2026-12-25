@@ -1,0 +1,6 @@
+{
+  "hf_model": "Qwen3.6-35B-A3B",
+  "model_key": "qwen36_a3b",
+  "transformers_version": "5.5.4",
+  "generated_note": "deterministic; no timestamp"
+}

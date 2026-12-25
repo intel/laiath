@@ -1,0 +1,213 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "orphaned",
+    "c701",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11801.0
+   ],
+   [
+    "orphaned",
+    "c702",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11802.0
+   ],
+   [
+    "orphaned",
+    "c703",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11803.0
+   ],
+   [
+    "orphaned",
+    "c704",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11804.0
+   ],
+   [
+    "orphaned",
+    "c705",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11805.0
+   ],
+   [
+    "orphaned",
+    "c706",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11806.0
+   ],
+   [
+    "orphaned",
+    "c707",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11807.0
+   ]
+  ],
+  "skipped": 0
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10001.0,
+   "claim_id": "c701",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n SharedKvBacking laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-1",
+    "text": "SharedKvBacking::alloc allocates the KV pool slabs with GpuDevice::alloc. That function does not consult platform_kind() and by default calls laiath_gpu_malloc_device, w"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c702",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n kv_spill laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-2",
+    "text": "The FA-full zero-copy KV spill arm of the kv_spill hook passes KV slab pointers from SharedKvBacking::gather_window_slices to DiskBackingStore::enqueue_spill_descriptor."
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c703",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n source laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-3",
+    "text": "No Rust source under /work/laiath/laiath/crates contains an exhaustive match over laiath_cache::radix::Tier variants. Existing uses compare with == / != / matches!, so a"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10004.0,
+   "claim_id": "c704",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n laiath_gpu_memcpy_h laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-4",
+    "text": "The four `laiath_gpu_memcpy_h2d` calls at session_cache.rs lines 2426, 2437, 2470 and 2481 copy between two KV-slab pointers. `laiath_gpu_memcpy_h2d` host-`memcpy`s its"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10005.0,
+   "claim_id": "c705",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n request_backup_node laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-5",
+    "text": "In radix.rs, `request_backup_node` is the only code path that sets Tier::Backed on an entry already in the tree. The insert-overwrite path near line 2734 sets Backed onl"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10006.0,
+   "claim_id": "c706",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n SIGSEGV laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-6",
+    "text": "The V09 SIGSEGV was caused by `gather_blocks_into` shadowing `dst` (`let dst = unsafe { dst.add(k_off) }`), so the V copy wrote at dst+k_off+v_off past the buffer end. T"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10007.0,
+   "claim_id": "c707",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n working laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-7",
+    "text": "With the fix on the working tree, V09 passed (exit 0, 7 `kv_host_store` tests ok including `gather_blocks_into_layout_and_bounds`). The impacted cases V01 (2 passes) and"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-seven-claim-no-false-block",
+ "now": 15000.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

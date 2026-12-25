@@ -1,0 +1,17 @@
+=== sample 0 rc=0 dur=0.8s cmd='"import base64,io,os,sys,tarfile,tempfile,shutil,subprocess;d=tempfile.mkdtemp();tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode=\'r:gz\').extractall(d);r=subprocess.run('
+MACHINE-SAMPLE {"cpu": {"busy_ticks": 7922491562500, "load1": null, "ncpu": 16, "total_ticks": 225526564375000}, "gpu_reason": "ok", "gpus": [{"engines": {"eng_0_engtype_3D": 91138376, "eng_13_engtype_Neural": 0, "eng_1_engtype_VideoDecode": 0, "eng_2_engtype_Copy": 2805388, "eng_3_engtype_VideoProcessing": 0, "eng_5_engtype_Compute": 14407, "eng_6_engtype_GSC": 0, "eng_7_engtype_Copy": 11779621754}, "id": "luid_0x00000000_0x0000AF0A_phys_0"}, {"engines": {"eng_0_engtype_3D": 0, "eng_10_engtype_3D": 0, "eng_11_engtype_3D": 9965, "eng_12_engtype_3D": 0, "eng_13_engtype_3D": 2521, "eng_14_engtype_3D": 0, "eng_15_engtype_3D": 0, "eng_16_engtype_3D": 0, "eng_1_engtype_3D": 0, "eng_2_engtype_3D": 3863, "eng_3_engtype_3D": 0, "eng_4_engtype_3D": 0, "eng_5_engtype_3D": 0, "eng_6_engtype_3D": 0, "eng_7_engtype_3D": 0, "eng_8_engtype_3D": 0, "eng_9_engtype_3D": 107734}, "id": "luid_0x00000000_0x0000B407_phys_0"}, {"engines": {"eng_0_engtype_Neural": 0}, "id": "luid_0x00000000_0x0000B468_phys_0"}], "host": {"boot_id": null, "uptime_s": 1409541.343}, "t": 1793368699.5081682}
+
+
+
+
+
+
+
+=== sample 1 rc=0 dur=0.7s cmd='"import base64,io,os,sys,tarfile,tempfile,shutil,subprocess;d=tempfile.mkdtemp();tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode=\'r:gz\').extractall(d);r=subprocess.run('
+MACHINE-SAMPLE {"cpu": {"busy_ticks": 7922509531250, "load1": null, "ncpu": 16, "total_ticks": 225527470000000}, "gpu_reason": "ok", "gpus": [{"engines": {"eng_0_engtype_3D": 91139962, "eng_13_engtype_Neural": 0, "eng_1_engtype_VideoDecode": 0, "eng_2_engtype_Copy": 2805388, "eng_3_engtype_VideoProcessing": 0, "eng_5_engtype_Compute": 14407, "eng_6_engtype_GSC": 0, "eng_7_engtype_Copy": 11779621754}, "id": "luid_0x00000000_0x0000AF0A_phys_0"}, {"engines": {"eng_0_engtype_3D": 0, "eng_10_engtype_3D": 0, "eng_11_engtype_3D": 9965, "eng_12_engtype_3D": 0, "eng_13_engtype_3D": 2521, "eng_14_engtype_3D": 0, "eng_15_engtype_3D": 0, "eng_16_engtype_3D": 0, "eng_1_engtype_3D": 0, "eng_2_engtype_3D": 3863, "eng_3_engtype_3D": 0, "eng_4_engtype_3D": 0, "eng_5_engtype_3D": 0, "eng_6_engtype_3D": 0, "eng_7_engtype_3D": 0, "eng_8_engtype_3D": 0, "eng_9_engtype_3D": 107734}, "id": "luid_0x00000000_0x0000B407_phys_0"}, {"engines": {"eng_0_engtype_Neural": 0}, "id": "luid_0x00000000_0x0000B468_phys_0"}], "host": {"boot_id": null, "uptime_s": 1409547.031}, "t": 1793368705.2094631}
+
+
+
+
+
+

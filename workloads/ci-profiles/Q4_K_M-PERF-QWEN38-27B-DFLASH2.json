@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, DFlash2-enabled perf sweep (ADR-009 §12 task 12). Same base config as Q4_K_M-MTP-QWEN38-27B.json with the embedded NextN MTP head swapped for the DFlash2 draft checkpoint via --dflash2-draft. --max-ctx 8192 per ADR-009 §3.2 (the pass-bar context -- 32K now fits as of ADR-016's memory optimization work (see 016-dflash2-memory-optimization-design.md (removed)) -- this profile stays at --max-ctx 8192 deliberately, to keep the ADR-013 accept-guard's decode_tps>=12.0 floor calibrated against its original memory config; use the Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP profile for the 1K-32K context-length sweep). --max-concurrent 1 is mandatory: DFlashScratch's incremental context-K/V cache is engine-global and not concurrency-safe (ADR-009 §4.2/§4.7), enforced as a hard refusal at engine init.",
+  "server_args": "--max-concurrent 1 --max-ctx 8192 --kv-cache-dtype bf16 --no-mtp --dflash2-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

@@ -1,0 +1,33 @@
+---
+id: S-540
+name: "wl-test-add-marker"
+description: "Generates the laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md marker block (#[laiath_test(...)] for Rust or @pytest.mark.* / module-level pytestmark for Python) for a freshly-written test. Reads the test body + file path + author description, infers wl/suite/tier/status/needs_gpu/model/feature/quant/exe/api/judgment per laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md §1.5/§2.5/§4 and laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md §6.6 additive convention, asks the user one question at a time only on genuinely ambiguous fields, and self-validates against the test-markers-schema Rules 1-7 (mutex, tier→model, ADR-5 wl=ALL+feature=none gate, R/B/E consistency, §4 elimination, model-agnostic AST, §P1 rationale) before emitting. Closes the authoring-time gap that the existing compile-time/collection-time/generator-time validators only catch AFTER the fact."
+domain: commands
+scope:
+  read:
+    - "workloads/tests_e2e/test_*.py"
+    - "laiath/crates/*/tests/*.rs"
+    - "laiath/crates/*/src/*.rs"
+  write:
+    - "workloads/tests_e2e/test_*.py"
+    - "laiath/crates/*/tests/*.rs"
+    - "laiath/crates/*/src/*.rs"
+prerequisites:
+  knowledge:
+    - "laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md"
+    - "laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md"
+    - "ADR-K082-server-bound"
+  tools:
+    - "git diff --staged --name-only --diff-filter=AM"
+    - "git diff HEAD --name-only --diff-filter=AM"
+tags:
+  - "commands"
+  - "test-marker"
+  - "k082"
+  - "wl"
+  - "feature"
+  - "authoring"
+  - "validator"
+status: active
+source: ".claude/commands/laiath/wl-test-add-marker.md"
+---

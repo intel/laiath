@@ -1,0 +1,407 @@
+{
+ "items": [
+  {
+   "key": "Gemma4:ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Gemma4:cb_ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Gemma4:cb_spec",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Gemma4:spec_solo",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Llama:ar",
+   "claimed": true,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Llama:cb_ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Llama:cb_spec",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Llama:spec_solo",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "MiniCpm5:ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "MiniCpm5:cb_ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "MiniCpm5:cb_spec",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "MiniCpm5:spec_solo",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Qwen35Dense:ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Qwen35Dense:cb_ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Qwen35Dense:cb_spec",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Qwen35Dense:spec_solo",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true,
+   "unrun_reason": "model-unavailable"
+  },
+  {
+   "key": "Qwen35Moe:ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Qwen35Moe:cb_ar",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Qwen35Moe:cb_spec",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "Qwen35Moe:spec_solo",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:cascade-attention",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93 the only verify change is an is_llama early return; the non-llama batched verify body is unchanged and state.rs:24490 sits in #[cfg(test)] mod think_split_tests (state.rs:24272)"
+   }
+  },
+  {
+   "key": "feature:chunked-prefill",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:continuous-batching",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:dflash-speculative-decoding",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:dropkv-kv-eviction",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no runtime dropkv code is changed"
+   }
+  },
+  {
+   "key": "feature:dspark-speculative-decoding",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:gdn-snapshot-retention-policy",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; llama has no GDN layers"
+   }
+  },
+  {
+   "key": "feature:gemma4-mtp-speculative-decoding",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no Gemma4 MTP code is changed"
+   }
+  },
+  {
+   "key": "feature:hierarchical-kv",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no hierarchical KV code is changed"
+   }
+  },
+  {
+   "key": "feature:kv-lifecycle-placement-hints",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no placement-hint code is changed"
+   }
+  },
+  {
+   "key": "feature:minicpm5-moe",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:moe-expert-loading",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine-base/src/model/weights.rs:2686 LayerLoader and its methods only become pub(super) for weights_llama.rs; the MoE expert load body is unchanged and llama layers take their own load_layer_impl_llama arm"
+   }
+  },
+  {
+   "key": "feature:mtp-speculative-decoding",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no MTP code is changed"
+   }
+  },
+  {
+   "key": "feature:native-decisions-api",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:per-arch-stop-pretokenizer",
+   "claimed": true,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:prompt-reuse-tokenize-table",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:radix-nvme-offload",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine-base/src/lib.rs:659 the lib.rs additions here are llama-only pure helpers (block bytes, concurrency clamp, KV-format gate, startup line); no radix NVMe code is changed and state.rs:24490 is #[cfg(test)]"
+   }
+  },
+  {
+   "key": "feature:rope-pair-layout",
+   "claimed": true,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:session-management-api",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine/src/state.rs:24272 the only state.rs change (24490-24512) is inside this #[cfg(test)] mod think_split_tests; no session API code is changed"
+   }
+  },
+  {
+   "key": "feature:swa-ring-radix-interaction",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine-base/src/lib.rs:2073 the KV block-size change is a branch taken only when is_llama; the Gemma4 SWA ring sizing below it is unchanged and state.rs:24490 is #[cfg(test)]"
+   }
+  },
+  {
+   "key": "feature:tokendance-multi-agent-kv-sharing",
+   "claimed": false,
+   "source": "judgement",
+   "kept": {
+    "pruned": "laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs:2401 the only change is fn -> pub(crate) fn on fa_tier_report (visibility); state.rs:24490 is #[cfg(test)]"
+   }
+  },
+  {
+   "key": "feature:xgrammar-integration",
+   "claimed": false,
+   "source": "mechanical",
+   "kept": true
+  },
+  {
+   "key": "feature:openai-completions-endpoint",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "docs/features/feature-registry.yaml:1538"
+  },
+  {
+   "key": "feature:completions-endpoint",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "docs/features/feature-registry.yaml:1468"
+  },
+  {
+   "key": "feature:radix-attention",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:1804"
+  },
+  {
+   "key": "feature:tool-call-render-parse",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-api/src/tool_support.rs:23"
+  },
+  {
+   "key": "feature:thinking-budget",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-model/src/arches.rs:151"
+  },
+  {
+   "key": "feature:logprobs",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-model/src/arches.rs:15"
+  },
+  {
+   "key": "feature:sse-streaming",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-api/src/tool_support.rs:23"
+  },
+  {
+   "key": "feature:quant-q4-k-m",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "workloads/ci-profiles/Q4_K_M-MINICPM5-2B.json:1"
+  },
+  {
+   "key": "feature:turboquant",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/lib.rs:1229"
+  },
+  {
+   "key": "feature:moe-expert-ssd-offload",
+   "claimed": false,
+   "source": "judgement",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/lib.rs:907"
+  },
+  {
+   "key": "MiniCpm5:ar",
+   "claimed": false,
+   "source": "redteam:RTR-2",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-model/src/tokenizer.rs:1082"
+  },
+  {
+   "key": "feature:per-arch-stop-pretokenizer",
+   "claimed": true,
+   "source": "redteam:RTR-2",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-model/src/tokenizer.rs:1082"
+  },
+  {
+   "key": "feature:radix-attention",
+   "claimed": false,
+   "source": "redteam:RTR-3",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:1804"
+  },
+  {
+   "key": "Llama:ar",
+   "claimed": true,
+   "source": "redteam:RTR-3",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/model/forward/qwen/prefill.rs:1804"
+  },
+  {
+   "key": "Qwen35Moe:cb_spec",
+   "claimed": false,
+   "source": "redteam:RTR-4",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs:93"
+  },
+  {
+   "key": "feature:moe-expert-ssd-offload",
+   "claimed": false,
+   "source": "redteam:RTR-5",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/lib.rs:907"
+  },
+  {
+   "key": "Qwen35Dense:ar",
+   "claimed": false,
+   "source": "redteam:RTR-5",
+   "kept": true,
+   "evidence": "laiath/crates/laiath-engine-base/src/lib.rs:907"
+  }
+ ]
+}

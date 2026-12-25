@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B-pruned-v2 (REAP-pruned, 192 experts, 40 layers, top_k=8) Q4_K_M with MTP, SSD MoE offload disabled. SSD-off baseline counterpart of Q4_K_M-RADIX-MTP-SMOE-PRUNEDV2; used by WL-14 via test_wl_14_prunedv2 for the T2-T4 TPS delta comparison. Every field except gguf/model_id/report_model/server_args/clear_kv_cache/report_group is identical to the SMOE profile so the SMOE-on vs SSD-off TPS delta is measured under the same ctx/KV configuration. mtp_gguf is the reused 256-expert Q4_0-pure draft head (issue #1007, PR #1031), colocated in this model_dir.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 32768",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36-pruned-v2",
+  "report_group": "MTP",
+  "gguf": "Qwen36_35B-A3B-pruned-v2.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen36_35B-A3B-pruned-v2"
+}

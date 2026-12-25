@@ -1,0 +1,34 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "SDL523: reviewed false positives (metric key names, sha256 hashes, docker image tags, synthetic test tokens, fixture keys, GGUF tensor names, code comments)"
+# Exact files only (21), each confirmed a false positive; no directory is allowlisted.
+# One line-level match (a code comment in gdn.rs) is allowlisted by regex instead of the whole file.
+regexTarget = "line"
+regexes = [
+  '''GDN alpha / beta''',
+]
+paths = [
+  '''^\.claude/hooks/tests/option_pipeline/test_option_pipeline_prose_markers_and_counters\.py$''',
+  '''^\.laiath/schemas/option-pipeline/samples/event\.samples\.json$''',
+  '''^\.laiath/scripts/tests/gguf_fixture\.py$''',
+  '''^\.laiath/scripts/tests/fixtures/scope/r17/prd\.md$''',
+  '''^\.laiath/scripts/tests/fixtures/scope/i1490/prd\.md$''',
+  '''^\.laiath/scripts/tests/test_gguf_header\.py$''',
+  '''^\.claude/hooks/tests/claim_audit/test_claim_integrity_decision\.py$''',
+  '''^\.claude/hooks/tests/claim_audit/test_w7_b3_observer_author\.py$''',
+  '''^\.claude/hooks/tests/core_gates/test_secret_literal_gate\.py$''',
+  '''^\.claude/hooks/tests/fixtures/newtest5/implement_dispatches\.jsonl$''',
+  '''^\.claude/hooks/tests/option_pipeline/fixtures/golden_lineage\.json$''',
+  '''^\.claude/hooks/tests/option_pipeline/fixtures/stop_firings\.json$''',
+  '''^\.claude/hooks/tests/option_pipeline/test_option_pipeline_lib\.py$''',
+  '''^\.claude/hooks/tests/test_entry_capture\.py$''',
+  '''^docs/architecture/adr-host-kv-tier\.md$''',
+  '''^laiath/crates/laiath-model/tests/fixtures/gemma4_26b/hf_apply_goldens\.json$''',
+  '''^skills/debug/live_capture/tests/fixtures/machine/b70_discover\.txt$''',
+  '''^skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/vit-noncausal-attention-and-kv-scoring/SKILL\.md$''',
+  '''^skills/release-notes/scripts/case_gen\.py$''',
+  '''^workloads/modelenable/q4m_seg_golden\.py$''',
+  '''^workloads/modelenable/thresholds\.json$''',
+]

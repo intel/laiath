@@ -1,0 +1,8 @@
+---
+id: S-211
+name: "intel-esimd-gemv-fp16"
+description: "name: intel-esimd-gemv-fp16"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/esimd-quantized-gemv/SKILL.md"
+status: active
+---

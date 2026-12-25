@@ -1,0 +1,8 @@
+---
+id: S-102
+name: "esimd-lsc-2d-gather-scatter"
+description: "name: esimd-lsc-2d-gather-scatter"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/esimd-lsc-2d-gather-scatter/SKILL.md"
+status: active
+---

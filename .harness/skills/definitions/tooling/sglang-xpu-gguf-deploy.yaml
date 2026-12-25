@@ -1,0 +1,35 @@
+---
+id: S-589
+name: "sglang-xpu-gguf-deploy"
+description: "Runbook to stand up Intel's internal analytics-zoo/sglang fork (dev-bmg branch) serving a Q4_K_M GGUF checkpoint (e.g. a Gated-DeltaNet/GDN hybrid MoE like Qwen3.6-35B-A3B) on an Intel Xe2/BMG GPU, starting from a totally clean box. Covers: fetching sources on a GitHub-reachable machine and transferring tarballs when the target box can't reach GitHub (with an LF-not-CRLF gotcha that silently breaks git apply); building the Docker image safely (OOM-safe ninja parallelism for the CUTLASS/FMHA kernel compile, DPCPP_SYCL_TARGET=bmg vs cri architecture selection, disk-cache exhaustion recovery); why you must NOT auto-derive the HF config from the GGUF's own architecture tag (transformers has no key-mapping table for custom GGUF arch strings and silently produces a wrong-but-plausible config that crashes on the FIRST inference request, not at load time) and must instead fetch the real upstream HF config.json + model.safetensors.index.json (via a mirror if huggingface.co is blocked) keeping the ORIGINAL nested composite shape even for text-only GGUF use; disabling multimodal dispatch for a ForConditionalGeneration-named text-only architecture via the mm_disabled_models allowlist patch; and the RAM budget reality for iGPU serving (host RAM IS GPU memory, mem-fraction-static just repartitions it, a SIGKILL'd scheduler leaks driver-held memory that only a reboot clears, budget >=40GB free at launch for a ~35B-A3B Q4_K_M model). Use whenever setting up sglang GGUF serving on Intel XPU from scratch, or diagnosing a GGUF-on-XPU failure that looks like a bug but is actually a wrong-config or memory-budget issue."
+domain: tooling
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "docker"
+    - "ssh"
+    - "git"
+    - "curl"
+    - "python"
+tags:
+  - "sglang"
+  - "gguf"
+  - "xpu"
+  - "xe2"
+  - "bmg"
+  - "gdn"
+  - "gated-deltanet"
+  - "moe"
+  - "docker"
+  - "deploy"
+  - "runbook"
+  - "hf-config"
+  - "memory-budget"
+  - "analytics-zoo"
+status: active
+source: "skills/tooling/sglang-xpu-gguf-deploy.md"
+---

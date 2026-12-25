@@ -1,0 +1,344 @@
+[New LWP 49]
+[New LWP 48]
+[New LWP 47]
+[New LWP 46]
+[New LWP 45]
+[New LWP 44]
+[New LWP 43]
+[New LWP 42]
+[New LWP 41]
+[New LWP 40]
+[New LWP 39]
+[New LWP 38]
+[New LWP 37]
+[New LWP 36]
+[New LWP 35]
+[New LWP 34]
+[New LWP 33]
+[New LWP 32]
+[New LWP 31]
+[New LWP 30]
+[New LWP 29]
+[New LWP 28]
+[New LWP 27]
+[New LWP 26]
+[New LWP 25]
+[New LWP 24]
+[New LWP 23]
+[New LWP 22]
+[New LWP 21]
+[New LWP 20]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x0000762842284d71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 31 (Thread 0x7628421e96c0 (LWP 20) "spin-0"):
+#0  0x00005ec2ccbaac45 in hang::spin_worker ()
+#1  0x00005ec2ccbaa5d6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#2  0x00005ec2ccba936c in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#3  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#4  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 30 (Thread 0x762841fe86c0 (LWP 21) "mtx-holder"):
+#0  0x00007628422d8adf in clock_nanosleep () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007628422e5a27 in nanosleep () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00005ec2ccbc82a0 in std::thread::sleep ()
+#3  0x00005ec2ccbaaeaa in hang::mutex_holder ()
+#4  0x00005ec2ccbaa576 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#5  0x00005ec2ccba95ec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#6  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#7  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#8  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 29 (Thread 0x762841de16c0 (LWP 22) "mtx-blocked"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccba6be6 in std::sys::sync::mutex::futex::Mutex::lock_contended ()
+#2  0x00005ec2ccbab057 in hang::mutex_blocked ()
+#3  0x00005ec2ccbaa566 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba986c in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 28 (Thread 0x762841be06c0 (LWP 23) "cv-3"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 27 (Thread 0x7628419df6c0 (LWP 24) "cv-4"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 26 (Thread 0x7628417db6c0 (LWP 25) "cv-5"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 25 (Thread 0x7628415d76c0 (LWP 26) "cv-6"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 24 (Thread 0x7628413d36c0 (LWP 27) "cv-7"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 23 (Thread 0x7628411d26c0 (LWP 28) "cv-8"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 22 (Thread 0x762840fcb6c0 (LWP 29) "cv-9"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 21 (Thread 0x762840dca6c0 (LWP 30) "cv-10"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 20 (Thread 0x762840bc36c0 (LWP 31) "cv-11"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 19 (Thread 0x7628409bc6c0 (LWP 32) "cv-12"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 18 (Thread 0x7628407b86c0 (LWP 33) "cv-13"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 17 (Thread 0x7628405b76c0 (LWP 34) "cv-14"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 16 (Thread 0x7628403b66c0 (LWP 35) "cv-15"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 15 (Thread 0x762803fff6c0 (LWP 36) "cv-16"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 14 (Thread 0x762803dfe6c0 (LWP 37) "cv-17"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 13 (Thread 0x762803bfd6c0 (LWP 38) "cv-18"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 12 (Thread 0x7628039fc6c0 (LWP 39) "cv-19"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 11 (Thread 0x7628037fb6c0 (LWP 40) "cv-20"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 10 (Thread 0x7628035fa6c0 (LWP 41) "cv-21"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 9 (Thread 0x7628033f96c0 (LWP 42) "cv-22"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 8 (Thread 0x7628031f86c0 (LWP 43) "cv-23"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 7 (Thread 0x762802ff76c0 (LWP 44) "cv-24"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 6 (Thread 0x762802df66c0 (LWP 45) "cv-25"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 5 (Thread 0x762802bf56c0 (LWP 46) "cv-26"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 4 (Thread 0x7628029f46c0 (LWP 47) "cv-27"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 3 (Thread 0x7628027f36c0 (LWP 48) "cv-28"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 2 (Thread 0x7628025f26c0 (LWP 49) "cv-29"):
+#0  0x000076284231328d in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00005ec2ccbd10d5 in std::sys::sync::condvar::futex::Condvar::wait ()
+#2  0x00005ec2ccbaacc9 in hang::condvar_waiter ()
+#3  0x00005ec2ccbaa5b6 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#4  0x00005ec2ccba9aec in core::ops::function::FnOnce::call_once{{vtable.shim}} ()
+#5  0x00005ec2ccbcfcdb in std::sys::pal::unix::thread::Thread::new::thread_start ()
+#6  0x0000762842288aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#7  0x0000762842315a64 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 1 (Thread 0x7628421eabc0 (LWP 19) "hang"):
+#0  0x0000762842284d71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x000076284228a7a3 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00005ec2ccbcfe31 in std::sys::pal::unix::thread::Thread::join ()
+#3  0x00005ec2ccba7c55 in std::thread::JoinInner<T>::join ()
+#4  0x00005ec2ccbab9a3 in hang::main ()
+#5  0x00005ec2ccbaa5c3 in std::sys::backtrace::__rust_begin_short_backtrace ()
+#6  0x00005ec2ccbaa559 in std::rt::lang_start::{{closure}} ()
+#7  0x00005ec2ccbc76c4 in std::rt::lang_start_internal ()
+#8  0x00005ec2ccbabe45 in main ()
+[Inferior 1 (process 19) detached]

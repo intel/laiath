@@ -1,0 +1,95 @@
+{
+ "caller": "main",
+ "env": {
+  "HOME": "/replay/home"
+ },
+ "expect": {
+  "decision": "deny",
+  "kind": "guard_denied",
+  "rows": [
+   [
+    "guard_denied",
+    null,
+    "s1:main",
+    {
+     "cmd_sha256": "783234def80c9eaf879c7fa46848125c4e112f9d9e225be8cef1b165b8b2dad0",
+     "rule": "child_launch",
+     "target": "kernel-design-impl",
+     "tool": "Bash",
+     "tool_input_head": "echo 'claim_ids: c1'; claude -p x --agent kernel-design-impl"
+    },
+    5000.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-integrity-guard: denied (guard_denied) — the call would write the claim ledger, the kill-switch file, the seal key or a settings file of `.claude/`, or start a guarded agent without a verified claim.\nNEXT: start a kernel-design-impl or kernel-implement agent with a first prompt line claim_ids: naming a current PASS for that type (claim_funnel.py standing <type> --task <task> lists them).\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: no claim with standing for kernel-design-impl is listed in a `claim_ids:` header."
+ },
+ "kind": "integrity",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "kernel-design-impl",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "t"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "s6-g10-header-in-another-command-is-no-header",
+ "now": 5000.0,
+ "payload": {
+  "cwd": "/replay/project",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "command": "echo 'claim_ids: c1'; claude -p x --agent kernel-design-impl"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Write,main:Edit,main:MultiEdit,main:NotebookEdit,main:Bash,main:SendMessage,subagent:Write,subagent:Edit,subagent:MultiEdit,subagent:NotebookEdit,subagent:Bash,subagent:SendMessage",
+ "root": "/replay/project",
+ "tool": "Bash"
+}

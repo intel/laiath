@@ -1,0 +1,30 @@
+---
+id: S-576
+name: quality-debug-flow
+description: "Ordered cheapest-first elimination flow for multi-turn quality/accuracy bugs on LAIATH: locate failure turn → rule out cache → MTP bisect → hidden-state match → cross-device layer bisect. Thin orchestrator that delegates to existing skills at each node. Use to let a cheap model debug hard quality issues deterministically with fewer tokens."
+domain: inference
+scope:
+  read:
+    - "BFCL/result/**/*.json"
+    - ".claude/commands/laiath/quality-debug-flow.md"
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "LAIATH_HTTP_TRACE_FILE"
+    - "LAIATH_DUMP_HIDDEN"
+    - "LAIATH_LAYER_TRACE"
+    - "LAIATH_LAYER_TRACE_TAG"
+tags:
+  - quality
+  - debug
+  - multi-turn
+  - mtp
+  - hidden-state
+  - cache
+  - accuracy
+  - cross-device
+  - gdn
+status: active
+source: ".claude/commands/laiath/quality-debug-flow.md"
+---

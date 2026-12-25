@@ -1,0 +1,8 @@
+---
+id: S-232
+name: "xe2-sdp-kernels"
+description: "name: xe2-sdp-kernels"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sdp-kernels/SKILL.md"
+status: active
+---

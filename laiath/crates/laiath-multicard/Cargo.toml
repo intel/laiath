@@ -1,0 +1,38 @@
+[package]
+name = "laiath-multicard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Multi-card (2xB70 TP+EP) layer: one process, one thread per card, Level Zero peer push. Decoupled from the single-card forward path and memory control."
+
+[features]
+default = []
+sycl = ["laiath-kernels/sycl", "laiath-engine-base/sycl", "laiath-multicard-kernels/sycl"]
+mock-kernels = ["sycl", "laiath-kernels/mock-kernels", "laiath-engine-base/mock-kernels", "laiath-multicard-kernels/mock-kernels"]
+diagnostics = ["laiath-diag/diagnostics"]
+
+[[bin]]
+name = "mc_qwen4moe_run"
+path = "src/bin/mc_qwen4moe_run.rs"
+
+[dependencies]
+laiath-kernels = { path = "../laiath-kernels" }
+laiath-multicard-kernels = { path = "../laiath-multicard-kernels" }
+laiath-engine-base = { path = "../laiath-engine-base" }
+laiath-model = { path = "../laiath-model" }
+laiath-cache = { path = "../laiath-cache" }
+laiath-diag = { workspace = true }
+anyhow.workspace = true
+crc32fast = "1"
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# LAIATH_MC_FAULT_INJECT (debug-fault) is read through diag_env!: the fault tests need the feature on.
+laiath-diag = { workspace = true, features = ["diagnostics"] }
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

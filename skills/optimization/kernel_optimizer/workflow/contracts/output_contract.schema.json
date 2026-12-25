@@ -1,0 +1,138 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "output_contract.schema.json",
+  "title": "Output Contract — `meta` shape for the workflow's final envelope",
+  "description": "Produced by integration_agent and returned to the calling pipeline agent. Revised from the literal output-field list (kernel, host, interface, buffers, GRF mode, ULT) because integration_agent turns 'a verified kernel' into 'the result of integrating a verified kernel into the pipeline' — see docs/contracts.md for the rationale. Those six fields survive unchanged as `kernel_deliverable`.",
+  "type": "object",
+  "required": ["contract_version", "status", "pipeline", "kernel_deliverable", "verification"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": { "const": "1.0" },
+
+    "status": {
+      "type": "string",
+      "enum": ["integrated", "rejected", "flagged"],
+      "description": "'integrated' = committed into the pipeline. 'rejected' = failed verification/refused before integration was attempted. 'flagged' = verification passed but integration hit a pipeline-side conflict (e.g. interface mismatch) needing caller decision."
+    },
+
+    "pipeline": {
+      "type": "object",
+      "description": "What integration_agent actually did to the target pipeline. Pipeline-knowledge field — only integration_agent may populate this meaningfully; all other agents pass it through opaquely.",
+      "required": ["type", "applied"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "description": "'LAIATH' today; other types resolve via workflow/pipeline/stub_pipeline.py." },
+        "applied": { "type": "boolean", "description": "Whether a local commit was actually made into the pipeline repo." },
+        "commit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sha": { "type": "string" },
+            "branch": { "type": "string" },
+            "files_changed": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "interface_change": {
+          "type": "object",
+          "description": "Interface changes are only ever executed by integration_agent.",
+          "additionalProperties": false,
+          "properties": {
+            "changed": { "type": "boolean" },
+            "summary": { "type": "string" }
+          }
+        }
+      }
+    },
+
+    "kernel_deliverable": {
+      "type": "object",
+      "description": "The output-field list: kernel, host, interface, buffers, GRF mode, ULT.",
+      "required": ["kernel", "host", "interface", "buffers", "grf_mode", "ult"],
+      "additionalProperties": false,
+      "properties": {
+        "kernel": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_path": { "type": "string" },
+            "language": { "type": "string", "description": "e.g. 'sycl-esimd'." }
+          }
+        },
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "wrapper_path": { "type": "string" }
+          }
+        },
+        "interface": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "signature": { "type": "string" },
+            "layout": { "type": "string", "description": "e.g. 'row-major', 'VNNI'." }
+          }
+        },
+        "buffers": {
+          "type": "object",
+          "description": "Same bin-file shape as the Input Contract's io_buffers, echoing what was actually exercised.",
+          "additionalProperties": false,
+          "properties": {
+            "input_bins": { "type": "array" },
+            "output_bins": { "type": "array" },
+            "intermediate_buffers": {
+              "type": "array",
+              "description": "Echoed verbatim from IMPL_RESULT.ult.intermediate_buffers -- any new/changed scratch buffer beyond the Input Contract's own io_buffers that integration_agent had to allocate/wire in the target pipeline (e.g. a split-phase or cascade pattern's cross-phase reduction buffer).",
+              "items": {
+                "type": "object",
+                "required": ["name", "shape", "dtype", "purpose", "new_or_changed"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string" },
+                  "shape": { "type": "array", "items": { "type": "integer" } },
+                  "dtype": { "type": "string" },
+                  "purpose": { "type": "string", "description": "Free text, e.g. \"KV-direction partial-reduction buffer between SDP decode phase 1 and phase 2\"." },
+                  "new_or_changed": { "type": "string", "enum": ["new", "changed"], "description": "vs. the original baseline's buffer set." }
+                }
+              }
+            }
+          }
+        },
+        "grf_mode": { "type": "string", "enum": ["small", "large", "auto"] },
+        "ult": {
+          "type": "object",
+          "description": "Unit-level test artifact/status for this kernel.",
+          "additionalProperties": false,
+          "properties": {
+            "path": { "type": "string" },
+            "status": { "type": "string", "enum": ["pass", "fail", "not_run"] }
+          }
+        }
+      }
+    },
+
+    "perf": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speedup_over_baseline": { "type": "number" },
+        "baseline_ms": { "type": "number" },
+        "optimized_ms": { "type": "number" },
+        "roofline_pct_diagnostic": { "type": "number", "description": "Diagnostic only, never a gate." },
+        "speedup_over_start": { "type": "number", "description": "Start-kernel runs (baseline.start_kernel) only: = speedup_over_baseline, which is then over the start kernel (baseline_ms is its latency)." },
+        "speedup_over_chain": { "type": "number", "description": "Start-kernel runs only: over the stage chain (verify.perf.speedup_over_chain), when the chain latency was usable." },
+        "chain_ms": { "type": "number", "description": "Start-kernel runs only: the stage chain's latency (reproduced_baseline.perf.chain_latency_ms)." }
+      }
+    },
+
+    "verification": {
+      "type": "object",
+      "required": ["correctness"],
+      "additionalProperties": false,
+      "properties": {
+        "correctness": { "type": "string", "enum": ["pass", "fail", "not_run"] },
+        "ab_test": { "type": "string", "enum": ["pass", "fail", "n/a"] }
+      }
+    }
+  }
+}

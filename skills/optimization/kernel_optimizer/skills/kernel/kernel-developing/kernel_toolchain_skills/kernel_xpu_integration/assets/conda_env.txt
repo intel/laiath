@@ -1,0 +1,21 @@
+# Conda environment: lightx2v_kernel
+# Python 3.11, Windows
+#
+# Key packages:
+#   torch==2.9.1+xpu  (from https://download.pytorch.org/whl/xpu)
+#   onednn==2025.2.0
+#   onednn_devel==2025.2.0
+#   cmake
+#   scikit-build
+#   setuptools==72
+#   ninja  (conda-forge)
+#
+# Create with:
+#   conda create -n lightx2v_kernel python=3.11 -y
+#   conda activate lightx2v_kernel
+#   pip install cmake scikit-build setuptools==72
+#   conda install -c conda-forge ninja -y
+#   pip install --no-cache-dir torch==2.9.1+xpu torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu
+#   pip install onednn==2025.2.0 onednn_devel==2025.2.0
+#
+# Requires: Intel oneAPI Base Toolkit 2025.2 (for icx/icpx compiler)

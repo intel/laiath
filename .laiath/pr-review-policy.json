@@ -1,0 +1,45 @@
+{
+  "schema": "laiath.pr-review-policy/v1",
+  "_doc": "Tunables of review_score.py (plan.md section 8). Paths listed in user_fixed are user-decided values (prd.md): V03 pins them, a policy edit that changes them fails the test. R mark 100 = prd 'User decision (verbatim, Q1)': R pass mark = 100 (zero tolerance).",
+  "user_fixed": [
+    "penalty.BLOCK", "penalty.HIGH", "penalty.MED", "penalty.LOW",
+    "weights.tier0", "weights.tier1", "weights.tier2", "weights.perf_point",
+    "f_weights.C", "f_weights.T",
+    "marks.C", "marks.T", "marks.F", "marks.R"
+  ],
+  "penalty": {"BLOCK": 25, "HIGH": 10, "MED": 4, "LOW": 1},
+  "category_caps": {
+    "layering": 40, "hardcoding": 40, "coupling": 40, "modularity": 40,
+    "defaults": 25, "tests": 25, "hygiene": 25
+  },
+  "low_cap": 10,
+  "invariant_cap": 60,
+  "weights": {"tier0": 3, "tier1": 2, "tier2": 1, "perf_point": 1},
+  "f_weights": {"C": 0.5, "T": 0.5},
+  "marks": {"C": 70, "T": 80, "F": 80, "R": 100},
+  "reject_f_below": 50,
+  "reject_block_count": 2,
+  "redteam_deduction": {"BLOCK": 15, "HIGH": 8, "MED": 3},
+  "redteam_cap": 30,
+  "redteam_d_categories": ["score-inflation", "evidence-stale"],
+  "perf": {"decode_min": 0.97, "ttft_max": 1.05},
+  "budget": {"max_cases": 30, "reserve_rt": 2},
+  "fix_round": {"max_rounds": 2},
+  "reach": {"count_kinds": ["counter"]},
+  "unsupported": {
+    "_doc": "Models the engine does not support: no reach key, regression case or quant claim is required for them, and none can block a review (model-unavailable never arises for them). quants = quant ids (q4-k-m|q5-k-m|q8-0) unsupported for every arch; arch_quants = quant ids unsupported for one arch.",
+    "quants": ["q5-k-m"],
+    "arch_quants": {"Qwen35Moe": ["q8-0"]}
+  },
+  "parity": {"prompt_keys": ["1K", "2K"], "max_new_tokens": 64, "rep_ngram": 3, "rep_min": 4},
+  "rv_category": {
+    "RV-1": "layering",
+    "RV-2": "hardcoding", "RV-3": "hardcoding", "RV-4": "hardcoding",
+    "RV-5": "coupling", "RV-6": "coupling",
+    "RV-7": "modularity", "RV-8": "modularity", "RV-9": "modularity", "RV-10": "modularity", "RV-17": "modularity",
+    "RV-11": "defaults", "RV-16": "defaults",
+    "RV-12": "tests",
+    "RV-13": "hygiene", "RV-14": "hygiene", "RV-15": "hygiene"
+  },
+  "invariant_rows": ["RV-1", "RV-2", "RV-3", "RV-5", "RV-6", "RV-8", "RV-9", "RV-10", "RV-17"]
+}

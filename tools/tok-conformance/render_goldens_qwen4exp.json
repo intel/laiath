@@ -1,0 +1,398 @@
+[
+  {
+    "index": 0,
+    "rendered": "Hello, how are you?"
+  },
+  {
+    "index": 1,
+    "rendered": "What is the capital of France?"
+  },
+  {
+    "index": 2,
+    "rendered": "Name another one."
+  },
+  {
+    "index": 3,
+    "rendered": "18C, clear"
+  },
+  {
+    "index": 4,
+    "rendered": "72F, sunny, 3-day: sunny/sunny/rain"
+  },
+  {
+    "index": 5,
+    "rendered": "Booked: Rome"
+  },
+  {
+    "index": 6,
+    "rendered": "Booked: Rome, Paris, Berlin"
+  },
+  {
+    "index": 7,
+    "rendered": "Booked: Oslo"
+  },
+  {
+    "index": 8,
+    "rendered": "Now book me a trip there for Dave, age 50."
+  },
+  {
+    "index": 9,
+    "rendered": "22C, sunny"
+  },
+  {
+    "index": 10,
+    "rendered": "Explain quantum entanglement briefly."
+  },
+  {
+    "index": 11,
+    "rendered": "And 391 + 9?"
+  },
+  {
+    "index": 12,
+    "rendered": "Say hi."
+  },
+  {
+    "index": 13,
+    "rendered": "35C, hot"
+  },
+  {
+    "index": 14,
+    "rendered": "café résumé — don't stop, it's 你好世界!"
+  },
+  {
+    "index": 15,
+    "rendered": "Now do the same for mountains."
+  },
+  {
+    "index": 16,
+    "rendered": "What does this do?\n```python\ndef f(x):\n    return x + 1\n```"
+  },
+  {
+    "index": 17,
+    "rendered": "Those are common English contractions."
+  },
+  {
+    "index": 18,
+    "rendered": "Compute 980.0 + 12345 and show snake_case_result."
+  },
+  {
+    "index": 19,
+    "rendered": "Final turn: say done."
+  },
+  {
+    "index": 20,
+    "rendered": "Hi."
+  },
+  {
+    "index": 21,
+    "rendered": "Hi."
+  },
+  {
+    "index": 22,
+    "rendered": "Hi."
+  },
+  {
+    "index": 23,
+    "rendered": "Hi."
+  },
+  {
+    "index": 24,
+    "rendered": "Hi."
+  },
+  {
+    "index": 25,
+    "rendered": "Hi."
+  },
+  {
+    "index": 26,
+    "rendered": "Hi."
+  },
+  {
+    "index": 27,
+    "rendered": ""
+  },
+  {
+    "index": 28,
+    "rendered": ""
+  },
+  {
+    "index": 29,
+    "rendered": ""
+  },
+  {
+    "index": 30,
+    "rendered": ""
+  },
+  {
+    "index": 31,
+    "rendered": ""
+  },
+  {
+    "index": 32,
+    "rendered": ""
+  },
+  {
+    "index": 33,
+    "rendered": ""
+  },
+  {
+    "index": 34,
+    "rendered": "again"
+  },
+  {
+    "index": 35,
+    "rendered": "again"
+  },
+  {
+    "index": 36,
+    "rendered": "again"
+  },
+  {
+    "index": 37,
+    "rendered": "again"
+  },
+  {
+    "index": 38,
+    "rendered": "again"
+  },
+  {
+    "index": 39,
+    "rendered": "again"
+  },
+  {
+    "index": 40,
+    "rendered": "again"
+  },
+  {
+    "index": 41,
+    "rendered": "Booked"
+  },
+  {
+    "index": 42,
+    "rendered": "Booked"
+  },
+  {
+    "index": 43,
+    "rendered": "Booked"
+  },
+  {
+    "index": 44,
+    "rendered": "Booked"
+  },
+  {
+    "index": 45,
+    "rendered": "Booked"
+  },
+  {
+    "index": 46,
+    "rendered": "Booked"
+  },
+  {
+    "index": 47,
+    "rendered": "Booked"
+  },
+  {
+    "index": 48,
+    "rendered": "4C"
+  },
+  {
+    "index": 49,
+    "rendered": "4C"
+  },
+  {
+    "index": 50,
+    "rendered": "4C"
+  },
+  {
+    "index": 51,
+    "rendered": "4C"
+  },
+  {
+    "index": 52,
+    "rendered": "4C"
+  },
+  {
+    "index": 53,
+    "rendered": "4C"
+  },
+  {
+    "index": 54,
+    "rendered": "4C"
+  },
+  {
+    "index": 55,
+    "rendered": "y"
+  },
+  {
+    "index": 56,
+    "rendered": "y"
+  },
+  {
+    "index": 57,
+    "rendered": "y"
+  },
+  {
+    "index": 58,
+    "rendered": "y"
+  },
+  {
+    "index": 59,
+    "rendered": "y"
+  },
+  {
+    "index": 60,
+    "rendered": "y"
+  },
+  {
+    "index": 61,
+    "rendered": "y"
+  },
+  {
+    "index": 62,
+    "rendered": "Booked"
+  },
+  {
+    "index": 63,
+    "rendered": "Booked"
+  },
+  {
+    "index": 64,
+    "rendered": "Booked"
+  },
+  {
+    "index": 65,
+    "rendered": "Booked"
+  },
+  {
+    "index": 66,
+    "rendered": "Booked"
+  },
+  {
+    "index": 67,
+    "rendered": "Booked"
+  },
+  {
+    "index": 68,
+    "rendered": "ok"
+  },
+  {
+    "index": 69,
+    "rendered": "ok"
+  },
+  {
+    "index": 70,
+    "rendered": "ok"
+  },
+  {
+    "index": 71,
+    "rendered": "ok"
+  },
+  {
+    "index": 72,
+    "rendered": "ok"
+  },
+  {
+    "index": 73,
+    "rendered": "ok"
+  },
+  {
+    "index": 74,
+    "rendered": "ok"
+  },
+  {
+    "index": 75,
+    "rendered": "ok"
+  },
+  {
+    "index": 76,
+    "rendered": "ok"
+  },
+  {
+    "index": 77,
+    "rendered": "ok"
+  },
+  {
+    "index": 78,
+    "rendered": "ok"
+  },
+  {
+    "index": 79,
+    "rendered": "ok"
+  },
+  {
+    "index": 80,
+    "rendered": ""
+  },
+  {
+    "index": 81,
+    "rendered": "{\"temp\": 72, \"ok\": true}"
+  },
+  {
+    "index": 82,
+    "rendered": "温度 72°C 😀"
+  },
+  {
+    "index": 83,
+    "rendered": "<tool_response>x</tool_response>"
+  },
+  {
+    "index": 85,
+    "rendered": "ok"
+  },
+  {
+    "index": 86,
+    "rendered": "ok"
+  },
+  {
+    "index": 87,
+    "rendered": "ok"
+  },
+  {
+    "index": 88,
+    "rendered": "Again."
+  },
+  {
+    "index": 89,
+    "rendered": "20C"
+  },
+  {
+    "index": 90,
+    "rendered": "Hi."
+  },
+  {
+    "index": 91,
+    "rendered": "Hi."
+  },
+  {
+    "index": 92,
+    "rendered": "Late system."
+  },
+  {
+    "index": 93,
+    "rendered": "Use tools."
+  },
+  {
+    "index": 94,
+    "rendered": "Use tools."
+  },
+  {
+    "index": 95,
+    "rendered": "Use tools."
+  },
+  {
+    "index": 96,
+    "rendered": "Again."
+  },
+  {
+    "index": 97,
+    "rendered": "Again."
+  },
+  {
+    "index": 98,
+    "rendered": "ok"
+  },
+  {
+    "index": 99,
+    "rendered": "ok"
+  }
+]

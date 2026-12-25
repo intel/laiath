@@ -1,0 +1,12 @@
+{
+  "_comment": "NVMe KV/GDN offload profile. Qwen3.6-35B-A3B Q4_K_M + MTP + radix prefix cache + NVMe offload. Drives the 60-turn NodeBB agentic replay (prompt grows 33K->72K tokens) end-to-end on a ~26 GiB iGPU. --max-ctx 78000 covers the whole conversation (no context overflow). --nvme-offload-dir enables KV/GDN spill-restore AND seeds the verified offload-on defaults (KV spill selective:1, spill-fresh-finalize, GDN snapshot-slots=12, live-reserve, boundary-cap, decode snapshot-interval=0). --pool-blocks 1400 bounds the resident KV working set (~1.84 GiB) so the pool fits the GPU while cold prefixes spill to NVMe and restore on demand; this leaves headroom for the architecture-default MTP-4096 prefill chunk. Single session, no per-WL restart (the replay is one sequential conversation). NOTE: {offload_dir} is substituted by the CI runner with a per-run temp dir; the resolver passes it through server_args verbatim.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 78000 --nvme-offload-dir {offload_dir} --pool-blocks 1400",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "Offload",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

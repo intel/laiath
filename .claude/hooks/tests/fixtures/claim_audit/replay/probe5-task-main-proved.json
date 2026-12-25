@@ -1,0 +1,48 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "probe five claim",
+     "evidence": [
+      "cmd:true"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "p5",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "probe5-task-main-proved",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "description": "Audit",
+   "prompt": "[{\"label\": \"p5\", \"claim\": \"probe five claim\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:true\"]}]",
+   "subagent_type": "claim-audit-dispatcher"
+  },
+  "tool_name": "Task",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "prove": "main:Agent",
+ "tool": "Agent",
+ "unprove_reg_update": "main:Agent"
+}

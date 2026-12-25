@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M DFlash2 continuous-batching + radix perf case (N=4 concurrent sessions, real MxN batched draft/verify, opt-in radix prefix-cache reuse). Separate from Q4_K_M-PERF-QWEN38-27B-DFLASH2(-SWEEP), which are both --max-concurrent 1: DFlash2's `--max-concurrent > 1` refusal at engine init was removed (lib.rs:1099) once continuous batching + `--dflash2-cobatch-width`/`--dflash2-radix` landed, so this profile exercises that now-supported path instead of the single-session one. --dflash2-cobatch-width 4 matches --max-concurrent 4 so all 4 sessions batch through one draft/verify cycle. --dflash2-radix opts into the (also newly landed) radix prefix-cache integration -- DFlash2 no longer has zero radix integration, unlike the stale claim in the sibling single-session profiles' comments. --max-ctx 2048 sized for the 1K-prompt case this profile's test targets (~641 prompt tokens + 1024 output + headroom); --gdn-snapshot-slots 10 / --pool-cushion 2 are the exact values verified not to OOM at N=4 on this box (see below). Verified on AI BOX (AI BOX, PTL, more memory than the reference test box -- see the calibration note in test_perf_sweep.py's DFlash2 CB4 test): 2 independent runs, decode-sys-tps 55.39 / 54.96 tok/s (min=54.96), mean_accept_len=6.542 both runs, N=4 sessions x ~1K-token prompt (workloads/perf-sweep/prompts.json '1K', warmctl-B header), all 4 sessions finish_reason=stop. Command used: laiath-api.exe --gguf <target> --dflash2-draft <mtp_gguf> --no-mtp --dflash2-radix --dflash2-cobatch-width 4 --max-concurrent 4 --max-ctx 2048 --gdn-snapshot-slots 10 --pool-cushion 2 --kv-cache-dtype bf16.",
+  "server_args": "--max-concurrent 4 --dflash2-cobatch-width 4 --dflash2-radix --max-ctx 2048 --kv-cache-dtype bf16 --no-mtp --dflash2-draft {mtp_gguf} --gdn-snapshot-slots 10 --pool-cushion 2",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2-CB",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

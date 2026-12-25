@@ -1,0 +1,442 @@
+{
+ "head_sha": "ea9e393ae8492e7b0fb308a1a0d4bda86785b814",
+ "merge_base": "cfc8da01674893eb4f81d60c656aabc3eced48f9",
+ "status": "INCOMPLETE",
+ "verdict": null,
+ "incomplete": [
+  "record-integrity",
+  "model-unavailable",
+  "unrun",
+  "reach-static",
+  "ult-unrun"
+ ],
+ "human_only": false,
+ "claim_cases": [
+  {
+   "id": "B00",
+   "tier": "prep",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C01",
+   "tier": "tier0",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "C02",
+   "tier": "tier1",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C03",
+   "tier": "tier1",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "C04",
+   "tier": "tier1",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "C05",
+   "tier": "tier1",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "C06",
+   "tier": "tier1",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C07",
+   "tier": "tier2",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C08",
+   "tier": "tier2",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C09",
+   "tier": "tier2",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "V01",
+   "tier": "prep",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "C11",
+   "tier": "tier1",
+   "state": "integrity",
+   "pre_existing": false
+  },
+  {
+   "id": "R14",
+   "tier": "tier1",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C12",
+   "tier": "tier1",
+   "state": "pass",
+   "pre_existing": false
+  },
+  {
+   "id": "C10",
+   "tier": "tier1",
+   "state": "integrity",
+   "pre_existing": false
+  }
+ ],
+ "ult": {
+  "head": "not_green",
+  "base": "missing",
+  "status": "unrun",
+  "stages": {
+   "t1": "unrun",
+   "kult": "unrun"
+  },
+  "new_failures": []
+ },
+ "reach": [
+  {
+   "key": "Gemma4:ar",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Gemma4:cb_ar",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Gemma4:cb_spec",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Gemma4:spec_solo",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Llama:ar",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C01",
+    "C02",
+    "C03",
+    "C04",
+    "C06",
+    "C07",
+    "C08",
+    "C09",
+    "C12",
+    "C10"
+   ]
+  },
+  {
+   "key": "Llama:cb_ar",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C05"
+   ]
+  },
+  {
+   "key": "Llama:cb_spec",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C05"
+   ]
+  },
+  {
+   "key": "Llama:spec_solo",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C05"
+   ]
+  },
+  {
+   "key": "MiniCpm5:ar",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01",
+    "R14"
+   ]
+  },
+  {
+   "key": "MiniCpm5:cb_ar",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R02"
+   ]
+  },
+  {
+   "key": "MiniCpm5:cb_spec",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "MiniCpm5:spec_solo",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Qwen35Dense:ar",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R07",
+    "C11"
+   ]
+  },
+  {
+   "key": "Qwen35Dense:cb_ar",
+   "status": "PASS",
+   "unrun_reason": "",
+   "cases": [
+    "R08"
+   ]
+  },
+  {
+   "key": "Qwen35Dense:cb_spec",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Qwen35Dense:spec_solo",
+   "status": "UNRUN",
+   "unrun_reason": "model-unavailable",
+   "cases": []
+  },
+  {
+   "key": "Qwen35Moe:ar",
+   "status": "PASS",
+   "unrun_reason": "",
+   "cases": [
+    "R03"
+   ]
+  },
+  {
+   "key": "Qwen35Moe:cb_ar",
+   "status": "PASS",
+   "unrun_reason": "",
+   "cases": [
+    "R05"
+   ]
+  },
+  {
+   "key": "Qwen35Moe:cb_spec",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R06"
+   ]
+  },
+  {
+   "key": "Qwen35Moe:spec_solo",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R06"
+   ]
+  },
+  {
+   "key": "feature:chunked-prefill",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:continuous-batching",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R02"
+   ]
+  },
+  {
+   "key": "feature:dflash-speculative-decoding",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R09"
+   ]
+  },
+  {
+   "key": "feature:dspark-speculative-decoding",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R10"
+   ]
+  },
+  {
+   "key": "feature:minicpm5-moe",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:native-decisions-api",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:per-arch-stop-pretokenizer",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C02",
+    "C04",
+    "C11",
+    "R14"
+   ]
+  },
+  {
+   "key": "feature:prompt-reuse-tokenize-table",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:rope-pair-layout",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C01"
+   ]
+  },
+  {
+   "key": "feature:xgrammar-integration",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:openai-completions-endpoint",
+   "status": "NEW",
+   "unrun_reason": "",
+   "cases": [
+    "C02",
+    "C03"
+   ]
+  },
+  {
+   "key": "feature:completions-endpoint",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:radix-attention",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01",
+    "C12"
+   ]
+  },
+  {
+   "key": "feature:tool-call-render-parse",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:thinking-budget",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:logprobs",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:sse-streaming",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R01"
+   ]
+  },
+  {
+   "key": "feature:quant-q4-k-m",
+   "status": "UNRUN",
+   "unrun_reason": "reach-static",
+   "cases": [
+    "R03",
+    "R12",
+    "R13"
+   ]
+  },
+  {
+   "key": "feature:turboquant",
+   "status": "UNRUN",
+   "unrun_reason": "reach-static",
+   "cases": [
+    "R11"
+   ]
+  },
+  {
+   "key": "feature:moe-expert-ssd-offload",
+   "status": "UNRUN",
+   "unrun_reason": "unrun",
+   "cases": [
+    "R04",
+    "C05",
+    "C11"
+   ]
+  }
+ ]
+}

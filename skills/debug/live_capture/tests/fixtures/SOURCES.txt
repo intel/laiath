@@ -1,0 +1,24 @@
+linux/raw/bt-release.txt bba6858e78533361b4f23814d573c44ee4401926d2e39de58f44f3365ed8e1e5 20280 gdb thread apply all bt of a release-build hung process (Linux)
+linux/raw/bt-lt.txt acb8ebaabe6b85c53a3f11fa82c09f8eb1164ec02d098a6c7ede61be979971f7 90441 gdb all-thread bt with line tables (line-tables-only build)
+linux/raw/bt-split.txt 6f95bc0708cfd7d60bd8cfe3fbeadf406012232c893b4286ecd15ed6721e45b1 97346 gdb all-thread bt with split debug info
+linux/raw/bt-gpu.txt 70bd7a6753a5958e54810b521ab61453495700550dbfbeb6f9d2225db7d3358d 3302 gdb bt of a thread waiting in a Level Zero / GPU wait
+linux/labbox-a-raw/caps.txt 65479978f873a326909ba0ad2672338f1047c3b99f92cd7ddac1c0ddc5b9cc05 1847 capability/ptrace/tool probe output on labbox-a
+linux/devcoredump/devcd11.txt dbf897f08a3daf22565d47c317eeab42bfed04358205132c2bbeb8fb87af372b 581244 xe devcoredump text dump (largest fixture)
+linux/devcoredump/out/fdinfo.during.txt ef204b064bf60cd588ca549fdbb136bf5a82f1b1a30314e32ce25ea45e7632f2 965 drm fdinfo drm-cycles-* sample taken during a GPU spin
+windows/out/e2/E_dump.txt c6a18ba1676af6f27794cc927784c1fe68b385a1a772e4326102f95303e685c6 119482 cdb output on a procdump dump (E experiment)
+windows/out/e2/D_procdump.txt d662711cfdbadc6bd1a0a1982286e26f65ac0ebce5b58c4a124b066fae0b243c 1562 procdump console output (rc 1 = success)
+windows/out/e3/nt_none.txt 443ec872bed5495c7e8bc8d7cc6388fa1148b2d7523b23461301638510a28ab0 8814 cdb stacks without symbols (nt_none)
+windows/out/e7/mm_runaway.txt f424e3d7df319d8b95cbb489f970d4c65db12f7be98ce0b0a53e9df20ef50ab8 6471 procdump -mm dump analysed with !runaway and ~*k
+windows/out/e8/pd_release_cxx_analyze.txt aac3354c0473f30503efd27d31f3a25a209cae2209d35e8c7770c1662b16d338 23076 cdb !analyze -v on a release C++ throw (E06D7363) dump
+windows/out/lowil/cdb_pv.txt f0dbd684552675612c57d604757bba522b4cf861b2b4fa4274f377e00e6c2a39 5904 live cdb -pv noninvasive attach output
+windows/out/lowil/cross_cdb.txt 6fa713a06e65680c3d700c74500414507e7697ff8ed5ea8e69da5417137ed792 2754 cdb output of the cross-check run (low-IL)
+windows/out/lowil/cross_pd.txt 65aca175f7f6ecbf0f69bcd362d38cfb589294be9a210821bc644f94b2324128 278 procdump output of the cross-check run (low-IL)
+windows/out/lowil/pd.txt cadf86109ae10904d258c393a0c15cd5a883154553dbddfd29ebf23b2b48acf6 600 procdump output against a low-integrity-level target
+windows/out/lowil/pyspy.txt a236a8688b4746994486c91794b9806ba52f7bfab5a9734ed12af635a1e8478e 968 py-spy dump output of a hung Python target
+synthetic/eustack.txt synthetic hand-written (no real capture)
+machine/ptl_win_machine.txt 64049c16a075a3a4f2281d0adb3ddd2d823662adce92ec23fc9724ec0153d4b2 2647 two MACHINE-SAMPLE lines of the Windows PTL host (user@<test-box>, python -c form): PDH adapters AF0A GPU, B407 software, B468 NPU
+machine/ptl_win_d3dkmt3.txt c091b596325cb0fb132387e15f77e80fffa0d0c1c099fd3d3eedbd7c9f4e5888 211 D3DKMTEnumAdapters3 (IncludeComputeOnly) on the Windows PTL host: luid, QueryAdapterInfo(8) rc + name, (15) rc + ADAPTERTYPE bits
+machine/ptl_win_cmd_wrap.txt 558fcf83b83b13bc83ddd27623d40d97371bb5dd172fd6708a8cbe3d62a54de6 745 the POSIX machine one-liner sent to the Windows PTL sshd (cmd.exe): the export error, rc=1
+machine/b70_discover.txt ffec4777848d2af5b29b262fe0cef6e0869ae8c2acdbdd70d3abf5bab11e9eeb 1453 B70 host (usr@labbox-b) DRM cards: card -> PCI path, vendor/device/driver, /dev/dri and by-path
+machine/b70_container.txt 5b8089db8b3fc19f96a89d1134be1b5b4ce284a74002788054a56b2796ce9937 5039 B70 laiath-val-container container: docker Devices (card0 + renderD129), its /dev/dri, /sys/class/drm, selector env
+machine/b70_l0_order.txt af2ebcfb1c04dc3b38ee0bedaa665a8165bc6e9a51511e95e6f3fceabf72065b 90 B70 host Level Zero GPU enumeration order (index -> PCI) via zeDevicePciGetPropertiesExt

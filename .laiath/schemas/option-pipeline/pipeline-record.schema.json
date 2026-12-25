@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "laiath.option-pipeline/pipeline-record/v1",
+  "title": "option-pipeline pipeline record (AI-written evidence behind a T1/T2 decision)",
+  "type": "object",
+  "required": ["v", "record_id", "session_id", "tier", "scout", "reviews", "synthesis", "safe_fallback"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "record_id": {"type": "string", "pattern": "^pr-[a-z0-9][a-z0-9-]{2,63}$"},
+    "session_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+    "lineage_id": {"type": "string", "pattern": "^(lq|ld)-[0-9a-f]{16}$"},
+    "tier": {"enum": ["T1", "T2"]},
+    "scout": {
+      "type": "object",
+      "required": ["candidates"],
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+        "candidates": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"$ref": "#/$defs/candidate"}}
+      }
+    },
+    "reviews": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {"$ref": "#/$defs/review"}
+    },
+    "synthesis": {
+      "type": "object",
+      "required": ["chosen", "why_operable_now", "overturn_evidence", "cheapest_next_check"],
+      "additionalProperties": false,
+      "properties": {
+        "chosen": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+        "why_operable_now": {"type": "string", "minLength": 8, "maxLength": 600},
+        "overturn_evidence": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string", "minLength": 4, "maxLength": 300}},
+        "cheapest_next_check": {"type": "string", "minLength": 8, "maxLength": 300},
+        "not_able_to_decide": {"type": "boolean"},
+        "question": {"type": "string", "minLength": 8, "maxLength": 300}
+      }
+    },
+    "safe_fallback": {"type": "string", "minLength": 8, "maxLength": 300}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"tier": {"const": "T2"}}, "required": ["tier"]},
+      "then": {"properties": {"reviews": {"minItems": 3}}}
+    }
+  ],
+  "$defs": {
+    "candidate": {
+      "type": "object",
+      "required": ["id", "summary", "reversibility"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+        "summary": {"type": "string", "minLength": 4, "maxLength": 300},
+        "reversibility": {"enum": ["R0", "R1", "R2"]}
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": ["direction", "risk", "evidence_for", "evidence_against", "verdict"],
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+        "direction": {"enum": ["feasibility", "reversibility-blast", "intent-scope", "general"]},
+        "risk": {"enum": ["low", "medium", "high"]},
+        "evidence_for": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 4, "maxLength": 300}},
+        "evidence_against": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 4, "maxLength": 300}},
+        "verdict": {"enum": ["support", "support-with-conditions", "oppose"]}
+      }
+    }
+  }
+}

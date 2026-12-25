@@ -1,0 +1,129 @@
+# S-590 modelenable-tier-run: quality tiers for a quantized GGUF model
+
+Method for designing and judging the quality gate of a new-model enable when the model ships as a quantized GGUF and its
+reference is the BF16 HF checkpoint. The in-repo drivers implementing these tiers live under `workloads/modelenable/`.
+Distinct from S-586 (tokenizer and chat-template conformance at arch registration).
+
+## 1. Tiers
+
+Run order 2a -> 2b-1 -> 2b-2 -> 2c; stop at the first FAIL. Every verdict is read from generated text and metrics, never
+from an HTTP status alone.
+
+| Tier | Question | Reference | Verdict |
+|---|---|---|---|
+| 2a smoke | loads, answers, reproducible, format correct | none | gate, structural |
+| 2b-1 self-consistency | do the engine's execution paths agree | the engine itself | gate |
+| 2b-2 vs BF16 | is the engine output close to the BF16 model | BF16 HF | gate (loose) plus diagnostics |
+| 2c end to end | do long context and the stage's API features work | none | gate, structural |
+| row5 tripwire | did a change alter output | committed baseline of the same model | perf change on a model that has a baseline only; never acceptance of a new-model enable |
+
+## 2. Per-tier method and pass rule
+
+- **2a.** Test: about 8 prompts with a deterministic expected answer (copy a word, small arithmetic, a short fact from
+  the prompt), each with thinking on and off, each run twice greedy. Metrics: the content is exactly the expected answer
+  for an answer-only prompt (text after the answer is a FAIL) and contains it otherwise, byte equality of
+  the two runs, marker leak, n-gram loop, finish_reason, reasoning/content split. PASS: all hold; finish_reason is
+  `stop` on a model stop id; reasoning is non-empty only when thinking is on. Marker list and stop ids come from the
+  model manifest, never from a hand-written list.
+- **2b-1.** Test: for each reference sequence (section 3), (a) decode token by token and record the logprobs of the
+  produced tokens, (b) one whole-sequence prefill and read the logprobs at the same positions, (c) chunked prefill with
+  the configured chunk size, same positions. Positions are sampled over the prefix of the greedy sequence that
+  re-tokenizes to the same ids, plus the split decision row (the API takes text prompts, so a non-canonical split the
+  decode emits cannot be re-prefilled; the rows after it are left out and the driver prints the split index); each
+  prompt's region must hold min(n, continuation) rows and the regions must cover at least half of all continuation
+  rows; a sequence needs at least max(4, ceil(n/2)) usable positions. Prefix caching must not skip any prefill. Metrics: KL between each pair of
+  paths (mean, max) and top-1 agreement. PASS: KL mean and max under the configured bounds; a FAIL names the prompt and
+  position of the largest KL. Catches prefill/decode state hand-off, chunk boundaries and KV paging; needs no reference.
+- **2b-2.** Test: teacher-forced over the reference sequences; the quantized engine and the BF16 HF model read the same
+  token ids and the next-token distributions are compared at every position. Gate metrics: full-vocabulary KL (mean and
+  p99) and top-1 agreement with its binomial lower bound. PASS: each under its per-quant-type bound. Diagnostics, never
+  a verdict: per-layer hidden-state cosine or NMSE grouped by layer type, naming the first layer where the error jumps;
+  mean and RMS probability difference and its percentiles. A FAIL names the prompt and position. This tier only catches
+  clear errors; subtle quant loss below the loose bound is accepted.
+- **2c.** Test: long-context continuation at 8192 tokens and at the stage maximum (the manifest `max_ctx`, the filler
+  capped so template and answer still fit; one run each; input built at run time, key sentence seeded at several
+  depths), a tool call with parsed arguments, stream equal to non-stream, the completions endpoint, logprobs with
+  top-k. Same structural checks as 2a. PASS: key retrieved, prompt token count near the target, every feature check holds.
+- **row5.** Greedy output of the 2a prompts compared byte for byte with the committed baseline of the same model. Runs
+  only when that baseline exists.
+
+Model-limit block (a case with a score floor, e.g. an MCQ case a plan keeps): the plan writes `model_limit: {parity_case, floor, oracle: {cmd, model_id}}` on that case only. Its record-mode driver prints one `MCQ-ROW q=<id> pred=<A-D|-> gold=<A-D> finish=<reason> marker=<0|1>` per question and one `MCQ-SUMMARY correct=<n> total=<N> n_error=<k> f1_samples=<m>` (`f1_samples` at least 80, else the model limit is refused `ML-NOT-SCORE-ONLY f1_samples`); the oracle cmd prints the same rows plus `ORACLE-PROVENANCE model_id=<id> prompt_source=hf-chat-template proxy=0`. In an epic the parity case is mapped in the same holder as the score case, else the model limit does not count there.
+
+## 3. Inputs and data
+
+All data is written by us or generated by the reference model; nothing is fetched from an external dataset or repo.
+
+- **Prompt set:** about 16 short prompts we write (chat, code, math, Chinese and English, tool call, thinking on/off, a
+  long instruction), shared by all models; the 2a prompts are the subset with a deterministic expected string.
+- **Reference sequences:** each prompt plus the engine's greedy continuation, stored as token ids (ids only, no text),
+  one small fixture per model. The BF16 HF model is teacher-forced over these ids, so it never has to generate (one
+  layer-streamed pass fits a box that cannot hold the BF16 model). Count and length are set by a speed probe of the BF16
+  reference on the target box. The HF logits derived from it are a cache outside the repo keyed by the fixture hash.
+- **Long-context input:** reference sequences concatenated with repo docs up to the target length, built at run time.
+- **Model manifest:** generated from the GGUF header and its chat template: special tokens, control-marker list, stop ids
+  (GGUF eos plus the template's turn-end ids, merged with the HF eos list), thinking default, layer types, max context,
+  server args, the fixture path, and the quant key (the GGUF type holding the most routed-expert bytes).
+- **Reports:** one machine-readable JSON per tier with a fixed name: verdict, metrics, each threshold with its source,
+  the reference level, samples used, at least two samples of generated text, and failures with prompt, position, layer.
+
+## 4. Threshold-source rule
+
+Every bound in the thresholds file carries its source: a spec, a cited public loss level plus a stated margin (for 2b-2,
+per quant type), or a measurement on the shipping path. A value with none is marked `PROXY:` with a reason, is recorded in
+the baseline, and is tightened only by a re-plan. A new quant type adds its own 2b-2 rows with sources before its first
+2b-2 run. 2b-1 starting bounds are of the order used for a Mamba2 hybrid elsewhere (decode pairs looser than the
+chunk-only pair); the plan fixes each value and its source.
+
+## 5. Reference levels
+
+The report names the level actually used, and a missing reference is never a silent pass.
+- `full`: BF16 HF runs (whole or layer-streamed) over every fixture sequence.
+- `reduced`: fewer sequences for speed or memory; the sample count is reported.
+- `none`: no BF16 reference is runnable. 2b-2 is NOT_RUN, never PASS; the driver prints `SKIP_REASON: <missing reference
+  path>` (the self-skip line form the validation tooling reads) and the report says `reference: none`. 2a, 2b-1 and 2c
+  still gate.
+
+Dtype guard: a checkpoint with a `quantization_config` or a non-bf16 `torch_dtype` is not a BF16 reference.
+
+## 6. Baseline
+
+After the first full PASS of every tier at a named commit, an explicit promote step writes the model baseline: 2b metrics,
+2a output hashes, commit, GGUF sha256, server args, date. A tier-report set with any non-PASS is not promoted. Later runs
+of the same model are judged "not worse than baseline": 2b metrics within the baseline value plus its threshold margin,
+2a hashes equal.
+
+## 7. Commands
+
+From the repo root, with `laiath/target/release/laiath-api(.exe)` (`--exe` overrides) and the engine library beside it
+both built from the tree under test: `cd laiath && cargo build --release -p laiath-engine --features sycl,diagnostics && cargo build
+--release -p laiath-api --features sycl,http,diagnostics`. The drivers set the `LAIATH_DUMP_*` variables, which only a `diagnostics` build reads. Building laiath-api alone leaves an old engine library in place, and
+the run then has no logits dump (2a FAILs with `no decode line in the logits index`). Each driver starts and
+stops its own server, one request at a time; none may run while another laiath-api is up. On Windows the driver puts the
+oneAPI runtime `bin` dirs (`$LAIATH_ONEAPI`, default `C:/Program Files (x86)/Intel/oneAPI`) on the server PATH itself; no
+`setvars` is needed. `LAIATH_*` variables are not passed to the server except the names in `--env-allow`. Every driver
+writes `<out>/me_<tier>.json` and prints `ME_<TIER> PASS|FAIL|NOT_RUN` last; it exits 1 on FAIL and 0 on PASS or
+NOT_RUN (2b-2 with reference `none`, row5 without a baseline), so the verdict is the last line, not the exit code.
+2b-2 caches the HF logits in `$LAIATH_ME_REF_CACHE` (a dir outside the repo) when it is set; a fixture change misses
+the cache. Sizing flags of `me_2b.py`: `--positions` (rows per sequence, default 16), `--prompts` (2b1),
+`--sequences` / `--max-new` (refseq), `--chunk` (2b1 chunked path, default 64). The refseq server runs at the arch default prefill chunk (no `--prefill-chunk-size`), so a fixture whose prompt plus `--max-new` exceeds that default is generated through a multi-chunk prefill. 2b-1 keeps only the sampled rows in
+memory, but its decode path dumps every decoded row to disk: about `prompts x max_new x n_vocab x 4` bytes (4 GB for
+16 x 256 at a 248k vocab) under `<out>/logits_1`; check free space first or lower `--prompts` / `--max-new`.
+
+```
+D=workloads/modelenable; G=<model>.gguf; M=$D/manifests/<model>.json; O=<run dir>
+python $D/me_manifest.py --gguf $G --out $M [--hf-config <hf>/generation_config.json] [--max-ctx N] [--server-args "<args>"]
+python $D/me_2a_smoke.py --gguf $G --manifest $M --out $O
+python $D/me_2b.py --tier refseq --gguf $G --manifest $M --out $O/refseq   # writes the manifest refseq fixture (ids only)
+python $D/me_2b.py --tier 2b1 --gguf $G --manifest $M --out $O
+python $D/me_2b.py --tier 2b2 --gguf $G --manifest $M --hf-dir <BF16 HF dir> --out $O
+python $D/me_2c_e2e.py --gguf $G --manifest $M --ctx 8192 --cases all --out $O
+python $D/me_2c_e2e.py --gguf $G --manifest $M --ctx <manifest max_ctx> --cases continuation --out $O/max
+python $D/me_baseline.py promote --model <model> --from $O --commit <sha>    # after every tier PASS at <sha>
+python $D/me_baseline.py check --model <model> --from $O                      # row5
+python $D/tests/test_me_harness.py                                            # harness selftests, no GPU
+```
+
+## 8. What the tiers do not do
+
+No accuracy leaderboard score, no external dataset, no external repo, no reference-free quality claim beyond the
+structural checks above.

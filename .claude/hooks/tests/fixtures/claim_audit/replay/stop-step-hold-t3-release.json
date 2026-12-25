@@ -1,0 +1,73 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "orphaned",
+    "c1",
+    "s1:main",
+    {
+     "cause": "never-dispatched"
+    },
+    11800.0
+   ],
+   [
+    "hold_expired",
+    "c1",
+    "s1:main",
+    {
+     "cause": "t3",
+     "type": "dstream-a"
+    },
+    11802.0
+   ],
+   [
+    "gate_released",
+    "c1",
+    "s1:main",
+    {
+     "type": "dstream-a"
+    },
+    11802.0
+   ]
+  ],
+  "skipped": 0
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "dstream-a",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "source": "deny",
+    "type": "dstream-a"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-step-hold-t3-release",
+ "now": 11807.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

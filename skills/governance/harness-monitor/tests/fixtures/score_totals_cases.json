@@ -1,0 +1,273 @@
+[
+ {
+  "name": "all-int",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": 0,
+     "kernel": 1
+    },
+    {
+     "row": "spec_decode",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 2,
+     "kernel": 1
+    },
+    {
+     "row": "concurrency",
+     "engine": 3,
+     "kernel": 1
+    },
+    {
+     "row": "offload",
+     "engine": 4,
+     "kernel": 1
+    },
+    {
+     "row": "kv_cache",
+     "engine": 5,
+     "kernel": 1
+    },
+    {
+     "row": "modality",
+     "engine": 6,
+     "kernel": 1
+    },
+    {
+     "row": "extra",
+     "engine": 7,
+     "kernel": 1
+    }
+   ]
+  },
+  "total": 36
+ },
+ {
+  "name": "float value",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": 0.5,
+     "kernel": 0
+    },
+    {
+     "row": "spec_decode",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "concurrency",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "offload",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "kv_cache",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "modality",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "extra",
+     "engine": 1,
+     "kernel": 0
+    }
+   ]
+  },
+  "total": 7.5
+ },
+ {
+  "name": "bool value counts 0",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": true,
+     "kernel": 0
+    },
+    {
+     "row": "spec_decode",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "concurrency",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "offload",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "kv_cache",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "modality",
+     "engine": 1,
+     "kernel": 0
+    },
+    {
+     "row": "extra",
+     "engine": 1,
+     "kernel": 0
+    }
+   ]
+  },
+  "total": 7
+ },
+ {
+  "name": "missing kernel",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": 2
+    },
+    {
+     "row": "spec_decode",
+     "engine": 2
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 2
+    },
+    {
+     "row": "concurrency",
+     "engine": 2
+    },
+    {
+     "row": "offload",
+     "engine": 2
+    },
+    {
+     "row": "kv_cache",
+     "engine": 2
+    },
+    {
+     "row": "modality",
+     "engine": 2
+    },
+    {
+     "row": "extra",
+     "engine": 2
+    }
+   ]
+  },
+  "total": 16
+ },
+ {
+  "name": "seven rows",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "spec_decode",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "concurrency",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "offload",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "kv_cache",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "modality",
+     "engine": 1,
+     "kernel": 1
+    }
+   ]
+  },
+  "total": 14
+ },
+ {
+  "name": "non-dict row",
+  "score": {
+   "rows": [
+    {
+     "row": "basic_ar",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "spec_decode",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "prefix_cache",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "concurrency",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "offload",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "kv_cache",
+     "engine": 1,
+     "kernel": 1
+    },
+    {
+     "row": "modality",
+     "engine": 1,
+     "kernel": 1
+    },
+    "x"
+   ]
+  },
+  "total": 14
+ }
+]

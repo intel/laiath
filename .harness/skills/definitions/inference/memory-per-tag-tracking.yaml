@@ -1,0 +1,32 @@
+---
+id: S-547
+name: "laiath-memory-per-tag-tracking"
+description: "Use when: 'I'm OOM, who do I shrink first?' / 'bench peak_vram_mb grew, which subsystem?' / 'new pool needs to read its own current/peak/pressure'. Not for: live Prometheus dashboards (→ S-549) or session-drop leak forensics (→ S-548). Also: know what to shrink on OOM / VRAM attribution / a pool reading its own usage. Triggers: OOM triage / per-tag VRAM / memory regression / pool budget / snapshot_by_tag / tag_pressure."
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-kernels/src/vram_tracker.rs"
+    - "laiath/crates/laiath-kernels/src/gpu.rs"
+    - "laiath/crates/laiath-engine-base/src/memtrace.rs"
+    - "laiath/crates/laiath-engine-base/src/model/*.rs"
+  write:
+    - "laiath/crates/laiath-kernels/src/vram_tracker.rs"
+    - "laiath/crates/laiath-engine-base/src/memtrace.rs"
+prerequisites:
+  knowledge:
+    - "docs/architecture/authoritative-architecture.md"
+    - "K-084 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "cargo build -p laiath-kernels"
+    - "cargo bench -p laiath-kernels --bench vram_tracker_bench"
+tags:
+  - vram
+  - memory
+  - per-tag
+  - accounting
+  - leak-detection
+  - pool-feedback
+  - default-on
+status: active
+source: "skills/pipeline/laiath-memory-per-tag-tracking.md"
+---

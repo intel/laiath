@@ -1,0 +1,12 @@
+{
+  "_comment": "DropKV 0.25 twin of Q4_K_M-PERF-QWEN36-35B-MTP-EMB for task 10-23-dropkv-qwen36-35b-a3b: identical server args plus --dropkv-budget 0.25.",
+  "server_args": "--max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16 --dropkv-budget 0.25",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "MTP",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M-MTP.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M-MTP"
+}

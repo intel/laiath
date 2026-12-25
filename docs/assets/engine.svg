@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 724" width="1160" height="724" role="img" aria-labelledby="t d">
+<title id="t">Experimental Xe engine architecture</title>
+<desc id="d">The API uses the EngineRoot ABI to call the driver. A model-specific forward pass uses runtime scheduling, cache management, sampling and GPU kernels on Intel client hardware.</desc>
+<style>text{font-family:Arial,'Liberation Sans',sans-serif;fill:#173b65}.white{fill:white}.body{fill:#375976}.tag{fill:#28679c;letter-spacing:1.2px}.mono{font-family:Consolas,'Liberation Mono',monospace}.pale{fill:#cae3ff}</style>
+<rect width="1160" height="724" fill="#fff"/>
+<rect x="20" y="12" width="1120" height="72" rx="9" fill="#153861" stroke="#153861" stroke-width="1.5"/>
+<text x="45" y="56" class="pale" font-size="19" font-weight="700" text-anchor="start">L5</text>
+<text x="134" y="57" class="white mono" font-size="25" font-weight="700" text-anchor="start">laiath-api</text>
+<text x="476" y="56" class="white" font-size="21" font-weight="400" text-anchor="start">OpenAI &amp; Anthropic APIs   ·   axum   ·   SSE streaming</text>
+<path d="M580 85V123m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="603" y="111" class="tag" font-size="18" font-weight="400" text-anchor="start">EngineRoot FFI  ·  stable ABI</text>
+<rect x="20" y="127" width="1120" height="72" rx="9" fill="#f0f6fc" stroke="#bed5e9" stroke-width="1.5"/>
+<text x="45" y="171" class="tag" font-size="19" font-weight="700" text-anchor="start">L5e</text>
+<text x="134" y="172" class="mono" font-size="25" font-weight="700" text-anchor="start">laiath-engine</text>
+<text x="476" y="171" class="body" font-size="21" font-weight="400" text-anchor="start">Driver thread   ·   Engine state machine   ·   cdylib</text>
+<path d="M580 200V238m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="603" y="226" class="tag" font-size="18" font-weight="400" text-anchor="start">Static link  ·  rlib</text>
+<rect x="20" y="242" width="1120" height="118" rx="9" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.5"/>
+<text x="45" y="287" class="tag" font-size="19" font-weight="700" text-anchor="start">L4</text>
+<text x="134" y="288" class="mono" font-size="25" font-weight="700" text-anchor="start">engine-base</text>
+<text x="476" y="287" class="" font-size="24" font-weight="700" text-anchor="start">Model-specific forward pass and kernel fusion</text>
+<text x="134" y="332" class="body" font-size="21" font-weight="400" text-anchor="start">Dense &amp; MoE layers   ·   Gated DeltaNet   ·   Full attention   ·   Speculative decoding   ·   Sessions</text>
+<path d="M580 361v17M200 383v-5h760v5" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M200 378V395m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="399" width="360" height="92" rx="9" fill="#f1f7fe" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="200" y="436" class="" font-size="24" font-weight="700" text-anchor="middle">L3   Runtime</text>
+<text x="200" y="469" class="body" font-size="20" font-weight="400" text-anchor="middle">Scheduler · Decode priority</text>
+<path d="M580 378V395m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="400" y="399" width="360" height="92" rx="9" fill="#f1f7fe" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="580" y="436" class="" font-size="24" font-weight="700" text-anchor="middle">L3   Cache</text>
+<text x="580" y="469" class="body" font-size="20" font-weight="400" text-anchor="middle">Sessions · BlockPool · Tiers</text>
+<path d="M960 378V395m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="780" y="399" width="360" height="92" rx="9" fill="#f1f7fe" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="960" y="436" class="" font-size="24" font-weight="700" text-anchor="middle">L2   Sampling</text>
+<text x="960" y="469" class="body" font-size="20" font-weight="400" text-anchor="middle">Argmax · Top-p</text>
+<path d="M200 492v15h760v-15M580 492v15" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M580 507V526m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="530" width="1120" height="72" rx="9" fill="#153861" stroke="#153861" stroke-width="1.5"/>
+<text x="45" y="574" class="pale" font-size="19" font-weight="700" text-anchor="start">L1</text>
+<text x="134" y="575" class="white mono" font-size="25" font-weight="700" text-anchor="start">laiath-kernels</text>
+<text x="476" y="574" class="white" font-size="21" font-weight="400" text-anchor="start">SYCL / ESIMD FFI   ·   XMX / DPAS   ·   oneDNN</text>
+<path d="M580 603v17M295 620h570" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M295 620V639m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M865 620V639m-6 -7 6 7 6 -7" stroke="#398fd5" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="890" y="629" class="tag" font-size="18" font-weight="400" text-anchor="start">Level Zero</text>
+<rect x="20" y="643" width="550" height="64" rx="9" fill="#f1f7fe" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="295" y="683" class="" font-size="22" font-weight="700" text-anchor="middle">Panther Lake  ·  Xe3 iGPU  ·  Unified memory</text>
+<rect x="590" y="643" width="550" height="64" rx="9" fill="#f1f7fe" stroke="#b7d1e8" stroke-width="1.5"/>
+<text x="865" y="683" class="" font-size="22" font-weight="700" text-anchor="middle">Arc Pro B70  ·  Discrete GPU  ·  VRAM</text>
+</svg>

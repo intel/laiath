@@ -1,0 +1,134 @@
+{
+ "meta": {
+  "contract_version": "1.0",
+  "kernel": {
+   "name": "sdp_paged_prefill_p64_hd128",
+   "op_kind": "sdp_paged_prefill",
+   "combination": [
+    "sdp_paged_prefill_p64_hd128"
+   ],
+   "axes": {
+    "batch": 1,
+    "seq_q": 32768,
+    "n_q_heads": 32,
+    "n_kv_heads": 8,
+    "head_dim": 128,
+    "context_len": 32768,
+    "is_causal": true
+   }
+  },
+  "platform": {
+   "device": "Xe2-BMG B70",
+   "backend": "sycl-esimd",
+   "gpu_ids": "0"
+  },
+  "precision": {
+   "dtype": "fp16",
+   "accum_dtype": "fp32"
+  },
+  "baseline": {
+   "kind": "reference_impl",
+   "source_path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\baseline_sdp_paged_prefill.py",
+   "callable": "baseline_sdp_paged_prefill:run"
+  },
+  "tolerance": {
+   "metric": "max_rel_err",
+   "value": 0.01
+  },
+  "io_buffers": {
+   "format": "bin",
+   "input_bins": [
+    {
+     "name": "q",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/q.bin",
+     "shape": [
+      1,
+      32768,
+      32,
+      128
+     ],
+     "dtype": "float16"
+    },
+    {
+     "name": "k",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/k.bin",
+     "shape": [
+      512,
+      64,
+      8,
+      128
+     ],
+     "dtype": "float16"
+    },
+    {
+     "name": "v",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/v.bin",
+     "shape": [
+      512,
+      64,
+      8,
+      128
+     ],
+     "dtype": "float16"
+    },
+    {
+     "name": "block_table",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/block_table.bin",
+     "shape": [
+      1,
+      512
+     ],
+     "dtype": "int32"
+    },
+    {
+     "name": "seq_lens",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/seq_lens.bin",
+     "shape": [
+      1
+     ],
+     "dtype": "int32"
+    }
+   ],
+   "output_bins": [
+    {
+     "name": "output",
+     "path": "<KO_ROOT>\\workflow\\pilot_cases\\sdp_paged_prefill\\buffers/output.bin",
+     "shape": [
+      1,
+      32768,
+      32,
+      128
+     ],
+     "dtype": "float16"
+    }
+   ]
+  },
+  "pipeline": {
+   "type": "pytorch",
+   "integration_point": "flashinfer_bench.apply:sdp_paged_prefill_p64_hd128",
+   "paths": {
+    "harness_repo": "<WORK_DIR>\\flashinfer-bench",
+    "kernel_package": "<WORK_DIR>\\ai_kernel\\lightx2v_kernel_xpu",
+    "python_env": "<MINIFORGE_ROOT>\\envs\\lightx2v_kernel"
+   }
+  },
+  "budget": {
+   "attempts": 10
+  },
+  "optimization_strategy": {
+   "mode": "exhaust_budget_pick_best",
+   "target_speedup": 1.1,
+   "partial_credit_speedup": 1.03
+  },
+  "hints": [
+   "Compute-bound, hard: ~8.8 TFLOP of fp16 matmul work (QK^T+PV, causal-halved from the full 17.6 TFLOP bidirectional matrix -- set kernel.axes.is_causal true so tools price it) against the B70's ~155 TFLOPS XMX @2600 MHz locked => ~57 ms compute floor vs ~1.2 ms DRAM floor for the ~0.67 GB of io buffers (~581 GB/s) -- arithmetic intensity ~26k FLOPs/byte, ~100x past the ~267 ridge point. The DPAS path is the ONLY way to approach this kernel's ceiling; an XVE-only candidate structurally caps at ~1/4 of it.",
+   "The generalized-M XMX gate is cleared by four orders of magnitude: m_eff = seq_q * group_size = 32768 * 4 = 131072 (GQA 32:8). Never treat the DPAS direction as open to question -- a regressed early DPAS attempt is a tuning problem, not evidence the direction is wrong.",
+   "KV must stream from DRAM exactly once (67 MB K + 67 MB V). Q (268 MB) is re-touched by every KV tile -- keep Q resident across the whole KV walk or restructure so Q streams once too. Each physical KV row is shared by 4 query heads (GQA) -- reuse the KV tile across the whole group before it leaves registers.",
+   "Paged KV with page_size=64 and a random block_table: re-deriving the physical page id on every token access (rather than only at page-boundary crossings) is a known, measurable stall source on this class of kernel.",
+   "Single long sequence (32K tokens), no batch dimension: the launch grid must come from the qlen x q-heads x (DPAS tile) space, and must fill the B70's 2048 hardware threads; 32K x 32 heads is a huge grid, occupancy shaping is about per-thread work size, not thread count.",
+   "Causal mask over a 32K-long context: the mask is a pure function of the (global row, kv index) pair -- handle it branchlessly (masked select on a page-local predicate, or tile the KV walk so whole tiles are unmasked), never a per-element data-dependent branch."
+  ],
+  "task": "Optimize this flashinfer-style paged-KV GQA SDP prefill (page_size=64, head_dim=128, GQA 32:8, qlen=kvlen=32768, causal, fp16) for the B70's XMX. The baseline is a deliberately naive eager torch implementation that materializes full fp32 score matrices per query chunk (measured 2319.6 ms/call on this box) -- the target is the ~155 TFLOPS XMX roofline (~113.6 ms), i.e. ~20x headroom."
+ },
+ "description": "Pretend this is a kernel inside a flashinfer pipeline (same framing as the tq_sdp_decode and rmsnorm pilots): a gqa_paged PREFILL SDP kernel (causal, fp16, paged KV cache, page_size=64, GQA 32:8, head_dim=128) with a 32K-token single sequence (32768 queries over 32768 cached KV tokens in 512 physical pages addressed via a random block table). Handed to the Design Loop tree search with a 30-attempt budget, starting from this naive eager PyTorch reference as baseline."
+}

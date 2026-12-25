@@ -1,0 +1,40 @@
+---
+id: S-586
+name: "new-model-enable-conformance"
+description: "MANDATORY bring-up gate for enabling a new model or arch in LAIATH. Post-issue-#1402, minijinja is the SOLE chat-template renderer -- a model's GGUF tokenizer.chat_template is executed verbatim, so any render drift from the HF reference (trim_blocks/lstrip_blocks whitespace, tojson ensure_ascii/spacing, an uncovered pycompat string method, an unregistered global like strftime_now, a thinking-default mismatch) silently mis-tokenizes the served prompt with no loud error. This skill gates model bring-up on THREE tiers all GREEN: (1) Tier A raw tokenizer encode conformance via tools/tok-conformance/gen_goldens.py vs HF AutoTokenizer; (2) Renderer HF-golden -- the load-bearing tier post-#1402 -- extract the model's literal tokenizer.chat_template from the GGUF (GgufFile::get_str), generate the HF golden via tools/tok-conformance/gen_render_goldens.py (replicates transformers' sandboxed Jinja2 ImmutableSandboxedEnvironment), and add/extend a render_matches_hf_golden_<model> Rust test in laiath-model/src/jinja_render.rs asserting minijinja == HF byte-for-byte, 0 mismatches; (3) Tier B full-path prompt-id conformance -- tools/tok-conformance/corpus/make_corpus.py + run_conformance.sh (uses the LAIATH_DUMP_PROMPT_IDS engine hook) + compare.py, element-wise prompt-ids vs HF apply_chat_template over a diverse corpus (system/user/multi-turn/tools/thinking on-off), zero unquarantined divergence. TRIGGER: registering a new ModelArch variant, a new GGUF to be served, or a re-quant with a changed tokenizer.chat_template -- this gate BLOCKS serving until all three tiers pass. Tier A/B are currently MANUAL (not yet wired into CI); the renderer A0 Rust test IS in cargo test (Pre-Checkin, CI). Companion to the chat-template-minijinja-sole refactor (issue #1402)."
+domain: testing
+scope:
+  read:
+    - "skills/test/new-model-enable-conformance.md"
+    - "tools/tok-conformance/README.md"
+    - "tools/tok-conformance/gen_goldens.py"
+    - "tools/tok-conformance/gen_render_goldens.py"
+    - "tools/tok-conformance/corpus/make_corpus.py"
+    - "tools/tok-conformance/run_conformance.sh"
+    - "tools/tok-conformance/compare.py"
+    - "laiath/crates/laiath-model/src/jinja_render.rs"
+    - "laiath/crates/laiath-model/src/arches.rs"
+    - "laiath/crates/laiath-engine-base/src/model/arches.rs"
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "python tools/tok-conformance/gen_goldens.py --hf <dir-or-hubid> --model-key <key> --out <fixtures-dir>"
+    - "python tools/tok-conformance/gen_render_goldens.py --template <template.jinja> --corpus tools/tok-conformance/corpus.jsonl --out <goldens.json>"
+    - "python tools/tok-conformance/corpus/make_corpus.py --out <corpus.jsonl> --tools"
+    - "tools/tok-conformance/run_conformance.sh --gguf <path.gguf> --hf <hf-tokenizer-dir> --model-key <key>  # Windows only; the Linux route is in the skill"
+    - "python tools/tok-conformance/compare.py --corpus <corpus.jsonl> --laiath-ids <dump_prompt_ids.jsonl> --hf <hf-tokenizer-dir>"
+tags:
+  - conformance
+  - model-bringup
+  - hf-parity
+  - chat-template
+  - tokenizer
+  - mandatory-gate
+  - minijinja
+  - jinja-render
+  - tok-conformance
+  - github-1402
+status: active
+source: "skills/test/new-model-enable-conformance.md"
+---

@@ -1,0 +1,30 @@
+---
+id: S-548
+name: "laiath-memory-leak-detection"
+description: "Use when: 'service ran an hour, VRAM didn't come back' / 'bench peak rising across iters when it should be flat' / 'CI needs live_bytes==0 at session teardown'. Not for: live in-process snapshot (→ S-547) or operator dashboards (→ S-549) — this skill is the at-shutdown forensic / leak-warning path. Also: suspected memory leak / leftovers at exit / CI memory gate. Triggers: memory leak / leak warning / dump_summary / memtrace log / CI memory assertion / LAIATH_MEMTRACE_LOG."
+domain: observability
+scope:
+  read:
+    - "laiath/crates/laiath-kernels/src/vram_tracker.rs"
+    - "laiath/crates/laiath-engine-base/src/memtrace.rs"
+    - "laiath/crates/laiath-engine-base/src/model/forward/*.rs"
+  write:
+    - "laiath/crates/laiath-engine-base/src/memtrace.rs"
+prerequisites:
+  knowledge:
+    - "K-084 -- deleted, no replacement, see issue #1177"
+    - "K-086 -- deleted, no replacement, see issue #1177 (was a collided ID: a structured-logging spec wrapper vs docs/external/ext-framework-test-catalog.md -- both since deleted)"
+  skills:
+    - "S-547"
+  tools:
+    - "cargo test -p laiath-engine-base --lib memtrace"
+    - "LAIATH_MEMTRACE_LOG=.laiath/tmp/memtrace.log ./laiath-api ..."
+tags:
+  - leak-detection
+  - debugging
+  - session-drop
+  - tracing
+  - ci
+status: active
+source: "skills/pipeline/laiath-memory-leak-detection.md"
+---

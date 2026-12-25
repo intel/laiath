@@ -1,0 +1,151 @@
+{
+ "caller": "subagent",
+ "expect": {
+  "decision": "deny",
+  "kind": "step_dropped_sub",
+  "rows": [
+   [
+    "hold_expired",
+    "c1",
+    "s1:a1",
+    {
+     "type": "implement",
+     "cause": "t3"
+    },
+    2900
+   ],
+   [
+    "step_dropped",
+    "c1",
+    "s1:a1",
+    {
+     "type": "implement",
+     "cause": "t3"
+    },
+    2900
+   ],
+   [
+    "step_denied",
+    "c1",
+    "s1:a9",
+    {
+     "type": "implement",
+     "blockers": [
+      "c1"
+     ],
+     "standing": true,
+     "caller": "subagent",
+     "kind": "step_dropped_sub"
+    },
+    2905.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-step-gate: denied (step_dropped_sub) — the hold on this dispatch ended while an irreversible claim that gates it is still open, so every dispatch to this agent type stays denied.\nNEXT: do not retry this dispatch; name the blocking claim ids in your return, because only the main thread can record the decision that ends this denial.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: dispatch to implement: 1 blocking claim(s) hold it; filter: none (no claim file): every claim of this session\nDETAIL: if this is a gate defect, ask the user for the kill switch (slice S4, path .laiath/.claim-gates-off).\nc1 (FAIL, quorum, irreversible)"
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "irrev": true,
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1100,
+   "claim_id": "c1",
+   "data": {
+    "blockers": [
+     "c1"
+    ],
+    "caller": "main",
+    "standing": false,
+    "type": "implement"
+   },
+   "kind": "step_denied",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1100,
+   "claim_id": "c1",
+   "data": {
+    "source": "deny",
+    "type": "implement"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "step-deny-standing-subagent",
+ "now": 2905.0,
+ "payload": {
+  "agent_id": "a9",
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "do the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

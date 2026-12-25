@@ -1,0 +1,1267 @@
+{
+ "derived": {
+  "CONST:BASH_CMDS_MAX": [
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_more_than_five_files_via_shell_is_v4",
+   "test_option_pipeline_bash_writes.BashTouched.test_relative_to_base_and_cwd"
+  ],
+  "CONST:BASH_CMD_CHARS": [
+   "test_option_pipeline_bash_writes.HookRepro.test_interactive_is_an_event_not_a_block",
+   "test_option_pipeline_bash_writes.HookRepro.test_subagent_shell_writes_make_a_t0_block_v4",
+   "test_option_pipeline_bash_writes.HookRepro.test_the_block_releases_after_one_hold_and_no_new_block_class",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_main_shell_writes_make_a_t0_block_v4_and_are_named",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_more_than_five_files_via_shell_is_v4",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_single_directory_shell_writes_stay_t0"
+  ],
+  "CONST:BASH_WRITES_ENABLED": [
+   "test_option_pipeline_bash_writes.HookRepro.test_interactive_is_an_event_not_a_block",
+   "test_option_pipeline_bash_writes.HookRepro.test_s3b_counts_subagent_write_commands",
+   "test_option_pipeline_bash_writes.HookRepro.test_subagent_shell_writes_make_a_t0_block_v4",
+   "test_option_pipeline_bash_writes.HookRepro.test_the_block_releases_after_one_hold_and_no_new_block_class",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_main_shell_writes_make_a_t0_block_v4_and_are_named",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_more_than_five_files_via_shell_is_v4"
+  ],
+  "CONST:LINEAGE_CAP": [
+   "test_option_pipeline_audit.SyntheticProject.test_caps_violation_detected_from_events"
+  ],
+  "CONST:LOCK_TIMEOUT_MS": [
+   "test_option_pipeline_lib.StateAndLock.test_lock_times_out_on_a_fresh_lock_and_releases"
+  ],
+  "CONST:OPTION_PIPELINE_ENABLED": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_firings_f1_f9_quotes_drive_the_hook",
+   "test_option_pipeline_stop_hook.FailurePaths.test_bypass_allows_silently_with_an_event_and_no_state",
+   "test_option_pipeline_stop_hook.FailurePaths.test_corrupt_state_variants_allow_and_are_not_overwritten",
+   "test_option_pipeline_stop_hook.FailurePaths.test_fault_points_allow_with_visible_error_and_error_event",
+   "test_option_pipeline_stop_hook.FailurePaths.test_huge_transcript_keeps_the_final_message_and_flags_truncation",
+   "test_option_pipeline_stop_hook.FailurePaths.test_lock_held_allows_with_error_event_and_leaves_the_lock"
+  ],
+  "CONST:PIPELINE_REL_LINEAGE": [
+   "test_option_pipeline_lib.AuqDecide.test_pipeline_record_never_releases_no_r5"
+  ],
+  "CONST:PIPELINE_REL_SESSION": [
+   "test_option_pipeline_lib.AuqDecide.test_pipeline_record_never_releases_no_r5"
+  ],
+  "CONST:PROSE_MIN": [
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_stop_hook.MissingRef.test_t1_cases_block_v3_headless_once_then_release"
+  ],
+  "CONST:SESSION_CAP": [
+   "test_option_pipeline_audit.SyntheticProject.test_caps_violation_detected_from_events",
+   "test_option_pipeline_audit.SyntheticProject.test_lineage_less_denies_use_only_the_session_cap_r3_a4_4"
+  ],
+  "CONST:STOP_KEY_CAP": [
+   "test_option_pipeline_lib.StopAnalysis.test_capped_v3_does_not_hide_s3b_or_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only",
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b"
+  ],
+  "CONST:STOP_SESSION_CAP": [
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b"
+  ],
+  "CONST:SUBRET_MIN": [
+   "test_option_pipeline_selfcheck_killers.StopS3b.test_two_subagent_returns_fire_s3b_without_decision_words",
+   "test_option_pipeline_lib.StopAnalysis.test_returned_decision_words_lower_the_subagent_return_threshold"
+  ],
+  "CONST:SUBRET_MIN_DECISION": [
+   "test_option_pipeline_lib.StopAnalysis.test_returned_decision_words_lower_the_subagent_return_threshold"
+  ],
+  "CONST:TAIL_BYTES": [
+   "test_option_pipeline_lib.TranscriptPredicates.test_read_tail_drops_partial_first_line_and_junk"
+  ],
+  "CONST:TOOL_MIN": [
+   "test_option_pipeline_bash_writes.HookRepro.test_s3b_counts_subagent_write_commands",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only"
+  ],
+  "F1": [
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_stop_hook.FailurePaths.test_kill_switch_constant_disables_everything_silently",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_kill_switch_constant_disables_everything_silently",
+   "test_option_pipeline_stop_hook.FailurePaths.test_bypass_allows_silently_with_an_event_and_no_state",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_bypass_allows_silently_with_a_bypass_event_only_for_the_exact_value"
+  ],
+  "F10": [
+   "test_option_pipeline_lib.StateAndLock.test_concurrent_increments_are_serialised",
+   "test_option_pipeline_lib.StateAndLock.test_write_state_is_atomic_and_round_trips",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_eighteen_denials_headless_denied_every_time_never_released_by_a_count",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_flood_of_lineages_all_denied_bounded_map",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_no_lineage_call_counts_only_the_session",
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_20_interactive_main_with_valid_credential_record_is_allowed"
+  ],
+  "F12": [
+   "test_option_pipeline_selfcheck_killers.StopDecideDetails.test_counters_do_not_move_when_the_transcript_is_unreadable",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.FailurePaths.test_huge_transcript_keeps_the_final_message_and_flags_truncation",
+   "test_option_pipeline_stop_hook.FailurePaths.test_marker_not_found_flags_marker_lost_and_uses_the_whole_tail",
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_background_tasks_defer_s3b_but_not_s5"
+  ],
+  "F2": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_fault_points_allow_with_visible_error",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_stop_hook.FailurePaths.test_lock_held_allows_with_error_event_and_leaves_the_lock",
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_ledger_fault_point_still_injects_the_text",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_unreadable_ledger_injects_the_conduct_text_and_shows_a_visible_error"
+  ],
+  "F4": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_invalid_session_ids_allow_and_write_nothing",
+   "test_option_pipeline_lib.AuqDecide.test_synthetic_cases",
+   "test_option_pipeline_lib.StateAndLock.test_effective_session_id",
+   "test_option_pipeline_lib.StateAndLock.test_session_id_cases",
+   "test_option_pipeline_lib.EventsAndLedger.test_invalid_session_id_event_is_skipped_and_failures_are_ignored",
+   "test_option_pipeline_stop_hook.FailurePaths.test_invalid_or_missing_session_id_allows_and_writes_nothing"
+  ],
+  "F5": [
+   "test_option_pipeline_lib.StateAndLock.test_concurrent_increments_are_serialised",
+   "test_option_pipeline_lib.StateAndLock.test_lock_is_removed_after_an_exception_in_the_body",
+   "test_option_pipeline_lib.StateAndLock.test_lock_times_out_on_a_fresh_lock_and_releases",
+   "test_option_pipeline_lib.StateAndLock.test_stale_lock_is_broken_calls_on_break_and_is_taken_r3_a2_1",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_held_lock_allows_with_error_and_is_left_alone",
+   "test_option_pipeline_lib.StateAndLock.test_lock_cases_fixture_matches_the_lock_protocol"
+  ],
+  "F7": [
+   "test_option_pipeline_stop_hook.FailurePaths.test_corrupt_state_variants_allow_and_are_not_overwritten",
+   "test_option_pipeline_stop_hook.FailurePaths.test_oversized_state_file_is_invalid",
+   "test_option_pipeline_stop_hook.FailurePaths.test_unwritable_state_directory_allows",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "K10": [
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_stop_hook.FailurePaths.test_bypass_allows_silently_with_an_event_and_no_state",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_bypass_allows_silently_with_a_bypass_event_only_for_the_exact_value"
+  ],
+  "K11": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.MissingRef.test_interactive_v3_is_event_only_and_s3b_blocks",
+   "test_option_pipeline_stop_hook.PipelineRefResolution.test_interactive_v3_is_an_event_and_never_the_block",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_32_interactive_prose_question_blocks_once_then_allows",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_stop_interactive_writes_event"
+  ],
+  "K12": [
+   "test_option_pipeline_lib.StopAnalysis.test_decisions_map_is_capped_at_200_and_counter_keeps_counting",
+   "test_option_pipeline_selfcheck_killers.StopDecideDetails.test_overflow_is_kept_between_stops_and_bounded"
+  ],
+  "K16": [
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_every_source_interactive_gets_the_short_text_with_the_session_id",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_interactive_subagent_text_keeps_the_relay_and_still_requires_the_record_r3_a2_4",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_subagent_compaction_in_session_start_gets_subagent_text",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_subagent_start_gets_the_full_text_headless_and_the_subagent_text_interactive",
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_ledger_fault_point_still_injects_the_text"
+  ],
+  "K20": [
+   "test_option_pipeline_lib.StopAnalysis.test_long_run_scope_is_since_the_last_block",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "K21": [
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_stop_hook.TierInflation.test_v4_blocks_headless_and_interactive_reports",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_interactive_blocks_once_like_headless",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_32_interactive_prose_question_blocks_once_then_allows"
+  ],
+  "K23": [
+   "test_option_pipeline_lib.StopAnalysis.test_long_run_scope_is_since_the_last_block",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries",
+   "test_option_pipeline_lib.StopAnalysis.test_valid_variants_no_violation_and_records_counted",
+   "test_option_pipeline_lib.GoldenAndReference.test_tier_floor"
+  ],
+  "K25": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_lib.GoldenAndReference.test_s5_matches_reference_on_all_quotes_and_samples",
+   "test_option_pipeline_selfcheck_killers.S5Rule.test_each_choice_phrase_matches"
+  ],
+  "K3": [
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b"
+  ],
+  "K31": [
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_subagent_edits_belong_to_the_first_block_of_the_stop_only",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_subagent_edit_counts_feed_the_tool_counter_once_across_stops",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_last_ten_lessons_newest_first_and_ten_open_triggers",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_entries_are_cut_at_200_characters_and_the_block_at_3000",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_subagent_offset_beyond_a_truncated_file_restarts_at_zero",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_partial_last_line_of_a_subagent_file_is_read_by_the_next_call"
+  ],
+  "K32": [
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_lib.PhaseThreeRerunLib.test_effective_ledger_keeps_one_row_per_decision",
+   "test_option_pipeline_lib.PhaseThreeRerunLib.test_hook_owned_paths",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_numbered_choices_returned_by_a_subagent_trip_the_incomplete_check",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_d78_a_subagents_final_text_without_a_handback_call_is_read"
+  ],
+  "K34": [
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_more_than_five_files_via_shell_is_v4",
+   "test_option_pipeline_bash_writes.BashTouched.test_relative_to_base_and_cwd",
+   "test_option_pipeline_bash_writes.Parser.test_forms",
+   "test_option_pipeline_scan_limits_and_texts.BashParserBounds.test_hostile_commands_are_linear_r3_a2_7",
+   "test_option_pipeline_bash_writes.HookRepro.test_interactive_is_an_event_not_a_block",
+   "test_option_pipeline_bash_writes.HookRepro.test_subagent_shell_writes_make_a_t0_block_v4"
+  ],
+  "K35": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_lib.StopAnalysis.test_ledger_and_s4_selection_new_changed_and_corrections"
+  ],
+  "K36": [
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a11_returned_text_decision_words_are_whole_words",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a03_a_returned_text_in_the_transcript_and_its_handback_counts_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_ret_decision_ignores_paths_and_identifiers"
+  ],
+  "K37": [
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a06_a_structured_edit_outside_the_project_is_not_a_task_file",
+   "test_option_pipeline_bash_writes.Parser.test_forms",
+   "test_option_pipeline_lib.TranscriptPredicates.test_root_files_are_files_only_and_absolute_paths_are_relativised"
+  ],
+  "K38": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_lib.AuqDecide.test_synthetic_cases",
+   "test_option_pipeline_lib.StateAndLock.test_effective_session_id",
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing"
+  ],
+  "K39": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_k32_rows_replaced_by_a_later_row_are_not_open_triggers_but_keep_their_lessons"
+  ],
+  "K40": [
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a09_consent_words_match_as_whole_words"
+  ],
+  "K42": [
+   "test_option_pipeline_lib.StateAndLock.test_stale_lock_is_broken_calls_on_break_and_is_taken_r3_a2_1",
+   "test_option_pipeline_scan_limits_and_texts.LockProtocol.test_a_busy_breaker_mutex_means_no_break_r4_ra_4",
+   "test_option_pipeline_scan_limits_and_texts.LockProtocol.test_the_lock_is_examined_again_under_the_breaker_mutex_r4_ra_4",
+   "test_option_pipeline_stop_hook.FailurePaths.test_stale_lock_is_broken_with_an_event_and_the_stop_is_decided_r3_a2_1",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_stale_lock_break_is_announced_to_the_model",
+   "test_option_pipeline_scan_limits_and_texts.LockProtocol.test_a_backwards_clock_step_does_not_make_a_live_lock_look_stale_r4_ra_4"
+  ],
+  "K43": [
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_interactive_subagent_text_keeps_the_relay_and_still_requires_the_record_r3_a2_4",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_subagent_start_gets_the_full_text_headless_and_the_subagent_text_interactive"
+  ],
+  "K44": [
+   "test_option_pipeline_gate_k44.GateRuleK44.test_awk_programs_are_allowed_whatever_they_read_or_print_r6_ta_8",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_deny_vectors_are_denied_r4_ra_1_2_3",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_round5_deny_reason_names_the_write_form_and_a_working_directory_alone_is_allowed_r5_sa_6",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_closed_scope_covers_the_new_denials_r4_ra_2",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_round5_forms_are_denied_and_closed_scope_holds_r5_sa_2_to_5",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_main_starts_the_clock_at_hook_start_r6_ta_1"
+  ],
+  "K46": [
+   "test_option_pipeline_scan_limits_and_texts.SubagentCap.test_newest_files_are_read_and_the_rest_reported_r3_a2_6",
+   "test_option_pipeline_scan_limits_and_texts.BashParserBounds.test_hostile_commands_are_linear_r3_a2_7",
+   "test_option_pipeline_scan_limits_and_texts.ValidatorFaultAndEscalation.test_s4_sets_escalated_to_user_from_the_decision_r3_a1_4",
+   "test_option_pipeline_scan_limits_and_texts.ValidatorFaultAndEscalation.test_validator_fault_is_a_hook_error_and_an_event_r3_a1_1",
+   "test_option_pipeline_scan_limits_and_texts.Utf8Output.test_stop_hook_quoted_non_ascii_sentence_under_ascii_stdout_r3_a2_5",
+   "test_option_pipeline_scan_limits_and_texts.Utf8Output.test_gate_hooks_reconfigure_stdout_as_well"
+  ],
+  "K7": [
+   "test_option_pipeline_lib.GoldenAndReference.test_eighteen_denials_match_reference",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a14_events_decided_before_classification_carry_no_tier",
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_tier_hint_production_term"
+  ],
+  "K8": [
+   "test_option_pipeline_selfcheck_killers.Defects.test_t2_record_needs_the_three_distinct_directions"
+  ],
+  "P5.1-C": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_consent_pair_words",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a09_consent_words_match_as_whole_words",
+   "test_option_pipeline_lib.GoldenAndReference.test_eighteen_denials_match_reference",
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_consent_needs_yes_first_and_no_second"
+  ],
+  "P5.1-D": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_empty_question_list_is_decision"
+  ],
+  "P5.1-U": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_credential_class_shape",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_triggers_without_any_lesson_print_no_lessons_header",
+   "test_option_pipeline_lib.GoldenAndReference.test_synthetic_classes_match_reference"
+  ],
+  "P5.1-strict": [
+   "test_option_pipeline_lib.GoldenAndReference.test_eighteen_denials_match_reference"
+  ],
+  "P5.3-S4": [
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_last_ten_lessons_newest_first_and_ten_open_triggers",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_k32_rows_replaced_by_a_later_row_are_not_open_triggers_but_keep_their_lessons",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_entries_are_cut_at_200_characters_and_the_block_at_3000",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_new_id_named_by_superseded_by_replaces_the_old_id",
+   "test_option_pipeline_selfcheck_killers.ConductDetails.test_entries_and_block_are_cut_at_the_documented_limits",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "P5.3-V3": [
+   "test_option_pipeline_selfcheck_killers.SemanticRules.test_alternative_ids_must_be_unique",
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_identical_blocks_in_one_stop_count_once",
+   "test_option_pipeline_lib.SchemaParity.test_samples_give_the_same_verdicts_and_errors_as_check_schemas",
+   "test_option_pipeline_lib.SchemaParity.test_semantic_functions_equal_check_schemas",
+   "test_option_pipeline_lib.SchemaParity.test_v3_v4_partition",
+   "test_option_pipeline_stop_hook.TierInflation.test_unparsable_fence_is_v3_not_json"
+  ],
+  "P5.3-V4": [
+   "test_option_pipeline_lib.StopAnalysis.test_long_run_scope_is_since_the_last_block",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries",
+   "test_option_pipeline_lib.StopAnalysis.test_valid_variants_no_violation_and_records_counted",
+   "test_option_pipeline_lib.TranscriptPredicates.test_root_files_are_files_only_and_absolute_paths_are_relativised",
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_t0_bounds_are_five_files_and_one_directory",
+   "test_option_pipeline_lib.SchemaParity.test_every_decision_block_of_the_fixtures_validates"
+  ],
+  "P5.3-interactive": [
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_stop_hook.TierInflation.test_v4_blocks_headless_and_interactive_reports",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_interactive_blocks_once_like_headless",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_32_interactive_prose_question_blocks_once_then_allows"
+  ],
+  "P5.3-ledger": [
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_new_id_named_by_superseded_by_replaces_the_old_id",
+   "test_option_pipeline_lib.StopAnalysis.test_ledger_and_s4_selection_new_changed_and_corrections",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_same_id_redeclared_with_a_new_tier_is_one_decision_with_a_revision_link",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_distinct_questions_keep_distinct_counts",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_old_block_marked_superseded_by_an_unrelated_new_id_counts_once"
+  ],
+  "P5.3-notjson": [
+   "test_option_pipeline_stop_hook.TierInflation.test_unparsable_fence_is_v3_not_json"
+  ],
+  "P5.3-ref": [
+   "test_option_pipeline_stop_hook.PipelineRefResolution.test_invalid_record_blocks_v3",
+   "test_option_pipeline_stop_hook.PipelineRefResolution.test_record_of_another_session_blocks_v3",
+   "test_option_pipeline_stop_hook.PipelineRefResolution.test_ref_without_a_file_blocks_v3",
+   "test_option_pipeline_lib.StopAnalysis.test_long_run_scope_is_since_the_last_block",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries",
+   "test_option_pipeline_lib.StopAnalysis.test_valid_variants_no_violation_and_records_counted"
+  ],
+  "P5.4-bg": [
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_background_tasks_defer_s3b_but_not_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_background_tasks_defer_s3b_only",
+   "test_option_pipeline_lib.StopAnalysis.test_decisions_map_is_capped_at_200_and_counter_keeps_counting",
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_lib.StopAnalysis.test_ledger_and_s4_selection_new_changed_and_corrections"
+  ],
+  "P5.4-cond": [
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not"
+  ],
+  "P5.4-count": [
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_k32_rows_replaced_by_a_later_row_are_not_open_triggers_but_keep_their_lessons",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_lessons_and_open_revisit_triggers",
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_not_found_uses_whole_tail_and_flags_marker_lost",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_scopes_the_next_stop_and_counters_are_cumulative",
+   "test_option_pipeline_lib.TranscriptPredicates.test_touched_and_counts_match_builder"
+  ],
+  "P5.4-incomplete": [
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_numbered_choices_returned_by_a_subagent_trip_the_incomplete_check",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_d78_a_subagents_final_text_without_a_handback_call_is_read",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_d78_a_task_notification_return_trips_the_incomplete_check",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_prose_total_accumulates_across_stops",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_chain_flag_and_caps_still_apply"
+  ],
+  "P5.4-once": [
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_interactive_blocks_once_like_headless",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_one_record_for_many_returned_decisions_blocks_s3b_once"
+  ],
+  "P5.4-prose": [
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_stop_hook.MissingRef.test_t1_cases_block_v3_headless_once_then_release",
+   "test_option_pipeline_lib.StopAnalysis.test_no_block_and_prose_question_variants",
+   "test_option_pipeline_lib.StopAnalysis.test_capped_v3_does_not_hide_s3b_or_s5"
+  ],
+  "P5.4-ret": [
+   "test_option_pipeline_selfcheck_killers.StopS3b.test_two_subagent_returns_fire_s3b_without_decision_words",
+   "test_option_pipeline_lib.StopAnalysis.test_returned_decision_words_lower_the_subagent_return_threshold"
+  ],
+  "P5.4-retdec": [
+   "test_option_pipeline_lib.StopAnalysis.test_returned_decision_words_lower_the_subagent_return_threshold",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_a_background_agents_text_is_not_counted_twice",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_background_agent_message_in_a_text_block_is_a_returned_text",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_chain_flag_and_caps_still_apply",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_interactive_blocks_once_like_headless",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_numbered_choices_returned_by_a_subagent_trip_the_incomplete_check"
+  ],
+  "P5.4-tool": [
+   "test_option_pipeline_bash_writes.HookRepro.test_s3b_counts_subagent_write_commands",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only"
+  ],
+  "P5.5-interactive": [
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_stop_hook.TierInflation.test_v4_blocks_headless_and_interactive_reports",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_interactive_s3b_blocks_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_interactive_blocks_once_like_headless",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_32_interactive_prose_question_blocks_once_then_allows"
+  ],
+  "P5.5-key": [
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_firings_f1_f9_quotes_drive_the_hook",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_32_interactive_prose_question_blocks_once_then_allows",
+   "test_option_pipeline_stop_hook.ScopeFirstStop.test_r1_w11_33_credential_with_id_and_engineering_question_without_blocks_the_engineering_one"
+  ],
+  "P5.5-rule": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_firings_f1_f9_quotes_drive_the_hook",
+   "test_option_pipeline_stop_hook.FailurePaths.test_bypass_allows_silently_with_an_event_and_no_state",
+   "test_option_pipeline_stop_hook.FailurePaths.test_missing_or_unreadable_transcript_skips_s3_but_s5_still_runs",
+   "test_option_pipeline_stop_hook.FailurePaths.test_subagent_payload_without_session_id_uses_a_agent_id"
+  ],
+  "P5.6-active": [
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.MissingRef.test_capped_v3_does_not_hide_s3b_on_a_wakeup_stop_and_chain_flag_holds_the_restop",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_chain_flag_and_caps_still_apply",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_chain_flag_release_is_logged_as_chain_not_cap"
+  ],
+  "P5.6-bg": [
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_background_tasks_defer_s3b_but_not_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_background_tasks_defer_s3b_only",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "P5.6-caps": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_lib.StopAnalysis.test_capped_v3_does_not_hide_s3b_or_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only",
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b"
+  ],
+  "P5.6-first": [
+   "test_option_pipeline_lib.StopAnalysis.test_capped_v3_does_not_hide_s3b_or_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only",
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b",
+   "test_option_pipeline_stop_hook.MissingRef.test_t1_cases_block_v3_headless_once_then_release",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "P5.6-one": [
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.MissingRef.test_capped_v3_does_not_hide_s3b_on_a_wakeup_stop_and_chain_flag_holds_the_restop",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_chain_flag_and_caps_still_apply",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_chain_flag_release_is_logged_as_chain_not_cap"
+  ],
+  "P5.6-order": [
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_prose_question_sorts_before_schema_violation",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_stop_hook.TierInflation.test_declared_tier_below_the_rb_floor_is_v4_without_any_edits",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_selfcheck_killers.S5Rule.test_s5_match_takes_the_last_matching_line_of_the_window"
+  ],
+  "P5.6-state": [
+   "test_option_pipeline_selfcheck_killers.StateShape.test_state_field_validation",
+   "test_option_pipeline_lib.StateAndLock.test_scope_validity_rules",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_eighteen_denials_headless_denied_every_time_never_released_by_a_count",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_flood_of_lineages_all_denied_bounded_map",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_no_lineage_call_counts_only_the_session",
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_20_interactive_main_with_valid_credential_record_is_allowed"
+  ],
+  "P6-lock-scope": [
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_unreadable_or_missing_subagent_dir_is_ignored",
+   "test_option_pipeline_selfcheck_killers.LockScope.test_the_stop_hook_reads_and_validates_outside_the_lock",
+   "test_option_pipeline_selfcheck_killers.LockScope.test_the_auq_hook_reads_the_pipeline_record_outside_the_lock",
+   "test_option_pipeline_stop_hook.FailurePaths.test_missing_or_unreadable_transcript_skips_s3_but_s5_still_runs"
+  ],
+  "P7.1-event-write": [
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_lessons_also_in_the_short_text_and_for_subagents",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_interactive_subagent_text_keeps_the_relay_and_still_requires_the_record_r3_a2_4",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_subagent_start_gets_the_full_text_headless_and_the_subagent_text_interactive",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_the_embedded_example_is_one_minimal_valid_decision_block"
+  ],
+  "P7.2-decisions": [
+   "test_option_pipeline_lib.StopAnalysis.test_decisions_map_is_capped_at_200_and_counter_keeps_counting",
+   "test_option_pipeline_selfcheck_killers.StopDecideDetails.test_overflow_is_kept_between_stops_and_bounded",
+   "test_option_pipeline_selfcheck_killers.StateBounds.test_decision_map_bound"
+  ],
+  "P7.2-sid": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_invalid_session_ids_allow_and_write_nothing",
+   "test_option_pipeline_lib.AuqDecide.test_synthetic_cases",
+   "test_option_pipeline_lib.StateAndLock.test_effective_session_id",
+   "test_option_pipeline_lib.StateAndLock.test_session_id_cases",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_lessons_and_open_revisit_triggers",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_no_ledger_or_empty_ledger_gives_the_conduct_text_only"
+  ],
+  "P7.2-valid": [
+   "test_option_pipeline_selfcheck_killers.StateShape.test_state_field_validation",
+   "test_option_pipeline_lib.StateAndLock.test_scope_validity_rules",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_eighteen_denials_headless_denied_every_time_never_released_by_a_count",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_flood_of_lineages_all_denied_bounded_map",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_no_lineage_call_counts_only_the_session",
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_20_interactive_main_with_valid_credential_record_is_allowed"
+  ],
+  "P7.3-lock": [
+   "test_option_pipeline_lib.StateAndLock.test_concurrent_increments_are_serialised",
+   "test_option_pipeline_lib.StateAndLock.test_lock_is_removed_after_an_exception_in_the_body",
+   "test_option_pipeline_lib.StateAndLock.test_lock_times_out_on_a_fresh_lock_and_releases",
+   "test_option_pipeline_lib.StateAndLock.test_stale_lock_is_broken_calls_on_break_and_is_taken_r3_a2_1",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_held_lock_allows_with_error_and_is_left_alone",
+   "test_option_pipeline_lib.StateAndLock.test_lock_cases_fixture_matches_the_lock_protocol"
+  ],
+  "P7.4-effective": [
+   "test_option_pipeline_lib.PhaseThreeRerunLib.test_effective_ledger_keeps_one_row_per_decision",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_ledger_row_hidden_only_by_a_standing_replacement"
+  ],
+  "P7.4-events": [
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_entries_are_cut_at_200_characters_and_the_block_at_3000",
+   "test_option_pipeline_selfcheck_killers.ConductDetails.test_entries_and_block_are_cut_at_the_documented_limits"
+  ],
+  "P7.4-ledger": [
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_identical_blocks_in_one_stop_count_once",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_new_id_named_by_superseded_by_replaces_the_old_id",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_selfcheck_killers.ConductDetails.test_ledger_dedup_is_per_session",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a08_a_trigger_closes_only_when_its_successor_stands",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_k32_rows_replaced_by_a_later_row_are_not_open_triggers_but_keep_their_lessons"
+  ],
+  "P7.5-counters": [
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_a_background_agents_text_is_not_counted_twice",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d11_numbered_choices_returned_by_a_subagent_trip_the_incomplete_check",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_d78_a_subagents_final_text_without_a_handback_call_is_read",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_r4_d78_a_task_notification_return_trips_the_incomplete_check",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_subagent_edit_counts_feed_the_tool_counter_once_across_stops",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_scopes_the_next_stop_and_counters_are_cumulative"
+  ],
+  "P7.5-marker": [
+   "test_option_pipeline_lib.StopAnalysis.test_marker_scopes_the_next_stop_and_counters_are_cumulative",
+   "test_option_pipeline_stop_hook.MissingRef.test_t1_cases_block_v3_headless_once_then_release",
+   "test_option_pipeline_stop_hook.FailurePaths.test_marker_not_found_flags_marker_lost_and_uses_the_whole_tail",
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_long_run_does_not_trip_s3b_or_v4_across_wakeup_stops",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_subagent_edit_counts_feed_the_tool_counter_once_across_stops",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_not_found_uses_whole_tail_and_flags_marker_lost"
+  ],
+  "P7.5-shell": [
+   "test_option_pipeline_bash_writes.Parser.test_forms",
+   "test_option_pipeline_bash_writes.BashTouched.test_filters",
+   "test_option_pipeline_bash_writes.Parser.test_quoted_operator_dynamic_targets_and_cd",
+   "test_option_pipeline_bash_writes.AnalyzeStop.test_single_directory_shell_writes_stay_t0",
+   "test_option_pipeline_bash_writes.HookRepro.test_subagent_shell_writes_make_a_t0_block_v4",
+   "test_option_pipeline_bash_writes.BashTouched.test_relative_to_base_and_cwd"
+  ],
+  "P7.5-subedits": [
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_subagent_edits_belong_to_the_first_block_of_the_stop_only",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_subagent_edit_counts_feed_the_tool_counter_once_across_stops",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_subagent_offset_beyond_a_truncated_file_restarts_at_zero",
+   "test_option_pipeline_selfcheck_killers.LibDetails.test_partial_last_line_of_a_subagent_file_is_read_by_the_next_call",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_handback_text_in_the_subagent_file_counts_as_returned_text",
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_unreadable_or_missing_subagent_dir_is_ignored"
+  ],
+  "P7.5-tail": [
+   "test_option_pipeline_lib.TranscriptPredicates.test_read_tail_drops_partial_first_line_and_junk",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_dedup_by_session_and_id_keeps_the_last_line",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_entries_are_cut_at_200_characters_and_the_block_at_3000",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_k32_rows_replaced_by_a_later_row_are_not_open_triggers_but_keep_their_lessons",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_last_ten_lessons_newest_first_and_ten_open_triggers",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_lessons_also_in_the_short_text_and_for_subagents"
+  ],
+  "P7.5-v4scope": [
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a06_a_structured_edit_outside_the_project_is_not_a_task_file",
+   "test_option_pipeline_lib.StopAnalysis.test_long_run_scope_is_since_the_last_block",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_lib.TranscriptPredicates.test_root_files_are_files_only_and_absolute_paths_are_relativised"
+  ],
+  "P7.6-ownership": [
+   "test_option_pipeline_lib.PhaseThreeRerunLib.test_hook_owned_paths"
+  ],
+  "P7.7-abbrev": [
+   "test_option_pipeline_gate_k44.GateRuleK44.test_git_stash_is_allowed_and_git_clean_x_is_denied_r6_ta_2"
+  ],
+  "P7.7-allow": [
+   "test_option_pipeline_gate_k44.GateRuleK44.test_awk_is_an_interpreter_whose_program_text_is_not_judged_r6_ta_3"
+  ],
+  "P7.7-budget": [
+   "test_option_pipeline_gate_k44.GateRuleK44.test_main_starts_the_clock_at_hook_start_r6_ta_1",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_budget_exhaustion_is_judged_by_the_literal_scan_r6_ta_1",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_the_budget_fallback_does_not_raise_out_of_the_handler_r6_ta_1",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_the_deadline_is_checked_at_the_charge_point_and_in_the_scanner_r6_ta_1",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_the_deadline_is_disarmed_after_every_analysis_r6_ta_1",
+   "test_option_pipeline_gate_k44.GateRuleK44.test_over_the_cap_is_allowed_unless_it_holds_a_literal_owned_write_r6_ta_4"
+  ],
+  "P7.7-linear": [
+   "test_option_pipeline_gate_k44.GateRuleK44.test_the_stdin_shell_pass_judges_each_text_once_and_charges_its_index_r6_ta_1"
+  ],
+  "P8.3-r5-match": [
+   "test_option_pipeline_lib.AuqDecide.test_pipeline_record_never_releases_no_r5",
+   "test_option_pipeline_auq_hook.PipelineRelease.test_valid_record_no_longer_releases_r5_removed",
+   "test_option_pipeline_lib.AuqDecide.test_consent_class_has_no_shape_release",
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_flood_of_51_lineages_all_denied_bounded_map"
+  ],
+  "R0": [
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_stop_hook.FailurePaths.test_kill_switch_constant_disables_everything_silently",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_kill_switch_constant_disables_everything_silently"
+  ],
+  "R1": [
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_stop_hook.FailurePaths.test_bypass_allows_silently_with_an_event_and_no_state",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_bypass_allows_silently_with_a_bypass_event_only_for_the_exact_value"
+  ],
+  "R2": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_fault_points_allow_with_visible_error",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_conduct_hook.ErrorsAndSwitches.test_bypass_and_kill_switch_inject_nothing",
+   "test_option_pipeline_stop_hook.FailurePaths.test_lock_held_allows_with_error_event_and_leaves_the_lock",
+   "test_option_pipeline_stop_hook.FailurePaths.test_kill_switch_constant_disables_everything_silently",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_kill_switch_constant_disables_everything_silently"
+  ],
+  "R2b": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_invalid_session_ids_allow_and_write_nothing",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_lessons_and_open_revisit_triggers",
+   "test_option_pipeline_conduct_hook.LessonsBlock.test_no_ledger_or_empty_ledger_gives_the_conduct_text_only",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_every_source_headless_gets_the_full_text_with_the_session_id",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_every_source_interactive_gets_the_short_text_with_the_session_id",
+   "test_option_pipeline_conduct_hook.TextsAndModes.test_missing_or_invalid_session_id_still_injects_without_a_usable_id"
+  ],
+  "R5": [
+   "test_option_pipeline_lib.AuqDecide.test_pipeline_record_never_releases_no_r5",
+   "test_option_pipeline_auq_hook.PipelineRelease.test_valid_record_no_longer_releases_r5_removed",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_lib.AuqDecide.test_consent_class_has_no_shape_release",
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied"
+  ],
+  "R6": [
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_audit.SyntheticProject.test_caps_violation_detected_from_events"
+  ],
+  "R7": [
+   "test_option_pipeline_audit.SyntheticProject.test_caps_violation_detected_from_events",
+   "test_option_pipeline_audit.SyntheticProject.test_lineage_less_denies_use_only_the_session_cap_r3_a4_4",
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b"
+  ],
+  "R8": [
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_no_lineage_counts_the_session_only",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_no_lineage_call_counts_only_the_session",
+   "test_option_pipeline_lib.AuqDecide.test_synthetic_cases"
+  ],
+  "S3": [
+   "test_option_pipeline_lib.StopAnalysis.test_precedence_s5_before_v3_before_v4_before_s3b",
+   "test_option_pipeline_lib.StopAnalysis.test_background_tasks_defer_s3b_only",
+   "test_option_pipeline_lib.StopAnalysis.test_capped_v3_does_not_hide_s3b_or_s5",
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_lib.StopAnalysis.test_interactive_blocks_only_s5_and_s3b_and_reports_pending",
+   "test_option_pipeline_lib.StopAnalysis.test_missing_ref_blocks_v3_for_t1_t2_only"
+  ],
+  "S3b": [
+   "test_option_pipeline_lib.StopAnalysis.test_i58_shape_fires_s3b_and_records_variant_does_not",
+   "test_option_pipeline_bash_writes.HookRepro.test_s3b_counts_subagent_write_commands",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_not_found_uses_whole_tail_and_flags_marker_lost",
+   "test_option_pipeline_lib.StopAnalysis.test_marker_scopes_the_next_stop_and_counters_are_cumulative",
+   "test_option_pipeline_lib.TranscriptPredicates.test_touched_and_counts_match_builder",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session"
+  ],
+  "S4": [
+   "test_option_pipeline_stop_hook.ValidRuns.test_s4_event_for_a_correction_once",
+   "test_option_pipeline_lib.StopAnalysis.test_ledger_and_s4_selection_new_changed_and_corrections",
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks"
+  ],
+  "S5": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_selfcheck_killers.AnalyzeOrder.test_prose_question_sorts_before_schema_violation",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_one_block_per_chain_and_reset_by_a_fresh_stop",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_stop_firings_f1_f9_quotes_drive_the_hook",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups"
+  ],
+  "S6": [
+   "test_option_pipeline_stop_hook.FailurePaths.test_huge_transcript_keeps_the_final_message_and_flags_truncation",
+   "test_option_pipeline_stop_hook.FailurePaths.test_marker_not_found_flags_marker_lost_and_uses_the_whole_tail",
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_background_tasks_defer_s3b_but_not_s5",
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_i58_shape_with_a_record_allows_and_counts_it",
+   "test_option_pipeline_stop_hook.PhaseThreeRerun.test_d12_new_id_named_by_superseded_by_replaces_the_old_id",
+   "test_option_pipeline_stop_hook.ValidRuns.test_subagent_flag_in_events"
+  ],
+  "T5.2-2": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_consent_pair_words",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a09_consent_words_match_as_whole_words",
+   "test_option_pipeline_lib.GoldenAndReference.test_eighteen_denials_match_reference",
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_consent_needs_yes_first_and_no_second"
+  ],
+  "T5.2-4": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_credential_class_shape",
+   "test_option_pipeline_lib.GoldenAndReference.test_synthetic_classes_match_reference"
+  ],
+  "T5.2-5": [
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_consent_pair_words",
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_no_lineage_counts_the_session_only",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_selfcheck_killers.DecidedAmbiguities.test_a09_consent_words_match_as_whole_words"
+  ],
+  "T5.2-6": [
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_no_lineage_counts_the_session_only",
+   "test_option_pipeline_lib.AuqDecide.test_reworded_reask_is_a_new_lineage_and_is_never_released",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_no_lineage_call_counts_only_the_session",
+   "test_option_pipeline_lib.AuqDecide.test_synthetic_cases"
+  ],
+  "T5.2-7": [
+   "test_option_pipeline_lib.AuqDecide.test_pipeline_record_never_releases_no_r5",
+   "test_option_pipeline_auq_hook.PipelineRelease.test_valid_record_no_longer_releases_r5_removed",
+   "test_option_pipeline_lib.AuqDecide.test_consent_class_has_no_shape_release",
+   "test_option_pipeline_lib.AuqDecide.test_credential_headless_without_record_is_denied",
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_flood_of_51_lineages_all_denied_bounded_map"
+  ],
+  "T5.2-8": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence",
+   "test_option_pipeline_stop_hook.MissingRef.test_capped_v3_does_not_hide_s3b_on_a_wakeup_stop_and_chain_flag_holds_the_restop",
+   "test_option_pipeline_stop_hook.MissingRef.test_t1_cases_block_v3_headless_once_then_release",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_forged_high_session_counter_only_releases"
+  ]
+ },
+ "exempt": {
+  "P6-r5-order": "The R5 pipeline-record release was deleted, so there is no R5 left to order before R6 and R7; an out-of-scope question goes straight to the R8 deny (covered by R8).",
+  "F13": "Platform behaviour: the platform discards the output of a timed-out hook. The hook-side property (state durable before anything is printed) is covered by R8 mutant A21.",
+  "K2": "Appendix A fuzzy candidate is deferred by K1; no shipped code reads the threshold, so there is no behaviour to test (the golden lineage tests pin the shipped exact hash).",
+  "K33": "A cut: the clock-skew test row and its fixture were removed as vacuous; there is no behaviour left to test (the caps are counters, covered by the cap rules).",
+  "K50": "Superseded by K52: K50 accepted the gap that no SubagentStop registration of an option-pipeline hook exists; stop-gate.py is now registered for SubagentStop (no matcher, every subagent type, timeout 15), so the K50 gap no longer exists. The subagent-stop behaviour is covered by test_r1_w11_36_subagent_stop_ask_user_without_record_blocks_once_with_record_allows; the main Stop reads subagent transcripts (K31), covered by its own rules.",
+  "T5.2-1": "Superseded by design 17 (OP-1): an interactive credential question is no longer allowed silently by its shape; it needs its own record like every other question, so the row's behaviour no longer exists. The design doc table of section 5.2 now describes the scope-first rows (interactive main U, C and D); the scope-first rules K14 and K30 cover the replacement behaviour.",
+  "T5.2-3": "Superseded by design 17 (OP-1): class D has no separate interactive rule; every interactive question goes through the one scope-first gate (K48 and the scope-first tests). The design doc table of section 5.2 now describes the scope-first rows (interactive main D: as interactive main C)."
+ },
+ "manual": {
+  "F11": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_concurrent_calls_count_every_deny_once",
+   "test_option_pipeline_lib.StateAndLock.test_concurrent_increments_are_serialised"
+  ],
+  "F3": [
+   "test_option_pipeline_auq_hook.StateAndErrors.test_library_import_failure_is_a_visible_error_and_allows",
+   "test_option_pipeline_auq_hook.StateAndErrors.test_helper_import_failure_prints_the_bare_error_and_allows"
+  ],
+  "F6": [
+   "test_option_pipeline_lib.StateAndLock.test_state_cases"
+  ],
+  "F8": [
+   "test_option_pipeline_auq_hook.PipelineRelease.test_forged_high_counters_never_release",
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_forged_high_session_counter_only_releases"
+  ],
+  "K1": [
+   "test_option_pipeline_lib.GoldenAndReference.test_golden_lineage_hashes_and_tokens",
+   "test_option_pipeline_fixtures.GoldenLineage.test_golden_hashes_and_tokens"
+  ],
+  "K13": [
+   "test_option_pipeline_lib.GoldenAndReference.test_synthetic_classes_match_reference",
+   "test_option_pipeline_selfcheck_killers.QuestionClass.test_credential_class_shape"
+  ],
+  "K14": [
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_answers_object_is_ignored",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_credential_in_headless_without_record_is_denied",
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_29_headless_main_with_secret_record_is_allowed_with_no_answerer_context"
+  ],
+  "K15": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_s5_blocks_even_when_stop_hook_active_is_true_on_the_first_stop",
+   "test_option_pipeline_stop_hook.MissingRef.test_capped_v3_does_not_hide_s3b_on_a_wakeup_stop_and_chain_flag_holds_the_restop"
+  ],
+  "K19": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_no_block_variant_blocks_s3b_once_per_session",
+   "test_option_pipeline_stop_hook.I58AndLongRuns.test_i58_shape_blocks_s3b_on_activity"
+  ],
+  "K22": [
+   "test_option_pipeline_auq_hook.PipelineRelease.test_valid_record_no_longer_releases_r5_removed"
+  ],
+  "K24": [
+   "test_option_pipeline_stop_hook.FailurePaths.test_lock_held_allows_with_error_event_and_leaves_the_lock"
+  ],
+  "K27": [
+   "test_option_pipeline_stop_hook.SubagentVisibility.test_subagent_edit_counts_feed_the_tool_counter_once_across_stops"
+  ],
+  "K28": [
+   "test_option_pipeline_lib.TranscriptPredicates.test_human_prompt_parity_with_builder",
+   "test_option_pipeline_lib.StopAnalysis.test_lookalike_user_entries_are_not_boundaries"
+  ],
+  "K29": [
+   "test_option_pipeline_audit.SyntheticProject.test_s5_final_question_m2_m3_m4"
+  ],
+  "K30": [
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_29_headless_main_with_secret_record_is_allowed_with_no_answerer_context"
+  ],
+  "K4": [
+   "test_option_pipeline_stop_hook.ValidRuns.test_ledger_lineage_is_decision_lineage_and_dedups_on_replay",
+   "test_option_pipeline_stop_hook.PipelineRefResolution.test_valid_records_of_this_session_resolve_and_each_ref_is_checked"
+  ],
+  "K5": [
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups",
+   "test_option_pipeline_lib.StopAnalysis.test_one_block_per_chain_and_reset_by_a_fresh_stop"
+  ],
+  "K51": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once"
+  ],
+  "K9": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence",
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_interactive_blocks_s5_once"
+  ],
+  "P5.1-noP": [
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_answers_object_is_ignored",
+   "test_option_pipeline_fixtures.AuqExpectations.test_answers_never_make_a_prefilled_class"
+  ],
+  "P5.5-headless": [
+   "test_option_pipeline_stop_hook.CompletenessAndProse.test_prose_question_blocks_s5_once_per_sentence"
+  ],
+  "P5.6-release": [
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_caps_hold_across_wakeups"
+  ],
+  "P5.6-wake": [
+   "test_option_pipeline_stop_hook.MultipleStopsPerRun.test_one_block_per_chain_and_reset_by_a_fresh_stop"
+  ],
+  "P6-lock-scope": [
+   "test_option_pipeline_lib.StateAndLock.test_concurrent_increments_are_serialised",
+   "test_option_pipeline_lib.StateAndLock.test_lock_is_removed_after_an_exception_in_the_body"
+  ],
+  "P6-termination": [
+   "test_option_pipeline_selfcheck_model.ModelAgainstHooks.test_seeds_0_to_43_match_real_hooks",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_flood_of_lineages_all_denied_bounded_map"
+  ],
+  "P7.5-human": [
+   "test_option_pipeline_lib.TranscriptPredicates.test_human_prompt_parity_with_builder"
+  ],
+  "P8.2-block-n": [
+   "test_option_pipeline_lib.AuqDecide.test_eighteen_denials_headless_deny_every_time_no_cap",
+   "test_option_pipeline_lib.AuqDecide.test_no_lineage_counts_the_session_only"
+  ],
+  "S1": [
+   "test_option_pipeline_auq_hook.InteractiveBehaviour.test_every_fixture_question_is_denied_with_the_closed_list"
+  ],
+  "S2": [
+   "test_option_pipeline_auq_hook.ScopeFirst.test_r1_w11_29_headless_main_with_secret_record_is_allowed_with_no_answerer_context",
+   "test_option_pipeline_auq_hook.HeadlessBehaviour.test_eighteen_denials_headless_denied_every_time_never_released_by_a_count"
+  ]
+ },
+ "tags": {
+  "BASH_CMDS_MAX": [
+   "CONST:BASH_CMDS_MAX"
+  ],
+  "BASH_WRITES_ENABLED": [
+   "CONST:BASH_WRITES_ENABLED"
+  ],
+  "DECISIONS_MAX": [
+   "P7.2-decisions"
+  ],
+  "H-equivalence": [
+   "K11"
+  ],
+  "LINEAGE_CAP": [
+   "CONST:LINEAGE_CAP"
+  ],
+  "LOCK_TIMEOUT_MS": [
+   "CONST:LOCK_TIMEOUT_MS"
+  ],
+  "OPTION_PIPELINE_ENABLED": [
+   "CONST:OPTION_PIPELINE_ENABLED"
+  ],
+  "PIPELINE_REL_LINEAGE": [
+   "CONST:PIPELINE_REL_LINEAGE"
+  ],
+  "PIPELINE_REL_SESSION": [
+   "CONST:PIPELINE_REL_SESSION"
+  ],
+  "PROSE_MIN": [
+   "CONST:PROSE_MIN",
+   "P5.4-prose"
+  ],
+  "S3b-event": [
+   "S3b"
+  ],
+  "S3b-key": [
+   "P5.6-caps"
+  ],
+  "SESSION_CAP": [
+   "CONST:SESSION_CAP"
+  ],
+  "STATE_MAX_BYTES": [
+   "P7.2-valid"
+  ],
+  "STOP_KEY_CAP": [
+   "CONST:STOP_KEY_CAP"
+  ],
+  "STOP_SESSION_CAP": [
+   "CONST:STOP_SESSION_CAP"
+  ],
+  "SUBRET_MIN": [
+   "CONST:SUBRET_MIN",
+   "P5.4-ret"
+  ],
+  "SUBRET_MIN_DECISION": [
+   "CONST:SUBRET_MIN_DECISION",
+   "P5.4-retdec"
+  ],
+  "TAIL_BYTES": [
+   "CONST:TAIL_BYTES",
+   "P7.5-tail"
+  ],
+  "TOOL_MIN": [
+   "CONST:TOOL_MIN",
+   "P5.4-tool"
+  ],
+  "U-allow": [
+   "T5.2-1",
+   "T5.2-4"
+  ],
+  "V3": [
+   "P5.3-V3"
+  ],
+  "V4": [
+   "P5.3-V4"
+  ],
+  "a-fallback": [
+   "R2b"
+  ],
+  "bash-feed": [
+   "P7.5-shell"
+  ],
+  "bash-parse": [
+   "P7.5-shell"
+  ],
+  "bash-rel": [
+   "P7.5-shell"
+  ],
+  "bg": [
+   "P5.6-bg",
+   "P5.4-bg"
+  ],
+  "block": [
+   "S3"
+  ],
+  "block-event": [
+   "S3"
+  ],
+  "block-output": [
+   "S3"
+  ],
+  "bullet": [
+   "P5.5-rule"
+  ],
+  "bypass": [
+   "R1",
+   "F1",
+   "K10"
+  ],
+  "cap-context": [
+   "R6",
+   "R7"
+  ],
+  "cap-event": [
+   "T5.2-8"
+  ],
+  "chain": [
+   "P5.6-one",
+   "P5.6-active"
+  ],
+  "chain-reset": [
+   "P5.6-active"
+  ],
+  "choice-word": [
+   "P5.5-rule",
+   "K25"
+  ],
+  "class-C": [
+   "P5.1-C",
+   "T5.2-2",
+   "T5.2-5"
+  ],
+  "class-U": [
+   "P5.1-U",
+   "T5.2-4"
+  ],
+  "class-default": [
+   "P5.1-D"
+  ],
+  "class-order": [
+   "P5.1-strict"
+  ],
+  "conduct-text": [
+   "K16",
+   "K21"
+  ],
+  "count": [
+   "P5.4-count"
+  ],
+  "counters": [
+   "P7.5-counters"
+  ],
+  "decisions": [
+   "P5.3-ledger"
+  ],
+  "decisions-cap": [
+   "P7.2-decisions"
+  ],
+  "dedup": [
+   "P7.4-ledger"
+  ],
+  "deny": [
+   "T5.2-5",
+   "T5.2-6"
+  ],
+  "deny-event": [
+   "T5.2-6"
+  ],
+  "dir-count": [
+   "P5.3-V4"
+  ],
+  "effective": [
+   "P7.4-effective"
+  ],
+  "effective-count": [
+   "P7.4-effective"
+  ],
+  "empty": [
+   "P5.5-rule"
+  ],
+  "entry-limit": [
+   "P7.4-events"
+  ],
+  "event": [
+   "P7.4-events"
+  ],
+  "events": [
+   "P7.1-event-write"
+  ],
+  "fail-open": [
+   "F2",
+   "R2"
+  ],
+  "fence": [
+   "P5.5-rule"
+  ],
+  "file-count": [
+   "P5.3-V4"
+  ],
+  "first-uncapped": [
+   "P5.6-first"
+  ],
+  "first-v3": [
+   "P5.6-first"
+  ],
+  "first-v4": [
+   "P5.6-first"
+  ],
+  "floor": [
+   "P5.3-V4"
+  ],
+  "header": [
+   "P5.1-U"
+  ],
+  "headless": [
+   "K11"
+  ],
+  "hook-owned": [
+   "P7.6-ownership"
+  ],
+  "incomplete": [
+   "P5.4-incomplete",
+   "K32"
+  ],
+  "interactive": [
+   "K21",
+   "P5.3-interactive",
+   "P5.5-interactive"
+  ],
+  "invalid-state": [
+   "F7",
+   "P7.2-valid"
+  ],
+  "key": [
+   "P5.5-key"
+  ],
+  "key-cap": [
+   "CONST:STOP_KEY_CAP",
+   "P5.6-caps"
+  ],
+  "kill-switch": [
+   "R0",
+   "F1"
+  ],
+  "last-message": [
+   "P5.5-rule"
+  ],
+  "ledger": [
+   "P5.3-ledger",
+   "P7.4-ledger"
+  ],
+  "lesson-count": [
+   "P5.3-S4"
+  ],
+  "lessons-limit": [
+   "P5.3-S4"
+  ],
+  "lineage-cap": [
+   "R6",
+   "T5.2-8"
+  ],
+  "lock": [
+   "P7.3-lock",
+   "F5"
+  ],
+  "marker": [
+   "P7.5-marker"
+  ],
+  "mut-tools": [
+   "P5.4-count"
+  ],
+  "not-json": [
+   "P5.3-notjson"
+  ],
+  "nudge-U": [
+   "T5.2-1"
+  ],
+  "nudge-context": [
+   "T5.2-2",
+   "T5.2-3"
+  ],
+  "nudge-event": [
+   "T5.2-2",
+   "T5.2-3"
+  ],
+  "offsets": [
+   "P7.5-counters"
+  ],
+  "once-per-session": [
+   "P5.4-once"
+  ],
+  "order": [
+   "P5.6-order"
+  ],
+  "overflow": [
+   "P7.2-decisions"
+  ],
+  "pipeline": [
+   "T5.2-7",
+   "P8.3-r5-match"
+  ],
+  "pipeline-event": [
+   "T5.2-7"
+  ],
+  "pipeline_ref": [
+   "P5.3-ref"
+  ],
+  "prose": [
+   "P5.4-prose"
+  ],
+  "question-mark": [
+   "P5.5-rule"
+  ],
+  "record-read": [
+   "P8.3-r5-match"
+  ],
+  "records": [
+   "P5.4-cond"
+  ],
+  "rel-path": [
+   "P7.5-v4scope"
+  ],
+  "released-by": [
+   "K3"
+  ],
+  "ret-decision": [
+   "P5.4-retdec"
+  ],
+  "rets": [
+   "P5.4-ret"
+  ],
+  "returned": [
+   "P5.4-retdec"
+  ],
+  "root-file": [
+   "P5.3-V4"
+  ],
+  "s3b-flag": [
+   "P5.4-once"
+  ],
+  "s3b-skip": [
+   "P5.4-bg"
+  ],
+  "semantic": [
+   "P5.3-V3"
+  ],
+  "session-cap": [
+   "R7",
+   "T5.2-8"
+  ],
+  "session-id": [
+   "R2b",
+   "P7.2-sid"
+  ],
+  "shape-event": [
+   "R4"
+  ],
+  "sid": [
+   "P7.2-sid",
+   "F4"
+  ],
+  "state": [
+   "P7.2-valid",
+   "P5.6-state"
+  ],
+  "sub-bash": [
+   "P7.5-shell"
+  ],
+  "sub-files": [
+   "P7.5-subedits"
+  ],
+  "sub-read": [
+   "P7.5-subedits"
+  ],
+  "subagents": [
+   "P7.5-subedits"
+  ],
+  "supersedes": [
+   "P7.4-ledger",
+   "P5.3-S4"
+  ],
+  "tail": [
+   "P7.5-tail"
+  ],
+  "tier": [
+   "K23"
+  ],
+  "tier-floor": [
+   "K23"
+  ],
+  "tier-hint": [
+   "K7"
+  ],
+  "tools": [
+   "P5.4-tool"
+  ],
+  "transcript": [
+   "F12"
+  ],
+  "transcript-missing": [
+   "F12"
+  ],
+  "trigger-count": [
+   "P5.4-count"
+  ],
+  "triggers": [
+   "P5.4-count"
+  ],
+  "v-then-v4": [
+   "P5.6-order"
+  ],
+  "window": [
+   "P7.5-v4scope",
+   "K20"
+  ],
+  "write": [
+   "F10"
+  ]
+ }
+}

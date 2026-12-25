@@ -1,0 +1,5 @@
+error: `model="model-agnostic"` and `model="server-bound"` are each mutually exclusive with specific model names; pick one path (ADR-4 §7; `laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md` R2 follow-ups for `server-bound`)
+  --> tests/ui/rule2_model_agnostic_mix.rs:14:13
+   |
+14 |     model = "model-agnostic,qwen3-8b"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^

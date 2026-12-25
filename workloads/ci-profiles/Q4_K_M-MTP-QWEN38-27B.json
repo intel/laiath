@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, MTP-enabled perf sweep (ADR-008 Phase 5). Same base config as Q4_K_M-PERF-QWEN38-27B.json (the AR-only profile) with --no-mtp dropped: the MTP NextN head is embedded in this GGUF at blk.64 (dense FFN, not MoE), auto-detected and auto-loaded by the engine at startup with no --mtp-gguf needed (unlike the incumbent Qwen3.6-35B-A3B, whose MTP head ships as a separate file). 1K throughput is GATED (>= 5.6 tok/s per ADR-008 2.2/2.3); 32K is RECORDED ONLY, not gated (ADR-007's Phase 5 already proved 32K is GDN/FA-bound, not weight-streaming-bound, so MTP's weight-streaming amortization does not move that number - see ADR-008 2.3). --prefill-chunk-size override REMOVED 2026-08-21: two fixes landed (MTP's acquire_bp_scratch no longer donor_cap-clamps; and Qwen35Dense's shared_act aliases shared_gate_out, saving ~285MB) and were verified on-device at the arch-default chunk=4096, 32K ctx, MTP on, 2 clean runs: peak_vram=26084.9 MB (/v1/metrics laiath_peak_vram_bytes=27352038316), no crash/OOM/TDR, mtp_accept_rate=0.9463 both runs, old 'clamping to donor_cap' warning confirmed absent. NOTE: 26084.9 MB is still ~53 MB over the nominal 26032 MB device budget on paper; both runs did not OOM because this is a UMA/shared-memory iGPU platform where over-budget allocations spill into system RAM rather than hard-failing - on a discrete-GPU deployment with a hard VRAM ceiling this residual ~53MB could still OOM. The remaining gap is the MAIN model's own shared_up_out buffer (ADR-009 Phase 2b territory, not yet touched) - re-add --prefill-chunk-size 2048 here if a discrete-GPU target surfaces an OOM at chunk=4096.",
+  "server_args": "--max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "MTP",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.8-27B-Q4_K_M"
+}

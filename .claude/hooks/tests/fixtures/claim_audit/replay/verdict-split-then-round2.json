@@ -1,0 +1,105 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "verdict",
+    "c1",
+    "s1:main",
+    {
+     "model": "claude-opus-4",
+     "prompt_ok": true,
+     "reason": "because store.py:12 says so",
+     "revision": 1,
+     "round": 2,
+     "seat": "b1",
+     "verdict": "CONFIRM"
+    },
+    1100.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q",
+     "a.py:3"
+    ],
+    "label": "c1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1010.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "M",
+     "detail": "x",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "a1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1003.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "a3",
+    "verdict": "INSUFFICIENT"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1004.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "a4",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "verdict-split-then-round2",
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "b1",
+  "agent_type": "claim-reviewer",
+  "model": "claude-opus-4",
+  "prompt": "claim_ids: c1\nround: 2\n\n--- claim c1 revision 1 ---\nclaim: the cache is bounded\nevidence:\n- cmd:pytest -q\n- a.py:3",
+  "report": "### Claim ID: c1\n\n### Verdict\nCONFIRM\n\n### Reasoning\nbecause store.py:12 says so\n\n",
+  "session_id": "s1"
+ },
+ "title": "R-14: a split round 1 opens round 2; a round 2 verdict carrying the cmd check is credited"
+}

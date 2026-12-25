@@ -1,0 +1,130 @@
+# LAIATH supported models: the single index for docs/models/ and the input to
+# the research-cycle script (Hugging Face related-weights search).
+#
+# The source of truth is the set of GGUF files in the maintainers' model directory
+# ($LAIATH_MODEL_DIR). Re-sync this file when that set changes.
+# Last synced: 2026-11-13 (mmproj vision projectors omitted); the folders added after
+# that date (inkling2-mini, qwen38-flash-next, qwen4-35b-a3b, ternary-bonsai-2.5-27b)
+# list the GGUF named in their own requirements docs.
+#
+# Per model:
+#   name       short label (also a search term for drafter repos)
+#   folder     docs/models/<folder>/ holding its docs; null = none yet
+#   hf_repo    upstream base repo for the HF `base_model:` relation
+#              (`# verify` = guessed from the model directory name)
+#   served     served GGUFs, with their quant (the quant a
+#              candidate's trained precision is compared against)
+#   have       related weights already shipped (compare before calling a new
+#              drafter/adapter a gap)
+#   search     extra name-search terms for repos that don't link base_model
+#   doc_gaps   what docs/models/<folder>/ still lacks (compared with the model requirements template)
+models:
+  - name: Qwen3.6-35B-A3B
+    folder: qwen3.6-35b-a3b
+    hf_repo: Qwen/Qwen3.6-35B-A3B
+    served: [Qwen3.6-35B-A3B-UD-Q4_K_M, qwen3.6-35b-Q4_0-pure]
+    quants: [UD-Q4_K_M, Q4_0]
+    have: [MTP (UD-Q4_K_M, Q4_0-pure), "pruned v1/v2 variants"]
+    search: [Qwen3.6-35B-A3B]
+    doc_gaps: >-
+      requirements.md still says "Q2_K through Q8_0" (a design analysis of quants
+      LAIATH does not serve). Only the MTP analysis is quant-agnostic enough to
+      cite.
+  - name: Qwen3.8-27B
+    folder: qwen3.8-27b
+    hf_repo: Qwen/Qwen3.8-27B            # confirmed (base_model tag of unsloth/Qwen3.8-27B-GGUF)
+    served: [Qwen3.8-27B-Q4_K_M]
+    quants: [Q4_K_M]
+    have: [DFlash2 (Q4_K_M; src incoai/Qwen3.8-27B-DFlash2), DSpine-b16 (Q4_K_M; src aj9o9/Qwen3.8-27B-DSpine-b16-GGUF), dspark (src RadixArk/Qwen3.8-27B-DSpark)]
+    search: [Qwen3.8-27B]
+    doc_gaps: >-
+      requirements.md written 2026-11-13 from the local model files, the repo and upstream pages; lacks merge
+      PR, first-E2E log, loader function names, correctness claims. Open: base file
+      Qwen3.8-27B-Q4_K_M.gguf is not in unsloth/Qwen3.8-27B-GGUF (see doc section 1).
+  - name: gemma-4-26B-A4B-it
+    folder: gemma-4-26b-a4b-it
+    hf_repo: google/gemma-4-26B-A4B-it   # verify
+    served: [gemma-4-26B-A4B-it-UD-Q4_K_M]
+    quants: [UD-Q4_K_M]
+    have: [MTP]
+    search: [gemma-4-26B-A4B-it]
+    doc_gaps: only the MTP roofline analysis and capabilities.json exist; no requirements.md
+  - name: MiniCPM-V-4.7-35B-A3B
+    folder: MiniCPM-V-4.7-35B-A3B
+    hf_repo: openbmb/MiniCPM-V-4.7-35B-A3B   # confirmed (GGUF repo openbmb/MiniCPM-V-4.7-35B-A3B-gguf)
+    served: [MiniCPM-V-4_7-35B-A3B-Q4_K_M]
+    quants: [Q4_K_M]
+    have: []
+    upstream_not_served: ["DSpark drafter (openbmb/MiniCPM-V-4.7-35B-A3B-DSpark-gguf, Q4_K_M 237 MB; not in the model directory)"]
+    search: [MiniCPM-V-4_7]
+    doc_gaps: null
+  - name: NVIDIA-Nemotron-3.5-Bolt-74B-A9B
+    folder: nemotron-3.5-bolt-74b
+    hf_repo: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    served: [NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB, "...-24GB-LiLiCorr"]
+    quants: ["24GB build", LiLiCorr]
+    have: []
+    search: [Nemotron-3.5-Bolt]
+    doc_gaps: >-
+      roofline-analysis.md is DRAFT and there is no nemotron-3.5-bolt-74b.requirements.md
+      in the folder
+  - name: MiniCPM5-15B-A2.5B
+    folder: minicpm5-15b-a25b
+    hf_repo: null                        # upstream repo not recorded in the folder (hf_url there is the openbmb org)
+    served: [MiniCPM5-15B-A2.5B Q3_K]
+    quants: [Q3_K]
+    have: []
+    search: [MiniCPM5]
+    status: enable in progress (requirements.md formats[].status IN_PROGRESS)
+    doc_gaps: >-
+      weight licence unconfirmed; weights hash pinned when the enable lands
+  - name: MiniCPM5-2B
+    folder: minicpm5-2b
+    hf_repo: openbmb/MiniCPM5-2B
+    served: [MiniCPM5-2B-Q4_K_M]
+    quants: [Q4_K_M]
+    have: []
+    search: [MiniCPM5-2B]
+    status: S1 quality stage (GGUF arch llama; max_concurrent 1; AR decode, chat template, tool calls, thinking split, /v1/completions, 128K context; no MTP, no spec decode)
+    doc_gaps: >-
+      requirements.md written 2026-11-29 from the S1 sweep records; lacks merge PR,
+      concurrent-session support, and a stable (bit-reproducible) dense prefill.
+
+  - name: Inkling-2-Mini
+    folder: inkling2-mini
+    hf_repo: null                        # upstream base repo not recorded
+    served: [Inkling-2-Mini-UD-Q4_K_M]
+    quants: [UD-Q4_K_M]
+    have: ["dspark drafter (Q8_0, BF16; out of stage-1 scope)"]
+    search: [Inkling-2-Mini]
+    doc_gaps: see the Status line of the requirements doc
+  - name: Qwen3.8-Flash-Next
+    folder: qwen38-flash-next
+    hf_repo: null                        # no HF page recorded
+    served: [Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS]
+    quants: [IQ2_XS]
+    have: []
+    search: [Qwen3.8-Flash-Next]
+    doc_gaps: no public weight source recorded
+  - name: Qwen4-35B-A3B
+    folder: qwen4-35b-a3b
+    hf_repo: Qwen/Qwen4-35B-A3B          # verify
+    served: [Qwen4-35B-A3B-UD-Q4_K_M]
+    quants: [UD-Q4_K_M]
+    have: []
+    search: [Qwen4-35B-A3B]
+    doc_gaps: the GGUF repo URL is not recorded
+  - name: Ternary-Bonsai-2.5-27B
+    folder: ternary-bonsai-2.5-27b
+    hf_repo: null                        # upstream repo not pinned
+    served: [Ternary-Bonsai-2.5-27B-PTQ1_0-mtp]
+    quants: [PTQ1_0]
+    have: []
+    search: [Ternary-Bonsai]
+    doc_gaps: upstream repo and weight licence not recorded
+
+# Rule: a model not listed here has no docs/models folder.
+# Removed 2026-11-13 (no longer served): Qwen3.5-9B (two folders), MiniCPM-o-4.5,
+# gemma-4-E4B, Qwen3-8B (+ z-lab DFlash-b16 draft; its registry/DFlash-doc
+# evidence links were dropped). Recover with
+# `git log --diff-filter=D -- docs/models`.

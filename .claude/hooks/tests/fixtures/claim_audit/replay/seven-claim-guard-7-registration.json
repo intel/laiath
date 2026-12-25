@@ -1,0 +1,46 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "With the fix on the working tree, V09 passed (exit 0, 7 `kv_host_store` tests ok including `gather_blocks_into_layout_and_bounds`). The impacted cases V01 (2 passes) and",
+     "evidence": [
+      "cmd:rg -n working laiath/crates"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "seven-claim-guard-7",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "seven-claim-guard-7-registration",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"seven-claim-guard-7\", \"claim\": \"With the fix on the working tree, V09 passed (exit 0, 7 `kv_host_store` tests ok including `gather_blocks_into_layout_and_bounds`). The impacted cases V01 (2 passes) and\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:rg -n working laiath/crates\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "source_claim_id": "debug-20261014T111334Z-bca41679",
+ "tool": "Skill"
+}

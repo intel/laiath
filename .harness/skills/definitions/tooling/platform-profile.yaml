@@ -1,0 +1,21 @@
+---
+id: S-600
+name: "platform-profile"
+description: "Use when a measured platform profile is needed: platform_profile.py measure runs bandwidth and XMX probes through an ExecTarget (local or remote:<ssh alias>); windows and linux targets are measured (linux: ssh target `remote:<user@host> --os linux`); a target os other than windows or linux is refused unless the user supplies platform data; the profile is trusted:false until a live run meets the trust rule, and the user confirms it once."
+domain: testing
+scope:
+  read:
+    - "docs/architecture/capability-model.md"
+    - ".laiath/scripts/platform_profile.py"
+    - ".laiath/scripts/exec_target.py"
+  write: []
+prerequisites:
+  tools:
+    - "python .laiath/scripts/platform_profile.py measure --id <id> --kind dGFX"
+    - "python .laiath/scripts/platform_profile.py confirm <id>"
+tags:
+  - platforms
+  - exec-target
+status: active
+source: "docs/architecture/capability-model.md"
+---

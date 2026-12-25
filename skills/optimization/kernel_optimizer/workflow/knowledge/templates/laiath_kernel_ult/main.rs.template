@@ -1,0 +1,215 @@
+//! Generated kernel ULT for {{KERNEL_NAME}} (benchmark_agent).
+//!
+//! Standalone, self-contained: dynamically loads the already-built pipeline
+//! kernel DLL at runtime (LoadLibraryW/GetProcAddress) -- no crate
+//! dependency on the pipeline, no build.rs link step, no rebuild triggered.
+//! Follows LAIATH's own ULT convention
+//! (laiath/crates/laiath-kernels/tests/q8_0_dpas_vs_onednn_gemm_ult.rs):
+//! WARMUP + ITERS with a median-of-N timing helper, correctness via
+//! max-rel-err / cosine-sim against a supplied reference output.
+//!
+//! Fill in every {{PLACEHOLDER}} below for the specific kernel under test.
+//! The FFI signature block (function-pointer type + call-site args) is
+//! necessarily kernel-specific -- shown here for the real Q8_0 SOA bf16-in
+//! decode matvec `laiath_esimd_dequant_matvec_q8_0_soa_bf16in(scales: *const
+//! u8, values: *const u8, input: *const u16, output: *mut f32, nrows: i32,
+//! ncols: i32) -> i32` as the concrete worked example (two separate weight
+//! buffers -- scales + values -- not one packed blob, and a bf16 input, not
+//! f32); adjust the type alias, the `GetProcAddress` cast, and the
+//! call-site args for a different signature (from `meta.baseline`'s FFI
+//! info, or the AB-test candidate's).
+
+use std::ffi::{c_void, CString};
+use std::fs;
+use std::time::Instant;
+
+const WARMUP: usize = 20;
+const ITERS: usize = 500;
+
+const DLL_PATH: &str = r"{{DLL_PATH}}"; // e.g. laiath/target/release/laiath_kernels.dll
+const KERNEL_SYMBOL: &str = "{{KERNEL_SYMBOL}}"; // e.g. laiath_esimd_dequant_matvec_q8_0_soa_bf16in
+const SYNC_SYMBOL: &str = "laiath_gpu_sync"; // exported by laiath-kernels/src/gpu.rs
+
+const SCALES_BIN: &str = r"{{SCALES_BIN_PATH}}";
+const VALUES_BIN: &str = r"{{VALUES_BIN_PATH}}";
+const INPUT_BIN: &str = r"{{INPUT_BIN_PATH}}"; // bf16 (u16-encoded)
+const OUTPUT_BIN: &str = r"{{OUTPUT_BIN_PATH}}"; // fp32 reference output to check against
+const NROWS: i32 = {{NROWS}};
+const NCOLS: i32 = {{NCOLS}};
+const TOLERANCE_METRIC: &str = "{{TOLERANCE_METRIC}}"; // max_rel_err | max_abs_err | cosine_sim
+const TOLERANCE_VALUE: f64 = {{TOLERANCE_VALUE}};
+
+// ---- Windows dynamic loading (kernel32; no external crate needed) ----
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn LoadLibraryW(name: *const u16) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const i8) -> *mut c_void;
+}
+
+fn load_library(path: &str) -> *mut c_void {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let h = unsafe { LoadLibraryW(wide.as_ptr()) };
+    assert!(!h.is_null(), "LoadLibraryW failed for {path} (GetLastError not surfaced by this minimal wrapper -- check the path exists and the DLL's own dependencies are on PATH)");
+    h
+}
+
+fn get_proc(lib: *mut c_void, name: &str) -> *mut c_void {
+    let c_name = CString::new(name).unwrap();
+    let p = unsafe { GetProcAddress(lib, c_name.as_ptr()) };
+    assert!(!p.is_null(), "GetProcAddress failed for symbol '{name}'");
+    p
+}
+
+// {{PLACEHOLDER}}: adjust this type alias to match the real FFI signature.
+// NOTE: the kernel is an ESIMD/SYCL kernel that dereferences these pointers
+// ON-DEVICE inside its own queue.submit/parallel_for -- it must be called
+// with device pointers (from laiath_gpu_malloc_device), never plain host
+// Vec pointers, or the launch faults with STATUS_ACCESS_VIOLATION.
+type KernelFn = unsafe extern "C" fn(*const u8, *const u8, *const u16, *mut f32, i32, i32) -> i32;
+type SyncFn = unsafe extern "C" fn() -> i32;
+type GpuInitFn = unsafe extern "C" fn() -> i32;
+type GpuMallocFn = unsafe extern "C" fn(i64) -> *mut u8;
+type GpuFreeFn = unsafe extern "C" fn(*mut u8);
+type GpuMemcpyFn = unsafe extern "C" fn(*mut u8, *const u8, i64) -> i32;
+
+fn read_f32_bin(path: &str) -> Vec<f32> {
+    let bytes = fs::read(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+    assert_eq!(bytes.len() % 4, 0, "{path} length not a multiple of 4 (not raw f32)");
+    bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+fn read_bytes_bin(path: &str) -> Vec<u8> {
+    fs::read(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"))
+}
+
+fn max_rel_err(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b.iter())
+        .map(|(&x, &y)| (x - y).abs() / y.abs().max(1e-6))
+        .fold(0.0f32, f32::max)
+}
+
+fn cosine_sim(a: &[f32], b: &[f32]) -> f64 {
+    let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        dot += (x as f64) * (y as f64);
+        na += (x as f64) * (x as f64);
+        nb += (y as f64) * (y as f64);
+    }
+    dot / (na.sqrt() * nb.sqrt() + 1e-30)
+}
+
+fn main() {
+    let lib = load_library(DLL_PATH);
+    let kernel_ptr = get_proc(lib, KERNEL_SYMBOL);
+    let sync_ptr = get_proc(lib, SYNC_SYMBOL);
+    let init_ptr = get_proc(lib, "laiath_gpu_init");
+    let malloc_ptr = get_proc(lib, "laiath_gpu_malloc_device");
+    let free_ptr = get_proc(lib, "laiath_gpu_free");
+    let h2d_ptr = get_proc(lib, "laiath_gpu_memcpy_h2d");
+    let d2h_ptr = get_proc(lib, "laiath_gpu_memcpy_d2h");
+    let kernel: KernelFn = unsafe { std::mem::transmute(kernel_ptr) };
+    let sync: SyncFn = unsafe { std::mem::transmute(sync_ptr) };
+    let gpu_init: GpuInitFn = unsafe { std::mem::transmute(init_ptr) };
+    let gpu_malloc: GpuMallocFn = unsafe { std::mem::transmute(malloc_ptr) };
+    let gpu_free: GpuFreeFn = unsafe { std::mem::transmute(free_ptr) };
+    let gpu_h2d: GpuMemcpyFn = unsafe { std::mem::transmute(h2d_ptr) };
+    let gpu_d2h: GpuMemcpyFn = unsafe { std::mem::transmute(d2h_ptr) };
+
+    let rc_init = unsafe { gpu_init() };
+    assert_eq!(rc_init, 0, "laiath_gpu_init failed (rc={rc_init})");
+
+    let scales = read_bytes_bin(SCALES_BIN);
+    let values = read_bytes_bin(VALUES_BIN);
+    let input_bf16 = read_bytes_bin(INPUT_BIN); // raw u16-encoded bf16, no host-side conversion needed
+    let reference = read_f32_bin(OUTPUT_BIN);
+    let output_len = reference.len();
+
+    // ---- stage device buffers: the kernel dereferences these on-device,
+    // so host Vec pointers must never be passed to it directly ----
+    let d_scales = unsafe { gpu_malloc(scales.len() as i64) };
+    let d_values = unsafe { gpu_malloc(values.len() as i64) };
+    let d_input = unsafe { gpu_malloc(input_bf16.len() as i64) };
+    let d_output = unsafe { gpu_malloc((output_len * 4) as i64) };
+    assert!(
+        !d_scales.is_null() && !d_values.is_null() && !d_input.is_null() && !d_output.is_null(),
+        "laiath_gpu_malloc_device returned null"
+    );
+    unsafe {
+        assert_eq!(gpu_h2d(d_scales, scales.as_ptr(), scales.len() as i64), 0);
+        assert_eq!(gpu_h2d(d_values, values.as_ptr(), values.len() as i64), 0);
+        assert_eq!(gpu_h2d(d_input, input_bf16.as_ptr(), input_bf16.len() as i64), 0);
+    }
+    let d_scales_c = d_scales as *const u8;
+    let d_values_c = d_values as *const u8;
+    let d_input_u16 = d_input as *const u16;
+    let d_output_f = d_output as *mut f32;
+
+    let mut output = vec![0f32; output_len];
+
+    // ---- correctness: one launch, compare against the supplied reference ----
+    let rc = unsafe { kernel(d_scales_c, d_values_c, d_input_u16, d_output_f, NROWS, NCOLS) };
+    unsafe { sync() };
+    let ran = rc == 0;
+    if ran {
+        unsafe { gpu_d2h(output.as_mut_ptr() as *mut u8, d_output as *const u8, (output_len * 4) as i64) };
+    }
+    // Correctness gate matches LAIATH's own ULT convention (see
+    // laiath-kernels/tests/q8_0_dpas_vs_onednn_gemm_ult.rs's "GEMM-numeric
+    // bar"): cos >= 0.9999 OR max_rel_err <= tolerance. A pure per-element
+    // max_rel_err (diff / max(|ref|, eps)) blows up for elements where the
+    // reference is near zero even when the overall result is correct;
+    // cosine similarity is the numerically-robust global check LAIATH
+    // itself relies on, so this ULT gates the same way rather than
+    // reinventing a stricter one.
+    let cos = cosine_sim(&output, &reference);
+    let rel = max_rel_err(&output, &reference) as f64;
+    let matches = if ran {
+        match TOLERANCE_METRIC {
+            "cosine_sim" => cos >= TOLERANCE_VALUE,
+            "max_abs_err" => {
+                let max_abs = output.iter().zip(reference.iter())
+                    .map(|(&x, &y)| (x - y).abs() as f64).fold(0.0, f64::max);
+                max_abs <= TOLERANCE_VALUE
+            }
+            // default / "max_rel_err": OR'd with the cosine bar, per LAIATH's
+            // own ULT convention above.
+            _ => cos >= 0.9999 || rel <= TOLERANCE_VALUE,
+        }
+    } else {
+        false
+    };
+
+    // ---- perf: WARMUP + ITERS, CPU time + queue-wait, median reported ----
+    for _ in 0..WARMUP {
+        unsafe { kernel(d_scales_c, d_values_c, d_input_u16, d_output_f, NROWS, NCOLS) };
+        unsafe { sync() };
+    }
+    let mut samples_us: Vec<f64> = Vec::with_capacity(ITERS);
+    for _ in 0..ITERS {
+        let t0 = Instant::now();
+        unsafe { kernel(d_scales_c, d_values_c, d_input_u16, d_output_f, NROWS, NCOLS) };
+        unsafe { sync() };
+        samples_us.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    samples_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let median_us = samples_us[ITERS / 2];
+
+    unsafe {
+        gpu_free(d_scales);
+        gpu_free(d_values);
+        gpu_free(d_input);
+        gpu_free(d_output);
+    }
+
+    // Single JSON line on stdout -- benchmark_agent parses this.
+    // cosine_sim/max_rel_err are included for diagnostics even when a
+    // different TOLERANCE_METRIC drove the gate above.
+    println!(
+        "{{{{\"reproduced\":{},\"functional\":{{\"ran\":{},\"output_matches_buffers\":{},\"cosine_sim\":{:.6},\"max_rel_err\":{:.6}}},\"perf\":{{\"latency_ms\":{:.6}}}}}}}",
+        ran, ran, matches, cos, rel, median_us / 1000.0
+    );
+}

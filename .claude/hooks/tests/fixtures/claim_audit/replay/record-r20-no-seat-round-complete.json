@@ -1,0 +1,116 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 1,
+     "seat": "__noseat1"
+    },
+    1610.0
+   ],
+   [
+    "no_seat",
+    "c1",
+    "s1:main",
+    {
+     "round": 1,
+     "seat": "__noseat2"
+    },
+    1610.0
+   ],
+   [
+    "round_complete",
+    "c1",
+    "s1:main",
+    {
+     "outcome": "no_quorum",
+     "revision": 1,
+     "round": 1,
+     "seats": 1
+    },
+    1610.0
+   ],
+   [
+    "unmatched",
+    null,
+    "s1:a2",
+    {
+     "kind": "unknown_id",
+     "round": 1,
+     "seat": "a2"
+    },
+    1615.0
+   ],
+   [
+    "verdict",
+    "c1",
+    "s1:main",
+    {
+     "model": "claude-opus-4",
+     "prompt_ok": true,
+     "reason": "no-parse",
+     "revision": 1,
+     "round": 1,
+     "seat": "a2",
+     "unparsed": true,
+     "verdict": "INSUFFICIENT"
+    },
+    1615.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1010.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1002.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "a1",
+    "verdict": "INSUFFICIENT"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "record-r20-no-seat-round-complete",
+ "now": 1615.0,
+ "payload": {
+  "agent_id": "a2",
+  "agent_type": "claim-reviewer",
+  "model": "claude-opus-4",
+  "prompt": "claim_ids: c1\nround: 1\n\n--- claim c1 revision 1 ---\nclaim: the cache is bounded\nevidence:\n- cmd:pytest -q",
+  "report": "### Claim ID: c9\n\n### Verdict\nCONFIRM\n\n### Reasoning\nbecause store.py:12 says so\n\n",
+  "session_id": "s1"
+ },
+ "title": "R-20: at T2 the missing seats get back-dated no_seat rows and the round completes"
+}

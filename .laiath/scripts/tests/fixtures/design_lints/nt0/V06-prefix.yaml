@@ -1,0 +1,90 @@
+# Pre-fix text of V06, restored verbatim from a local harness run (path omitted):11
+# (record `case_def`, outcome INCONCLUSIVE, def_hash 052754778423); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC4",
+        "AC6"
+      ],
+      "baseline": "n/a (new)",
+      "deps": [
+        "laiath/crates/laiath-kernels/**"
+      ],
+      "enroll": "ci",
+      "est_min": 8,
+      "evidence_required": [
+        {
+          "pattern": "cpu_select_matrix \\.\\.\\. ok",
+          "why": "D43 incl. staged slot outside the table range not CPU"
+        },
+        {
+          "pattern": "gemm_skip_null_entries_no_read \\.\\.\\. ok",
+          "why": "D12"
+        },
+        {
+          "pattern": "combine_adds_cpu_rows \\.\\.\\. ok",
+          "why": "D13"
+        },
+        {
+          "pattern": "export_buffers_64b_aligned \\.\\.\\. ok",
+          "why": "D15"
+        },
+        {
+          "pattern": "export_combine_publish_order_stress \\.\\.\\. ok",
+          "why": "10000 windows: no host read of jobs/act sees a stamp older than hdr.seq; combine never reads res before the host publishes it"
+        },
+        {
+          "pattern": "int8_vs_gpu_rel_l2 \\.\\.\\. ok",
+          "why": "D45"
+        },
+        {
+          "pattern": "f32_vs_gpu_rel_l2 \\.\\.\\. ok",
+          "why": "D46"
+        },
+        {
+          "pattern": "one_token_x3_equals_three_calls \\.\\.\\. ok",
+          "why": "D42"
+        },
+        {
+          "pattern": "q5k_record_shorter_than_slot \\.\\.\\. ok",
+          "why": "down dtype from layer (R-b)"
+        },
+        {
+          "pattern": "PREREQ_BW alloc=malloc_host pinned_gbps=",
+          "why": "D2 allocator + BW printed"
+        },
+        {
+          "pattern": "test result: ok\\. [1-9]",
+          "why": "suites ran"
+        }
+      ],
+      "id": "V06",
+      "lands_at": "laiath/crates/laiath-kernels/tests/",
+      "machine": "gpu",
+      "new": true,
+      "pass": "exit 0; int8 rel_l2 <= 4e-2, f32 rel_l2 <= 5e-3 (asserted in the tests and printed)",
+      "prompt_source": "n/a \u2014 synthetic SOA records built by the tests",
+      "provenance": {
+        "anchors": [
+          "workloads/tests_catalog.csv:109"
+        ],
+        "pid": "new/ci/t1-unit/rust/laiath-kernels::moe_tier_ops_test+moe_cpu_experts_test+host_read_bw",
+        "pool": "new"
+      },
+      "required_by": [
+        "R3",
+        "R4",
+        "R8"
+      ],
+      "run": {
+        "cmd": "set -o pipefail; cd laiath && cargo test -p laiath-kernels --features sycl --release --test moe_tier_ops_test --test moe_cpu_experts_test --test host_read_bw -- --nocapture --test-threads=1 2>&1"
+      },
+      "tier": "full",
+      "title": "GPU kernel tests: selection matrix, GEMM skip, combine, 64B alignment, CPU math int8/f32 vs GPU, token invariance, pinned BW",
+      "wp": [
+        "WP-KD1",
+        "WP-KD2",
+        "WP1"
+      ]
+    }

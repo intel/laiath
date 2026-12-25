@@ -1,0 +1,29 @@
+{
+ "kernel": "qsa_sparse_sdp_chunk_prefill",
+ "device": "Intel(R) Graphics d gfx-driver-ci-master-20082 DCH-D RI",
+ "shapes": {
+  "SQ": 4096,
+  "SKV": 131072,
+  "HQ": 24,
+  "HKV": 2,
+  "D": 256,
+  "NB": 512,
+  "BLOCK": 4
+ },
+ "warmup": 3,
+ "iters": 10,
+ "latency_ms": 263.567642,
+ "all_ms": [
+  263.674632,
+  263.446404,
+  263.57489599999997,
+  263.56080399999996,
+  263.473028,
+  263.521544,
+  263.69486,
+  263.6218,
+  263.57448,
+  263.203876
+ ],
+ "timing_convention": "documented baseline-only count (heavy ~GB-scale gather per call); canonical roofline-weighted count is computed separately by benchmark_agent"
+}

@@ -1,0 +1,20 @@
+# Phase B PR-0 (plan §6 cross-platform stderr stability): trybuild snapshot
+# files must round-trip with LF line endings on Windows or rustc-emitted
+# diagnostics drift relative to committed `.stderr` fixtures.
+laiath/crates/laiath-test-macros/tests/ui/*.stderr         text eol=lf
+# scope.json pins prd_sha256 to the LF bytes of the committed prd.md: CRLF checkout breaks the hash.
+.laiath/scripts/tests/fixtures/scope/**/prd.md text eol=lf
+# harness-monitor cache tests compare capture output byte-for-byte with these LF fixtures: CRLF checkout breaks them.
+skills/governance/harness-monitor/tests/fixtures/base_capture/*.json text eol=lf
+# vendored harness-monitor assets are byte copies of the npm tarballs (VENDOR.md sha256): no EOL conversion on checkout.
+skills/governance/harness-monitor/scripts/static/vendor/** -text
+skills/debug/live_capture/tests/fixtures/** -text
+# gguf_guard.rs hashes (blake3) and renders these chat templates byte-for-byte against the GGUF's LF template: CRLF checkout breaks them.
+tools/tok-conformance/*.jinja -text
+laiath/crates/laiath-model/src/testdata/*.jinja -text
+
+.laiath/tasks/11-25-minicpm5-2b-enable-s1-quality/scenarios/* text eol=lf
+workloads/ci-profiles/Q4_K_M-MINICPM5-2B.json text eol=lf
+
+# r6_reader.rs verify_manifest compares the working-tree manifest byte-for-byte with `git show HEAD:` (LF): a CRLF checkout (Windows, core.autocrlf=true) fails MANIFEST_VERIFY.
+laiath/crates/laiath-kernels/tests/fixtures/r6_base/MANIFEST.sha256 text eol=lf

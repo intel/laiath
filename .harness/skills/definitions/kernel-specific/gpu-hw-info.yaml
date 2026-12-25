@@ -1,0 +1,8 @@
+---
+id: S-206
+name: "gpu-hw-info"
+description: "name: infllmv2-gpu-hw-info"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/gpu-hw-info/SKILL.md"
+status: active
+---

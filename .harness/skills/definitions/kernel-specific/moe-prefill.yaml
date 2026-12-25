@@ -1,0 +1,8 @@
+---
+id: S-223
+name: "moe-prefill"
+description: "MoE prefill ESIMD kernel for W4A16 GPTQ INT4 on Intel Xe2 GPU."
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/moe-prefill/SKILL.md"
+status: active
+---

@@ -1,0 +1,70 @@
+{
+  "key": "gemma4_26b",
+  "scenario": "single_typed",
+  "model_sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+  "gguf_file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+  "captured_at": "2026-12-01T02:29:50.292331+00:00",
+  "engine_commit": "e84691106",
+  "url_model_id": "gemma-4-26B-A4B-it-UD-Q4_K_M",
+  "prompt": "<|turn>system\n<|tool>declaration:f_all{description:<|\"|><|\"|>,parameters:{properties:{city:{type:<|\"|>STRING<|\"|>},days:{type:<|\"|>INTEGER<|\"|>},metric:{type:<|\"|>BOOLEAN<|\"|>},tags:{type:<|\"|>ARRAY<|\"|>},unit:{enum:[<|\"|>celsius<|\"|>,<|\"|>fahrenheit<|\"|>],type:<|\"|>STRING<|\"|>}},required:[<|\"|>city<|\"|>,<|\"|>days<|\"|>,<|\"|>metric<|\"|>,<|\"|>unit<|\"|>,<|\"|>tags<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nCall f_all with city=Berlin, days=3, metric=true, unit=celsius, tags=[\"a\",\"b\"]. Reply with the call only.<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+  "prompt_note": "chat-template render of the request messages and tools; sent as chat messages with tool_choice none, so it is the exact model input",
+  "request_path": "/v1/chat/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_all",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            },
+            "days": {
+              "type": "integer"
+            },
+            "metric": {
+              "type": "boolean"
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "celsius",
+                "fahrenheit"
+              ]
+            },
+            "tags": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "city",
+            "days",
+            "metric",
+            "unit",
+            "tags"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "<|tool_call>call:f_all{city:<|\"|>Berlin<|\"|>,days:3,metric:true,tags:[<|\"|>a<|\"|>,<|\"|>b<|\"|>],unit:<|\"|>celsius<|\"|>}<tool_call|>",
+  "raw_full": "<|tool_call>call:f_all{city:<|\"|>Berlin<|\"|>,days:3,metric:true,tags:[<|\"|>a<|\"|>,<|\"|>b<|\"|>],unit:<|\"|>celsius<|\"|>}<tool_call|>",
+  "expected_calls": [
+    {
+      "name": "f_all",
+      "arguments": {
+        "city": "Berlin",
+        "days": 3,
+        "metric": true,
+        "unit": "celsius",
+        "tags": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python gemma4 parser",
+  "attempts": 1
+}

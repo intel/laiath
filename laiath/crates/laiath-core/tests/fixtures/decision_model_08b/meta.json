@@ -1,0 +1,6 @@
+{
+  "hf_model": "decision-08b-bf16-oracle",
+  "model_key": "decision_model_08b",
+  "transformers_version": "5.20.2",
+  "generated_note": "deterministic; no timestamp"
+}
