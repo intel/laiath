@@ -1,0 +1,138 @@
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.016 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29661.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Loading Dump File [C:\Users\user\dbgskill-exp\out\e7\mm.dmp]
+Comment: '
+*** "C:\Users\user\dbgskill-exp\tools\procdump\procdump64.exe" -accepteula -mm 18120 C:\Users\user\dbgskill-exp\out\e7\mm.dmp
+*** Manual dump'
+User Mini Dump File: Only registers, stack and portions of memory are available
+
+Symbol search path is: srv*
+Executable search path is: 
+Windows 10 Version 26100 MP (16 procs) Free x64
+Product: WinNt, suite: SingleUserTS
+Edition build lab: 26100.1.amd64fre.ge_release.240331-1435
+Debug session time: Fri Oct 30 02:44:36.000 2026 (UTC + 8:00)
+System Uptime: 15 days 12:18:38.547
+Process Uptime: 0 days 0:00:07.000
+.......
+
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+
+For analysis of this file, run !analyze -v
+ntdll!NtWaitForSingleObject+0x14:
+00007ffa`b7ac1dd4 c3              ret
+0:000> cdb: Reading initial command '!runaway 3;q'
+ User Mode Time
+  Thread       Time
+   31:32e8     0 days 0:00:06.906
+   30:57c0     0 days 0:00:06.828
+   33:4644     0 days 0:00:00.000
+   32:26ec     0 days 0:00:00.000
+   29:40ec     0 days 0:00:00.000
+   28:1d08     0 days 0:00:00.000
+   27:5514     0 days 0:00:00.000
+   26:1554     0 days 0:00:00.000
+   25:2b88     0 days 0:00:00.000
+   24:4a50     0 days 0:00:00.000
+   23:6e8      0 days 0:00:00.000
+   22:27fc     0 days 0:00:00.000
+   21:51c8     0 days 0:00:00.000
+   20:33c8     0 days 0:00:00.000
+   19:44e4     0 days 0:00:00.000
+   18:2428     0 days 0:00:00.000
+   17:5060     0 days 0:00:00.000
+   16:41c4     0 days 0:00:00.000
+   15:1a90     0 days 0:00:00.000
+   14:b7c      0 days 0:00:00.000
+   13:4280     0 days 0:00:00.000
+   12:2468     0 days 0:00:00.000
+   11:42f0     0 days 0:00:00.000
+   10:678      0 days 0:00:00.000
+    9:19b8     0 days 0:00:00.000
+    8:88c      0 days 0:00:00.000
+    7:558      0 days 0:00:00.000
+    6:4990     0 days 0:00:00.000
+    5:185c     0 days 0:00:00.000
+    4:e68      0 days 0:00:00.000
+    3:2ea0     0 days 0:00:00.000
+    2:4388     0 days 0:00:00.000
+    1:3840     0 days 0:00:00.000
+    0:2af0     0 days 0:00:00.000
+ Kernel Mode Time
+  Thread       Time
+   30:57c0     0 days 0:00:00.046
+   31:32e8     0 days 0:00:00.031
+   33:4644     0 days 0:00:00.000
+   32:26ec     0 days 0:00:00.000
+   29:40ec     0 days 0:00:00.000
+   28:1d08     0 days 0:00:00.000
+   27:5514     0 days 0:00:00.000
+   26:1554     0 days 0:00:00.000
+   25:2b88     0 days 0:00:00.000
+   24:4a50     0 days 0:00:00.000
+   23:6e8      0 days 0:00:00.000
+   22:27fc     0 days 0:00:00.000
+   21:51c8     0 days 0:00:00.000
+   20:33c8     0 days 0:00:00.000
+   19:44e4     0 days 0:00:00.000
+   18:2428     0 days 0:00:00.000
+   17:5060     0 days 0:00:00.000
+   16:41c4     0 days 0:00:00.000
+   15:1a90     0 days 0:00:00.000
+   14:b7c      0 days 0:00:00.000
+   13:4280     0 days 0:00:00.000
+   12:2468     0 days 0:00:00.000
+   11:42f0     0 days 0:00:00.000
+   10:678      0 days 0:00:00.000
+    9:19b8     0 days 0:00:00.000
+    8:88c      0 days 0:00:00.000
+    7:558      0 days 0:00:00.000
+    6:4990     0 days 0:00:00.000
+    5:185c     0 days 0:00:00.000
+    4:e68      0 days 0:00:00.000
+    3:2ea0     0 days 0:00:00.000
+    2:4388     0 days 0:00:00.000
+    1:3840     0 days 0:00:00.000
+    0:2af0     0 days 0:00:00.000
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

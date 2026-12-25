@@ -1,0 +1,27 @@
+---
+id: S-607
+name: "telemetry-audit"
+description: "Run 5-stage multi-dimensional forensics (D1-D10), live source/design cross-checked RCA, policy-gated fix planning (P-IMPL, P-ADMIT, P-ZERO-FP, P-ALIGN), test-first remediation, and cold-start behavioral post-verification on a compressed LAIATH telemetry archive. Stage playbooks references/01-fetch.md through 06-close.md, pause/stop gate TP/FP/IB/VB outcome replay (references/pause-stop-verify-replay.md), and the suite self-check scripts/suite_check.py."
+domain: commands
+scope:
+  read:
+    - "skills/governance/telemetry-forensics/"
+    - ".claude/hooks/"
+    - ".laiath/scripts/"
+    - "CLAUDE.md"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python3 -I skills/governance/telemetry-forensics/scripts/telemetry_forensics.py"
+tags:
+  - "commands"
+  - "telemetry"
+  - "forensics"
+  - "hooks"
+  - "rca"
+status: active
+source: ".claude/commands/laiath/telemetry-audit.md"
+---

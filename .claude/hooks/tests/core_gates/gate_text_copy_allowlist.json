@@ -1,0 +1,40 @@
+{
+  "schema": "gate-text-copy-allowlist/v1",
+  "gates": [
+    {
+      "gate": "_hook_errors",
+      "class": "absent",
+      "reason": "phase C: absent"
+    },
+    {
+      "gate": "_valid_pause",
+      "class": "absent",
+      "reason": "phase C: absent"
+    },
+    {
+      "gate": "claim-author",
+      "class": "absent",
+      "reason": "phase C: absent"
+    },
+    {
+      "gate": "claim-gates",
+      "class": "absent",
+      "reason": "phase C: absent"
+    },
+    {
+      "gate": "gap-file-write-gate",
+      "class": "absent",
+      "reason": "phase C: absent"
+    },
+    {
+      "gate": "implement-dispatch-gate",
+      "class": "absent",
+      "reason": "LEDGER_REMINDER clause (Ledger: every subagent dispatch carries one SUBTASK: tN line; reuse the item ...) is no card 8-gram: the card RC9 sentence ends with a period, the clause with a semicolon"
+    },
+    {
+      "gate": "pre-push",
+      "class": "absent",
+      "reason": "phase C: absent"
+    }
+  ]
+}

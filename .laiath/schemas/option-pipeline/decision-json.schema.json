@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "laiath.option-pipeline/decision-json/v1",
+  "title": "option-pipeline decision-json (agent-emitted decision record)",
+  "type": "object",
+  "required": ["v", "id", "subject", "alternatives", "chosen", "tier", "revisit_trigger"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "id": {"type": "string", "pattern": "^d-[a-z0-9][a-z0-9-]{2,63}$"},
+    "lineage_id": {"type": "string", "pattern": "^(lq|ld)-[0-9a-f]{16}$"},
+    "subject": {"type": "string", "minLength": 8, "maxLength": 300},
+    "alternatives": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "items": {"$ref": "#/$defs/alternative"}
+    },
+    "chosen": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+    "tier": {"$ref": "#/$defs/tier"},
+    "pipeline_ref": {"type": "string", "pattern": "^pr-[a-z0-9][a-z0-9-]{2,63}$"},
+    "revisit_trigger": {"type": "string", "minLength": 8, "maxLength": 300},
+    "lesson": {"type": "string", "minLength": 8, "maxLength": 500},
+    "superseded_by": {"type": "string", "pattern": "^d-[a-z0-9][a-z0-9-]{2,63}$"},
+    "resolved_by": {"type": "string", "pattern": "^(d-[a-z0-9][a-z0-9-]{2,63}|user)$"},
+    "user_answer": {"type": "string", "maxLength": 500},
+    "recorded_for": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+    "chosen_files": {"type": "integer", "minimum": 0},
+    "check_status": {"enum": ["not-run", "run-pass", "run-fail"]},
+    "escalated_to_user": {"type": "boolean"},
+    "user_only_reason": {"enum": ["credential", "secret", "resource-access", "authorization"]},
+    "section4_condition": {"type": "integer", "minimum": 3, "maximum": 7},
+    "escalation_evidence": {"type": "string"},
+    "no_pipeline_reason": {"type": "string"},
+    "access_probe": {
+      "type": "object",
+      "required": ["kind", "target", "exit", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["sudo", "path", "git", "env", "http"]},
+        "target": {"type": "string", "minLength": 1, "maxLength": 500},
+        "exit": {"type": "integer"},
+        "at": {"type": "number"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"tier": {"properties": {"level": {"enum": ["T1", "T2"]}}, "required": ["level"]}}, "required": ["tier"]},
+      "then": {"required": ["pipeline_ref"]}
+    }
+  ],
+  "$defs": {
+    "alternative": {
+      "type": "object",
+      "required": ["id", "summary", "reversibility"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+        "summary": {"type": "string", "minLength": 4, "maxLength": 300},
+        "reversibility": {"enum": ["R0", "R1", "R2"]}
+      }
+    },
+    "tier": {
+      "type": "object",
+      "required": ["level", "reversibility", "blast", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "level": {"enum": ["T0", "T1", "T2"]},
+        "reversibility": {"enum": ["R0", "R1", "R2"]},
+        "blast": {"enum": ["B1", "B2", "B3"]},
+        "reason": {"type": "string", "minLength": 4, "maxLength": 300}
+      }
+    }
+  }
+}

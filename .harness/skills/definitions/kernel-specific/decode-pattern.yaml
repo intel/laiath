@@ -1,0 +1,8 @@
+---
+id: S-204
+name: "decode-pattern"
+description: "name: infllmv2-decode-pattern"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/decode-pattern/SKILL.md"
+status: active
+---

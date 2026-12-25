@@ -1,0 +1,30 @@
+---
+id: S-541
+name: "release-notes"
+description: "Chained-pipeline skill that generates release-ready LAIATH release notes. Step 1 runs the wl-report analysis (now `release-notes-wl-analyze`) on a user-specified directory of per-WL validation JSON files plus the wl-report template to produce workload_validation_report.md. Step 2 reads workload_validation_report.md and fills in release-notes-template.md to produce release_notes.md. Does not duplicate wl-report logic; orchestrates and transforms."
+domain: commands
+scope:
+  read:
+    - ".claude/commands/laiath/release-notes-wl-analyze.md"
+    - ".claude/commands/laiath/wl-report-template.md"
+    - ".claude/commands/laiath/release-notes-template.md"
+    - "README.md"
+    - "<json-dir>/*.json"
+  write:
+    - "<out-dir>/workload_validation_report.md"
+    - "<out-dir>/release_notes.md"
+prerequisites:
+  skills:
+    - "release-notes-wl-analyze"
+  tools:
+    - "Read"
+    - "Write"
+tags:
+  - "commands"
+  - "release"
+  - "report"
+  - "pipeline"
+  - "notes"
+status: active
+source: ".claude/commands/laiath/release-notes.md"
+---

@@ -1,0 +1,90 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "step_released",
+    "c1",
+    "s1:main",
+    {
+     "cause": "closed",
+     "type": "dstream-a"
+    },
+    10004.0
+   ]
+  ],
+  "skipped": 0
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "dstream-a",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "source": "deny",
+    "type": "dstream-a"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 10004.0,
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "stop-step-hold-closed",
+ "now": 10010.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

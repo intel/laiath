@@ -1,0 +1,1629 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-seal-key-provision.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/session-start.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-context.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-digest.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-guidelines-context.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-task-learnings.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-seal-key-provision.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-task-learnings.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-seal-key-provision.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/session-start.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-context.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-digest.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-guidelines-context.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-seal-key-provision.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/session-start.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-context.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-workflow-digest.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-guidelines-context.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-validation-status.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-subtasks-ledger.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-task-learnings.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-push-harness-check.py"
+            ],
+            "timeout": 100
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-merge-followup-check.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/bash-background-guard.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/plain-pytest-gate.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/implement-tests-gate.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/bash-background-guard.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kernel-routing-gate.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/implement-dispatch-gate.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-subagent-context.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kernel-routing-gate.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/implement-dispatch-gate.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-subagent-context.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/inject-subagent-context.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "TaskUpdate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kernel-validation-gate.py"
+            ],
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/test-suite-gate.py"
+            ],
+            "timeout": 500
+          }
+        ]
+      },
+      {
+        "matcher": "ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/headless-goal-guard.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/headless-goal-guard.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/plan-write-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/secret-literal-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/gap-file-write-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/protected-path-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/headless-main-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/plan-explore-budget.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-auq.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-bypass-approval.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|Bash|Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-write-observer.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-dispatch-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/audit-recursion-guard.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-concurrency-guard.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-step-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Glob|Grep|Bash|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-seat-isolation.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage|SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-message-topology-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage|SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/subagent-live-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage|SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-handback-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-pass-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-dispatch.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-integrity-guard.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/bg-idle-notice.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/phase-audit-enforcer.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-auq.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-bypass-approval.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Task|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/hook-compile-check.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-submodule-sync.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-code-review-reminder.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-test-marker-reminder.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-doc-tier.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-code-review-reminder.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-test-marker-reminder.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-doc-tier.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-doc-tier.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "TaskUpdate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-task-done-audit-reminder.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-testset-lint.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "TodoWrite",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-step-done-audit-reminder.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/post-step-k-skill-reminder.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-handback-ledger.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/subtask-run-bind.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "TaskStop",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/option-pipeline-conduct.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-card.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run-registry-record.py"
+            ],
+            "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/subagent-live-hold.py"
+            ],
+            "timeout": 500
+          }
+        ]
+      },
+      {
+        "matcher": "check",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/ralph-loop.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "implement",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/implement-tests-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "task-done-audit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/audit-loop-enforcer.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "debug",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/debug-capture-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/subtask-autoclose.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/subagent-loaded-audit.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/debug-graph-autoflip.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "claim-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-verdict-recorder.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "^(red-team|check|kernel-design-impl|plan|debug|kernel-perf-optimization|profiling|scope|research)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-author-hold.py"
+            ],
+            "timeout": 500
+          }
+        ]
+      },
+      {
+        "matcher": "^(red-team|check|kernel-design-impl|plan|debug|kernel-perf-optimization|profiling|scope|research)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-author-register-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-gate.py"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-audit-enforcer.py"
+            ],
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/phase-audit-enforcer.py"
+            ],
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/headless-goal-guard.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-gate-enforcer.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-gate.py"
+            ],
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-main-stop.py"
+            ],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "TeammateIdle": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/debug-capture-gate.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/phase-audit-enforcer.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/kill-switch-notice.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claim-handback-ledger.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "claudeMdExcludes": [
+    "**/.laiath/tmp/worktrees/**/CLAUDE.md",
+    "**/.laiath/tmp/worktrees/**/AGENTS.md",
+    "**/.laiath/tmp/worktrees/**/.claude/rules/**"
+  ],
+  "permissions": {
+    "allow": [
+      "Bash(python .laiath/scripts/validation_status.py run:*)"
+    ]
+  },
+  "autoCompactWindow": 500000,
+  "enabledPlugins": {},
+  "env": {
+    "CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES": "1",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.fsmonitor",
+    "GIT_CONFIG_VALUE_0": "false"
+  }
+}

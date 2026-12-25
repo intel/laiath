@@ -1,0 +1,43 @@
+# ANONYMIZED from validation-testset.yaml of the N8 run (a local harness run (path omitted)):1
+task_type: [FE]
+cases:
+  - id: V01
+    machine: local
+    run:
+      cmd: "cd laiath && cargo test -p crate-a"
+  - id: V02
+    machine: local
+    run:
+      cmd: "cd laiath && cargo test -p crate-a --test test_b"
+  - id: V03
+    machine: local
+    run:
+      cmd: "cd laiath && cargo test -p crate-a --test test_a"
+  - id: V04
+    machine: local
+    run:
+      cmd: "cd laiath && cargo test -p crate-a --test test_c"
+  - id: V06
+    machine: local
+    run:
+      cmd: "cd laiath && cargo test -p crate-c --lib mod_a"
+  - id: V10
+    machine: local
+    run:
+      cmd: "python3 -m pytest .laiath/tasks/t1/scenarios/test_driver_a.py -q"
+  - id: G01
+    machine: gpu
+    run:
+      cmd: "cd laiath && cargo test --release -p crate-c --features sycl --test test_g -- --test-threads=1 --nocapture"
+  - id: E01
+    machine: gpu
+    run:
+      cmd: "bash .laiath/tasks/t1/scenarios/run_live.sh canary"
+  - id: E03
+    machine: gpu
+    run:
+      cmd: "bash .laiath/tasks/t1/scenarios/run_live.sh scaled1"
+  - id: E05
+    machine: gpu
+    run:
+      cmd: "bash .laiath/tasks/t1/scenarios/run_live.sh full"

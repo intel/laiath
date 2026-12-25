@@ -1,0 +1,24 @@
+---
+id: S-504
+name: "brainstorm"
+description: "Requirements discovery — AI-enhanced brainstorm workflow that interviews the user, explores the codebase, produces a task PRD"
+domain: commands
+scope:
+  read:
+    - "**/*.md"
+  write:
+    - ".laiath/tasks/**/*.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    []
+tags:
+  - "commands"
+  - "requirements"
+  - "brainstorm"
+  - "prd"
+  - "planning"
+status: active
+source: ".claude/commands/laiath/brainstorm.md"
+---

@@ -1,0 +1,94 @@
+{
+ "claims": [
+  {
+   "id": "CL1",
+   "kind": "new",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": []
+  },
+  {
+   "id": "CL2",
+   "kind": "new",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": []
+  },
+  {
+   "id": "CL3",
+   "kind": "change",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": [
+    "per-arch-stop-pretokenizer"
+   ]
+  },
+  {
+   "id": "CL4",
+   "kind": "fix",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": []
+  },
+  {
+   "id": "CL5",
+   "kind": "new",
+   "models": [
+    "Llama"
+   ],
+   "paths": [],
+   "features": []
+  },
+  {
+   "id": "CL6",
+   "kind": "change",
+   "models": [],
+   "paths": [],
+   "features": [
+    "rope-pair-layout",
+    "per-arch-stop-pretokenizer"
+   ]
+  },
+  {
+   "id": "CL7",
+   "kind": "fix",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": []
+  },
+  {
+   "id": "CL8",
+   "kind": "fix",
+   "models": [
+    "Llama"
+   ],
+   "paths": [
+    "ar"
+   ],
+   "features": []
+  }
+ ],
+ "required_paths": [
+  "ar"
+ ]
+}

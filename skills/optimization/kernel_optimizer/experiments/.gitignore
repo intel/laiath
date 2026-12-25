@@ -1,0 +1,12 @@
+# build artifacts (golden ULT + probes)
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.log
+*.txt
+.fw_hash.*
+manifest.json
+run_rc.txt
+.ult_cache/

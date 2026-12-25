@@ -1,0 +1,9 @@
+{"type":"last-prompt","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a"}
+{"type":"mode","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a"}
+{"type":"permission-mode","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a"}
+{"type":"atis-latch","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a"}
+{"type":"attachment","uuid":"ee27cf88-6bfd-4c4b-a8ff-2dd259f954f1","parentUuid":null,"sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a","cwd":"C:\\work\\repo2","timestamp":"2026-09-23T08:59:39.104Z","isSidechain":false}
+{"type":"attachment","uuid":"e0857fc1-d1ae-4eb3-8937-b4edc18d2ec8","parentUuid":"ee27cf88-6bfd-4c4b-a8ff-2dd259f954f1","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a","cwd":"C:\\work\\repo2","timestamp":"2026-09-23T08:59:39.142Z","isSidechain":false}
+{"type":"file-history-snapshot"}
+{"type":"user","uuid":"0f0e9dbb-eaf7-42de-90cd-542f9f04521e","parentUuid":"e0857fc1-d1ae-4eb3-8937-b4edc18d2ec8","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a","cwd":"C:\\work\\repo2","timestamp":"2026-09-23T09:00:34.030Z","isSidechain":false,"message":{"role":"user"}}
+{"type":"continued-in","sessionId":"09b2daea-7a3d-49f0-8813-2fe05dad7c0a","timestamp":"2026-09-23T09:22:57.140Z","continuedInSessionId":"381224c9-7417-4db5-b549-09bb803def7e"}

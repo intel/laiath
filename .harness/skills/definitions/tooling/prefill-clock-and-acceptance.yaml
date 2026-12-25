@@ -1,0 +1,23 @@
+---
+id: S-609
+name: "prefill-clock-and-acceptance"
+description: "Use when optimizing, handing to kernel_optimizer, or accepting a prefill (long compute-bound phase) perf change on a power-capped GPU: prefill_freq.py samples the GPU clock and throttle flags only inside each request's prefill window (Linux sysfs, no root; Windows checker log), labels the power state (PL1/PL2/thermal/mixed), picks the PL1 steady state, writes the KO meta.clock advice, compares A/B only inside a shared power state with % roofline at the measured and the nominal clock, and checks the no-persistent-weight-copy rule via DRM fdinfo."
+domain: tooling
+scope:
+  read:
+    - "skills/profiling/laiath-prefill-clock-and-acceptance.md"
+    - ".laiath/scripts/prefill_freq.py"
+  write: []
+prerequisites:
+  tools:
+    - "python .laiath/scripts/prefill_freq.py sample --out <csv> --card <N> --stop-file <f>"
+    - "python .laiath/scripts/prefill_freq.py summarize --freq-csv <csv> --windows <w.json> --out <prefill_freq.json>"
+    - "python .laiath/scripts/prefill_freq.py ab --base <a.json> --cand <b.json> --roofline-tok-s <x> --nominal-mhz <m>"
+tags:
+  - prefill
+  - gpu-clock
+  - power-limit
+  - roofline
+  - acceptance
+status: active
+source: "skills/profiling/laiath-prefill-clock-and-acceptance.md"

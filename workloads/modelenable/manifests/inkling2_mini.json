@@ -1,0 +1,102 @@
+{
+ "model": "inkling2_mini",
+ "gguf_sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+ "bos_id": null,
+ "stop_ids": [
+  200006
+ ],
+ "control_markers": [
+  "<|unused|>",
+  "<|endoftext|>",
+  "<|message_user|>",
+  "<|message_model|>",
+  "<|message_system|>",
+  "<|message_tool|>",
+  "<|content_text|>",
+  "<|content_image|>",
+  "<|content_model_end_sampling|>",
+  "<|unused_200007|>",
+  "<|unused_200009|>",
+  "<|end_message|>",
+  "<|unused_200011|>",
+  "<|unused_200012|>",
+  "<|unused_200013|>",
+  "<|unused_200014|>",
+  "<|unused_200015|>",
+  "<|unused_200016|>",
+  "<|unused_200017|>",
+  "<|unused_200018|>",
+  "<|unused_200019|>",
+  "<|unused_200020|>",
+  "<|unused_200021|>",
+  "<|content_tool_error|>",
+  "<|unused_200023|>",
+  "<|content_xml|>",
+  "<|unused_200025|>",
+  "<|unused_200026|>",
+  "<|unused_200027|>",
+  "<|begin_of_text|>",
+  "<|unused_200029|>",
+  "<|unused_200030|>",
+  "<|unused_200031|>",
+  "<|unused_200032|>",
+  "<|unused_200033|>",
+  "<|unused_200034|>",
+  "<|unused_200035|>",
+  "<|unused_200036|>",
+  "<|unused_200037|>",
+  "<|unused_200038|>",
+  "<|unused_200039|>",
+  "<|unused_200040|>",
+  "<|unused_200041|>",
+  "<|unused_200042|>",
+  "<|unused_200043|>",
+  "<|unused_200044|>",
+  "<|unused_200045|>",
+  "<|unused_200046|>",
+  "<|unused_200047|>",
+  "<|unused_200048|>",
+  "<|content_invoke_tool_json|>",
+  "<|unused_200050|>",
+  "<|unused_200051|>",
+  "<|unused_200052|>",
+  "<|unused_200053|>",
+  "<|unused_200054|>",
+  "<|unused_200055|>",
+  "<|unused_200056|>",
+  "<|content_invoke_tool_text|>"
+ ],
+ "think_markers": [
+  "<|content_thinking|>"
+ ],
+ "thinking_default": true,
+ "layer_kinds": "AEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAEAE",
+ "max_ctx": 65536,
+ "server_args": [
+  "--device",
+  "0"
+ ],
+ "refseq": "workloads/modelenable/refseq/inkling2_mini.json",
+ "quant_key": "nvfp4",
+ "vision": {
+  "fixture_dir": "vision",
+  "image_token_id": 200054,
+  "prompts": [
+   {
+    "name": "img256",
+    "prompt": "What colour is this image? Answer with one word.",
+    "expect_regex": "(?i)\\bred\\b"
+   },
+   {
+    "name": "img576",
+    "prompt": "Which digit is shown in this image? Answer with the digit only.",
+    "expect_regex": "\\b7\\b"
+   },
+   {
+    "name": "img1024",
+    "prompt": "What shape is drawn in this image, and what colour is it?",
+    "expect_regex": "(?is)(?=.*circle)(?=.*blue)"
+   }
+  ]
+ }
+}

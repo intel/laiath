@@ -1,0 +1,167 @@
+[package]
+name = "laiath-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# `sycl` pulls laiath-core + laiath-kernels with GPU support. Enables
+# the `engine` + `state` modules (they own GpuDevice/ModelWeights).
+sycl = ["laiath-core/sycl", "dep:laiath-kernels"]
+# `http` pulls the axum-based HTTP stack (handlers, server, SSE, CLI).
+# Must be combined with `sycl` to do real work.
+http = [
+    "dep:axum",
+    "dep:tower-http",
+    "dep:tokio-stream",
+    "dep:futures-util",
+    "dep:async-stream",
+    "dep:clap",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio-rustls",
+    "dep:webpki-roots",
+    "dep:hyper-util",
+    "dep:x509-parser",
+]
+# Anthropic Messages API (`/v1/messages`) is always-on; the
+# previously-gated `anthropic` feature was removed because every
+# shipping build enabled it.
+# `coverage` is a no-op compile-time switch (no deps). It gates an
+# explicit `__llvm_profile_write_file()` flush on the
+# `LAIATH_EXIT_ON_SHUTDOWN` fast-exit path so the EXE's own coverage
+# counters are written before `ExitProcess` skips the CRT atexit chain.
+# Only meaningful when built under the coverage cargo profile
+# (`-C instrument-coverage`). See issue #993.
+coverage = []
+# `npu` makes build.rs append `engines.npu.toml` (the `[engines.npu]` entry) to
+# the `engines.toml` copied next to the exe, so `--engine npu` can select the
+# NPU engine. It adds no code or dependency to laiath-api itself and is never
+# autodetected or the manifest default. The engine cdylib is built separately:
+# `cargo build -p laiath-npu-engine --features npu`.
+npu = []
+# off by default; turns on the debug-only environment reads (dumps, traces, fault injection)
+# listed as debug classes in `laiath/crates/laiath-diag/env-registry.md`; tests get it through the dev-dependency.
+diagnostics = ["laiath-diag/diagnostics"]
+
+[dependencies]
+laiath-diag = { workspace = true }
+laiath-core = { path = "../laiath-core" }
+laiath-cache = { path = "../laiath-cache" }
+laiath-kernels = { path = "../laiath-kernels", optional = true }
+# Used by `serve()` to read `general.architecture` from the GGUF (CPU-only
+# metadata sniff, no GPU) so HTTP handlers can gate model-specific surfaces
+# (tools 422, etc.). Avoids extending the engine ABI for a static lookup.
+laiath-model = { path = "../laiath-model" }
+# Engine-DLL boundary (γ phase). The api exe links the abi rlib so it
+# can dispatch against `EngineRoot`; it does NOT link any engine cdylib
+# at compile time. abi_stable is the dynamic loader.
+laiath-engine-abi = { path = "../laiath-engine-abi" }
+abi_stable = { workspace = true }
+toml = "0.8"
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+serde.workspace = true
+# float_roundtrip: a cache hit parses stored text and must return exactly the probabilities the model run returned
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
+tokio.workspace = true
+thiserror.workspace = true
+regex = "1"
+hdrhistogram = "7"
+# Decodes `data:<mime>;base64,<payload>` image URLs in vision-capable chat
+# requests (Phase 5a). Also used to re-encode SSRF-guarded remote image
+# fetches (issue #1037, see `image_fetch.rs`) back into the same inline
+# representation.
+base64 = "0.22"
+# Used by `server.rs::write_http_trace_header` (HTTP wire-trace launch-config
+# header, `--http-trace-file`) for an RFC3339 timestamp. Was previously
+# mis-declared under [dev-dependencies] only, which meant a real (non-test)
+# `cargo build -p laiath-api --features sycl,http` release build already
+# failed to compile before this task (pre-existing bug, discovered while
+# verifying the 07-30-soak-stress-observability debug-dump build).
+chrono = "0.4"
+# Anthropic `document` (PDF) content blocks (issue #1100 gap #5,
+# `parse_anthropic_document_block` / `pdf_render.rs`). `default-features =
+# false` is mandatory here: the crate's default features are safe too
+# (they don't include `static`/`bindings`), but we pin explicitly so a
+# future upstream default-feature change can never silently start
+# requiring the native PDFium library or a `bindgen`/libclang toolchain at
+# BUILD time. Selected features:
+#   - `pdfium_latest` — compile against the newest bundled Pdfium header
+#     set (`pdfium_7881`) for FFI struct/const layout. This is a
+#     *compile-time* header choice only; it does not embed or require the
+#     actual Pdfium binary.
+#   - `image_latest` — pulls in `image` v0.25 (`image_025`) so
+#     `PdfBitmap::as_image()` is available, feeding the SAME `image` crate
+#     version already used directly by this crate (see below) and by
+#     `laiath-model`.
+#   - `thread_safe` — makes the crate's internal global bindings registry
+#     `Send + Sync` so a bound handle can be cached in a `static OnceLock`
+#     and used from axum's multi-threaded runtime (see `pdf_render.rs`).
+# Neither `static` (statically link/require Pdfium at build time) nor
+# `bindings` (regenerate FFI bindings via `bindgen`, which needs libclang)
+# is enabled. At RUNTIME, `pdf_render.rs` dynamically binds to the system
+# PDFium shared library (`Pdfium::bind_to_system_library()`, i.e.
+# `dlopen`/`LoadLibrary`) on first use and degrades gracefully (no
+# build-time or process-startup dependency on the native library at all)
+# if it isn't installed.
+pdfium-render = { version = "0.9.3", default-features = false, features = ["pdfium_latest", "image_latest", "thread_safe"] }
+# PNG-encodes rendered PDF pages (`pdf_render.rs`) into the same
+# `ContentPart::Image` shape real `type: "image"` blocks use. Version
+# pinned to `0.25` to match `image_025`/`image_latest` above (and
+# `laiath-model`'s own `image = "0.25"` dependency) so `image::DynamicImage`
+# from `PdfBitmap::as_image()` is the exact same type our code encodes —
+# Cargo unifies same-version deps across the graph, so enabling the `png`
+# feature here also makes it available to pdfium-render's copy.
+# `default-features = false` because we only need the PNG encoder, not
+# every other format `image` supports by default.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# HTTP stack — activated by the `http` feature. Keep optional so default
+# and `sycl`-only builds don't pull the axum dep tree.
+axum = { version = "0.7", features = ["macros"], optional = true }
+tower-http = { version = "0.6", features = ["trace", "cors"], optional = true }
+tokio-stream = { version = "0.1", optional = true }
+futures-util = { version = "0.3", optional = true }
+async-stream = { version = "0.3", optional = true }
+clap = { version = "4.5", features = ["derive", "env"], optional = true }
+# Non-optional: tool-call ids (`tool_parser::new_call_id`) need it in every build.
+uuid = { version = "1", features = ["v4"] }
+# Remote `image_url` fetch for vision chat-completions (#1037), SSRF-guarded
+# in `image_fetch.rs`. `rustls-tls` avoids pulling in system OpenSSL (same
+# TLS choice as the rest of the workspace).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"], optional = true }
+# TLS (CT-57 / SDL 301): server-side HTTPS and the hardened outbound client config
+# (`tls.rs`). ring provider only; no OpenSSL / native-tls.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }
+# HTTPS accept loop (`tls::serve_tls`): hyper-util auto h1/h2 connection + graceful shutdown.
+hyper-util = { version = "0.1", features = ["server", "server-auto", "server-graceful", "service", "tokio", "http1", "http2", "client-proxy"], optional = true }
+# Server certificate start-up check (`tls::check_leaf_cert`): expiry, key size, signature algorithm.
+# verify: own-key signature check of a self-signed chain root (ring, already linked by rustls)
+x509-parser = { version = "0.17", optional = true, features = ["verify"] }
+
+[dev-dependencies]
+# Test certificates for the TLS tests.
+rcgen = "0.13"
+laiath-diag = { workspace = true, features = ["diagnostics"] }
+# rustls-tls only: no native-tls / OpenSSL in the test dependency tree.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+tokio = { version = "1", features = ["full", "test-util"] }
+serde_json = "1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }
+# tests/tool_registry_test.rs: grammar-subset-of-parser (P3) and terminal-state mask (P5), CPU only.
+laiath-grammar = { path = "../laiath-grammar" }
+
+[[bin]]
+name = "laiath-api"
+path = "src/bin/laiath-api.rs"

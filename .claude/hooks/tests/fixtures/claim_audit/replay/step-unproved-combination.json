@@ -1,0 +1,102 @@
+{
+ "caller": "subagent",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "hook_gap",
+    null,
+    null,
+    {
+     "combo": "subagent:Agent",
+     "kind": "combo_unproved",
+     "slice": "S4"
+    },
+    null
+   ]
+  ],
+  "system": null,
+  "text": ""
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "step-unproved-combination",
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a1",
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "do the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "tool": "Agent",
+ "unprove": "subagent:Agent"
+}

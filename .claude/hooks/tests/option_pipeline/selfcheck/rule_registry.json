@@ -1,0 +1,345 @@
+{
+ "_doc": "Prose rules of docs/harness/option-pipeline-v2.md that are not table rows: id, section, and a verbatim anchor phrase that must occur in the design text (a changed or removed anchor fails the rule index).",
+ "rules": [
+  {
+   "id": "P5.1-C",
+   "section": "5.1",
+   "anchor": "**C** consent if it has exactly 2 options"
+  },
+  {
+   "id": "P5.1-U",
+   "section": "5.1",
+   "anchor": "**U** credential only if header or question contains a credential word"
+  },
+  {
+   "id": "P5.1-D",
+   "section": "5.1",
+   "anchor": "**D** otherwise"
+  },
+  {
+   "id": "P5.1-strict",
+   "section": "5.1",
+   "anchor": "the strictest question class (D over C over U)"
+  },
+  {
+   "id": "P5.1-noP",
+   "section": "5.1",
+   "anchor": "There is no class P in v1"
+  },
+  {
+   "id": "P5.3-V3",
+   "section": "5.3",
+   "anchor": "**V3** a block that fails the schema or the semantic rules"
+  },
+  {
+   "id": "P5.3-ref",
+   "section": "5.3",
+   "anchor": "does not resolve** to a valid pipeline record file"
+  },
+  {
+   "id": "P5.3-V4",
+   "section": "5.3",
+   "anchor": "**V4** declared-tier consistency"
+  },
+  {
+   "id": "P5.3-notjson",
+   "section": "5.3",
+   "anchor": "Unparsable fences count as V3"
+  },
+  {
+   "id": "P5.3-interactive",
+   "section": "5.3",
+   "anchor": "**interactive: no block**, one S3 event"
+  },
+  {
+   "id": "P5.3-ledger",
+   "section": "5.3",
+   "anchor": "The hook keeps a ledger line for every valid block that is new or changed"
+  },
+  {
+   "id": "P5.3-S4",
+   "section": "5.3",
+   "anchor": "S4: a valid block that is new or changed and carries `superseded_by` or `lesson` emits one S4 event"
+  },
+  {
+   "id": "P5.4-cond",
+   "section": "5.4",
+   "anchor": "Condition: headless, `stored == 0` for the session"
+  },
+  {
+   "id": "P5.4-tool",
+   "section": "5.4",
+   "anchor": "`tool_use_total >= TOOL_MIN` (5)"
+  },
+  {
+   "id": "P5.4-ret",
+   "section": "5.4",
+   "anchor": "`subagent_returns_total >= SUBRET_MIN` (2)"
+  },
+  {
+   "id": "P5.4-retdec",
+   "section": "5.4",
+   "anchor": "`subagent_returns_total >= SUBRET_MIN_DECISION` (1) when a returned text carries a decision word"
+  },
+  {
+   "id": "P5.4-prose",
+   "section": "5.4",
+   "anchor": "at least `PROSE_MIN` (2) decision-prose matches"
+  },
+  {
+   "id": "P5.4-count",
+   "section": "5.4",
+   "anchor": "they count `tool_use` entries named `Agent`, `Task`, `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`"
+  },
+  {
+   "id": "P5.4-reads",
+   "section": "5.4",
+   "anchor": "Reads (`Read`, `Grep`, `Glob`) do not count"
+  },
+  {
+   "id": "P5.4-bg",
+   "section": "5.4",
+   "anchor": "it is not evaluated while the Stop payload lists a non-empty `background_tasks`"
+  },
+  {
+   "id": "P5.4-incomplete",
+   "section": "5.4",
+   "anchor": "**Incomplete records (K32, D11):**"
+  },
+  {
+   "id": "P5.4-once",
+   "section": "5.4",
+   "anchor": "Action: block once per session (`s3b_blocked`"
+  },
+  {
+   "id": "P5.5-rule",
+   "section": "5.5",
+   "anchor": "Exact rule: remove fenced code blocks; take the last 30 non-empty lines"
+  },
+  {
+   "id": "P5.5-interactive",
+   "section": "5.5",
+   "anchor": "Interactive: allow, one S5 event, no block"
+  },
+  {
+   "id": "P5.5-headless",
+   "section": "5.5",
+   "anchor": "Headless main: block once per sentence key"
+  },
+  {
+   "id": "P5.5-key",
+   "section": "5.5",
+   "anchor": "The sentence key is `qs-` plus the first 16 hex"
+  },
+  {
+   "id": "P5.6-order",
+   "section": "5.6",
+   "anchor": "precedence **S5, V3, V4, S3b**"
+  },
+  {
+   "id": "P5.6-bg",
+   "section": "5.6",
+   "anchor": "`background_tasks` non-empty defers S3b only"
+  },
+  {
+   "id": "P5.6-first",
+   "section": "5.6",
+   "anchor": "blocks on the **first violation that is not yet capped**"
+  },
+  {
+   "id": "P5.6-one",
+   "section": "5.6",
+   "anchor": "One Stop gets at most one block from this hook"
+  },
+  {
+   "id": "P5.6-active",
+   "section": "5.6",
+   "anchor": "`stop_hook_active` is **read** only to maintain the chain flag"
+  },
+  {
+   "id": "P5.6-caps",
+   "section": "5.6",
+   "anchor": "`STOP_KEY_CAP` 1 per key, `STOP_SESSION_CAP` 3 per session, and at most one block per chain"
+  },
+  {
+   "id": "P5.6-release",
+   "section": "5.6",
+   "anchor": "**Stop release order, first match wins:**"
+  },
+  {
+   "id": "P5.6-state",
+   "section": "5.6",
+   "anchor": "A Stop that does not block writes the same state update"
+  },
+  {
+   "id": "P5.6-wake",
+   "section": "5.6",
+   "anchor": "one `-p` run emits several Stops"
+  },
+  {
+   "id": "P6-termination",
+   "section": "6",
+   "anchor": "**Termination.**"
+  },
+  {
+   "id": "P6-r5-order",
+   "section": "6",
+   "anchor": "R5, R6 and R7 are all removed"
+  },
+  {
+   "id": "P6-lock-scope",
+   "section": "6",
+   "anchor": "The lock covers only read, evaluate R8, increment, `os.replace`, unlock: one step"
+  },
+  {
+   "id": "P7.1-event-write",
+   "section": "7.1",
+   "anchor": "single `O_APPEND` write under 4096 bytes"
+  },
+  {
+   "id": "P7.2-valid",
+   "section": "7.2",
+   "anchor": "State is valid when it parses, `v == 1`"
+  },
+  {
+   "id": "P7.2-sid",
+   "section": "7.2",
+   "anchor": "`session_id` is sanitised to `[A-Za-z0-9_-]{1,128}`"
+  },
+  {
+   "id": "P7.2-decisions",
+   "section": "7.2",
+   "anchor": "`decisions` is capped at 200 entries"
+  },
+  {
+   "id": "P7.3-lock",
+   "section": "7.3",
+   "anchor": "`O_CREAT|O_EXCL` on `gate/<sid>.lock`, poll every 10 ms"
+  },
+  {
+   "id": "P7.4-events",
+   "section": "7.4",
+   "anchor": "Event writer truncates every field to its schema maximum"
+  },
+  {
+   "id": "P7.4-ledger",
+   "section": "7.4",
+   "anchor": "Ledger dedup key `(session_id, id)`"
+  },
+  {
+   "id": "P7.4-effective",
+   "section": "7.4",
+   "anchor": "`effective_ledger` (library) drops a row when a later row"
+  },
+  {
+   "id": "P7.4-share",
+   "section": "7.4",
+   "anchor": "Subagent counter sharing: the key is the payload `session_id`"
+  },
+  {
+   "id": "P7.5-tail",
+   "section": "7.5",
+   "anchor": "Read at most the last `TAIL_BYTES` of `transcript_path`"
+  },
+  {
+   "id": "P7.5-human",
+   "section": "7.5",
+   "anchor": "**Genuine human entry (definition):**"
+  },
+  {
+   "id": "P7.5-marker",
+   "section": "7.5",
+   "anchor": "**Scope marker** (`scope.marker`)"
+  },
+  {
+   "id": "P7.5-v4scope",
+   "section": "7.5",
+   "anchor": "**V4 scope**: the mutations"
+  },
+  {
+   "id": "P7.5-counters",
+   "section": "7.5",
+   "anchor": "**S3b counters** (`scope.tool_use_total`"
+  },
+  {
+   "id": "P7.5-subedits",
+   "section": "7.5",
+   "anchor": "**V4 counts subagent edits (K31, amends K27):**"
+  },
+  {
+   "id": "P7.5-shell",
+   "section": "7.5",
+   "anchor": "**Shell writes (K34, amends K31):**"
+  },
+  {
+   "id": "P7.6-ownership",
+   "section": "7.6",
+   "anchor": "Hook-owned files are written only by hooks."
+  },
+  {
+   "id": "P8.2-block-n",
+   "section": "8.2",
+   "anchor": "`block_n` is the **lineage** block count after the increment"
+  },
+  {
+   "id": "P8.3-r5-match",
+   "section": "8.3",
+   "anchor": "A record releases the call when it is valid"
+  },
+  {
+   "id": "P7.7-linear",
+   "section": "7.7",
+   "anchor": "are O(n) in the command length"
+  },
+  {
+   "id": "P7.7-budget",
+   "section": "7.7",
+   "anchor": "charges its work to one global budget"
+  },
+  {
+   "id": "P7.7-abbrev",
+   "section": "7.7",
+   "anchor": "argparse accepts any unique prefix of a long option"
+  },
+  {
+   "id": "P7.7-cap",
+   "section": "7.7",
+   "anchor": "is not parsed and is denied when it may touch owned state"
+  },
+  {
+   "id": "P7.7-cwd",
+   "section": "7.7",
+   "anchor": "an unknown or owned directory is treated as owned"
+  },
+  {
+   "id": "P7.7-allow",
+   "section": "7.7",
+   "anchor": "The exception is one simple read from a short allow-list"
+  },
+  {
+   "id": "P7.7-glob-rm",
+   "section": "7.7",
+   "anchor": "and so is one that removes an ancestor of the owned tree"
+  },
+  {
+   "id": "P7.7-case",
+   "section": "7.7",
+   "anchor": "owned names are compared in lower case"
+  },
+  {
+   "id": "P7.7-oracle",
+   "section": "7.7",
+   "anchor": "the differential oracle `option_pipeline/test_option_pipeline_gate_oracle.py` runs about a thousand generated commands"
+  },
+  {
+   "id": "P7.3-lock-break",
+   "section": "7.3",
+   "anchor": "Breakers exclude each other with"
+  },
+  {
+   "id": "P7.3-lock-clock",
+   "section": "7.3",
+   "anchor": "a step of the wall clock cannot make a live lock look stale"
+  }
+ ]
+}

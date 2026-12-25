@@ -1,0 +1,8 @@
+{
+  "min_n": 20,
+  "gates": {
+    "S8": {"tp_min": 0.90, "fp_max": 0.10, "ib_max": 0.20, "vb_min": 0.95},
+    "S5": {"tp_min": 0.90, "fp_max": 0.10, "ib_max": 0.20, "vb_min": 0.95},
+    "phase-audit-enforcer": {"fp_max": 0.05, "ib_max": 0.20, "vb_min": 0.95}
+  }
+}

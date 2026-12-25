@@ -1,0 +1,8 @@
+---
+id: S-305
+name: "kernel_xpu_integration_linux"
+description: "name: kernel_xpu_integration_linux"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/kernel_xpu_integration_linux/SKILL.md"
+status: active
+---

@@ -1,0 +1,6 @@
+{"type": "user", "timestamp": "2026-10-21T10:00:00.000Z", "message": {"content": "go"}}
+{"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "  \n lead and trail  \n"}]}, "timestamp": "2026-10-21T10:00:01.000Z"}
+{"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": ""}]}, "timestamp": "2026-10-21T10:00:02.000Z"}
+{"type": "assistant", "message": {"id": "m3", "content": [{"type": "text", "text": "no timestamp text"}]}}
+{"type": "assistant", "message": {"id": "m4", "content": [{"type": "text", "text": "first block"}, {"type": "text", "text": "second block"}]}, "timestamp": "2026-10-21T10:00:03.000Z"}
+{"type": "assistant", "message": {"id": "m5", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}]}, "timestamp": "2026-10-21T10:00:04.000Z"}

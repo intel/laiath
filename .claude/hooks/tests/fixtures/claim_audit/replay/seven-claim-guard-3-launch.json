@@ -1,0 +1,69 @@
+{
+ "caller": "subagent",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "reviewer_launched",
+    "c1",
+    "replay-session:ad891be7",
+    {
+     "call": "toolu_02",
+     "launcher": "claim-audit-dispatcher",
+     "revision": 1,
+     "round": 1,
+     "vote": true
+    },
+    1003.0
+   ]
+  ]
+ },
+ "kind": "launch",
+ "ledger": [
+  {
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:rg -n source laiath/crates"
+    ],
+    "evidence_hash": {},
+    "irrev": false,
+    "label": "seven-claim-guard-3",
+    "text": "No Rust source under /work/laiath/laiath/crates contains an exhaustive match over laiath_cache::radix::Tier variants. Existing uses compare with == / != / matches!, so a"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  },
+  {
+   "claim_id": "c1",
+   "data": {
+    "round": 1,
+    "second": true
+   },
+   "kind": "dispatched",
+   "owner": "replay-session:main"
+  }
+ ],
+ "name": "seven-claim-guard-3-launch",
+ "payload": {
+  "agent_id": "ad891be7",
+  "agent_type": "claim-audit-dispatcher",
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "description": "Claim review r1",
+   "prompt": "claim_ids: c1\nround: 1\n\n--- claim c1 revision 1 ---\nclaim: No Rust source under /work/laiath/laiath/crates contains an exhaustive match over laiath_cache::radix::Tier variants. Existing uses compare with == / != / matches!, so a\nevidence:\n- cmd:rg -n source laiath/crates",
+   "subagent_type": "claim-reviewer"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_02",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "tool": "Agent"
+}

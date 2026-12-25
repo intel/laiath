@@ -1,0 +1,24 @@
+[package]
+name = "laiath-multicard-kernels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Multi-card SYCL kernels: builds its own shared library laiath_mc_kernels, linked against laiath_kernels. Single-card builds never compile it."
+
+[features]
+# No default features: without `sycl` the build script returns before any icpx
+# call (RC27: `cargo test --workspace` compiles only this crate's Rust).
+default = []
+sycl = ["laiath-kernels/sycl"]
+# Stub library for SW-latency builds; compiles only the mock sources.
+mock-kernels = ["sycl", "laiath-kernels/mock-kernels"]
+diagnostics = []
+
+[dependencies]
+laiath-kernels = { path = "../laiath-kernels" }
+
+[dev-dependencies]
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

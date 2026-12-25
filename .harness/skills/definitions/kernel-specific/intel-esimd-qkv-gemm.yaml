@@ -1,0 +1,8 @@
+---
+id: S-217
+name: "intel-esimd-qkv-gemm"
+description: "name: intel-esimd-qkv-gemm"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-qkv-gemm/SKILL.md"
+status: active
+---

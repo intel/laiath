@@ -1,0 +1,34 @@
+__pycache__/
+*.pyc
+traces/*/
+!traces/.gitkeep
+examples/bins/*.bin
+workflow/traces/*/
+workflow/.ult_cache/
+workflow/.memory/
+workflow/.runs/
+workflow/.hw_cache/
+.impl_scratch_*/
+.verify_scratch_*/
+workflow/pilot_cases/*/buffers/*.bin
+workflow/pilot_cases/*/repro_out.log
+tools/xmx_probe/vtune_test*.csv
+tools/xmx_probe/vtune_test_result*/
+workflow/pilot_cases/*/recheck_out.txt
+tmp_check.py
+skills/pipeline/pytorch/assets/kernel_package/build/
+/scratch/
+
+# Build outputs -- everything here is rebuilt from source (tools/<probe>/build.{sh,bat},
+# skills/pipeline/pytorch/assets/kernel_package/build.{sh,bat}); never commit binaries.
+# (Internal-only vendor binaries live in the root embargo/ mirror, which has its own .gitignore.)
+*.exe
+*.dll
+*.so
+*.pyd
+
+workflow/.hw_cache/
+workflow/.tool_cache/
+
+# Temp root of tools and scripts (never the system temp dir; SDL). Runs use workflow/.runs/<id>/tmp.
+/.tmp/

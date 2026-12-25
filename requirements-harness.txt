@@ -1,0 +1,14 @@
+# LAIATH Harness, Hook, and Test Core Dependencies
+# Install into local workspace virtual environment (.venv):
+#   pip install -r requirements-harness.txt
+
+# Tier 0: Core Harness Hooks and Laiath Framework
+pyyaml>=6.0.1
+jsonschema>=4.17.0
+pytest>=7.4.0
+
+# Tier 1: E2E Workloads, API Probing, and Local Verification
+requests>=2.28.0
+
+# Tier 2: PDF text and link extraction (paper-only model enablement; Read cannot render a PDF without pdftoppm)
+pypdf>=4.0.0

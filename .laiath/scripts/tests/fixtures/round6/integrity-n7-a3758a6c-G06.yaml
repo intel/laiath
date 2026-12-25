@@ -1,0 +1,152 @@
+# ANONYMIZED from <transcript-a>:23 (before, G06 block; alias resolved from :256), :325 (after, python heredoc)
+before:
+  id: G06
+  title: 'scaled-a: 4 sessions (1 of class A, 1 of class B, 2 plain) x 3 turns, real pressure, verb A, replay; per-event evidence'
+  provenance:
+    pool: new
+    pid: new/nightly/t3-e2e/scenarios/scenario_b[scaled-a]@Qwen3.8-27B-Q4_K_M
+    anchors: []
+  new: true
+  prompt_source: workloads/perf-sweep/prompts.json#1K
+  tier: smoke
+  est_min: 6
+  rung: scaled
+  after:
+  - G04
+  scale_of: G08
+  machine: gpu
+  server:
+    profile: none
+    argv:
+    - --no-mtp
+    - --max-concurrent
+    - '3'
+    - --max-ctx
+    - '4096'
+    - --kv-cache-dtype
+    - bf16
+    - --pool-blocks
+    - '256'
+    - --nvme-offload-dir
+    - '*'
+    env:
+      LAIATH_KNOB_C: '536870912'
+      LAIATH_KNOB_E: '268435456'
+      RUST_LOG: info,sym_a=debug
+    formula:
+      page_size: 64
+      max_ctx: 4096
+      pool_blocks: 256
+      max_concurrent: 3
+      pin_budgets:
+      - name: hard
+        bytes: 268435456
+        must_cover_bytes: 67108864
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/scenario_a.sh scaled-a 2>&1
+  pass: RESULT PASS; class A item has zero transitions; class B item never reaches state Z and is restored after verb A; >=1 plain item reaches sym_a under pressure; replay byte-exact; delta_a > 0
+  evidence_required:
+  - pattern: \[sym_a\] path=TOK_A
+    why: AC1 precondition holds in this run
+  - pattern: MET_G delta_a=[1-9]
+    why: real evictions occurred (/v1/stats)
+  - pattern: MET_A=(?P<v>\d+)
+    why: class A item never changed state
+    expect:
+      value: 0
+      tol_pct: 0
+  - pattern: MET_B=(?P<v>\d+)
+    why: class B item never reached state Z
+    expect:
+      value: 0
+      tol_pct: 0
+  - pattern: MET_C=[1-9]
+    why: real restore of the class B path
+  - pattern: MET_D=[1-9]
+    why: reactive pressure reached the lower tier
+  - pattern: MET_E a=exact b=exact
+    why: restore byte-exact vs cold turn-1 output
+  - pattern: RESULT PASS
+    why: driver verdict
+  baseline: n/a
+  acs:
+  - AC2
+  - AC3
+after:
+  id: G06
+  title: 'scaled-a: 4 sessions (class A + class B set at start on their first prompt; 2 plain x 3 growing turns), real pressure, verb A, warm replay; per-event evidence'
+  provenance:
+    pool: new
+    pid: new/nightly/t3-e2e/scenarios/scenario_b[scaled-a]@Qwen3.8-27B-Q4_K_M
+    anchors: []
+  new: true
+  prompt_source: workloads/perf-sweep/prompts.json#1K
+  tier: smoke
+  est_min: 6
+  rung: scaled
+  after:
+  - G04
+  scale_of: G08
+  machine: gpu
+  server:
+    profile: none
+    argv:
+    - --no-mtp
+    - --max-concurrent
+    - '3'
+    - --max-ctx
+    - '4096'
+    - --kv-cache-dtype
+    - bf16
+    - --pool-blocks
+    - '256'
+    - --flag-a
+    - '256'
+    - --nvme-offload-dir
+    - '*'
+    env:
+      LAIATH_KNOB_C: '536870912'
+      LAIATH_KNOB_E: '268435456'
+      RUST_LOG: info,sym_a=debug
+    formula:
+      page_size: 64
+      max_ctx: 4096
+      pool_blocks: 256
+      max_concurrent: 3
+      pin_budgets:
+      - name: hard
+        bytes: 268435456
+        must_cover_bytes: 67108864
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/scenario_a.sh scaled-a 2>&1
+  pass: RESULT PASS; class A item has zero transitions; class B item never reaches state Z and is restored after verb A; >=1 plain item reaches sym_a under pressure; replay byte-exact AND warm (sym_a); delta_a
+    > 0
+  evidence_required:
+  - pattern: \[sym_a\] path=TOK_A
+    why: AC1 precondition holds in this run
+  - pattern: MET_G delta_a=[1-9]
+    why: real evictions occurred (/v1/stats)
+  - pattern: MET_A=(?P<v>\d+)
+    why: class A item never changed state
+    expect:
+      value: 0
+      tol_pct: 0
+  - pattern: MET_B=(?P<v>\d+)
+    why: class B item never reached state Z
+    expect:
+      value: 0
+      tol_pct: 0
+  - pattern: MET_C=[1-9]
+    why: real restore of the class B path
+  - pattern: MET_D=[1-9]
+    why: reactive pressure reached the lower tier
+  - pattern: MET_E a=exact b=exact
+    why: restore byte-exact vs cold turn-1 output
+  - pattern: MET_F a=yes b=yes
+    why: each replay reused prior state (sym_a), not a cold recompute
+  - pattern: RESULT PASS
+    why: driver verdict
+  baseline: n/a
+  acs:
+  - AC2
+  - AC3

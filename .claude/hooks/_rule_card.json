@@ -1,0 +1,274 @@
+{
+ "v": 1,
+ "header": "RULE CARD (binding; TIER RC<n> [who] [enforcer]; a deny quotes the line by id)",
+ "lines": [
+  {
+   "id": "RC1",
+   "who": "main",
+   "enforcer": ".claude/hooks/stop-gate.py",
+   "tag": "stop-gate",
+   "token": "announced-step",
+   "text": "A closing line that announces a step of yours starts it first with a tool call, and a closing line that says you wait names a live agent or task id.",
+   "tier": "CRITICAL-GATE",
+   "gate": "stop-gate"
+  },
+  {
+   "id": "RC2",
+   "who": "main",
+   "enforcer": ".claude/hooks/stop-gate.py",
+   "tag": "stop-gate",
+   "token": "S8",
+   "text": "Start an in-scope next step with a tool call in the same turn; pause only for a user-only question or a user-requested pause.",
+   "tier": "CRITICAL-GATE",
+   "gate": "stop-gate"
+  },
+  {
+   "id": "RC3",
+   "who": "all",
+   "enforcer": ".claude/hooks/bash-background-guard.py",
+   "token": "nohup",
+   "text": "Wait on background work by ending the turn; never sleep-poll, nohup or a trailing &.",
+   "tier": "CRITICAL-GATE",
+   "gate": "bash-background-guard"
+  },
+  {
+   "id": "RC4",
+   "who": "main",
+   "enforcer": ".claude/hooks/option-pipeline-dispatch.py",
+   "token": "MODE_RE",
+   "text": "An option-scout prompt has one standalone line `MODE: T1` or `MODE: T2`.",
+   "tier": "CRITICAL-GATE",
+   "gate": "option-pipeline-dispatch"
+  },
+  {
+   "id": "RC5",
+   "who": "main",
+   "enforcer": ".claude/hooks/option-pipeline-dispatch.py",
+   "token": "DIRECTION_RE",
+   "text": "An option-reviewer prompt carries a standalone line `DIRECTION: <dir>`; T1 uses `general`.",
+   "tier": "CRITICAL-GATE",
+   "gate": "option-pipeline-dispatch"
+  },
+  {
+   "id": "RC6",
+   "who": "main",
+   "enforcer": ".laiath/scripts/decide.py",
+   "token": "provenance test",
+   "text": "A pipeline record names scout.agent_id and every review agent_id exactly as the Agent results show them.",
+   "tier": "IMPORTANT"
+  },
+  {
+   "id": "RC7",
+   "who": "all",
+   "enforcer": ".claude/hooks/stop-gate.py",
+   "tag": "stop-gate",
+   "token": "S3b",
+   "text": "Record every own choice with `python .laiath/scripts/decide.py record` before the report; only main records T1/T2.",
+   "tier": "IMPORTANT"
+  },
+  {
+   "id": "RC8",
+   "who": "main",
+   "enforcer": ".claude/hooks/option-pipeline-auq.py",
+   "token": "escalat",
+   "text": "Ask the user only a credential, secret, resource-access or authorization question; a section 4 one needs a pipeline record (scout, reviewer, not-able-to-decide); escalate record first (exit 0).",
+   "tier": "CRITICAL-GATE",
+   "gate": "option-pipeline-auq"
+  },
+  {
+   "id": "RC9",
+   "who": "main",
+   "enforcer": ".claude/hooks/implement-dispatch-gate.py",
+   "token": "WP-BRIEF:",
+   "text": "Every implement dispatch carries one `WP-BRIEF:` line, and headless every subagent dispatch carries one `SUBTASK: tN` line.",
+   "tier": "CRITICAL-GATE",
+   "gate": "implement-dispatch-gate"
+  },
+  {
+   "id": "RC10",
+   "who": "main",
+   "enforcer": ".claude/hooks/headless-main-gate.py",
+   "token": "dispatch",
+   "text": "Main edits no code; it dispatches the owning subagent.",
+   "tier": "CRITICAL-GATE",
+   "gate": "headless-main-gate"
+  },
+  {
+   "id": "RC11",
+   "who": "author",
+   "enforcer": ".claude/hooks/claim-dispatch-gate.py",
+   "token": "CLAIMS-YAML:",
+   "text": "Register claims by writing `claims/<agent>-<slug>.yaml` (at most 3 entries) and one `CLAIMS-YAML:` dispatcher call.",
+   "tier": "CRITICAL-GATE",
+   "gate": "claim-dispatch-gate"
+  },
+  {
+   "id": "RC12",
+   "who": "author",
+   "enforcer": ".claude/hooks/claim-author-hold.py",
+   "token": "round",
+   "text": "While your own audit round is open, end the turn; never poll it.",
+   "tier": "CRITICAL-GATE",
+   "gate": "claim-author-hold"
+  },
+  {
+   "id": "RC13",
+   "who": "sub",
+   "enforcer": ".claude/hooks/claim-handback-gate.py",
+   "token": "SubagentHandback",
+   "text": "Call SubagentHandback once, last, after your claim round has a verdict and no child or task runs; an early call is denied (C10 ceiling). After a deny, end the turn. If not granted, return plain text.",
+   "tier": "CRITICAL-GATE",
+   "gate": "claim-handback-gate"
+  },
+  {
+   "id": "RC14",
+   "who": "main",
+   "enforcer": ".claude/hooks/gap-file-write-gate.py",
+   "token": "gap_record.py",
+   "text": "Record a harness gap with `gap_record.py add`, never by editing harness-gaps.md.",
+   "tier": "CRITICAL-GATE",
+   "gate": "gap-file-write-gate"
+  },
+  {
+   "id": "RC15",
+   "who": "all",
+   "enforcer": ".claude/hooks/_option_pipeline.py",
+   "token": "NEXT:",
+   "text": "A denied call is never repeated unchanged or routed around: apply its NEXT line once, else report it blocked.",
+   "tier": "CRITICAL"
+  },
+  {
+   "id": "RC16",
+   "who": "sub",
+   "enforcer": ".claude/hooks/agent-message-topology-gate.py",
+   "token": "NEXT:",
+   "text": "Main may message its children, a subagent its own; a message or hand-back to your dispatcher is held while a child, background task or unmet stop criterion is live; siblings, level-skipping denied.",
+   "tier": "CRITICAL-GATE",
+   "gate": "agent-message-topology-gate"
+  },
+  {
+   "id": "RC17",
+   "who": "main",
+   "enforcer": ".claude/hooks/stop-gate.py",
+   "tag": "stop-gate",
+   "token": "S5",
+   "text": "A `Do you want X or Y` choice, a `Pending owner decisions:` list or an item \"held for your approval\" in a reply is a decision: record it or route it through /laiath:option-pipeline first.",
+   "tier": "CRITICAL-GATE",
+   "gate": "stop-gate"
+  },
+  {
+   "id": "RC18",
+   "who": "all",
+   "enforcer": ".claude/hooks/_claim_step.py",
+   "token": "first non-blank line",
+   "text": "A `claim_ids:` header is line 1 of the dispatch prompt; a cited id counts only as a PASS whose downstream_agent is that type.",
+   "tier": "CRITICAL-GATE"
+  },
+  {
+   "id": "RC19",
+   "who": "sub",
+   "enforcer": ".claude/hooks/_claim_author.py",
+   "token": "EMPTY reply",
+   "text": "A Stop block that says end your turn with an EMPTY reply: give no text or one word, no report, no poll; the completion wakes you.",
+   "tier": "CRITICAL-GATE"
+  },
+  {
+   "id": "RC20",
+   "who": "all",
+   "enforcer": ".claude/hooks/protected-path-gate.py",
+   "token": "append-only",
+   "text": "A Bash write (>, tee, cp, mv, rm) to a validation record or option-pipeline state is denied: append through validation_status.py or decide.py record; reading is allowed.",
+   "tier": "CRITICAL-GATE",
+   "gate": "protected-path-gate"
+  },
+  {
+   "id": "RC21",
+   "who": "main",
+   "enforcer": ".claude/hooks/_entry_capture.py",
+   "token": "RC21",
+   "text": "Every typed user prompt is captured as a row; triage each with `entries.py triage` before you end the turn.",
+   "tier": "CRITICAL-GATE"
+  },
+  {
+   "id": "RC22",
+   "who": "main, sub",
+   "enforcer": ".claude/hooks/_valid_pause.py",
+   "tag": "stop-gate",
+   "token": "valid pause",
+   "text": "Every Stop and SubagentStop gate first looks for a valid pause; with none, stop is denied. Rewording a held closing is not a pause.",
+   "tier": "CRITICAL-GATE"
+  },
+  {
+   "id": "RC23",
+   "who": "sub",
+   "enforcer": ".claude/hooks/subagent-live-gate.py",
+   "token": "upward_background_live",
+   "text": "While your own child or background task runs, send no hand-back or upward message: end your turn with an EMPTY reply and wait; a second hand-back after a delivered one is denied.",
+   "tier": "CRITICAL-GATE",
+   "gate": "subagent-live-gate"
+  },
+  {
+   "id": "RC24",
+   "who": "sub",
+   "enforcer": ".claude/hooks/implement-tests-gate.py",
+   "token": "GPU-DEFERRED",
+   "text": "Report every cited testset case id and every stage ULT row on its own line with PASS, NOT-MINE or GPU-DEFERRED; an implement runs no test, lint or sweep itself.",
+   "tier": "CRITICAL-GATE",
+   "gate": "implement-tests-gate"
+  },
+  {
+   "id": "RC25",
+   "who": "sub",
+   "enforcer": ".claude/hooks/plan-write-gate.py",
+   "token": ".laiath/docs/design",
+   "text": "A plan agent writes only `.md`, `.yaml` or `.yml` files under `.laiath/tasks/` (design docs go in the task dir), never code, hooks, settings, task.json or *.jsonl.",
+   "tier": "CRITICAL-GATE",
+   "gate": "plan-write-gate"
+  },
+  {
+   "id": "RC26",
+   "who": "all",
+   "enforcer": ".claude/hooks/secret-literal-gate.py",
+   "token": "ghp_",
+   "text": "Write no credential literal (password, token, key) into task files or docs; refer to a secret by its role, never its value.",
+   "tier": "CRITICAL-GATE",
+   "gate": "secret-literal-gate"
+  },
+  {
+   "id": "RC27",
+   "who": "main",
+   "enforcer": ".claude/hooks/test-suite-gate.py",
+   "token": "cargo test --workspace",
+   "text": "Mark a task completed only after `cargo test --workspace` passes; a confirmed unit-test failure blocks the TaskUpdate.",
+   "tier": "CRITICAL-GATE",
+   "gate": "test-suite-gate"
+  },
+  {
+   "id": "RC28",
+   "who": "main",
+   "enforcer": ".claude/hooks/kernel-validation-gate.py",
+   "token": "pytorch_reference_test.rs",
+   "text": "Mark a task completed only when every SYCL kernel `.cpp` changed on the branch has a test in `pytorch_reference_test.rs`.",
+   "tier": "CRITICAL-GATE",
+   "gate": "kernel-validation-gate"
+  },
+  {
+   "id": "RC29",
+   "who": "sub",
+   "enforcer": ".claude/hooks/plan-explore-budget.py",
+   "token": "LIMIT",
+   "text": "A plan agent makes at most 45 read-only calls (Read, Grep, Glob, Bash) before plan.md or plan-lite.md exists: batch reads, never re-read a range, then write the plan.",
+   "tier": "CRITICAL-GATE",
+   "gate": "plan-explore-budget"
+  },
+  {
+   "id": "RC30",
+   "who": "all",
+   "enforcer": ".claude/hooks/protected-path-gate.py",
+   "token": "scratch_location",
+   "text": "Write temp and scratch files only under `.laiath/tmp/`, never `/tmp`, `/var/tmp`, `/dev/shm`, the default `mktemp` location or a `TMPDIR` outside it.",
+   "tier": "CRITICAL-GATE",
+   "gate": "protected-path-gate"
+  }
+ ]
+}

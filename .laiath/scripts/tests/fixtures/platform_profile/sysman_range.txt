@@ -1,0 +1,2 @@
+Selected device 0
+FrequencyRange[100] , [2400]

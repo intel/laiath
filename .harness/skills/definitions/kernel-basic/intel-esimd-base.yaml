@@ -1,0 +1,8 @@
+---
+id: S-104
+name: "intel-esimd-base"
+description: "name: intel-esimd-base"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/intel-esimd-base/SKILL.md"
+status: active
+---

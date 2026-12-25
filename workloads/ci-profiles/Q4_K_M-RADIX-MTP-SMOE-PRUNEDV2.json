@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B-pruned-v2 (REAP-pruned, 192 experts, 40 layers, top_k=8) Q4_K_M with MTP + SSD MoE offload (SMOE, pool=60% default, alpha=0.35). Pruned-v2 counterpart of Q4_K_M-RADIX-MTP-SMOE; used by WL-14 via test_wl_14_prunedv2. Every field except gguf/model_id/report_model is identical to the 256-expert SMOE profile so the SMOE-on vs SSD-off TPS delta is measured under the same ctx/KV configuration. mtp_gguf is the reused 256-expert Q4_0-pure draft head (issue #1007, PR #1031), colocated in this model_dir. clear_kv_cache=false: the LAOF expert store (<gguf_stem>_expert_ssd, ~14.6 GiB for 192x40 experts) is built once on the first run and reused. Expert dtypes verified from the GGUF: gate/up=Q4_K on all 40 layers, down=Q4_K x20 + Q6_K x20 -- all already dispatched by the SSD streaming path, and the SMOE top-16 router kernel has allowlisted n=192 since before PR #1411. Shared-expert (shexp) dtype is also Q4_K, which required a new streaming_shexp_bf16_ok 12-arm (moe_qwen.rs) to avoid the multi-token SSD branch's shexp_bf16_ok hard-error -- fixed and verified live on real hardware 2026-09-08 (2x green runs, non-zero ssd_expert_hits/misses, no shexp errors); see docs/features/moe-expert-ssd-offload.md Model coverage. As of the SMOE flag consolidation, --ssd-moe-enable also implies the reusable-arena pipelined prefill (previously env-var-only via LAIATH_SMOE_PREFILL_ARENA=1 (no dedicated CLI flag), which this profile never set) -- server_args is unchanged, but this profile's behavior now changes: WL-14 pruned-v2 (mc=1, max-ctx 32768) runs with the prefill-arena pipeline enabled, where previously it did not.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 32768 --ssd-moe-enable --ssd-pool-stats",
+  "clear_kv_cache": false,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36-pruned-v2",
+  "report_group": "SMoE",
+  "gguf": "Qwen36_35B-A3B-pruned-v2.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen36_35B-A3B-pruned-v2"
+}

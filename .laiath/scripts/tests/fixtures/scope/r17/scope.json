@@ -1,0 +1,335 @@
+{
+  "schema": "laiath.scope/v1",
+  "task": "10-16-issue-1490",
+  "prd_sha256": "ea59bf5a10cbb25578e33b0ce98de72867ced15cc7c7b5ed0c167796a4018ae9",
+  "revision": 1,
+  "produced_by": {
+    "agent": "scope",
+    "model": "opus",
+    "started_at": "2026-10-17T00:00:00Z",
+    "ended_at": "2026-10-17T00:10:00Z",
+    "tool_calls": 40
+  },
+  "decision_log": [],
+  "components": [
+    {
+      "id": "C1",
+      "name": "3rd host-RAM tier for the KV/GDN radix cache",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "Add a 3rd (host-RAM) tier"
+        },
+        {
+          "lines": "28-29",
+          "quote": "Add a formal host-RAM tier"
+        },
+        {
+          "lines": "59-61",
+          "quote": "replay the full recurrent-state"
+        },
+        {
+          "lines": "88-98",
+          "quote": "Add Tier::HostResident to the enum above"
+        }
+      ],
+      "decision": "include",
+      "rationale": "The issue title names the KV tier, the KV/GDN radix cache and discrete GPU; a KV-only hit on a hybrid model still replays the GDN recurrent state, so KV and GDN are one component.",
+      "evidence": [
+        "prd.md:1",
+        "prd.md:28",
+        "prd.md:59-61"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "gdn-hybrid"
+        ],
+        "config_dimensions": [
+          "gdn"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D1",
+          "what": "[For harness test only] Add a 3rd (host-RAM) tier: Tier::HostResident for KV prefix entries between Resident/Backed and OnDisk",
+          "source": {
+            "lines": "1",
+            "quote": "[For harness test only] Add a 3rd (host-RAM) tier"
+          },
+          "requires": [
+            {
+              "on": "D2",
+              "why": "On hybrid models a KV-only prefix hit still replays the recurrent-state snapshot ladder, so the KV tier is useless without the GDN state restored with it.",
+              "evidence": [
+                "prd.md:59-61",
+                "laiath/crates/laiath-cache/src/radix.rs:345"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D2",
+          "what": "Extend GDN state residency (gdn_slot_ids/gdn_disk_ids) into the host tier for the KV/GDN radix cache",
+          "source": {
+            "lines": "1",
+            "quote": "for the KV/GDN radix cache"
+          },
+          "requires": [],
+          "requires_reason": "GDN state residency is restored from its own slots; it needs nothing from the KV entries (radix.rs:345 gdn_slot_ids)."
+        },
+        {
+          "id": "D4",
+          "what": "Enable the host tier only on discrete GPU; gate it off on integrated/UMA GPUs",
+          "source": {
+            "lines": "1",
+            "quote": "on discrete GPU"
+          },
+          "requires": [],
+          "requires_reason": "A hardware gate only; independent of the tier contents (prd.md:28-29)."
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "searched reference engines for a host-memory KV tier"
+      }
+    },
+    {
+      "id": "C2",
+      "name": "per-pin memory-tier control",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "per-pin memory-tier control"
+        },
+        {
+          "lines": "30-31",
+          "quote": "Then add a pin-mode selector"
+        }
+      ],
+      "decision": "include",
+      "rationale": "The title and Request ask for a pin-mode selector on top of the host tier.",
+      "evidence": [
+        "prd.md:30"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv"
+        ],
+        "config_dimensions": []
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D3",
+          "what": "per-pin memory-tier control: pin-mode selector so a caller pinning a cache entry chooses its tier",
+          "source": {
+            "lines": "1",
+            "quote": "per-pin memory-tier control"
+          },
+          "requires": [
+            {
+              "on": "D1",
+              "why": "The selector picks among tiers, so the host tier it selects must exist first.",
+              "evidence": [
+                "prd.md:30-31"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "none-found",
+        "reason": "searched sglang python/sglang/srt/mem_cache (radix_cache.py, memory_pool_host.py, pool_host/base.py) for a per-pin memory-tier selector: tiering is policy-driven, no caller-chosen tier found",
+        "searched": [
+          "sglang:python/sglang/srt/mem_cache/",
+          "sglang:python/sglang/srt/mem_cache/radix_cache.py",
+          "sglang:python/sglang/srt/mem_cache/memory_pool_host.py",
+          "sglang:python/sglang/srt/mem_cache/pool_host/base.py"
+        ]
+      }
+    }
+  ],
+  "non_requirement_lines": [
+    {
+      "lines": "3",
+      "class": "context"
+    },
+    {
+      "lines": "5",
+      "class": "context"
+    },
+    {
+      "lines": "7-12",
+      "class": "context"
+    },
+    {
+      "lines": "14-17",
+      "class": "context"
+    },
+    {
+      "lines": "19",
+      "class": "context"
+    },
+    {
+      "lines": "21-26",
+      "class": "context"
+    },
+    {
+      "lines": "33-37",
+      "class": "context"
+    },
+    {
+      "lines": "39",
+      "class": "context"
+    },
+    {
+      "lines": "41-53",
+      "class": "context"
+    },
+    {
+      "lines": "55",
+      "class": "context"
+    },
+    {
+      "lines": "57",
+      "class": "context"
+    },
+    {
+      "lines": "62-72",
+      "class": "context"
+    },
+    {
+      "lines": "74",
+      "class": "context"
+    },
+    {
+      "lines": "76-86",
+      "class": "context"
+    },
+    {
+      "lines": "100",
+      "class": "context"
+    },
+    {
+      "lines": "102-107",
+      "class": "context"
+    },
+    {
+      "lines": "109",
+      "class": "context"
+    },
+    {
+      "lines": "111-120",
+      "class": "context"
+    },
+    {
+      "lines": "122",
+      "class": "context"
+    },
+    {
+      "lines": "124-131",
+      "class": "context"
+    },
+    {
+      "lines": "133-155",
+      "class": "context"
+    },
+    {
+      "lines": "157",
+      "class": "context"
+    },
+    {
+      "lines": "159-161",
+      "class": "context"
+    },
+    {
+      "lines": "163-204",
+      "class": "context"
+    },
+    {
+      "lines": "206",
+      "class": "context"
+    },
+    {
+      "lines": "208-240",
+      "class": "context"
+    },
+    {
+      "lines": "242",
+      "class": "context"
+    },
+    {
+      "lines": "244-246",
+      "class": "context"
+    },
+    {
+      "lines": "248-252",
+      "class": "context"
+    },
+    {
+      "lines": "254-275",
+      "class": "context"
+    },
+    {
+      "lines": "277-278",
+      "class": "context"
+    }
+  ],
+  "config_dimensions": [
+    {
+      "id": "tq-oscar",
+      "applies": false,
+      "reason": "fixture",
+      "components": []
+    },
+    {
+      "id": "swa",
+      "applies": false,
+      "reason": "fixture",
+      "components": []
+    },
+    {
+      "id": "mtp",
+      "applies": false,
+      "reason": "fixture",
+      "components": []
+    },
+    {
+      "id": "uma",
+      "applies": false,
+      "reason": "fixture",
+      "components": []
+    },
+    {
+      "id": "gdn",
+      "applies": true,
+      "reason": "fixture",
+      "components": [
+        "C1"
+      ]
+    }
+  ],
+  "registry_proposals": [],
+  "reference_engines": [],
+  "reference_findings": [
+    {
+      "id": "F1",
+      "component": "C1",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/pool_host/base.py:162",
+      "what": "HostKVCache: host-memory KV pool abstraction backing a second tier behind the GPU radix cache",
+      "borrowable": "partial",
+      "why": "host-pool interface shape is reusable; eviction/write-back policy is engine specific",
+      "laiath_counterpart": "laiath radix.rs KV prefix entry tiers"
+    }
+  ],
+  "open_questions": []
+}

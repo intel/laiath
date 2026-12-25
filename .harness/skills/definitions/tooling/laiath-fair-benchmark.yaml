@@ -1,0 +1,30 @@
+---
+id: S-531
+name: "laiath-fair-benchmark"
+description: "Fairness charter for any LAIATH cross-engine comparison (vs llama.cpp, vLLM, SGLang, OpenVINO GenAI, Ollama). Enforces same GPU SKU+driver, pinned GGUF SHA256, tokenizer SHA, prompt distribution, sampling seed, and SLA. Failed SLA candidates stay in the report (not discarded). Emits a fair_run YAML config block."
+domain: testing
+scope:
+  read:
+    - "ext_bench/prompts/**"
+    - ".benchmark-flags/**"
+    - "skills/test/laiath-fair-benchmark.md"
+    - "skills/test/laiath-fallback-gate.md"
+    - "skills/test/laiath-help-flag-validator.md"
+  write: []
+prerequisites:
+  knowledge:
+    - "K-037 -- deleted, no replacement, see issue #1192"
+  tools:
+    - "xpu-smi"
+    - "sha256sum"
+tags:
+  - benchmarking
+  - fairness
+  - cross-engine
+  - reproducibility
+  - llama-cpp
+  - vllm
+  - sglang
+status: active
+source: "skills/test/laiath-fair-benchmark.md"
+---

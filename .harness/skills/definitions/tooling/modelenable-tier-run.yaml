@@ -1,0 +1,21 @@
+---
+id: S-590
+name: "modelenable-tier-run"
+description: "Quality tiers for a new-model enable of a quantized GGUF model whose reference is its BF16 HF checkpoint: 2a smoke (structural, reproducible, no marker leak), 2b-1 engine self-consistency (decode vs whole prefill vs chunked prefill, KL bounds), 2b-2 teacher-forced KL and top-1 against the BF16 HF model with per-quant-type bounds and per-layer diagnostics, 2c end to end (long context, tool call, stream equality, completions, logprobs), and the row5 tripwire against a committed baseline for perf changes only. Defines the data rules (prompt set we write, BF16-generated reference sequences stored as token ids, run-time long-context input, manifest generated from the GGUF), the threshold-source rule, the reference levels (full, reduced, none with the SKIP_REASON line), the dtype guard and the baseline promote rule. Distinct from S-586 new-model-enable-conformance, the tokenizer and chat-template gate run at arch registration."
+domain: testing
+scope:
+  read:
+    - "skills/test/modelenable-tier-run.md"
+  write: []
+prerequisites:
+  knowledge: []
+  tools: []
+tags:
+  - modelenable
+  - acceptance-tier
+  - quality-tiers
+  - bf16-reference
+  - baseline
+status: active
+source: "skills/test/modelenable-tier-run.md"
+---

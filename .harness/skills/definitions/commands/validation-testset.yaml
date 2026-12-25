@@ -1,0 +1,43 @@
+---
+id: S-591
+name: "validation-testset"
+description: "Design (not run) the set of cases that prove a task's change works: a per-task .laiath/tasks/<task>/validation-testset.yaml owned by plan at Design time, executed by the execution agent (runner or executor), gated by check/task-done-audit. Picks existing cases from in-repo pools only (workloads/tests_catalog.csv rows, perf-sweep, the in-repo e2e tests, BFCL ids via the Benchmarks repo runner and BFCL_ROOT) and the in-repo ModelEnable tiers (S-590: 2a, 2b-1, 2b-2, 2c; row5 only for a perf change on a model with a committed baseline), with a <job>/<stage-slug>/<case-key>@<profile> provenance id and anchors (catalog line + stage/script line) per case. Specifies any genuinely new cases via a prompt-reuse ladder (reuse existing case on new profile > new case on an existing prompt/fixture > new prompt fixture as last resort), registered through wl-catalog-add/wl-test-add-marker/wl-test-add/evidence-driven-verification. Splits cases into tier: smoke (run after every implement/fix iteration) and tier: full (every case, run once smoke passes, on the same commit) per a 5-task-type table (Feature-Enable, Model-Enable, Bug-Fix, Perf-Opt, MAINT) each with its own mandatory case classes (perf sweep mandatory for FE/PO, optional for ME) and smoke-must-contain minimum. Schema v2 (opt-in `schema: validation-testset/v2`) adds an API ladder for GPU E2E/served-API cases — cost-ordered rungs `rung: canary|cheap|scaled|full` wired by `after:` (cheaper rung gates the next), `scale_of` linking a scaled-down sub-case to the full-size scenario it shrinks, and a per-case `server:` block (effective argv/env + memory-formula-derived `formula:`) with optional `expect: {value, tol_pct}` on an `evidence_required` item for formula-vs-observed metric assertions. A local `validation_lint.py` (invoked via `lint`/`build`/`run`, and by the post-testset-lint hook) enforces ladder/after/server-arithmetic invariants (rule ids G1-G3, B1/B2/B4, S1-S8, R1-R5, W1/W2); smoke-budget overrun is a hard lint error, never a waived rationale. `run` also enforces `after` prerequisites (BLOCKED, exit 5) and refuses config-lint-failing cases (exit 6) before executing. Declares deps/deps_exclude paths (plan always seeds deps_exclude with at least doctor/**, **/*.md) used by validation_status.py to detect staleness. Results are NOT stored in the yaml: the execution agent stamps the commit/fingerprint/external-repo SHAs (validation_status.py stamp), appends one raw per-case record per dispatch to validation-runs.jsonl (validation_status.py append), and rebuilds the derived validation-status.json (validation_status.py build), which carries per-case state: fresh/stale/not_run, fresh_pass_count, blocked_by, lint_errors/lint_warnings, and a top-level summary.gate_ready used by the gate; a read-only `summary` subcommand prints one `VALIDATION_SUMMARY {json}` line (smoke/full pass-fail-stale-not_run-blocked counts + gate_ready) consumed by a headless launcher. Documents the 9 gating rules (smoke-fail routing, full-fail case promotion + entire-full rerun, gate-opens on summary.gate_ready, baseline/regression per S-561, the execution agent reports raw perf, escalation after 2 failed fix cycles, ladder/sub-case dispatch order) and the runner brief template (stamp before dispatch, exact case id list + order, repetition=1, raw per-case report incl. exit 4/5/6 refusals, append+build after). No separate execution skill: running a case is pure delegation to run-case-local/run-ci-local/run-bfcl-local/modelenable-tier-run/new-model-enable-conformance."
+domain: commands
+scope:
+  read:
+    - "workloads/tests_catalog.csv"
+    - "workloads/ci-profiles/*.json"
+    - "workloads/tests_e2e/test_perf_sweep.py"
+    - "workloads/perf-sweep/prompts.json"
+    - "workloads/prompts/*"
+    - "workloads/modelenable/*"
+  write:
+    - ".laiath/tasks/*/validation-testset.yaml"
+    - ".laiath/tasks/*/validation-runs.jsonl"
+    - ".laiath/tasks/*/validation-status.json"
+prerequisites:
+  knowledge:
+    - "laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md"
+  skills:
+    - "run-case-local"
+    - "run-ci-local"
+    - "modelenable-tier-run"
+    - "new-model-enable-conformance"
+    - "wl-catalog-add"
+    - "wl-test-add-marker"
+    - "wl-test-add"
+    - "evidence-driven-verification"
+  tools:
+    - "python workloads/ci-profiles/resolve_run_case.py <TARGET> --json"
+    - "python .laiath/scripts/validation_status.py {stamp|append|build|run|lint|summary} <task-dir>"
+tags:
+  - "commands"
+  - "validation"
+  - "smoke"
+  - "full"
+  - "provenance"
+  - "perf-sweep"
+  - "testset"
+status: active
+source: ".claude/commands/laiath/validation-testset.md"
+---

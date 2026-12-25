@@ -1,0 +1,69 @@
+# Pre-fix text of V03, restored verbatim from a local harness run (path omitted):2
+# (record `case_def`, outcome FAIL, def_hash d257d4358aba); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC1",
+        "AC3"
+      ],
+      "baseline": "n/a (new)",
+      "deps": [
+        ".laiath/tasks/10-23-issue-1662/scenarios/run_case.sh",
+        ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py",
+        ".laiath/tasks/10-23-issue-1662/scenarios/cpu_live.py",
+        ".laiath/tasks/10-23-issue-1662/scenarios/rung_table.py",
+        ".laiath/tasks/10-23-issue-1662/scenarios/gsm8k.py",
+        ".laiath/tasks/10-23-issue-1662/scenarios/stub_server.py",
+        ".laiath/tasks/10-23-issue-1662/scenarios/ensure_build.sh",
+        ".laiath/tasks/10-23-issue-1662/tools/old_tests_unchanged.py"
+      ],
+      "est_min": 1,
+      "evidence_required": [
+        {
+          "pattern": "OLD_TESTS SELFTEST PASS",
+          "why": "pre-existing test guard flags an edited and a removed test fn"
+        },
+        {
+          "pattern": "PREREQ SELFTEST PASS",
+          "why": "prereq driver parses BW/share/floor lines"
+        },
+        {
+          "pattern": "LIVE SELFTEST PASS",
+          "why": "live driver verdict fields"
+        },
+        {
+          "pattern": "RUNG SELFTEST PASS .*not_run_path=ok restore_on_exception=ok",
+          "why": "A4 and D54 restore paths"
+        },
+        {
+          "pattern": "GSM8K SELFTEST PASS",
+          "why": "answer extraction + verdict rules"
+        }
+      ],
+      "id": "V03",
+      "landing_reason": "task-local driver selftests for the #1662 B70 fixture; not permanent CI coverage",
+      "lands_at": "none",
+      "machine": "local",
+      "new": true,
+      "pass": "every driver prints its SELFTEST PASS line; rung helper-unset -> NOT_RUN and restore-on-exception paths exercised; old-tests guard flags edit/removal",
+      "prompt_source": "n/a — stub bodies copied from the real chat handler",
+      "provenance": {
+        "anchors": [],
+        "pid": "new/harness/unit/issue1662-drivers-selftest",
+        "pool": "new"
+      },
+      "required_by": [
+        "R9"
+      ],
+      "run": {
+        "cmd": "T=.laiath/tasks/10-23-issue-1662/scenarios; python $T/../tools/old_tests_unchanged.py --selftest && bash $T/ensure_build.sh --selftest && bash $T/run_case.sh --selftest && python $T/prereq.py --selftest && python $T/cpu_live.py --selftest && python $T/rung_table.py --selftest && python $T/gsm8k.py --selftest"
+      },
+      "tier": "smoke",
+      "title": "driver selftests on the in-process stub server (every scenarios driver)",
+      "wp": [
+        "WP-Va1",
+        "WP-Va2",
+        "WP-Vb"
+      ]
+    }

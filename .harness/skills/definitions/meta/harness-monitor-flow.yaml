@@ -1,0 +1,26 @@
+---
+id: S-593
+name: "harness-monitor-flow"
+description: "Regenerate and verify the harness monitor flow model (skills/governance/harness-monitor/scripts/flow.json) when CLAUDE.md, AGENTS.md, .laiath/workflow.md or .claude/agents/*.md change or the monitor drift banner appears: run flow_verify.py, update nodes/edges/detectors with verbatim anchors, refresh hashes, run the flow tests."
+domain: meta
+scope:
+  read:
+    - "skills/governance/harness-monitor-flow/"
+    - "CLAUDE.md"
+    - "AGENTS.md"
+    - ".laiath/workflow.md"
+    - ".claude/agents/"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python skills/governance/harness-monitor/scripts/flow_verify.py"
+tags:
+  - "harness"
+  - "monitor"
+  - "flow"
+status: active
+source: "skills/governance/harness-monitor-flow/SKILL.md"
+---

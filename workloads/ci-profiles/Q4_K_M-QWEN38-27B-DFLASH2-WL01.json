@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, WL-01 simple Q&A single-turn validation with DFlash2 speculative decode. --max-concurrent 1 mirrors the Qwen3.6 Q4_K_M.json baseline (single session, no concurrency needed for this WL). --max-ctx 8192 gives headroom over WL-01's short prompt/output shape.",
+  "server_args": "--max-concurrent 1 --max-ctx 8192 --kv-cache-dtype bf16 --no-mtp --dflash2-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

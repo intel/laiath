@@ -1,0 +1,1018 @@
+{
+ "schema": "laiath.acceptance-catalog/v1",
+ "cap_features": {
+  "tool_calling": ["tool_call", "chat_template", "M6-grammar"],
+  "thinking": ["thinking", "chat_template", "A5-cot"],
+  "mtp_spec": ["M5-spec-decode"],
+  "vision": ["VIT"],
+  "long_context": ["M2-cache-l2", "A1-kv-quant"],
+  "batched_decode": ["M3-batching"],
+  "max_concurrency": ["M3-batching"],
+  "scheduler": ["M3-batching", "A2-priority-sched"],
+  "perf": [],
+  "radix_cache": ["M1-cache-l1", "M2-cache-l2"],
+  "turboquant_kv": ["A1-kv-quant"],
+  "moe_expert_offload": ["M7-ssd-moe"],
+  "logprobs": [],
+  "streaming": [],
+  "completions_api": [],
+  "ar_decode": ["*"],
+  "chunk_prefill": ["*"],
+  "cascaded_decode": ["*"]
+ },
+ "entries": [
+  {
+   "id": "perf-sweep",
+   "kind": "perf",
+   "pool": "suite/perf",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "catalog rows wl=PERF-SWEEP (workloads/tests_e2e/test_perf_sweep.py rows with suite Perf)",
+   "run_via": "S-568",
+   "rule": "decode tok/s at or above 75 percent (AR) / 65 percent (speculative) minus 1 per extra batch (max -10) of the tier-penalized platform roofline, prefill tok/s at or above 60 percent of the per-chunk prefill roofline at the measured prefill clock (roofline_basis.py v3)",
+   "level": 2,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/perf.md:14"
+   },
+   "feature": "perf",
+   "design": ".laiath/acceptance/perf.md",
+   "ult": [],
+   "invariants": [
+    "RF1",
+    "RF2",
+    "RF3",
+    "D1"
+   ],
+   "axes": [
+    "A4"
+   ],
+   "evidence": [
+    "RF1 bytes-moved basis from the GGUF tensor list printed",
+    "RF2 measured decode tok/s at or below the roofline bound times (1 + tolerance)",
+    "RF3 kernel-fallback counter printed and equal to 0"
+   ]
+  },
+  {
+   "id": "perf-linux",
+   "kind": "perf",
+   "pool": "suite/linux-perf",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "os": [
+     "linux"
+    ]
+   },
+   "enumerate": "provider-declared Linux helpers (no in-repo pool)",
+   "run_via": "cmd",
+   "rule": "same tier-penalized decode / clock-scaled prefill roofline targets on a linux target",
+   "level": 2,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/perf.md:14"
+   },
+   "feature": "perf",
+   "design": ".laiath/acceptance/perf.md",
+   "ult": [],
+   "invariants": [
+    "RF1",
+    "RF2",
+    "RF3",
+    "D1"
+   ],
+   "axes": [
+    "A4"
+   ]
+  },
+  {
+   "id": "quality-me-2a",
+   "kind": "quality",
+   "pool": "me/2a",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-590 section 1 tier table",
+   "run_via": "S-590 modelenable-tier-run; driver workloads/modelenable/me_2a_smoke.py",
+   "rule": "tier 2a PASS with generated output text inspected (never HTTP status alone): expected answer present, two greedy runs byte-equal, no control-marker leakage (markers from the model manifest), no n-gram loop, finish_reason stop on a manifest stop id",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/modelenable-tier-run.md:14"
+   },
+   "feature": "smoke",
+   "design": ".laiath/acceptance/smoke.md",
+   "ult": [],
+   "invariants": [
+    "SM1"
+   ],
+   "axes": [
+    "A2"
+   ]
+  },
+  {
+   "id": "quality-me-2b",
+   "kind": "quality",
+   "pool": "me/2b",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-590 section 1 tier table",
+   "run_via": "S-590 modelenable-tier-run; driver workloads/modelenable/me_2b.py",
+   "rule": "2b-1 self-consistency (decode, prefill and chunked-prefill output distributions compared) within the 2b1 bounds, and 2b-2 KL mean, KL p99 and top-1 Wilson lo95 against BF16 HF within the per-quant bounds of thresholds.json; reference level none = NOT_RUN, never a PASS; per-layer numbers are diagnostics",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/modelenable-tier-run.md:16"
+   },
+   "feature": "ar_vs_hf",
+   "design": ".laiath/acceptance/ar_vs_hf.md",
+   "ult": [],
+   "invariants": [
+    "N1"
+   ],
+   "axes": [
+    "A4"
+   ]
+  },
+  {
+   "id": "quality-me-2c",
+   "kind": "quality",
+   "pool": "me/2c",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-590 section 1 tier table",
+   "run_via": "S-590 modelenable-tier-run; driver workloads/modelenable/me_2c_e2e.py",
+   "rule": "structural end-to-end at 8K and at the stage max: continuation key retrieval, tool_call schema, stream equality, completions stop, logprobs shape; no task score",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/modelenable-tier-run.md:17"
+   },
+   "feature": "longbench",
+   "design": ".laiath/acceptance/longbench.md",
+   "ult": [],
+   "invariants": [
+    "LB1"
+   ],
+   "axes": []
+  },
+  {
+   "id": "quality-me-row5",
+   "kind": "quality",
+   "pool": "me/row5",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-590 section 1 tier table",
+   "run_via": "S-590 modelenable-tier-run; driver workloads/modelenable/me_baseline.py",
+   "rule": "perf change on an enabled model only: 2a content and 2b metrics not worse than the promoted baseline; never acceptance of a new-model enable"
+  },
+  {
+   "id": "conf-tier-a",
+   "kind": "quality",
+   "pool": "conf/s586/tierA",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-586 tiers",
+   "run_via": "S-586 new-model-enable-conformance",
+   "rule": "conformance tier A PASS: engine token ids compared with HF ids",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/new-model-enable-conformance.md:24"
+   },
+   "feature": "tokenizer",
+   "design": ".laiath/acceptance/tokenizer.md",
+   "ult": [],
+   "invariants": [
+    "T1",
+    "T2",
+    "T3"
+   ],
+   "axes": [
+    "A2",
+    "A3"
+   ]
+  },
+  {
+   "id": "conf-renderer",
+   "kind": "quality",
+   "pool": "conf/s586/renderer",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-586 tiers",
+   "run_via": "S-586 new-model-enable-conformance",
+   "rule": "renderer conformance PASS: engine render output compared byte-equal with the reference render",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/new-model-enable-conformance.md:24"
+   },
+   "feature": "chat_template",
+   "design": ".laiath/acceptance/chat_template.md",
+   "ult": [],
+   "invariants": [
+    "R1",
+    "R2"
+   ],
+   "axes": [
+    "A1",
+    "A6"
+   ]
+  },
+  {
+   "id": "conf-tier-b",
+   "kind": "quality",
+   "pool": "conf/s586/tierB",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "S-586 tiers",
+   "run_via": "S-586 new-model-enable-conformance",
+   "rule": "conformance tier B PASS: engine generated output text compared with the reference",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": "skills/test/new-model-enable-conformance.md:24"
+   },
+   "feature": "tokenizer",
+   "design": ".laiath/acceptance/tokenizer.md",
+   "ult": [],
+   "invariants": [
+    "T1",
+    "T2",
+    "T3"
+   ],
+   "axes": [
+    "A2",
+    "A3"
+   ]
+  },
+  {
+   "id": "unit-t1",
+   "kind": "quality",
+   "pool": "ci/t1-unit",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": []
+   },
+   "enumerate": "workloads/tests_catalog.csv rows with tier=unit",
+   "run_via": "cargo test -p <crate> --lib",
+   "rule": "touched-crate unit tests PASS"
+  },
+  {
+   "id": "gpu-smoke",
+   "kind": "e2e",
+   "pool": "ci/gpu-smoke",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": []
+   },
+   "rows": {
+    "tier": "e2e",
+    "suite": "CI"
+   },
+   "enumerate": "workloads/tests_catalog.csv rows with tier=e2e and suite containing CI; resolve_run_case.py <id> prints the pytest node; rows: acceptance_catalog.py rows --entry gpu-smoke --caps <caps> (feature column, never a test-name substring)",
+   "run_via": "S-568 run-case-local",
+   "rule": "GPU smoke cases PASS"
+  },
+  {
+   "id": "api-test",
+   "kind": "e2e",
+   "pool": "ci/api-test",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": []
+   },
+   "rows": {
+    "tier": "e2e",
+    "suite": "API"
+   },
+   "enumerate": "workloads/tests_catalog.csv rows with tier=e2e and suite containing API; rows: acceptance_catalog.py rows --entry api-test --caps <caps> (feature column, never a test-name substring)",
+   "run_via": "S-568 run-case-local",
+   "rule": "API cases PASS"
+  },
+  {
+   "id": "mock-t2",
+   "kind": "e2e",
+   "pool": "suite/t2-mock",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": [
+     "scheduler"
+    ]
+   },
+   "enumerate": "workloads/tests_catalog.csv rows with a mock profile (none today)",
+   "run_via": "S-568",
+   "rule": "mock cases PASS"
+  },
+  {
+   "id": "e2e-t3",
+   "kind": "e2e",
+   "pool": "suite/t3-e2e",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "batched_decode",
+     "max_concurrency",
+     "scheduler"
+    ]
+   },
+   "enumerate": "workloads/tests_catalog.csv rows with tier=e2e and suite containing Nightly",
+   "run_via": "S-568",
+   "rule": "e2e cases PASS"
+  },
+  {
+   "id": "wl11",
+   "kind": "e2e",
+   "pool": "suite/wl11",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "long_context"
+    ]
+   },
+   "enumerate": "workloads/tests_catalog.csv rows named by the task (a provider-declared pool)",
+   "run_via": "S-568",
+   "rule": "WL-11 PASS"
+  },
+  {
+   "id": "wl-qwen38",
+   "kind": "e2e",
+   "pool": "suite/wl-qwen38",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "qwen*"
+    ]
+   },
+   "rows": {
+    "tier": "e2e",
+    "quant": "QWEN38"
+   },
+   "enumerate": "rows: acceptance_catalog.py rows --entry wl-qwen38 --type model-enable [--prior-caps <caps>] [--later-caps <caps>]",
+   "run_via": "S-568",
+   "rule": "Qwen3.8 workload PASS"
+  },
+  {
+   "id": "linux-e2e",
+   "kind": "e2e",
+   "pool": "suite/linux-e2e-wl07/wl13",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "os": [
+     "linux"
+    ]
+   },
+   "rows": {
+    "inline": [
+     {
+      "id": "linux-e2e-wl07",
+      "feature": "M3-batching;M2-cache-l2;M5-spec-decode",
+      "quant": "Q4_K_M-RADIX-MTP-CONCURRENT",
+      "wl": "WL-07",
+      "pool": "suite/linux-e2e-wl07"
+     },
+     {
+      "id": "linux-e2e-wl13",
+      "feature": "VIT;M2-cache-l2;M5-spec-decode",
+      "quant": "Q4_K_M-RADIX-MTP-VIT",
+      "wl": "WL-13",
+      "pool": "suite/linux-e2e-wl13"
+     }
+    ]
+   },
+   "enumerate": "rows: acceptance_catalog.py rows --entry linux-e2e --caps <caps> [--prior-caps <caps>] [--later-caps <caps>] (inline rows; quant = reference ci-profile, not the run config; provider-declared Linux helpers)",
+   "run_via": "cmd",
+   "rule": "linux e2e PASS"
+  },
+  {
+   "id": "replay",
+   "kind": "e2e",
+   "pool": "suite/replay",
+   "applies_to": {
+    "types": [
+     "model-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "provider-declared replay cases (no in-repo pool)",
+   "run_via": "start-laiath-api and the provider-declared check",
+   "rule": "replay checks PASS"
+  },
+  {
+   "id": "bfcl",
+   "kind": "quality",
+   "pool": "bfcl/<category>",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "tool_calling"
+    ]
+   },
+   "enumerate": "BFCL_v4_<cat>.json ids; opt-in only via scope user_tests, never auto-selected",
+   "run_via": "Benchmarks repo runners/run_bfcl.sh (LAIATH_BENCH_DIR)",
+   "rule": "BFCL category accuracy at or above baseline",
+   "optional": true,
+   "feature": "tool_call"
+  },
+  {
+   "id": "unscheduled",
+   "kind": "e2e",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": []
+   },
+   "rows": {
+    "suite": "none"
+   },
+   "enumerate": "catalog rows with suite none; rows: acceptance_catalog.py rows --entry unscheduled --caps <caps> (feature column, never a test-name substring)",
+   "run_via": "S-568",
+   "rule": "unscheduled catalog rows PASS"
+  },
+  {
+   "id": "fe-path-ar",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "ar"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#ar",
+   "run_via": "plan",
+   "rule": "feature ON greedy output equals feature-OFF AR (or reference) output, first divergence logged; response text read, no control-marker leak or n-gram repetition; long-context and multi-turn runs PASS"
+  },
+  {
+   "id": "fe-path-spec-solo",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "spec_solo"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#spec_solo",
+   "run_via": "plan",
+   "rule": "draft head / draft weights loaded and weights/quant verified against the reference when the feature loads them; N=1 greedy speculative output equals AR byte-for-byte, accept rate per position logged; rejected tokens leave no KV/GDN/feature state; clean terminator after </tool_call>"
+  },
+  {
+   "id": "fe-path-cb-ar",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "cb_ar"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#cb_ar",
+   "run_via": "plan",
+   "rule": "N in {1,2,4} batched output equals independent AR runs; sessions join and leave mid-run; no cross-session bleed; no page fault/TDR at N=4; N is never capped"
+  },
+  {
+   "id": "fe-path-cb-spec",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable",
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "cb_spec"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#cb_spec",
+   "run_via": "plan",
+   "rule": "batch_draft runs one pass for N sessions; ONE fused N x M verify forward for every layer type; equivalence test batched N x M verify equals per-session verify_seq for every (session, position), N in {1,2,4} x M in {2,3}, ragged and mixed accept; launch count per layer constant in N and M; per-session rollback after partial accept (GDN per-token snapshot selects each session's state); N x M above the attention FA token cap is still one batched path, not per-session; N>=2 tool-call terminator clean; R2R repeat run >= 2x identical when a kernel changed; the testset names the case that catches a sessions-only or sequence-only verify"
+  },
+  {
+   "id": "fe-path-registry",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": [],
+    "parts": [
+     "ar",
+     "spec_solo",
+     "cb_ar",
+     "cb_spec"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#gate-items",
+   "run_via": "plan",
+   "rule": "docs/features/feature-registry.yaml row updated with code refs and tests for this path"
+  },
+  {
+   "id": "fe-path-spec-solo-speedup",
+   "kind": "perf",
+   "basis": "ratio",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": [],
+    "parts": [
+     "spec_solo"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#spec_solo",
+   "run_via": "plan",
+   "rule": "feature ON, N=1, target k: speculative decode tok/s divided by AR decode tok/s on the same prompts and build > 1 (warm runs, JIT warmup discarded)"
+  },
+  {
+   "id": "fe-path-cb-scaling",
+   "kind": "perf",
+   "basis": "ratio",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": [],
+    "parts": [
+     "cb_ar",
+     "cb_spec"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#cb_ar",
+   "run_via": "plan",
+   "rule": "feature ON: aggregate decode tok/s at N=2 and N=4 divided by N=1 tok/s > 1 each; VRAM per N within the plan-derived budget"
+  },
+  {
+   "id": "fe-path-cb-spec-fused-verify",
+   "kind": "perf",
+   "basis": "ratio",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "feature-enable"
+    ],
+    "caps": [],
+    "parts": [
+     "cb_spec"
+    ]
+   },
+   "enumerate": "docs/architecture/feature-enable-paths.md#cb_spec",
+   "run_via": "plan",
+   "rule": "feature ON, N in {2,4}, same M: one fused N x M verify step time < sum of the N separate verify_seq step times (ratio separate/fused > 1)"
+  },
+  {
+   "id": "l1-thinking",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "thinking"
+    ]
+   },
+   "enumerate": "design record .laiath/acceptance/thinking.md",
+   "run_via": "S-568",
+   "rule": "rendered output compared with the reference render over the template-variable grid including the omitted enable_thinking cell; reasoning split is a partition of the raw output",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/thinking.md:7"
+   },
+   "feature": "thinking",
+   "design": ".laiath/acceptance/thinking.md",
+   "ult": [],
+   "invariants": [
+    "TH1",
+    "R1"
+   ],
+   "axes": [
+    "A1",
+    "A6",
+    "A9"
+   ]
+  },
+  {
+   "id": "l1-eos-stop",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "design record .laiath/acceptance/eos_stop.md",
+   "run_via": "S-568",
+   "rule": "stop decision output checked at every position for every stop id; every token-emitting site routed through the shared stop function",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/eos_stop.md:7"
+   },
+   "feature": "eos_stop",
+   "design": ".laiath/acceptance/eos_stop.md",
+   "ult": [],
+   "invariants": [
+    "S1",
+    "S2",
+    "S3",
+    "T2"
+   ],
+   "axes": [
+    "A2",
+    "A5"
+   ]
+  },
+  {
+   "id": "l1-eos-stop-spec",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "mtp_spec"
+    ]
+   },
+   "enumerate": "design record .laiath/acceptance/eos_stop.md",
+   "run_via": "S-568",
+   "rule": "stop-decision output inspected: stop ids (EOS and eos-like) are checked at every accepted draft position of a verify run (a stop id inside an accepted run ends the sequence there and nothing after it is emitted) and after a rejection",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/eos_stop.md:7"
+   },
+   "feature": "eos_stop",
+   "design": ".laiath/acceptance/eos_stop.md",
+   "ult": [],
+   "invariants": [
+    "S1",
+    "S2",
+    "S3",
+    "T2"
+   ],
+   "axes": [
+    "A2",
+    "A5"
+   ]
+  },
+  {
+   "id": "l1-streaming",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": []
+   },
+   "enumerate": "design record .laiath/acceptance/streaming.md",
+   "run_via": "S-568",
+   "rule": "assembled stream output compared with the non-stream response over every split; finish_reason total over the outcome enum",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/streaming.md:4"
+   },
+   "feature": "streaming",
+   "design": ".laiath/acceptance/streaming.md",
+   "ult": [],
+   "invariants": [
+    "ST1",
+    "F1"
+   ],
+   "axes": [
+    "A8",
+    "A9"
+   ]
+  },
+  {
+   "id": "l1-tool-call",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "tool_calling"
+    ]
+   },
+   "enumerate": "design record .laiath/acceptance/tool_call.md",
+   "run_via": "S-568",
+   "rule": "parsed tool_calls output compared with the rendered reference round trip for every schema type; supports_tools consistent with parser and fixtures",
+   "level": 1,
+   "bind": {
+    "value": "bound",
+    "basis": ".laiath/acceptance/tool_call.md:7"
+   },
+   "feature": "tool_call",
+   "design": ".laiath/acceptance/tool_call.md",
+   "ult": [],
+   "invariants": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5"
+   ],
+   "axes": [
+    "A7",
+    "A9"
+   ]
+  },
+  {
+   "id": "pr-regress-parity",
+   "kind": "quality",
+   "pool": "catalog/none",
+   "applies_to": {
+    "types": [
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "ar",
+     "spec_solo",
+     "cb_ar",
+     "cb_spec"
+    ]
+   },
+   "enumerate": "docs/harness/pr-review-pipeline.md#test-design",
+   "run_via": "plan",
+   "rule": "for every reached model/part the PR does not claim: regress_parity.py by trusted path prints greedy digests of prompts 1K and 2K at PR head and at base (base twice); head log carries a REACH line for the key (REACH_OK, REACH_STATIC, REACH_EXERCISED, REACH_UNFORCED, REACH_UNTRACEABLE kind=gap|offline; review_score.py counts only the kinds of policy reach.count_kinds, default counter = REACH_OK) and text checks leak=0 rep=0; the head-vs-base digest compare is review_score.py's (equal when base is stable, else weak text rule flagged parity=weak)"
+  },
+  {
+   "id": "pr-regress-perf",
+   "kind": "perf",
+   "pool": "suite/perf",
+   "applies_to": {
+    "types": [
+     "pr-review"
+    ],
+    "caps": [],
+    "parts": [
+     "ar",
+     "spec_solo",
+     "cb_ar",
+     "cb_spec"
+    ]
+   },
+   "enumerate": "catalog rows wl=PERF-SWEEP",
+   "run_via": "perf_vs_base.py (S-568)",
+   "rule": "perf_vs_base.py by trusted path completes a valid measurement at head and at base; the ratio verdict against policy perf.decode_min and perf.ttft_max over two runs is review_score.py's"
+  },
+  {
+   "id": "pr-claim-perf",
+   "kind": "perf",
+   "pool": "suite/perf",
+   "applies_to": {
+    "types": [
+     "pr-review"
+    ],
+    "caps": [
+     "perf"
+    ],
+    "parts": [
+     "ar",
+     "spec_solo",
+     "cb_ar",
+     "cb_spec"
+    ]
+   },
+   "enumerate": "catalog rows wl=PERF-SWEEP",
+   "run_via": "perf_vs_base.py (S-568)",
+   "rule": "perf claim: perf_vs_base.py by trusted path completes a valid measurement at head and at base; the claimed speed-up is checked by the claim case against the PR's stated number"
+  }
+ ],
+ "guards": [
+  {
+   "id": "g-render",
+   "title": "chat template render bytes and thinking-omitted cell",
+   "aspect": "A1 chat template (R1/TH1)",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-model --test gguf_guard registry_models_render_match",
+   "marker": "COMPARED key={key} family=render rows=1",
+   "design": ".laiath/acceptance/chat_template.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  },
+  {
+   "id": "g-tokenizer",
+   "title": "tokenizer ids vs HF fixtures",
+   "aspect": "A3 tokenizer (T1-T3)",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-model --test gguf_guard registry_tokenizer_property",
+   "marker": "COMPARED key={key} family=tokenizer rows=1",
+   "design": ".laiath/acceptance/tokenizer.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  },
+  {
+   "id": "g-special",
+   "title": "bos/eos/pad/eot ids and add flags",
+   "aspect": "A2 special tokens",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-model --test gguf_guard registry_special_table_matches",
+   "marker": "COMPARED key={key} family=special rows=1",
+   "design": ".laiath/acceptance/tokenizer.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  },
+  {
+   "id": "g-stop",
+   "title": "stop-set coverage of eos and eos-like tokens",
+   "aspect": "A2xA5 stop set (S4)",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-model --test gguf_guard registry_stop_set",
+   "marker": "STOP-CHECK {key}",
+   "design": ".laiath/acceptance/eos_stop.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  },
+  {
+   "id": "g-arch-row",
+   "title": "every engine arch has a GGUF-bound registry row",
+   "aspect": "I1 arch coverage",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-model --test gguf_guard registry_covers_engine_arches",
+   "marker": "ARCH-COVERAGE arch={arch} key={key} gguf_arch={arch} status=ok",
+   "design": ".laiath/acceptance/eos_stop.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  },
+  {
+   "id": "g-tools",
+   "title": "supports_tools equals registry and parser fixtures",
+   "aspect": "P1-P4 tool calling",
+   "applies_to": {
+    "types": [
+     "model-enable",
+     "feature-enable"
+    ],
+    "caps": [
+     "tool_calling"
+    ],
+    "archs": [
+     "*"
+    ]
+   },
+   "bound_to": "registry-row",
+   "ult": "cargo test -p laiath-api --test tool_registry_test",
+   "marker": "TOOLS-ROW {key} state=(ok|waived)",
+   "design": ".laiath/acceptance/tool_call.md",
+   "bind": {
+    "value": "bound",
+    "basis": ".claude/agents/plan.md:351"
+   }
+  }
+ ]
+}

@@ -1,0 +1,231 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "benchmark_result.schema.json",
+  "title": "benchmark_agent output — `meta` shape",
+  "description": "Per plan.md item 2: benchmark_agent reproduces the to-be-optimized kernel's (or, if that's all there is, only its fallback/reference slow path's) func + perf, driven by the E2E bin-file buffers from the Input Contract. This is a pipeline-knowledge agent.",
+  "type": "object",
+  "required": ["reproduced", "baseline_kind", "functional", "perf", "timing_convention"],
+  "additionalProperties": false,
+  "properties": {
+    "reproduced": { "type": "boolean", "description": "Whether the baseline path could be run end-to-end at all." },
+    "baseline_kind": { "type": "string", "enum": ["existing_kernel", "reference_impl", "fallback_slow_path"], "description": "Echoes Input Contract's baseline.kind; documents which path was actually reproduced." },
+    "baseline_correctness": {
+      "type": "object",
+      "description": "Required when baseline_kind=existing_kernel: the baseline kernel's own golden-ULT correctness gate result, using the SAME ult_compare.h mechanism candidates are gated with. A failing baseline invalidates the whole optimization task.",
+      "additionalProperties": false,
+      "required": ["checked", "passed", "metric", "measured"],
+      "properties": {
+        "checked": { "type": "boolean" },
+        "passed": { "type": "boolean" },
+        "metric": { "type": "string" },
+        "measured": { "type": "number" }
+      }
+    },
+    "rejected": {
+      "type": "boolean",
+      "description": "True when the task must be rejected before the Design Loop: an existing_kernel baseline fails its own golden-ULT correctness gate, OR the reproduction's output does not match the contract's frozen reference bin (output_matches_buffers=false -- the reference_impl branch's only double-check of output.bin's trustworthiness). The driver halts with final_status 'rejected_baseline_incorrect' and this failure report."
+    },
+    "rejection_reason": { "type": "string", "description": "Failure report for a rejected task: gate numbers plus a first-pass diagnosis." },
+    "timing_convention": {
+      "type": "object",
+      "description": "The roofline-weighted CANONICAL timing count that every downstream ULT must use (verify_agent's candidates, base_recheck re-runs, per-phase ULTs, integration sanity passes). Computed from roofline.json + a quick per-call probe: target 20/800, scaled so total wall stays under the 3-minute cap, floored at 5/20. The baseline-only reduced count (the 5-minute-timeout path) is deliberately NOT exposed here — it lives only in this agent's `description` and node 0's perf note, because it exists solely for the baseline reproduction and must not propagate.",
+      "required": ["warmup", "iterations", "source", "cap_s", "roofline_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "warmup": { "type": "integer", "minimum": 5, "description": "Warmup iterations for every downstream ULT." },
+        "iterations": { "type": "integer", "minimum": 20, "description": "Timed iterations for every downstream ULT." },
+        "source": { "type": "string", "enum": ["roofline_weighted"], "description": "How this count was derived." },
+        "cap_s": { "type": "number", "description": "Wall-clock cap the count was scaled against (180 = 3 minutes)." },
+        "roofline_ms": { "type": "number", "description": "roofline.json's roofline_ms used to floor the per-call latency estimate." },
+        "derivation": { "type": "string", "description": "Short human-readable note: probe mean, estimate used, which branch of the scaling rule produced this count." }
+      }
+    },
+    "functional": {
+      "type": "object",
+      "required": ["ran", "output_matches_buffers"],
+      "additionalProperties": false,
+      "properties": {
+        "ran": { "type": "boolean" },
+        "output_matches_buffers": { "type": "boolean", "description": "Candidate output vs the Input Contract's output_bins, within tolerance." }
+      }
+    },
+    "perf": {
+      "type": "object",
+      "required": ["latency_ms", "grf_mode"],
+      "additionalProperties": false,
+      "properties": {
+        "latency_ms": { "type": "number" },
+        "roofline_pct": { "type": "number", "description": "Diagnostic only." },
+        "grf_mode": { "type": "string", "enum": ["std", "double"], "description": "FROZEN baseline GRF mode: measured once at run entry, in the exact state the baseline enters the pipeline (the shipped artifact's mode -- e.g. a LAIATH LGRF kernel enters as double). Never re-measured because a candidate changed GRF mode." },
+        "device": { "type": "string", "enum": ["jit", "ptl", "bmg"], "description": "FROZEN baseline AOT device target used at entry (contract platform)." },
+        "latency_source": { "type": "string", "enum": ["stage_chain", "existing_kernel", "reference_impl", "fallback_slow_path"], "description": "What latency_ms measures. A module (kernel.stages) is measured on its stage_chain when one is given; 'reference_impl' for a module means no chain exists (baseline.no_chain_reason) and every speedup of the run is against the reference." },
+        "stages": {
+          "type": "array",
+          "description": "Module baselines only (kernel.stages present): device time of each stage of ONE call of the baseline chain, in kernel.stages order. Measured in the same run as latency_ms (profiling events or the profiler's per-kernel rows, rank 0 under TP). The sum is normally below latency_ms; the rest is gap_ms.",
+          "items": {
+            "type": "object",
+            "required": ["name", "device_ms"],
+            "properties": {
+              "name": { "type": "string" },
+              "device_ms": { "type": "number" },
+              "kernels": { "type": "integer", "description": "Kernel launches of this stage per call." },
+              "share": { "type": "number", "description": "device_ms / latency_ms." }
+            }
+          }
+        },
+        "gap_ms": { "type": "number", "description": "Module baselines: latency_ms minus the sum of stages[].device_ms -- launch gaps, glue, host work, collective waits. The number that tells design_agent how much fusing the stages can at most save." },
+        "kernels_per_call": { "type": "integer", "description": "Module baselines: all kernel launches of one call (per rank under TP)." },
+        "chain_check": {
+          "type": "object",
+          "description": "Required when latency_source is 'stage_chain': the chain's outputs (every output_bins entry, every rank under TP) gated against the frozen references with the run's ult_compare.h tolerances. The chain is production code with its own reduction order and collectives; a chain that disagrees with the reference means the reference, the sharding or the chain is wrong (e.g. a collective with a known bug, a re-quantized weight) and nothing measured against it is meaningful. passed=false => set rejected=true with the evidence; the driver also rejects a stage_chain baseline without a passing chain_check.",
+          "required": ["passed", "outputs_checked"],
+          "properties": {
+            "passed": { "type": "boolean" },
+            "outputs_checked": { "type": "array", "items": { "type": "string" }, "description": "output_bins names compared (per rank under TP: 'name@rank')." },
+            "worst": { "type": "number", "description": "Worst gate value over the outputs (the gate's own metric)." },
+            "evidence": { "type": "string", "description": "Where the comparison ran and its output lines." }
+          }
+        },
+        "ref_provenance": {
+          "type": "object",
+          "description": "Required when baseline.ref_source is 'stage_chain_dump'. The driver rejects the run unless the run is a megakernel/monokernel run and crosscheck.passed is true.",
+          "required": ["source", "dumped_by", "crosscheck"],
+          "properties": {
+            "source": { "type": "string", "enum": ["upstream_reference", "stage_chain_dump"] },
+            "dumped_by": { "type": "string", "enum": ["upstream", "benchmark_agent"] },
+            "dump_env": { "type": "string", "description": "How the chain ran for the dump: eager/graphs off, collective algorithm (ARC off), weights/quantization as in production, which ranks." },
+            "outputs_dumped": { "type": "array", "items": { "type": "string" } },
+            "crosscheck": {
+              "type": "object",
+              "required": ["passed", "scope"],
+              "properties": {
+                "passed": { "type": "boolean" },
+                "scope": { "type": "string" },
+                "worst": { "type": "number" },
+                "evidence": { "type": "string" }
+              }
+            }
+          }
+        },
+        "timing_kind": { "type": "string", "enum": ["golden_ult", "graph_replay", "device_kernel_sum", "eager_wall"], "description": "Machine-checkable class of latency_ms. golden_ult = the chain/kernel called from the golden ULT host loop (like-for-like with candidates); graph_replay = the pipeline call captured in an XPU/SYCL graph and replayed, timed with device events (device time + graph launch, no Python); device_kernel_sum = sum of the call's per-kernel device times from a profiler (no gaps); eager_wall = an eager framework call timed on the host (includes Python / framework dispatch). Required for a stage_chain baseline; the driver REJECTS a stage_chain baseline with eager_wall (or without timing_kind): eager dispatch inflates the baseline and every speedup against it." },
+        "timing_basis": { "type": "string", "description": "How latency_ms was taken (golden ULT host loop / framework call under graph / profiler sum ...) and what it includes that a ULT candidate's number does not (Python, framework, graph launch, rank launch skew). Required for stage_chain and multi-process baselines: a speedup against a different timing basis must be read with it." },
+        "cache_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "benchmark_agent.md 'Shared inputs: the touched slice must be cold': gen_ult_config.py's cache_state of the focus golden ULT. One entry per shared input (>= 4 x L3 or sweep:false). status warm / unknown without a justification => the driver rejects the baseline (final_status rejected_baseline_incorrect); justified => a warning in the result and report.html.",
+          "required": ["shared_inputs"],
+          "properties": {
+            "cache_lint_ok": { "type": "boolean" },
+            "l3_flush": { "type": "boolean" },
+            "shared_inputs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "status"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "total_bytes": { "type": "number" },
+                  "touched_bytes_per_call": { "type": ["number", "null"] },
+                  "touched_basis": { "type": "string", "description": "How the touched bytes were computed (e.g. 'expert union 21 of 256 over the 5 tokens x 1.9 MB per expert')." },
+                  "cold_method": { "type": "string", "enum": ["size", "variants", "l3_flush", "none"] },
+                  "status": { "type": "string", "enum": ["cold", "warm", "unknown", "warm_justified", "unknown_justified"] },
+                  "justification": { "type": ["string", "null"] }
+                }
+              }
+            },
+            "baseline_measurement": { "type": "string", "description": "Whether latency_ms itself was taken with the touched slice cold (golden ULT with the same flags) or on another path, and how cold that path is." },
+            "counter_check": { "type": "string", "description": "profiler_level full only: L3 hit rate of the golden ULT's timed loop (near 0 = cold)." }
+          }
+        },
+        "baseline_hw_profile_status": { "type": "string", "enum": ["collected", "unavailable", "failed", "skipped"], "description": "Node 0's profile at the run's profiler_level when the baseline is a SYCL kernel in the golden ULT (benchmark_agent.md 'Baseline profile (node 0)'), written into nodes/0.json verify.hw_profile; skipped when the baseline is not such a kernel." },
+        "boundary_cases": {
+          "type": "array",
+          "description": "benchmark_agent.md 'Boundary cases': cases generated by benchmark_agent at the edges of kernel.serving_range and at the baseline's dispatch thresholds (+-1), frozen like support cases under <RUN_DIR>/ult_cases/boundary_<axis><value>/. Gated by the driver only for nodes whose design sets grid_geometry_change; a broken one is dropped with a warning.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "reference_ok", "ult_dir"],
+            "properties": {
+              "name": { "type": "string" },
+              "reference_ok": { "type": "boolean" },
+              "correctness_passed": { "type": ["boolean", "null"] },
+              "latency_ms": { "type": ["number", "null"] },
+              "timing_kind": { "type": ["string", "null"], "enum": ["golden_ult", "graph_replay", "device_kernel_sum", "eager_wall", null] },
+              "ult_dir": { "type": "string" },
+              "cold_method": { "type": "string" },
+              "evidence": { "type": "string" }
+            }
+          }
+        },
+        "chain_latency_ms": { "type": ["number", "null"], "description": "Start-kernel runs (baseline.start_kernel) only: one call of baseline.stage_chain, measured as for a stage_chain baseline. The secondary yardstick (speedup_over_chain); latency_ms is the start kernel's." },
+        "chain_timing_kind": { "type": ["string", "null"], "enum": ["golden_ult", "graph_replay", "device_kernel_sum", "eager_wall", null], "description": "timing_kind of chain_latency_ms. eager_wall or missing => the driver drops chain_latency_ms (speedup_over_chain is then not reported)." },
+        "start_kernel": {
+          "type": "object",
+          "description": "Required when the contract has baseline.start_kernel. measured=true: the start kernel ran in the golden ULT on the contract's case, passed the correctness gate and its latency is latency_ms (latency_source 'existing_kernel', timing_kind 'golden_ult'); node 0 is the start kernel. measured=false + needs_port=true + reason: it cannot run on this contract as is; latency_ms stays the chain's until the driver's port node is verified. Anything else, or the start kernel failing the correctness gate => rejected_baseline_incorrect.",
+          "required": ["measured"],
+          "properties": {
+            "measured": { "type": "boolean" },
+            "needs_port": { "type": "boolean" },
+            "reason": { "type": "string" },
+            "latency_ms": { "type": ["number", "null"] },
+            "correctness_passed": { "type": ["boolean", "null"] },
+            "slot_path": { "type": "string", "description": "The copy of the start kernel slot the golden ULT built (RUN_DIR/start_kernel/kernel_slot.cpp)." },
+            "evidence": { "type": "string" }
+          }
+        },
+        "support_cases": {
+          "type": "array",
+          "description": "Required when the contract has support_cases (user_discipline.md Rule 14), one entry per case. Function is mandatory: the case's frozen golden ULT <RUN_DIR>/ult_cases/<name>/ and its references (reference_ok=true), and where the baseline runs at that shape its outputs must match them (correctness_passed=true; null = the baseline could not run there). The baseline latency is optional: latency_ms + timing_kind when measured the focus way (never eager_wall), also written to <case dir>/baseline.json; null when it could not be measured (then candidates are gated on correctness only). A missing case, reference_ok != true or correctness_passed = false => the driver rejects the run.",
+          "items": {
+            "type": "object",
+            "required": ["name", "reference_ok", "ult_dir"],
+            "properties": {
+              "name": { "type": "string" },
+              "reference_ok": { "type": "boolean" },
+              "correctness_passed": { "type": ["boolean", "null"] },
+              "latency_ms": { "type": ["number", "null"] },
+              "timing_kind": { "type": ["string", "null"], "enum": ["golden_ult", "graph_replay", "device_kernel_sum", "eager_wall", null] },
+              "ult_dir": { "type": "string" },
+              "roofline_pct": { "type": "number" },
+              "cold_method": { "type": "string", "description": "The case ULT's touched-slice method, generated with the same gen_ult_config.py cold flags as the focus (size / variants / l3_flush / none)." },
+              "evidence": { "type": "string" }
+            }
+          }
+        },
+        "tp": {
+          "type": "object",
+          "description": "Under platform.tp: per-rank view of the same call.",
+          "properties": {
+            "size": { "type": "integer" },
+            "harness": { "type": "string", "enum": ["single_process", "multi_process"] },
+            "rank_ms": { "type": "array", "items": { "type": "number" }, "description": "Per-rank latency of one call (rank order), when the harness measures it. latency_ms = the wall time of the call on all ranks, >= max(rank_ms)." },
+            "comm_ms": { "type": "number", "description": "Time of the TP collectives in one call (sum over the call's all-reduces, rank 0), when the baseline has separate collectives." },
+            "link_check": { "type": "string", "description": "The PCIe link state recorded for each rank's card before the measurement (e.g. 'card1 32.0 GT/s x16, card3 32.0 GT/s x16')." }
+          }
+        }
+      }
+    },
+    "golden_ult": {
+      "type": "object",
+      "description": "State of the golden ULT this run's measurements are based on (see benchmark_agent.md's 'Golden ULT ownership'). Downstream agents verify they test against the same artifact.",
+      "additionalProperties": false,
+      "properties": {
+        "ult_path": { "type": "string", "description": "<RUN_DIR>/ult/ -- the golden ULT directory (the built exe is ult.exe inside it)." },
+        "empty_stub": { "type": "boolean", "description": "true when the baseline was not a SYCL/SYCL-ESIMD kernel and the ULT was built with the empty stub (compile+run only)." },
+        "sweep_copies": { "type": "integer" },
+        "t_empty_ms": { "type": "number", "description": "Empty-stub run's ULT_RESULT.latency_ms -- pure framework + launch overhead, the sanity floor no candidate may measure faster than." },
+        "manifest_sha256": { "type": "string", "description": "SHA256 of the manifest.json FILE itself (hashed, not a field inside it -- the file only holds framework_sha256/config_sha256/slot_sha256)." }
+      }
+    },
+    "captured_buffers": {
+      "type": "object",
+      "description": "Where the reproduced run's actual input/output tensors were captured to, for later AB testing by verify_agent.",
+      "additionalProperties": false,
+      "properties": {
+        "input_bins": { "type": "array", "items": { "type": "object" } },
+        "output_bins": { "type": "array", "items": { "type": "object" } }
+      }
+    }
+  }
+}

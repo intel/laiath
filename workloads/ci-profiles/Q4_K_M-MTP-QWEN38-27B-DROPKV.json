@@ -1,0 +1,12 @@
+{
+  "_comment": "DropKV 0.25 twin of Q4_K_M-MTP-QWEN38-27B (issue 1639 MTP follow-up, task 10-21-dropkv-mtp-27b, case V14): identical server args (embedded NextN MTP head on) plus --dropkv-budget 0.25. Not enrolled in the pipeline until the MTP verdict (dropkv_mtp_verdict.py, V04) is GO (V14 todo-nightly). Twin of Q4_K_M-PERF-QWEN38-27B-DROPKV.json on the AR path.",
+  "server_args": "--max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16 --dropkv-budget 0.25",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "MTP",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.8-27B-Q4_K_M"
+}

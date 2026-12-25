@@ -1,0 +1,22 @@
+{
+  "_doc": "Promotion records of the claim-audit slices registered in ../settings.json (S0 to S7: S0 is the write observer, the ledger library registers no hook of its own). One record per slice: `hooks` are its registered scripts, `status` is pending until wave 6 fills it from the replay counts and the Run 4 counts, then promoted or blocked. A promotion rests on counts against the `promotion` thresholds of claim_schema.json, never on a user go-ahead (P7, decision G35 and G36). `counts` holds one entry per criterion the slice owns (names as in .laiath/scripts/claim_funnel.py CRITERIA and LATER), null while pending; `window` holds the claims and sessions counted. A record that is not pending must have every count filled (checked by tests/claim_audit/test_ca5_settings_seal.py).",
+  "statuses": ["pending", "promoted", "blocked"],
+  "records": [
+    {"slice": "S0", "hooks": ["claim-write-observer.py"], "status": "pending",
+     "counts": {}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S1", "hooks": ["claim-dispatch-gate.py", "claim-concurrency-guard.py"], "status": "pending",
+     "counts": {"redispatch_compliance": null, "launch_downgrade_rate": null}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S2", "hooks": ["claim-verdict-recorder.py", "claim-handback-ledger.py"], "status": "pending",
+     "counts": {"unmatched_rate": null, "first_parse": null}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S3", "hooks": ["claim-author-hold.py", "claim-author-register-gate.py", "claim-handback-gate.py"], "status": "pending",
+     "counts": {"orphan_rate": null, "orphan_synthetic_runs": null}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S4", "hooks": ["claim-step-gate.py"], "status": "pending",
+     "counts": {}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S5", "hooks": ["claim-main-stop.py"], "status": "pending",
+     "counts": {"s5_c3_exhausted": null, "s5_headless_false_blocks": null}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S6", "hooks": ["claim-integrity-guard.py", "claim-seat-isolation.py"], "status": "pending",
+     "counts": {}, "window": {"claims": null, "sessions": null}},
+    {"slice": "S7", "hooks": ["claim-pass-gate.py"], "status": "pending",
+     "counts": {"s7_false_denies": null}, "window": {"claims": null, "sessions": null}}
+  ]
+}

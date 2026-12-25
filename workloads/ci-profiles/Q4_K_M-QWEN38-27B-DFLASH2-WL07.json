@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M dense-FFN GDN hybrid, WL-07 parallel-sessions validation with DFlash2 speculative decode. --max-concurrent 4 and --max-ctx 10000 mirror the Qwen3.6 Q4_K_M-RADIX-MTP-CONCURRENT.json profile (DFlash2's old hard refusal of --max-concurrent>1 was removed by 018-3b Step 3b-ii, laiath-engine-base/src/lib.rs:960-967, so mc=4 is now usable -- but the memory envelope at mc=4/10K-ctx has only been validated for Qwen3.6-35B-A3B, not measured on Qwen3.8-27B). Deliberately does NOT copy --prefill-chunk-size 256 --radix-midflight-share --pool-blocks 720 from the Qwen3.6 profile -- those are device-memory-budget-specific tuning knobs for the Qwen3.6-35B-A3B incumbent, not assumed transferable. If the first on-device run hits `pool exhausted` or OOM, re-tune following that Qwen3.6 profile's documented tuning history rather than just reducing concurrency.",
+  "server_args": "--max-concurrent 4 --max-ctx 10000 --kv-cache-dtype bf16 --no-mtp --dflash2-draft {mtp_gguf}",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

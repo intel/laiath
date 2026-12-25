@@ -1,0 +1,50 @@
+[package]
+name = "laiath-model"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Opt-in: enables `vision_preprocess`'s turbojpeg-fixture decoder test.
+# OFF by default because `turbojpeg-sys`'s native build requires a NASM
+# assembler (see the `turbojpeg` dependency comment below).
+turbojpeg-fixture = ["dep:turbojpeg"]
+# No debug-only reads in this crate; declared so a workspace-wide `--features diagnostics` resolves.
+diagnostics = []
+
+[dependencies]
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+ring = { workspace = true }
+# \p{M} (general category Mark) for the pretokenizer word class `[\p{L}\p{M}]+`;
+# std has no combining-mark predicate (e.g. Thai tone mark U+0E49 is Mn but not
+# `is_alphabetic`).
+regex = "1"
+minijinja = { version = "2.21", features = ["json", "preserve_order"] }
+minijinja-contrib = { version = "2.21", features = ["pycompat"] }
+# `vision_preprocess` (Phase 1 of the vision-enablement plan) decodes raw
+# request image bytes via the `image` crate's builtin decoders (zune-jpeg
+# for JPEG, matching the module's doc comment). Not previously declared
+# here — `vision_preprocess.rs` was written standalone and never wired into
+# `lib.rs`/any Cargo.toml until Phase 5c wired it into the live request
+# path (`laiath-engine`'s `build_chat_messages`/`handle_open`).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Test-only fixture decoder for `vision_preprocess.rs`'s
+# `resize_and_normalize_logic_is_bit_exact_given_identical_decoded_bytes`
+# (libjpeg-turbo, matching PIL/the Python oracle's decoder exactly). Gated
+# behind the `turbojpeg-fixture` feature (see `[features]` above) because
+# its native `turbojpeg-sys` build requires a NASM assembler, which this
+# sandbox does not have (confirmed: cmake config fails with "No
+# CMAKE_ASM_NASM_COMPILER could be found") — matching the module's own doc
+# comment's note on NASM unavailability. Optional so a default `cargo
+# test` here doesn't fail to even compile; enable with `--features
+# turbojpeg-fixture` in an environment with NASM installed.
+turbojpeg = { version = "1", optional = true }
+
+[dev-dependencies]
+half = "2"
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

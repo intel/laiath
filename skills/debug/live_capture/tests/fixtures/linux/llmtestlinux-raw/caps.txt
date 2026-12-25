@@ -1,0 +1,50 @@
+===== default
+target pid=8 caps=CapEff:	00000000a80425fb
+gdb rc=0 ms=106 eperm=0 threads_seen=0
+eu-stack rc=2 PID 8 - process TID 8: 
+py-spy rc=1
+Error: Failed to copy Py_Version symbol
+
+Caused by:
+    0: Permission denied (os error 13)
+    1: Permission denied (os error 13)
+--- snap
+# verdict over 1s (CLK_TCK=100):
+14     recv           dcpu=0     states=[ 2 S,] wchan=unix_stream_data_wait -> BLOCKED
+15     busy           dcpu=102   states=[ 2 R,] wchan=0 -> SPINNING
+8      python3        dcpu=0     states=[ 2 S,] wchan=hrtimer_nanosleep -> BLOCKED
+states after:  1 R  2 S 
+===== ptrace
+target pid=8 caps=CapEff:	00000000a80c25fb
+gdb rc=0 ms=106 eperm=0 threads_seen=3
+eu-stack rc=0 PID 8 - process TID 8: 
+py-spy rc=0
+Process 8: python3 /exp/hung_client.py
+Python v3.14.4 (/usr/bin/python3.14)
+
+Thread 8 (idle): "MainThread"
+    <module> (hung_client.py:11)
+Thread 14 (idle): "recv"
+    blocked_recv (hung_client.py:5)
+    run (threading.py:1024)
+    _bootstrap_inner (threading.py:1082)
+    _bootstrap (threading.py:1044)
+Thread 15 (active+gil): "busy"
+    busy (hung_client.py:8)
+--- snap
+# verdict over 1s (CLK_TCK=100):
+14     recv           dcpu=0     states=[ 2 S,] wchan=unix_stream_data_wait -> BLOCKED
+15     busy           dcpu=101   states=[ 2 R,] wchan=0 -> SPINNING
+8      python3        dcpu=0     states=[ 2 S,] wchan=hrtimer_nanosleep -> BLOCKED
+states after:  1 R  2 S 
+Could not attach to process.  If your uid matches the uid of the target
+process, check the setting of /proc/sys/kernel/yama/ptrace_scope, or try
+again as the root user.  For more details, see /etc/sysctl.d/10-ptrace.conf
+ptrace: Inappropriate ioctl for device.
+No threads.
+---
+PID 8 - process
+TID 8:
+eu-stack: dwfl_thread_getframes tid 8: Operation not permitted
+dbgskill-exp-noinit pid1=sleep zombies=3
+dbgskill-exp-default pid1=docker-init zombies=0

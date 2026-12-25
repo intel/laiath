@@ -1,0 +1,37 @@
+drm-active-gtt:	4 KiB
+drm-active-gtt:	41764 KiB
+drm-active-stolen:	0
+drm-active-system:	0
+drm-client-id:	4983
+drm-client-id:	4987
+drm-cycles-bcs:	0
+drm-cycles-bcs:	193437
+drm-cycles-ccs:	0
+drm-cycles-ccs:	56230142
+drm-cycles-rcs:	0
+drm-cycles-vcs:	0
+drm-cycles-vecs:	0
+drm-driver:	xe
+drm-pdev:	0000:00:02.0
+drm-purgeable-system:	0
+drm-resident-gtt:	15512 KiB
+drm-resident-gtt:	98264 KiB
+drm-resident-stolen:	0
+drm-resident-system:	0
+drm-shared-gtt:	0
+drm-shared-stolen:	0
+drm-shared-system:	0
+drm-total-cycles-bcs:	103151537991575
+drm-total-cycles-bcs:	103151537992454
+drm-total-cycles-ccs:	103151537991575
+drm-total-cycles-ccs:	103151537992454
+drm-total-cycles-rcs:	103151537991575
+drm-total-cycles-rcs:	103151537992454
+drm-total-cycles-vcs:	103151537991575
+drm-total-cycles-vcs:	103151537992454
+drm-total-cycles-vecs:	103151537991575
+drm-total-cycles-vecs:	103151537992454
+drm-total-gtt:	15512 KiB
+drm-total-gtt:	98264 KiB
+drm-total-stolen:	0
+drm-total-system:	0

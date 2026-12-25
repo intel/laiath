@@ -1,0 +1,14 @@
+# EMPTY SCOPE BY DESIGN — injection is via /laiath:brainstorm Step 1.5 prompt text
+# (see user auto-memory "Brainstorm Roofline Gate"). Do NOT "fix" by adding globs;
+# this skill is phase-triggered, not path-triggered. Auto-match must stay disabled.
+---
+id: S-311
+name: "llm-roofline-analyzer"
+description: "MANDATORY at /laiath:brainstorm Step 1.5 when task touches a specific LLM — analyze any LLM (pure/VLM/omni-modal/MoE) for compute-memory roofline, per-layer AI, KV-cache footprint, TTFT/TPS, kernel hotspot ranking (K1-K7). Supports GGUF mixed-quantization models (Q4_K_M, Q5_K_M, Q6_K) with per-layer format parsing. Separates TTFT (prefill + 1st token) from TPS (tokens #2+). Includes comprehensive memory offloading analysis (2-tier GPU+NVMe model) with quantified TPS/TTFT impact for MoE inactive experts, partial weights, and KV cache offloading strategies. MoE expert bandwidth corrections (active experts only, expert union for prefill). Tier-penalized achievable decode roofline (per-card raw TPOT tiers, batch/speculative decay, multi-card take-the-larger) with targets 75% AR / 65% speculative minus 1 per extra batch (max -10), prefill 60% of the per-chunk prefill roofline at the measured prefill clock, same constants as the roofline_basis.py v3 gate. Per-dtype hardware peaks and measured read bandwidth from references/hardware.md (kernel_optimizer HW skills), MMA format = wider of weight and activation (references/quantization-precision.md). Default hardware: Panther Lake B390 (BF16 60 TF spec / 50.4 TF locked, 135 GB/s spec / 105 GB/s measured, 28 GB). Output report is cited by research/implement/check/audit"
+domain: kernel_toolchain
+scope:
+  read: []
+  write: []
+status: active
+source: "skills/llm-roofline-analyzer/skill.md"
+---

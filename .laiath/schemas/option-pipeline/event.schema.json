@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "laiath.option-pipeline/event/v1",
+  "title": "option-pipeline telemetry event (one JSON line per hook decision)",
+  "type": "object",
+  "required": ["v", "ts", "session_id", "surface", "stage", "headless", "subagent", "lineage_id", "gate_lineage", "tier", "matched_features", "block_n", "session_ceiling", "action", "released_by", "selected_option", "n_options", "escalated_to_user", "outcome", "key", "decision_records", "ms"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "ts": {"type": "string", "format": "date-time"},
+    "session_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+    "surface": {"enum": ["AUQ", "Stop", "DecideCLI", "SessionStart", "SubagentStart"]},
+    "stage": {"enum": ["S1", "S2", "S3", "S3b", "S4", "S5", "S6", "S8"]},
+    "headless": {"type": "boolean"},
+    "subagent": {"type": "boolean"},
+    "lineage_id": {"type": ["string", "null"], "pattern": "^(lq|ld)-[0-9a-f]{16}$"},
+    "gate_lineage": {"type": ["string", "null"], "pattern": "^lq-[0-9a-f]{16}$"},
+    "tier": {"enum": ["T0", "T1", "T2", null]},
+    "matched_features": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9_:.-]{1,48}$"}},
+    "block_n": {"type": "integer", "minimum": 0, "maximum": 100},
+    "session_ceiling": {"type": "integer", "minimum": 0, "maximum": 100},
+    "action": {"enum": ["allow", "nudge", "deny", "block"]},
+    "released_by": {"enum": ["cap", "chain", "pipeline", "bypass", "shape", "error", "none"]},
+    "selected_option": {"type": ["string", "null"], "maxLength": 120},
+    "n_options": {"type": ["integer", "null"], "minimum": 0, "maximum": 64},
+    "escalated_to_user": {"type": "boolean"},
+    "outcome": {"type": ["string", "null"], "maxLength": 64},
+    "key": {"type": ["string", "null"], "maxLength": 64},
+    "decision_records": {"type": ["integer", "null"], "minimum": 0, "maximum": 100000},
+    "ms": {"type": "integer", "minimum": 0, "maximum": 600000}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"action": {"enum": ["deny", "block"]}}, "required": ["action"]},
+      "then": {"properties": {"released_by": {"const": "none"}, "block_n": {"minimum": 1}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "deny"}}, "required": ["action"]},
+      "then": {"properties": {"surface": {"const": "AUQ"}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "block"}}, "required": ["action"]},
+      "then": {"properties": {"surface": {"const": "Stop"}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "nudge"}}, "required": ["action"]},
+      "then": {"properties": {"surface": {"const": "AUQ"}, "released_by": {"const": "none"}}}
+    },
+    {
+      "if": {"properties": {"surface": {"const": "AUQ"}}, "required": ["surface"]},
+      "then": {"properties": {"stage": {"enum": ["S1", "S2"]}}}
+    },
+    {
+      "if": {"properties": {"surface": {"const": "Stop"}}, "required": ["surface"]},
+      "then": {"properties": {"stage": {"enum": ["S3", "S3b", "S4", "S5", "S6", "S8"]}}}
+    },
+    {
+      "if": {"properties": {"surface": {"enum": ["SessionStart", "SubagentStart"]}}, "required": ["surface"]},
+      "then": {"properties": {"stage": {"const": "S4"}}}
+    },
+    {
+      "if": {"properties": {"stage": {"enum": ["S4", "S6"]}}, "required": ["stage"]},
+      "then": {"properties": {"action": {"const": "allow"}}}
+    }
+  ]
+}

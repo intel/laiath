@@ -1,0 +1,54 @@
+{
+  "envelope_version": "1.0",
+  "agent": "laiath_pipeline_caller",
+  "run_id": "example",
+  "step": 0,
+  "description": "Demo: produce a renamed, verbatim copy of LAIATH's existing Q8_0 SOA bf16-in decode matvec kernel (laiath_esimd_dequant_matvec_q8_0_soa_bf16in), exported under a new candidate symbol name derived from kernel.name -- no new op/fusion required. This kernel/shape is the real Q4_K_M FA attn_k/v decode path per esimd_dequant_matvec.cpp's own comment (nrows=512, ncols=2048), i.e. the actual decode-stage Q8_0 QKV-projection this task targets, not a fabricated shape. impl_agent produces the candidate source from this baseline; integration_agent writes the LAIATH-side wiring (kernel file, Rust FFI decl, build.rs entry, Cargo feature forwarding, dispatch call-site edit), then builds and runs WL-02 (radix-progression) to gate on E2E functional correctness -- a perf improvement is not yet required (temporary, relaxed rule; see integration_agent.md Step 5).",
+  "meta": {
+    "contract_version": "1.0",
+    "kernel": {
+      "name": "q8_0_qkv_decode_matvec",
+      "op_kind": "gemv",
+      "combination": ["q8_0_qkv_decode_matvec"]
+    },
+    "platform": {
+      "device": "Xe3-PTL 12XE",
+      "backend": "sycl-esimd",
+      "gpu_ids": "0"
+    },
+    "precision": {
+      "dtype": "bf16",
+      "accum_dtype": "fp32"
+    },
+    "baseline": {
+      "kind": "existing_kernel",
+      "source_path": "laiath/crates/laiath-kernels/sycl/esimd_dequant_matvec.cpp",
+      "callable": "laiath_kernels:laiath_esimd_dequant_matvec_q8_0_soa_bf16in"
+    },
+    "tolerance": {
+      "metric": "max_rel_err",
+      "value": 0.01,
+      "rtol": 0.01,
+      "atol": 0.001
+    },
+    "io_buffers": {
+      "format": "bin",
+      "input_bins": [
+        {"name": "scales", "path": "<KO_ROOT>/examples/bins/scales.bin", "shape": [512, 64], "dtype": "fp16"},
+        {"name": "values", "path": "<KO_ROOT>/examples/bins/values.bin", "shape": [512, 2048], "dtype": "int8"},
+        {"name": "input", "path": "<KO_ROOT>/examples/bins/input.bin", "shape": [2048], "dtype": "bf16"}
+      ],
+      "output_bins": [
+        {"name": "output", "path": "<KO_ROOT>/examples/bins/output.bin", "shape": [512], "dtype": "fp32"}
+      ]
+    },
+    "pipeline": {
+      "type": "LAIATH",
+      "integration_point": "WL-02:radix-progression"
+    },
+    "budget": {
+      "attempts": 6
+    },
+    "task": "focus on decode-stage latency"
+  }
+}

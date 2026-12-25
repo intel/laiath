@@ -1,0 +1,15 @@
+Device: Intel(R) Arc(TM) B390 Graphics
+
+XMX_PROBE_TFLOPS=50.400
+Device: Intel(R) Arc(TM) B390 Graphics
+
+XMX_PROBE_TFLOPS=36.100
+Device: Intel(R) Arc(TM) B390 Graphics
+
+XMX_PROBE_TFLOPS=35.600
+Device: Intel(R) Arc(TM) B390 Graphics
+
+XMX_PROBE_TFLOPS=36.800
+Device: Intel(R) Arc(TM) B390 Graphics
+
+XMX_PROBE_TFLOPS=35.300

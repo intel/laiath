@@ -1,0 +1,93 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "verdict",
+    "c1",
+    "s1:main",
+    {
+     "model": "claude-opus-4",
+     "prompt_ok": true,
+     "reason": "because store.py:12 says so",
+     "revision": 1,
+     "round": 1,
+     "seat": "agent-r1",
+     "verdict": "CONFIRM"
+    },
+    1100.0
+   ],
+   [
+    "round_complete",
+    "c1",
+    "s1:main",
+    {
+     "outcome": "quorum",
+     "revision": 1,
+     "round": 1,
+     "seats": 2
+    },
+    1100.0
+   ],
+   [
+    "closed_quorum",
+    "c1",
+    "s1:main",
+    {
+     "outcome": "confirm",
+     "revision": 1,
+     "round": 1
+    },
+    1100.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "l1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "claim_id": "c1",
+   "data": {
+    "prompt_ok": true,
+    "reason": "x",
+    "revision": 1,
+    "round": 1,
+    "seat": "agent-r0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "record-r02-quorum",
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "agent-r1",
+  "agent_type": "claim-reviewer",
+  "model": "claude-opus-4",
+  "prompt": "claim_ids: c1\nround: 1\n\n--- claim c1 revision 1 ---\nclaim: the cache is bounded\nevidence:\n- cmd:pytest -q",
+  "report": "### Claim ID: c1\n\n### Verdict\nCONFIRM\n\n### Reasoning\nbecause store.py:12 says so\n",
+  "session_id": "s1"
+ },
+ "title": "second CONFIRM closes the round"
+}

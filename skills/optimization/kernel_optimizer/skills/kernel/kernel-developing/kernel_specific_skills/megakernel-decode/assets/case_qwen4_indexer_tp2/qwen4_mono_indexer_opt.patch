@@ -1,0 +1,4366 @@
+diff --git a/csrc/xpu/qwen4_mono/decode.cpp b/csrc/xpu/qwen4_mono/decode.cpp
+index b490a26..f42d0fa 100644
+--- a/csrc/xpu/qwen4_mono/decode.cpp
++++ b/csrc/xpu/qwen4_mono/decode.cpp
+@@ -1,4 +1,24 @@
++// TU 10 = the Spec kernel again, built for long-context rows (runtime long_scores checks,
++// long select). Kept in its own image so the short-context Spec binary is unchanged.
++#if defined(Q4_TU) && Q4_TU == 10
++#undef Q4_TU
++#define Q4_TU 9
++#define Q4_SPEC_LONG_ON
++#define Spec SpecLong
++#define launch_qsa_spec launch_qsa_spec_long
++#ifdef Q4_LONG_PF_NUM  // long-context-only out-weight prefetch amount (quarters)
++#undef Q4_PF_NUM
++#define Q4_PF_NUM Q4_LONG_PF_NUM
++#endif
++#endif
+ // SPDX-License-Identifier: Apache-2.0
++// Q4_HC_OWNER_LOADS_CO: the 128-GRF kernels (co-split front TU 7, Spec TU 9) load the
++// HC norm weights inside the owner norm instead of the volatile kernel-start preload
++// (bench: hc0 -1.0 us, hc0+hc1 -4 us at 128 GRF; +0.8-1.1 us at 256 GRF, so not there).
++#if defined(Q4_HC_OWNER_LOADS_CO) && defined(Q4_TU) && (Q4_TU == 7 || Q4_TU == 9) && \
++    (!defined(Q4_CO_GRF) || Q4_CO_GRF == 128)
++#define Q4_HC_OWNER_LOADS
++#endif
+ #include <algorithm>
+ #include <type_traits>
+ 
+@@ -9,6 +29,12 @@
+ #include <sycl/ext/intel/experimental/grf_size_properties.hpp>
+ #include <sycl/ext/oneapi/backend/level_zero.hpp>
+ 
++#ifndef Q4_CO_GRF
++#define Q4_CO_GRF 128
++#endif
++#ifndef Q4_CO_IGRF
++#define Q4_CO_IGRF Q4_CO_GRF
++#endif
+ namespace vllm::xpu::qwen4_mono {
+ namespace {
+ 
+@@ -161,6 +187,26 @@ inline void expert_fp16_dot(
+     Operand input,
+     DpasAccumulator<1>& lo,
+     DpasAccumulator<1>& hi) {
++#ifdef Q4_EXPERT_PREFETCH
++  if constexpr (PairColumns && SliceK % (32 * Q4_EXPERT_PREFETCH) == 0) {
++    constexpr int Batch = Q4_EXPERT_PREFETCH;
++    for (int k0 = first; k0 < first + SliceK; k0 += 32 * Batch) {
++      UInt16 blocks[Batch];
++#pragma unroll
++      for (int b = 0; b < Batch; ++b) blocks[b] = kn_tile_pair(weight, K, column, k0 + 32 * b);
++#pragma unroll
++      for (int b = 0; b < Batch; ++b) {
++        const int k = k0 + 32 * b;
++        const auto a0 = input(k), a1 = input(k + 16);
++        mma_fp16(lo, a0, expand_fp8_permuted_half<0>(blocks[b]));
++        mma_fp16(lo, a1, expand_fp8_permuted_half<4>(blocks[b]));
++        mma_fp16(hi, a0, expand_fp8_permuted_half<8>(blocks[b]));
++        mma_fp16(hi, a1, expand_fp8_permuted_half<12>(blocks[b]));
++      }
++    }
++    return;
++  }
++#endif
+   for (int k = first; k < first + SliceK; k += 32) {
+     const auto a0 = input(k), a1 = input(k + 16);
+     if constexpr (PairColumns) {
+@@ -610,7 +656,9 @@ inline bool moe_m1(Grid& grid, float* slm, const uint32_t* tags) {
+         (gid - FirstSharedUpGroup) * Columns,
+         packed,
+         restore_input);
++  Q4_STAMP(item, p, 30);
+   if (!wait_moe_route_m1(p, item, epoch)) return false;
++  Q4_STAMP(item, p, 31);
+   gate_up_experts_m1<true>(item, slm, p, packed, restore_input);
+   return grid.sync();
+ }
+@@ -684,24 +732,27 @@ combine_experts(const Workspace& w, const Bf16* slm, int row, int col) {
+   return Bf16(float(Bf16(sum)) + float(Bf16(shared)));
+ }
+ 
+-template <bool QsaLayer, bool SingleRow>
++template <bool QsaLayer, bool SingleRow, int Part = 0>
+ class Decode;
+ 
+ template <bool SingleRow>
+ class DecodeLongQsa;
+ 
+-template <bool QsaLayer, bool SingleRow, bool LongContext = false>
++// Part 0 = whole layer, 1 = hc0 + mixer (ends with w.mixer in global), 2 = out .. AR2.
++template <bool QsaLayer, bool SingleRow, bool LongContext = false, int Part = 0>
+ void submit(sycl::queue& queue, Step step) {
+   using Kernel = std::conditional_t<
+       LongContext,
+       DecodeLongQsa<SingleRow>,
+-      Decode<QsaLayer, SingleRow>>;
++      Decode<QsaLayer, SingleRow, Part>>;
+   queue.submit([&](sycl::handler& h) {
+     sycl::local_accessor<float> local(SlmFloats, h);
+     sycl::local_accessor<uint32_t> mailbox_tags(Rows, h);
++    // P of the co-run split must leave SLM for a co-resident I group.
++    sycl::local_accessor<float> extra_slm(Part == 3 ? 16 : ExtraSlmFloats, h);
+     h.parallel_for<Kernel>(
+         sycl::nd_range<1>(Groups * Threads, Threads),
+-        sx::properties{ix::grf_size<256>},
++        sx::properties{ix::grf_size<(Part == 3 ? Q4_CO_GRF : 256)>},
+         [=](Item item) [[sycl::reqd_sub_group_size(Subgroup)]] {
+           auto p = step;
+           if constexpr (SingleRow) {
+@@ -710,10 +761,21 @@ void submit(sycl::queue& queue, Step step) {
+           }
+           if (load_uncached(reinterpret_cast<uint32_t*>(p.health))) return;
+           Grid grid{item, p};
++          Q4_STAMP(item, p, 0);
++#if defined(Q4_PAD) && Q4_PAD > 0
++          // Layout padding: never executed (layer_slot is small), shifts code addresses.
++          if (p.layer_slot == 0x7fffffffu) {
++            auto* sink = reinterpret_cast<volatile uint32_t*>(p.health);
++#pragma unroll
++            for (int i = 0; i < Q4_PAD * 64; ++i) sink[i & 7] = i * 2654435761u + item.get_local_linear_id();
++          }
++#endif
+           auto* slm = local.get_multi_ptr<sycl::access::decorated::no>().get();
+           auto& w = *p.work;
+           auto* tags =
+               mailbox_tags.get_multi_ptr<sycl::access::decorated::no>().get();
++          grid.tags = tags;
++          grid.extra = extra_slm.get_multi_ptr<sycl::access::decorated::no>().get();
+           const int lid = item.get_local_linear_id();
+           // Every group snapshots the current row tags before the first grid
+           // hand-off. The final collective can then retire without a grid join.
+@@ -728,6 +790,26 @@ void submit(sycl::queue& queue, Step step) {
+           HcM1NormInputs local_hc;
+           if constexpr (SingleRow) preload_hc_m1(item, p, local_hc);
+           UInt8 front_prefix[OutPrefetch];
++          UInt8 out_prefix[OutPrefetch];
++          if constexpr (Part == 2 || Part == 4) {
++            // Rebuild the values hc0 carries into hc1 in registers (bit-identical).
++            if constexpr (SingleRow) {
++              const int gid = item.get_group_linear_id();
++              if (gid < Branches) {
++#pragma unroll
++                for (int i = 0; i < Hidden / Threads; ++i)
++                  local_hc.combined[i] =
++                      preload_bf16(&w.combined[0][gid * Hidden + lid + i * Threads]);
++                local_hc.injection_factor[1] =
++                    2.f * sigmoid(float(preload_bf16(&w.lowrank[0][Rank + gid])) / Branches);
++              }
++              if constexpr (Part == 2)
++                preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix);
++            }
++            if constexpr (Part == 4)
++              if (!qsa_co_tiles(grid, slm, out_prefix)) return;
++          }
++          if constexpr (Part != 2 && Part != 4) {
+           if (!hc<SingleRow>(
+                   grid,
+                   slm,
+@@ -745,14 +827,20 @@ void submit(sycl::queue& queue, Step step) {
+                   tags,
+                   &local_hc))
+             return;
+-          UInt8 out_prefix[OutPrefetch];
+-          if constexpr (QsaLayer) {
++          Q4_STAMP(item, p, 1);
++          if constexpr (Part == 3) {
++            if (!qsa_co_front(grid, slm, front_prefix)) return;
++          } else if constexpr (QsaLayer) {
+             if (!qsa<SingleRow, LongContext>(
+                     grid, slm, front_prefix, out_prefix))
+               return;
+           } else {
+             if (!gdn<SingleRow>(grid, slm, front_prefix, out_prefix)) return;
+           }
++          Q4_STAMP(item, p, 2);
++          }
++          if constexpr (Part == 1 || Part == 3) return;
++          else {
+           if constexpr (SingleRow) {
+             if constexpr (QsaLayer) {
+               project_out_m1(item, slm, p, out_prefix);
+@@ -772,7 +860,12 @@ void submit(sycl::queue& queue, Step step) {
+           }
+           // The projection and the collective own the same columns.
+           item.barrier(sycl::access::fence_space::global_and_local);
++          Q4_STAMP(item, p, 3);
++#ifdef Q4_NO_AR_PREFETCH
++          all_reduce<false>(
++#else
+           all_reduce<true>(
++#endif
+               item,
+               p,
+               tags,
+@@ -780,6 +873,7 @@ void submit(sycl::queue& queue, Step step) {
+               &w.mixer[0][0],
+               0);
+           if (!grid.sync()) return;
++          Q4_STAMP(item, p, 4);
+           if (!hc<SingleRow>(
+                   grid,
+                   slm,
+@@ -793,12 +887,15 @@ void submit(sycl::queue& queue, Step step) {
+                   tags,
+                   &local_hc))
+             return;
++          Q4_STAMP(item, p, 5);
+           if (!moe<SingleRow>(grid, slm, tags)) return;
++          Q4_STAMP(item, p, 6);
+           auto* expert_values = reinterpret_cast<Bf16*>(slm);
+           if constexpr (SingleRow)
+             down_experts_m1(item, expert_values, p);
+           else
+             down_experts(item, expert_values, p);
++          Q4_STAMP(item, p, 7);
+           all_reduce(
+               item,
+               p,
+@@ -809,10 +906,179 @@ void submit(sycl::queue& queue, Step step) {
+               },
+               p.output,
+               1);
++          Q4_STAMP(item, p, 8);
++          if constexpr (Part == 4) {
++            // K3 ends the fast-path call; Spec read co_launches before it ran (same queue).
++            if (item.get_group_linear_id() == 0 && item.get_local_linear_id() == 0) {
++              p.control->co_launches++;
++              // Same condition as select_keys_distributed taking the distributed branch.
++              if (p.qsa.long_scores && visible<false>(p.qsa, 0) / Compress > BlocksSelected)
++                p.control->co_dist_launches++;
++            }
++          }
+           grid.finish();
++          }
++        });
++  });
++}
++
++#if defined(Q4_COSPLIT) && (!defined(Q4_TU) || Q4_TU == 8)
++class CoIndex;
++
++// I kernel of the co-run split: runs on a side stream next to P.
++inline void submit_index(sycl::queue& queue, Step step) {
++  queue.submit([&](sycl::handler& h) {
++    sycl::local_accessor<float> local(SlmFloats, h);
++    h.parallel_for<CoIndex>(
++        sycl::nd_range<1>(Groups * Threads, Threads),
++        sx::properties{ix::grf_size<Q4_CO_IGRF>},
++        [=](Item item) [[sycl::reqd_sub_group_size(Subgroup)]] {
++          auto p = step;
++          p.rows = 1;
++          if (load_uncached(reinterpret_cast<uint32_t*>(p.health))) return;
++          const uint32_t epoch = (load_uncached(&p.control->co_launches) + 1) * Groups;
++          uint32_t* proj_done = &p.control->co_proj_done;
++          // I's grid counter: shift control so that control->arrivals aliases co_arrivals
++          // (I touches no other control field through p.control).
++          p.control = reinterpret_cast<Control*>(
++              reinterpret_cast<char*>(p.control) + offsetof(Control, co_arrivals) -
++              offsetof(Control, arrivals));
++          Grid grid{item, p};
++          auto* slm = local.get_multi_ptr<sycl::access::decorated::no>().get();
++          qsa_co_index(grid, slm, epoch, proj_done, item.get_group_linear_id());
++        });
++  });
++}
++#endif
++
++#if defined(Q4_SPEC) && Q4_TU == 9
++class Spec;
++
++// WG-specialized front: groups 0..31 run P (hc0 + projection + prepare),
++// groups 32..63 run I (indexer + top-k). One launch, roles split at entry.
++inline void submit_spec(sycl::queue& queue, Step step) {
++  queue.submit([&](sycl::handler& h) {
++    sycl::local_accessor<float> local(SlmFloats, h);
++    sycl::local_accessor<uint32_t> mailbox_tags(Rows, h);
++    h.parallel_for<Spec>(
++        sycl::nd_range<1>(2 * Groups * Threads, Threads),
++        sx::properties{ix::grf_size<Q4_CO_GRF>},
++        [=](Item item) [[sycl::reqd_sub_group_size(Subgroup)]] {
++          auto p = step;
++          p.rows = 1;
++          Q4_STAMP(item, p, 20);
++          if (load_uncached(reinterpret_cast<uint32_t*>(p.health))) return;
++          Q4_STAMP(item, p, 21);
++          auto* slm = local.get_multi_ptr<sycl::access::decorated::no>().get();
++          const int lid = item.get_local_linear_id();
++          if (item.get_group_linear_id() >= Groups) {
++            // ---- I role ----
++#ifdef Q4_SPEC_NOI  // timing probe only: P alone at the Spec GRF mode
++            return;
++#endif
++#if defined(Q4_SPEC_PF) && Q4_SPEC_PF > 0
++            {
++              // I is idle until P publishes the index columns: stream P's next weights into
++              // L2 so P (128 GRF, few loads in flight) hits L2.
++              const int worker = (int(item.get_group_linear_id()) - Groups) * Threads + lid;
++              constexpr int workers = Groups * Threads;
++              const auto& wt = p.weights;
++              prefetch_l2(wt.hc[0].down.data, size_t(Streams) * MergeWidth * 2, worker, workers);
++              prefetch_l2(wt.hc[0].up.data, size_t(Rank) * Streams * 2, worker, workers);
++#if Q4_SPEC_PF > 1
++              prefetch_l2(wt.projection.data, size_t(Hidden) * wt.projection.k_stride, worker, workers);
++#endif
++            }
++#endif
++            const uint32_t epoch = (load_uncached(&p.control->co_launches) + 1) * Groups;
++#ifdef Q4_SPEC_HCHELP
++#ifndef Q4_HCHELP_BASE
++#define Q4_HCHELP_BASE 0
++#endif
++            // helper for column block h runs on I group Q4_HCHELP_BASE + h (pick groups whose
++            // core-mate P group has no down block, i.e. base 15 for blocks 0..16)
++            {
++              const int ig = int(item.get_group_linear_id()) - Groups - Q4_HCHELP_BASE;
++              if (ig >= 0) hc0_help_down(item, slm, p, ig);
++            }
++#endif
++            uint32_t* proj_done = &p.control->co_proj_done;
++            uint32_t* main_done = &p.control->co_main_done;
++            uint32_t* hist_base = &p.control->score_hist[0];
++#ifdef Q4_SPEC_LONG_ON
++            uint32_t* dist_scratch = &p.control->dist_scratch[0];
++#else
++            uint32_t* dist_scratch = nullptr;
++#endif
++            const uint32_t dist_tag = (load_uncached(&p.control->co_dist_launches) & 0x7fffu) + 1u;
++            p.control = reinterpret_cast<Control*>(
++                reinterpret_cast<char*>(p.control) + offsetof(Control, co_arrivals) -
++                offsetof(Control, arrivals));
++            Grid grid{item, p};
++#ifdef Q4_SPEC_IPREP
++#ifdef Q4_SPEC_EARLYPREP
++#ifdef Q4_SPEC_PPREP
++            const CoPrep prep{};  // P runs the prepare; I only waits / prefetches
++#else
++            const CoPrep prep = qsa_co_prepare_load(item, p, int(item.get_group_linear_id()) - Groups);
++#endif
++#endif
++            if (!qsa_co_index(grid, slm, epoch, proj_done, int(item.get_group_linear_id()) - Groups, hist_base, dist_scratch, dist_tag))
++              return;
++#ifdef Q4_SPEC_IKV
++            if (!qsa_co_kv(grid, slm, int(item.get_group_linear_id()) - Groups)) return;
++#endif
++            qsa_co_prepare(item, p, epoch, main_done, int(item.get_group_linear_id()) - Groups
++#ifdef Q4_SPEC_EARLYPREP
++                           , prep
++#endif
++                           );
++#else
++            qsa_co_index(grid, slm, epoch, proj_done, int(item.get_group_linear_id()) - Groups);
++#endif
++            return;
++          }
++          // ---- P role ----
++#if defined(Q4_SPEC_PPREP) && defined(Q4_SPEC_IPREP)
++          const uint32_t prep_epoch = (load_uncached(&p.control->co_launches) + 1) * Groups;
++#endif
++          Grid grid{item, p};
++          auto& w = *p.work;
++          auto* tags = mailbox_tags.get_multi_ptr<sycl::access::decorated::no>().get();
++          grid.tags = tags;
++          if (lid < 1) tags[0] = (load_uncached(p.control->launches) + 1) & 0xffffu;
++          if (lid == 0) tags[1] = load_uncached(&p.control->moe_route_epoch) + 1;
++          Q4_STAMP(item, p, 22);
++          HcM1NormInputs local_hc;
++          preload_hc_m1(item, p, local_hc);
++          Q4_STAMP(item, p, 23);
++          UInt8 front_prefix[OutPrefetch];
++          if (!hc<true>(grid, slm, 0, p.input, p.previous, p.injection, p.injection_stride,
++                        &w.combined[0][0], [] {}, tags, &local_hc))
++            return;
++          Q4_STAMP(item, p, 1);
++#if defined(Q4_SPEC_PPREP) && defined(Q4_SPEC_IPREP)
++          {
++            // Long context: I's score + select chain is the critical path while P idles after its
++            // projection, so P groups 0..Heads+1 run the prepare (needs only P's main columns).
++            const int pg = int(item.get_group_linear_id());
++            CoPrep prep{};
++            if (pg < Heads + 2) prep = qsa_co_prepare_load(item, p, pg);
++            qsa_co_front(grid, slm, front_prefix);
++            if (pg < Heads + 2)
++              qsa_co_prepare(item, p, prep_epoch, &p.control->co_main_done, pg
++#ifdef Q4_SPEC_EARLYPREP
++                             , prep
++#endif
++              );
++          }
++#else
++          qsa_co_front(grid, slm, front_prefix);
++#endif
+         });
+   });
+ }
++#endif
+ 
+ template <typename Kernel>
+ std::vector<int64_t> resources(sycl::queue& queue) {
+@@ -835,6 +1101,7 @@ std::vector<int64_t> resources(sycl::queue& queue) {
+ 
+ }  // namespace
+ 
++#ifndef Q4_TU
+ void launch(sycl::queue& queue, const Step& step, bool qsa_layer) {
+   if (qsa_layer && step.qsa.long_scores) {
+     if (step.rows == 1)
+@@ -873,4 +1140,102 @@ kernel_resources(sycl::queue& queue, bool qsa_layer, bool long_context) {
+   return whole;
+ }
+ 
++#else
++// Split build: one device image per kernel variant (Q4_TU 1..5), dispatcher = 99.
++void launch_qsa_m1(sycl::queue&, const Step&);
++void launch_gdn_m1(sycl::queue&, const Step&);
++void launch_qsa_mn(sycl::queue&, const Step&);
++void launch_gdn_mn(sycl::queue&, const Step&);
++void launch_long(sycl::queue&, const Step&);
++std::vector<int64_t> res_qsa_m1(sycl::queue&);
++std::vector<int64_t> res_gdn_m1(sycl::queue&);
++std::vector<int64_t> res_qsa_mn(sycl::queue&);
++std::vector<int64_t> res_gdn_mn(sycl::queue&);
++std::vector<int64_t> res_long_m1(sycl::queue&);
++std::vector<int64_t> res_long_mn(sycl::queue&);
++#if Q4_TU == 1
++#ifdef Q4_COSPLIT
++void launch_qsa_m1(sycl::queue& q, const Step& s) { submit<true, true>(q, s); }
++#ifndef Q4_SPEC_RES
++std::vector<int64_t> res_qsa_m1(sycl::queue& q) { return resources<Decode<true, true>>(q); }
++#endif
++#elif defined(Q4_SPLIT)
++void launch_qsa_m1_back(sycl::queue&, const Step&);
++void launch_qsa_m1(sycl::queue& q, const Step& s) {
++  submit<true, true, false, 1>(q, s);
++  launch_qsa_m1_back(q, s);
++}
++std::vector<int64_t> res_qsa_m1(sycl::queue& q) { return resources<Decode<true, true, 1>>(q); }
++#else
++void launch_qsa_m1(sycl::queue& q, const Step& s) { submit<true, true>(q, s); }
++std::vector<int64_t> res_qsa_m1(sycl::queue& q) { return resources<Decode<true, true>>(q); }
++#endif
++#elif Q4_TU == 7
++// one kernel per device image: extra kernels in an image slow the others down
++#ifdef Q4_COSPLIT
++void launch_qsa_co_front(sycl::queue& q, const Step& s) { submit<true, true, false, 3>(q, s); }
++#endif
++#elif Q4_TU == 9
++#ifdef Q4_SPEC
++void launch_qsa_spec(sycl::queue& q, const Step& s) { submit_spec(q, s); }
++#ifdef Q4_SPEC_RES  // report the Spec kernel's resources in place of the mono kernel's
++std::vector<int64_t> res_qsa_m1(sycl::queue& q) { return resources<Spec>(q); }
++#endif
++#endif
++#elif Q4_TU == 8
++#ifdef Q4_COSPLIT
++void launch_qsa_co_index(sycl::queue& q, const Step& s) { submit_index(q, s); }
++#endif
++#elif Q4_TU == 6
++#ifdef Q4_COSPLIT
++void launch_qsa_co_back(sycl::queue& q, const Step& s) { submit<true, true, false, 4>(q, s); }
++#endif
++#ifdef Q4_SPLIT
++void launch_qsa_m1_back(sycl::queue& q, const Step& s) { submit<true, true, false, 2>(q, s); }
++#endif
++#elif Q4_TU == 2
++void launch_gdn_m1(sycl::queue& q, const Step& s) { submit<false, true>(q, s); }
++std::vector<int64_t> res_gdn_m1(sycl::queue& q) { return resources<Decode<false, true>>(q); }
++#elif Q4_TU == 3
++void launch_qsa_mn(sycl::queue& q, const Step& s) { submit<true, false>(q, s); }
++std::vector<int64_t> res_qsa_mn(sycl::queue& q) { return resources<Decode<true, false>>(q); }
++#elif Q4_TU == 4
++void launch_gdn_mn(sycl::queue& q, const Step& s) { submit<false, false>(q, s); }
++std::vector<int64_t> res_gdn_mn(sycl::queue& q) { return resources<Decode<false, false>>(q); }
++#elif Q4_TU == 5
++void launch_long(sycl::queue& q, const Step& s) {
++  if (s.rows == 1) submit<true, true, true>(q, s);
++  else submit<true, false, true>(q, s);
++}
++std::vector<int64_t> res_long_m1(sycl::queue& q) { return resources<DecodeLongQsa<true>>(q); }
++std::vector<int64_t> res_long_mn(sycl::queue& q) { return resources<DecodeLongQsa<false>>(q); }
++#elif Q4_TU == 99
++void launch(sycl::queue& queue, const Step& step, bool qsa_layer) {
++  if (qsa_layer && step.qsa.long_scores) launch_long(queue, step);
++  else if (step.rows == 1) {
++    if (qsa_layer) launch_qsa_m1(queue, step);
++    else launch_gdn_m1(queue, step);
++  } else if (qsa_layer) launch_qsa_mn(queue, step);
++  else launch_gdn_mn(queue, step);
++}
++
++std::vector<int64_t> kernel_resources(sycl::queue& queue, bool qsa_layer, bool long_context) {
++  std::vector<int64_t> whole, single;
++  if (long_context) {
++    whole = res_long_mn(queue);
++    single = res_long_m1(queue);
++  } else if (qsa_layer) {
++    whole = res_qsa_mn(queue);
++    single = res_qsa_m1(queue);
++  } else {
++    whole = res_gdn_mn(queue);
++    single = res_gdn_m1(queue);
++  }
++  if (whole.size() != 4 || single.size() != 4) return {};
++  whole[0] = std::min(whole[0], single[0]);
++  for (int i = 1; i < 4; ++i) whole[i] = std::max(whole[i], single[i]);
++  return whole;
++}
++#endif
++#endif
+ }  // namespace vllm::xpu::qwen4_mono
+diff --git a/csrc/xpu/qwen4_mono/decode.h b/csrc/xpu/qwen4_mono/decode.h
+index 071c891..f8ba49c 100644
+--- a/csrc/xpu/qwen4_mono/decode.h
++++ b/csrc/xpu/qwen4_mono/decode.h
+@@ -28,6 +28,7 @@ constexpr int Subgroup = 16;
+ constexpr int Subgroups = Threads / Subgroup;
+ constexpr int SlmReductionFloats = Subgroups * Subgroup * 8;
+ constexpr int SlmFloats = SlmReductionFloats + Hidden * 4;
++constexpr int ExtraSlmFloats = 4096;
+ constexpr int HeadDim = 256;
+ constexpr int Heads = 8;
+ constexpr int IndexDim = 128;
+@@ -150,6 +151,9 @@ struct Workspace {
+   float gdn_beta[ValueHeads];
+   float gdn_decay[ValueHeads];
+   float gdn_output_gate[Hidden];
++  float ba_partial[Groups][2 * ValueHeads];  // one-row GDN: per-WG K-slice partials of in_proj_ba
++  float hc_partial[2][Groups][MergeWidth];
++  float hc_help[MergeWidth];  // Spec: I helper partials of hc0 down (rows Streams/2..Streams)  // one-row HC down K-split partials (Q4_HC_KSPLIT)
+ };
+ 
+ struct Control {
+@@ -158,6 +162,29 @@ struct Control {
+   alignas(64) uint32_t arrivals;
+   uint32_t moe_route_epoch;
+   uint32_t hc_norm_arrived[2];
++  // one-row QSA dataflow counters (monotonic, targets = per-call count x epoch)
++  alignas(64) uint32_t qsa_index_done;
++  alignas(64) uint32_t qsa_prep_done;
++  // one-row QSA: histogram of score bits [31:20], built by the score phase,
++  // read by every WG's top-k, cleared after use in the same call
++  alignas(64) uint32_t score_hist[4096];
++  alignas(64) uint32_t score_hist2[4096];  // Spec I: second buffer (launch parity)
++  // co-run split (P || I -> K3): P publishes projection completion, I has its own grid counter
++  alignas(64) uint32_t co_proj_done;
++  alignas(64) uint32_t co_main_done;
++  alignas(64) uint32_t co_main_flag[32];  // Spec: per-P-WG main projection done (stores the epoch)
++  alignas(64) uint32_t co_hc_help[32];  // Spec: I helper finished its hc0-down K half (stores the route tag)  // Spec: P main projection complete (I runs prepare)
++  alignas(64) uint32_t co_arrivals;
++  // Completed M=1 fast-path calls (Spec + K3). The fast-path counters above advance only in
++  // those calls, so their targets cannot use launches[0], which every row count advances.
++  alignas(64) uint32_t co_launches;
++  // Completed fast-path calls that ran the distributed long select. Its tags must change
++  // between consecutive calls that publish them, so they come from this count.
++  uint32_t co_dist_launches;
++  alignas(64) uint32_t co_dbg[16];
++#ifdef Q4_SPEC_LONG
++  alignas(64) uint32_t dist_scratch[145408];  // Spec-long distributed select (tagged rows; zero once at allocation)
++#endif
+ };
+ 
+ constexpr size_t MailboxBytes = 2 * Rows * (Hidden / 2) * sizeof(uint64_t);
+@@ -176,9 +203,17 @@ struct Step {
+   uint64_t *own, *peer;
+   Gdn gdn;
+   Qsa qsa;
++  uint64_t* stamps;
+ };
+ 
+ void launch(sycl::queue& queue, const Step& step, bool qsa);
++#ifdef Q4_COSPLIT
++void launch_qsa_co_front(sycl::queue&, const Step&);
++void launch_qsa_co_index(sycl::queue&, const Step&);
++void launch_qsa_co_back(sycl::queue&, const Step&);
++void launch_qsa_spec(sycl::queue&, const Step&);
++void launch_qsa_spec_long(sycl::queue&, const Step&);
++#endif
+ std::vector<int64_t>
+ kernel_resources(sycl::queue& queue, bool qsa, bool long_context = false);
+ 
+diff --git a/csrc/xpu/qwen4_mono/gdn.h b/csrc/xpu/qwen4_mono/gdn.h
+index c4e668b..02d69be 100644
+--- a/csrc/xpu/qwen4_mono/gdn.h
++++ b/csrc/xpu/qwen4_mono/gdn.h
+@@ -78,8 +78,16 @@ inline void convolve(Item item, const Step& p) {
+ // One work-group owns half a value head, as in Qwen3.6's TP2 GDN
+ // kernel. Verify starts at the accepted rollback slot and writes one new
+ // checkpoint for each proposed token.
++// One-row GDN: the new state stays in registers through the mixer hand-off
++// (the release fence would otherwise wait for 1 MB of state stores).
++struct DeferredState {
++  uint8_t* dst[2] = {nullptr, nullptr};
++  uint32_t words[2][8];
++  int bytes = 0;
++};
++
+ template <typename State, bool SingleRow>
+-inline void recurrence(Item item, float* slm, const Step& p) {
++inline void recurrence(Item item, float* slm, const Step& p, DeferredState* deferred = nullptr) {
+   const auto& cache = p.gdn;
+   auto& w = *p.work;
+   constexpr int ValueHalf = StateDim / 2;
+@@ -128,6 +136,24 @@ inline void recurrence(Item item, float* slm, const Step& p) {
+         values[v][i] = float(sycl::bit_cast<State>(StateBits(packed[i])));
+     }
+ 
++#ifdef Q4_BA_SPREAD
++    if constexpr (SingleRow) {
++      if (sub == 0) {
++        float sb = w.ba_partial[lane][head] + w.ba_partial[lane + Subgroup][head];
++        float sd = w.ba_partial[lane][ValueHeads + head] + w.ba_partial[lane + Subgroup][ValueHeads + head];
++        sb = sycl::reduce_over_group(sg, sb, sycl::plus<float>());
++        sd = sycl::reduce_over_group(sg, sd, sycl::plus<float>());
++        if (lane == 0) {
++          const float scale = *p.weights.ba.scale;
++          const Bf16 rb(fp8_dot_result(sb, scale)), rd(fp8_dot_result(sd, scale));
++          slm[400] = sigmoid(float(rb));
++          const float a = float(rd) + float(p.weights.dt_bias[head]);
++          const float softplus = a < 20.f ? sycl::log1p(sycl::exp(a)) : a;
++          slm[401] = sycl::exp(-sycl::exp(p.weights.a_log[head]) * softplus);
++        }
++      }
++    }
++#endif
+     for (int t = 0; t < cache.width; ++t) {
+       const int row = first + t;
+       if (lid < LocalChannels) slm[lid] = float(w.conv_projected[row][channel]);
+@@ -148,8 +174,13 @@ inline void recurrence(Item item, float* slm, const Step& p) {
+ 
+       float beta, decay;
+       if constexpr (SingleRow) {
++#ifdef Q4_BA_SPREAD
++        beta = slm[400];
++        decay = slm[401];
++#else
+         beta = w.gdn_beta[head];
+         decay = w.gdn_decay[head];
++#endif
+       } else {
+         beta = sigmoid(float(w.ba[row][head]));
+         const float a = float(w.ba[row][ValueHeads + head]) +
+@@ -188,7 +219,12 @@ inline void recurrence(Item item, float* slm, const Step& p) {
+           out += values[v][i] * queries[i];
+           packed[i] = sycl::bit_cast<StateBits>(State(values[v][i]));
+         }
+-        if (dst)
++        if (deferred) {
++          static_assert(sizeof(packed) <= sizeof(deferred->words[0]));
++          deferred->dst[v] = dst ? reinterpret_cast<uint8_t*>(dst + column * StateDim + lane * StatePerLane) : nullptr;
++          __builtin_memcpy(deferred->words[v], &packed, sizeof(packed));
++          deferred->bytes = sizeof(packed);
++        } else if (dst)
+           __builtin_memcpy(
+               dst + column * StateDim + lane * StatePerLane,
+               &packed,
+@@ -269,11 +305,34 @@ gdn(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+         &w.projection[0][0],
+         p.rows);
+   }
++  Q4_STAMP(item, p, 23);
+   // The ordinary convolution uses only columns produced by this group.
+   // Put the two BA tiles on groups that have no convolution columns.
+   if (p.gdn.width == 1) convolve<true>(item, p);
+   constexpr int FirstBaGroup = Groups - 2 * ValueHeads / Subgroup;
+   const int gid = item.get_group_linear_id();
++#ifdef Q4_BA_SPREAD
++  if constexpr (SingleRow) {
++    // in_proj_ba (32 columns) as 32 K-slices, one per WG; the recurrence WG
++    // of a head sums the slices of its two columns in a fixed order.
++    const auto sg = item.get_sub_group();
++    const int sub = sg.get_group_linear_id(), lane = sg.get_local_linear_id();
++    if (sub < 2) {
++      constexpr int Slice = Hidden / Groups;  // 64
++      const int col = sub * Subgroup;
++      DpasAccumulator<1> acc{};
++#pragma unroll
++      for (int k = gid * Slice; k < (gid + 1) * Slice; k += 32) {
++        const auto tile = kn_tile<true>(p.weights.ba, Hidden, col, k);
++        const auto* x = w.mixed[0];
++        const int d0 = k + 2 * (lane % 8), d1 = k + 16 + 2 * (lane % 8);
++        mma<1>(acc, UInt4{pair(x[d0], x[d0 + 1]), 0, 0, 0}, expand_fp8<0>(tile));
++        mma<1>(acc, UInt4{pair(x[d1], x[d1 + 1]), 0, 0, 0}, expand_fp8<4>(tile));
++      }
++      w.ba_partial[gid][col + lane] = acc[0];
++    }
++  } else
++#endif
+   if (gid >= FirstBaGroup)
+     projection<Hidden, 32, true>(
+         item,
+@@ -298,6 +357,7 @@ gdn(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+             }
+           }
+         });
++  Q4_STAMP(item, p, 20);
+   if constexpr (SingleRow) {
+     // The next stage owns one half-head. Its old state is independent of
+     // projection, so prefetch it after publishing the front stage.
+@@ -331,14 +391,33 @@ gdn(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+     convolve<false>(item, p);
+     if (!grid.sync()) return false;
+   }
++  Q4_STAMP(item, p, 21);
++#ifdef Q4_DEFER_STATE
++  DeferredState deferred;
++  DeferredState* defer = SingleRow ? &deferred : nullptr;
++#else
++  DeferredState* defer = nullptr;
++#endif
+   if (p.gdn.state_bf16)
+-    recurrence<Bf16, SingleRow>(item, slm, p);
++    recurrence<Bf16, SingleRow>(item, slm, p, defer);
+   else
+-    recurrence<float, SingleRow>(item, slm, p);
+-  if constexpr (SingleRow)
+-    return grid.sync([&] {
++    recurrence<float, SingleRow>(item, slm, p, defer);
++  Q4_STAMP(item, p, 22);
++  if constexpr (SingleRow) {
++    const bool ok = grid.sync([&] {
+       preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix);
+     });
++#ifdef Q4_DEFER_STATE
++    for (int v = 0; v < 2; ++v)
++      if (deferred.dst[v]) {
++        if (deferred.bytes == 32)
++          __builtin_memcpy(deferred.dst[v], deferred.words[v], 32);
++        else
++          __builtin_memcpy(deferred.dst[v], deferred.words[v], 16);
++      }
++#endif
++    return ok;
++  }
+   if (!grid.sync()) return false;
+ 
+   const auto sg = item.get_sub_group();
+diff --git a/csrc/xpu/qwen4_mono/ops.cpp b/csrc/xpu/qwen4_mono/ops.cpp
+index 7a2f0bc..bc5a41e 100644
+--- a/csrc/xpu/qwen4_mono/ops.cpp
++++ b/csrc/xpu/qwen4_mono/ops.cpp
+@@ -4,6 +4,7 @@
+ #include <ATen/ATen.h>
+ #include <c10/xpu/XPUFunctions.h>
+ #include <c10/xpu/XPUStream.h>
++#include <c10/xpu/XPUEvent.h>
+ #include <level_zero/ze_api.h>
+ #include <sycl/ext/oneapi/backend/level_zero.hpp>
+ #include <torch/custom_class.h>
+@@ -11,6 +12,7 @@
+ #include <unistd.h>
+ 
+ #include <cstring>
++#include <map>
+ #include <limits>
+ #include <vector>
+ 
+@@ -245,6 +247,19 @@ class Region : public torch::CustomClassHolder {
+   bool exported_ = false;
+ };
+ 
++std::map<int, Tensor>& stamp_buffers() {
++  static std::map<int, Tensor> buffers;
++  return buffers;
++}
++
++Tensor stamp_buffer(int64_t device) {
++  auto& b = stamp_buffers();
++  auto it = b.find(int(device));
++  if (it == b.end())
++    it = b.emplace(int(device), at::zeros({2 * Groups * 64}, at::TensorOptions().dtype(at::kLong).device(at::kXPU, device))).first;
++  return it->second;
++}
++
+ const Bf16* bf(const Tensor& t) {
+   return static_cast<const Bf16*>(t.const_data_ptr());
+ }
+@@ -463,6 +478,59 @@ class Layer : public torch::CustomClassHolder {
+     if (score_stride_)
+       q.long_scores = reinterpret_cast<float*>(
+           scratch_.data_ptr<uint8_t>() + WorkspaceBytes);
++#ifdef Q4_COSPLIT
++#ifdef Q4_SPEC_LONG
++    if (p.rows == 1) {
++#else
++    if (p.rows == 1 && !q.long_scores) {
++#endif
++      // P (main) || I (side stream) -> K3 (main). Fork/join is graph-capturable.
++      auto main = c10::xpu::getCurrentXPUStream(device_);
++      // The current stream is itself a pool member: never fork onto it.
++      auto side = c10::xpu::getStreamFromPool(false, device_);
++      for (int i = 0; i < 64 && side == main; ++i)
++        side = c10::xpu::getStreamFromPool(false, device_);
++      TORCH_CHECK(side != main, "Qwen4 mono co-run needs a distinct side stream");
++#ifdef Q4_SPEC
++      // one WG-specialized launch (P groups 0..31, I groups 32..63), then K3
++#ifdef Q4_SPEC_LONG
++      if (q.long_scores) launch_qsa_spec_long(main.queue(), p); else
++#endif
++      launch_qsa_spec(main.queue(), p);
++      launch_qsa_co_back(main.queue(), p);
++      return;
++#endif
++#ifdef Q4_CO_SERIAL
++      launch_qsa_co_front(main.queue(), p); main.queue().wait_and_throw(); fprintf(stderr, "P ok\n");
++      launch_qsa_co_index(main.queue(), p); main.queue().wait_and_throw(); fprintf(stderr, "I ok\n");
++      launch_qsa_co_back(main.queue(), p); main.queue().wait_and_throw(); fprintf(stderr, "K3 ok\n");
++      return;
++#endif
++#ifdef Q4_CO_SYCL_EVENTS
++      {
++        // Submit P before I: if the host ever blocks between the two submissions,
++        // the spinning I must not be the only one on the device.
++        auto fork = main.queue().ext_oneapi_submit_barrier();
++        launch_qsa_co_front(main.queue(), p);
++        side.queue().ext_oneapi_submit_barrier({fork});
++        launch_qsa_co_index(side.queue(), p);
++        auto join = side.queue().ext_oneapi_submit_barrier();
++        main.queue().ext_oneapi_submit_barrier({join});
++        launch_qsa_co_back(main.queue(), p);
++      }
++#else
++      c10::xpu::XPUEvent fork, join;
++      fork.record(main);
++      launch_qsa_co_front(main.queue(), p);
++      fork.block(side);
++      launch_qsa_co_index(side.queue(), p);
++      join.record(side);
++      join.block(main);
++      launch_qsa_co_back(main.queue(), p);
++#endif
++      return;
++    }
++#endif
+     launch(vllmGetQueue(device_), p, true);
+   }
+ 
+@@ -609,6 +677,12 @@ class Layer : public torch::CustomClassHolder {
+     p.health = region_->health().data_ptr<int32_t>();
+     p.own = own_;
+     p.peer = peer_;
++    {
++      auto& b = stamp_buffers();
++      auto it = b.find(device_);
++      p.stamps = it == b.end() ? nullptr
++                               : reinterpret_cast<uint64_t*>(it->second.data_ptr<int64_t>());
++    }
+     return p;
+   }
+ 
+@@ -638,6 +712,7 @@ TORCH_LIBRARY(qwen4_mono, m) {
+         TORCH_CHECK(supported(), "Qwen4 mono requires an eligible Xe2 device");
+         return kernel_resources(vllmGetQueue(), true, true);
+       });
++  m.def("stamp_buffer", &stamp_buffer);
+   m.def("mailbox_bytes", +[]() -> int64_t { return MailboxBytes; });
+   m.def("workspace_bytes", +[]() -> int64_t { return WorkspaceBytes; });
+   m.def("workspace_bytes_for_context", &workspace_bytes_for_context);
+diff --git a/csrc/xpu/qwen4_mono/qsa.h b/csrc/xpu/qwen4_mono/qsa.h
+index 4ea09a4..f8434ad 100644
+--- a/csrc/xpu/qwen4_mono/qsa.h
++++ b/csrc/xpu/qwen4_mono/qsa.h
+@@ -190,7 +190,12 @@ inline void compress_keys(Item item, float* slm, const Step& p) {
+ 
+ template <bool LongContext>
+ inline int visible(const Qsa& q, int row) {
++#ifdef Q4_SPEC_LONG_ON
++  // Spec runs short and long rows in one kernel: a long workspace is detected at run time.
++  const int limit = (LongContext || q.long_scores) ? q.score_stride * Compress : ShortContext;
++#else
+   const int limit = LongContext ? q.score_stride * Compress : ShortContext;
++#endif
+   return row < q.active_rows ? sycl::clamp(int(q.logical[row] + 1), 0, limit)
+                              : 0;
+ }
+@@ -199,6 +204,9 @@ template <bool LongContext>
+ inline float* score_row(const Step& p, int row) {
+   if constexpr (LongContext)
+     return p.qsa.long_scores + row * p.qsa.score_stride;
++#ifdef Q4_SPEC_LONG_ON
++  if (p.qsa.long_scores) return p.qsa.long_scores + row * p.qsa.score_stride;
++#endif
+   return p.work->scores[row];
+ }
+ 
+@@ -218,12 +226,14 @@ inline int compress_score_group(const Qsa& q, int keys) {
+   return (last / (Subgroup * Subgroups)) % Groups;
+ }
+ 
+-template <bool LongContext>
+-inline void score_keys(Item item, const Step& p) {
++template <bool LongContext, bool Spread = false>
++inline void score_keys(Item item, const Step& p, int skip_base = -1, const Bf16* iq = nullptr, uint32_t* hist = nullptr, int group = -1) {
+   const auto sg = item.get_sub_group();
+   const int lane = sg.get_local_linear_id();
+-  const int sub =
+-      item.get_group_linear_id() * Subgroups + sg.get_group_linear_id();
++  const int g = group >= 0 ? group : int(item.get_group_linear_id());
++  const int sub = Spread
++      ? sg.get_group_linear_id() * Groups + g
++      : g * Subgroups + sg.get_group_linear_id();
+   auto& w = *p.work;
+   const auto q = p.qsa;
+   // Interleave rows so a short-context or padding row does not consume a
+@@ -235,6 +245,7 @@ inline void score_keys(Item item, const Step& p) {
+   auto* scores = score_row<LongContext>(p, row);
+   for (int base = (sub / p.rows) * Subgroup; base < total;
+        base += ((Groups * Subgroups - 1 - row) / p.rows + 1) * Subgroup) {
++    if (base == skip_base) continue;
+     const int col = base + lane;
+     const auto* key =
+         col < total ? logical_row(q.compressed, q.compressed_pages, req, col)
+@@ -253,7 +264,7 @@ inline void score_keys(Item item, const Step& p) {
+       for (int j = 0; j < 2; ++j) {
+         const int k = d + 2 * (lane % 8);
+         const int h = 2 * j + (lane / 8);
+-        const auto* x = w.index_query[row] + h * IndexDim;
++        const auto* x = (iq ? iq : w.index_query[row]) + h * IndexDim;
+         a[j] = pair(x[k], x[k + 1]);
+       }
+       UInt8 b{};
+@@ -281,6 +292,10 @@ inline void score_keys(Item item, const Step& p) {
+       for (int h = 0; h < IndexHeads; ++h)
+         score += sycl::fmax(acc[h], 0.f);
+       scores[col] = score;
++      if (hist)
++        sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group,
++                         sycl::access::address_space::local_space>(hist[sycl::bit_cast<uint32_t>(score) >> 20])
++            .fetch_add(1u);
+     }
+   }
+ }
+@@ -573,7 +588,20 @@ inline void sparse_tiles(Item item, float* slm, const Step& p) {
+ 
+ // Keep the 32-key softmax partitions. Once their weights are available,
+ // different sub-groups operate on independent columns of V.
+-inline void sparse_tiles_m1(Item item, float* slm, const Step& p) {
++inline void prefetch_l1_row(const Bf16* row, int bytes) {
++  if (!row) return;
++  const auto global = sycl::address_space_cast<
++      sycl::access::address_space::global_space, sycl::access::decorated::yes>(row);
++  sx::prefetch(global, bytes, sx::properties{sx::prefetch_hint_L1});
++}
++
++template <typename SelectionPtr = const int32_t*>
++inline void sparse_tiles_m1(
++    Item item,
++    float* slm,
++    const Step& p,
++    SelectionPtr selection_override = nullptr,
++    int count_override = -1) {
+   constexpr int PanelWorkers = 4;
+   constexpr int Tiles = (SparseTiles + Groups - 1) / Groups;
+   constexpr int ValueFloats = Tiles * PanelWorkers * ValueWords;
+@@ -586,9 +614,13 @@ inline void sparse_tiles_m1(Item item, float* slm, const Step& p) {
+   const int gid = item.get_group_linear_id();
+   const auto& q = p.qsa;
+   auto& w = *p.work;
+-  const auto* selection = q.selection;
+-  const int count =
+-      q.active_rows > 0 && q.logical[0] >= 0
++  constexpr bool Local = !std::is_same_v<SelectionPtr, const int32_t*>;
++  const auto selection = [&] {
++    if constexpr (Local) return selection_override;
++    else return selection_override ? selection_override : static_cast<const int32_t*>(q.selection);
++  }();
++  const int count = count_override >= 0 ? count_override
++      : q.active_rows > 0 && q.logical[0] >= 0
+           ? sycl::clamp(selection[SelectionWidth - 1], 0, SelectionWidth - 1)
+           : 0;
+   const int req = count ? q.requests[0] : 0;
+@@ -605,6 +637,11 @@ inline void sparse_tiles_m1(Item item, float* slm, const Step& p) {
+   if (score_tile * SparseTileWidth < count) {
+     const int tile = score_tile;
+     const auto [k0, k1] = keys(tile * SparseTileWidth);
++#ifndef Q4_NO_V_PREFETCH
++    // V shares the selected row: start its fetch with K's.
++    prefetch_l1_row(k0 ? k0 + HeadDim : nullptr, HeadDim * sizeof(Bf16));
++    prefetch_l1_row(k1 ? k1 + HeadDim : nullptr, HeadDim * sizeof(Bf16));
++#endif
+     Float8 d0{}, d1{};
+     for (int k = 0; k < HeadDim; k += 16) {
+       UInt4 a;
+@@ -737,12 +774,1088 @@ inline void sparse_merge(Item item, float* slm, const Step& p) {
+   }
+ }
+ 
++}  // namespace vllm::xpu::qwen4_mono
++#include "qsa_m1.h"
++#include "sparse_wg_m1.h"
++#ifdef Q4_SPEC_LONG_ON
++#include "select_dist.h"
++#endif
++namespace vllm::xpu::qwen4_mono {
++
++inline bool qsa_m1(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  auto& w = *p.work;
++  const auto sg = item.get_sub_group();
++  const int sub = sg.get_group_linear_id();
++  const int gid = item.get_group_linear_id();
++  const int lid = item.get_local_linear_id();
++  const auto& q = p.qsa;
++  project_front_m1<QkvIndex>(item, slm, p, front_prefix);
++  Q4_STAMP(item, p, 10);
++#ifdef Q4_SYNC_PREFETCH
++  PrefetchPlan plan;
++  plan.add(p.weights.out.data, size_t(Hidden) * Hidden);
++  plan.add(p.weights.hc[1].down.data, size_t(Streams) * MergeWidth * 2);
++  plan.add(p.weights.hc[1].up.data, size_t(Rank) * Streams * 2);
++  plan.add(p.weights.router.data, size_t(Hidden) * Experts * 2);
++  plan.add(p.weights.shared_gate_up.data, size_t(Hidden) * 2 * ExpertWidth);
++  plan.add(p.weights.shared_down.data, size_t(ExpertWidth) * Hidden);
++  plan.per_sync = size_t(Q4_SYNC_PREFETCH) << 10;
++  grid.plan = &plan;
++#endif
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 11);
++#if Q4_BISECT == 1
++  return grid.sync();
++#endif
++  const int keys = visible<false>(q, 0) / Compress;
++  const bool score = keys > BlocksSelected;
++  const bool write_key = slot_row(q.compressed, q.compressed_slots[0]) != nullptr;
++  const int tiles = score ? (keys + ScoreTileKeys - 1) / ScoreTileKeys : 0;
++  int owner = -1;
++  bool early_key = false;  // compressed key needed before scoring, no fused owner
++  if (write_key && score) {
++    if (compress_score_group(q, keys) >= 0)
++      owner = ((keys - 1) / ScoreTileKeys) % Groups;
++    else
++      early_key = true;
++  }
++  auto* iq = reinterpret_cast<Bf16*>(slm + M1IndexQueryOffset);
++  if (score) {
++    if (sub < IndexHeads)
++      normalize_rotate<IndexDim, 1>(
++          sg, w.projection[0] + MainQkv + sub * IndexDim, p.weights.projection_norm[2],
++          iq + sub * IndexDim, p.epsilon, p.weights, position(q, 0));
++    item.barrier(sycl::access::fence_space::local_space);
++    if (gid == 0) w.index_query[0][lid] = iq[lid];
++#ifdef Q4_IQ_GLOBAL
++    w.index_query[0][lid] = iq[lid];
++    item.barrier(sycl::access::fence_space::global_and_local);
++    iq = w.index_query[0];
++#endif
++  }
++  if (early_key) {
++    if (gid == 0 && sub == 0) compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++    if (!grid.sync()) return false;
++  }
++  int deferred = -1;
++#ifdef Q4_SCORE_HIST
++  auto* lhist = reinterpret_cast<uint32_t*>(slm);
++  if (score) {
++    for (int i = lid; i < 4096; i += Threads) lhist[i] = 0;
++    item.barrier(sycl::access::fence_space::local_space);
++  }
++#else
++  uint32_t* lhist = nullptr;
++#endif
++#ifdef Q4_OLD_SCORE
++  score_keys<false>(item, p);
++  if (false)
++#endif
++#ifndef Q4_TILE_SCORE
++  score_keys<false, true>(item, p, owner >= 0 ? (tiles - 1) * ScoreTileKeys : -1, iq, lhist);
++  if (owner >= 0 && sub * Groups + gid == tiles - 1) deferred = tiles - 1;
++  if (false)
++#endif
++  for (int t = sub * Groups + gid; t < tiles; t += Groups * Subgroups) {
++    if (owner >= 0 && t == tiles - 1) {
++      deferred = t;
++      continue;
++    }
++    score_tile_m1(sg, p, iq, keys, t * ScoreTileKeys);
++  }
++  constexpr int PrepFirst = 17;
++  static_assert((IndexColumns + ScoreTileKeys - 1) / ScoreTileKeys <= PrepFirst * Groups);
++  if (sub >= PrepFirst && sub < Subgroups - 1) {
++    const int task = (sub - PrepFirst) * Groups + gid;
++    if (task < Heads + 2) {
++      prepare_task_m1(sg, p, task);
++      Q4_STAMP_SG(sg, gid, p, 25);
++    }
++  }
++  if (owner == gid) {
++    if (sub == Subgroups - 1) compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++    item.barrier(sycl::access::fence_space::global_and_local);
++    if (deferred >= 0) score_tile_m1(sg, p, iq, keys, deferred * ScoreTileKeys, lhist);
++  } else if (write_key && !score && gid == 0 && sub == Subgroups - 1) {
++    compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++  }
++#ifdef Q4_SCORE_HIST
++  if (score) {
++    item.barrier(sycl::access::fence_space::local_space);
++    for (int i = lid; i < 4096; i += Threads) {
++      const uint32_t c = lhist[i];
++      if (c) Arrival(p.control->score_hist[i]).fetch_add(c);
++    }
++  }
++#endif
++  Q4_STAMP(item, p, 18);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 14);
++#if Q4_BISECT == 2
++  return grid.sync();
++#endif
++  auto* sel = reinterpret_cast<int32_t*>(slm + M1SelectionOffset);
++#ifdef Q4_SCORE_HIST
++  select_keys_m1(item, slm, p, sel, p.control->score_hist);
++#else
++  select_keys_m1(item, slm, p, sel);
++#endif
++  if (gid == 0)
++    for (int i = lid; i < SelectionWidth; i += Threads) q.selection[i] = sel[i];
++  const int count = sycl::clamp(sel[SelectionWidth - 1], 0, SelectionWidth - 1);
++  Q4_STAMP(item, p, 19);
++#if Q4_BISECT == 3
++  return grid.sync();
++#endif
++#ifdef Q4_TILES_GLOBAL_SEL
++  item.barrier(sycl::access::fence_space::global_and_local);
++  sparse_tiles_m1(item, slm, p);
++#else
++  const auto sel_local = sycl::address_space_cast<
++      sycl::access::address_space::local_space, sycl::access::decorated::no>(
++      static_cast<const int32_t*>(sel));
++#ifdef Q4_OLD_TILES
++  sparse_tiles_m1(item, slm, p, sel_local, count);
++#elif defined(Q4_SPARSE_PAR)
++  sparse_tiles_par_m1(item, slm, grid.extra, p, sel_local, count);
++#else
++  sparse_stage_wg_m1(item, grid.extra, p);
++  item.barrier(sycl::access::fence_space::local_space);
++  sparse_tiles_wg_m1(item, slm, grid.extra, p, sel_local, count);
++#endif
++#endif
++  Q4_STAMP(item, p, 24);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 16);
++#ifdef Q4_SCORE_HIST
++  if (gid == Groups - 1 && score)
++    for (int i = lid; i < 4096; i += Threads) p.control->score_hist[i] = 0;
++#endif
++#ifdef Q4_OLD_MERGE
++  sparse_merge(item, slm, p);
++#elif defined(Q4_SPARSE_PAR) || defined(Q4_OLD_TILES) || defined(Q4_TILES_GLOBAL_SEL)
++  sparse_merge_m1(item, slm, p, count);
++#else
++  sparse_merge_wg_m1(item, slm, grid.extra, p, count);
++#endif
++  Q4_STAMP(item, p, 17);
++#ifdef Q4_NO_OUT_PRELOAD
++  // project_out_m1 still consumes out_prefix: fill it after the hand-off instead.
++  const bool ok = grid.sync();
++  preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix);
++#else
++  const bool ok = grid.sync([&] { preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix); });
++#endif
++  grid.plan = nullptr;
++  return ok;
++}
++
++
++// ---------------------------------------------------------------------------
++// co-run split: P (hc0 + projection + prepare) || I (indexer + top-k) -> K3.
++// ---------------------------------------------------------------------------
++// P part after hc0: projection, grid sync, publish, prepare tasks.
++inline bool qsa_co_front(Grid& grid, float* slm, const UInt8* front_prefix) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  const int sub = item.get_sub_group().get_group_linear_id();
++  const int gid = item.get_group_linear_id();
++  auto& w = *p.work;
++  const auto input = [&](int row) { return w.mixed[row]; };
++  const auto output = [&](int row, int n, float x) { w.projection[row][n] = Bf16(x); };
++#ifdef Q4_SPEC_HEADFLAGS
++  const uint32_t main_epoch = (load_uncached(&p.control->co_launches) + 1) * Groups;
++#endif
++  // Pass 1: the 640 index columns (I's only input), 40 tiles over all groups.
++#ifndef Q4_SPEC_IIDX
++  {
++    constexpr int IndexCols = QkvIndex - MainQkv;
++    static_assert(IndexCols == 40 * Subgroup);
++    // 64-column aligned chunks: a [K, N] weight row segment is one full cache line.
++#ifdef Q4_CO_IDX_LINES
++    // 64-column aligned chunks (one cache line per weight row), 10 groups
++    const int first = 64 * gid;
++    const int cols = gid < IndexCols / 64 ? 64 : 0;
++#else
++    // all 32 groups: 32/16-column chunks (pair with a wide Split)
++    const int first = gid < 8 ? 32 * gid : 256 + Subgroup * (gid - 8);
++    const int cols = gid < 8 ? 32 : Subgroup;
++#endif
++#ifndef Q4_CO_IDX_DEPTH
++#define Q4_CO_IDX_DEPTH 8
++#endif
++#ifndef Q4_CO_IDX_SPLIT
++#define Q4_CO_IDX_SPLIT 2
++#endif
++    project_rows<1, Hidden, Q4_CO_IDX_SPLIT, true, false, true, Q4_CO_IDX_DEPTH>(
++        item, slm, p.weights.projection, MainQkv + first, cols, 1, input, output);
++  }
++#endif
++  // Under Q4_SPEC_IIDX this only says "hc0 done" (w.mixed complete); I projects the index columns.
++  publish_hc_m1(item, p.control->co_proj_done);
++  Q4_STAMP(item, p, 37);
++  // Pass 2: the main q/gate/k/v columns.
++#ifndef Q4_CO_NOMAIN
++  {
++#ifdef Q4_SPEC_IKV
++    // k/v columns (the last 2*HeadDim) are projected by I after its selection
++    constexpr int MainCols = (MainQkv - 2 * HeadDim) / Groups;
++#else
++    constexpr int MainCols = MainQkv / Groups;
++#endif
++    static_assert(MainCols % Subgroup == 0);
++#ifndef Q4_CO_MAIN_DEPTH
++#define Q4_CO_MAIN_DEPTH 4
++#endif
++#ifndef Q4_CO_MAIN_SPLIT
++#define Q4_CO_MAIN_SPLIT 2
++#endif
++#ifdef Q4_SPEC_MAIN2
++    // 128 columns (8 tiles x Split 4 = all 32 sub-groups, one pass), then one 16-column
++    // tile of the k/v tail per group with Split 32 (one round).
++    constexpr int ACols = (MainQkv - 2 * HeadDim) / Groups;
++    static_assert(ACols == 8 * Subgroup);
++    project_rows<1, Hidden, 4, true, false, true, Q4_CO_MAIN_DEPTH>(
++        item, slm, p.weights.projection, gid * ACols, ACols, 1, input, output);
++    project_rows<1, Hidden, 32, true, false, true, 2>(
++        item, slm, p.weights.projection, ACols * Groups + gid * Subgroup, Subgroup, 1, input, output);
++#else
++    project_rows<1, Hidden, Q4_CO_MAIN_SPLIT, true, false, true, Q4_CO_MAIN_DEPTH>(
++        item, slm, p.weights.projection, gid * MainCols, MainCols, 1, input, output);
++#endif
++  }
++#endif
++  Q4_STAMP(item, p, 10);
++#ifdef Q4_SPEC_IPREP
++#ifdef Q4_SPEC_HEADFLAGS
++  sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::device);
++  item.barrier(sycl::access::fence_space::global_and_local);
++  if (item.get_group().leader())
++    sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device,
++                     sycl::access::address_space::global_space>(p.control->co_main_flag[gid])
++        .store(main_epoch, sycl::memory_order::release);
++#else
++  publish_hc_m1(item, p.control->co_main_done);
++#endif
++#ifdef Q4_SPEC_PTAIL
++  // P is done; I still runs select + prepare. Pull the K3 tail weights into L2 (no sync follows).
++  prefetch_k3_tail_n(p, gid * Threads + int(item.get_local_linear_id()), Groups * Threads, size_t(Q4_SPEC_PTAIL));
++#endif
++  return true;
++#else
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 11);
++  const auto sg = item.get_sub_group();
++  const int task = sub * Groups + gid;
++  if (task < Heads + 2) prepare_task_m1(sg, p, task);
++  return true;
++#endif
++}
++
++// I: wait for the projection, then index query, scores, compress, top-k.
++// normalize_rotate<IndexDim, 1> split in two: everything that does not depend on the
++// projection (norm weight, MRoPE values) is loaded while I waits for P; apply() then only
++// needs the 8 input values per lane. Element i = lane + 16k and its rope partner i +- 32
++// (k ^ 2) live in the same lane, so the math is the original one, in the same order.
++template <int Dim = IndexDim>
++struct NrPreT {
++  float wt[Dim / Subgroup];
++  float c[4], s[4];
++};
++using NrPre = NrPreT<IndexDim>;
++template <int Dim>
++inline void nr_load(sycl::sub_group sg, const Bf16* weight, const Weights& w, RopePosition pos, NrPreT<Dim>& pre) {
++  static_assert(Dim / Subgroup >= 8);
++  const int lane = sg.get_local_linear_id();
++#pragma unroll
++  for (int k = 0; k < Dim / Subgroup; ++k) pre.wt[k] = float(weight[lane + k * Subgroup]);
++  // Offsets first, then one uniform branch on the table dtype so the 8 loads issue together.
++  int64_t off[4];
++#pragma unroll
++  for (int k = 0; k < 4; ++k) {
++    const int d = (lane + k * Subgroup) % 32;
++    const int64_t p = d % 3 == 1 && d < 33 ? pos.height : d % 3 == 2 && d < 30 ? pos.width : pos.time;
++    off[k] = sycl::clamp(p, int64_t(0), int64_t(w.rope_length - 1)) * 64 + d;
++  }
++  if (w.rope_fp32) {
++    const auto* t = static_cast<const float*>(w.rope);
++#pragma unroll
++    for (int k = 0; k < 4; ++k) { pre.c[k] = t[off[k]]; pre.s[k] = t[off[k] + 32]; }
++  } else {
++    const auto* t = static_cast<const Bf16*>(w.rope);
++#pragma unroll
++    for (int k = 0; k < 4; ++k) { pre.c[k] = float(t[off[k]]); pre.s[k] = float(t[off[k] + 32]); }
++  }
++}
++template <int Dim>
++inline void nr_apply(sycl::sub_group sg, const float (&x)[Dim / Subgroup], const NrPreT<Dim>& pre, Bf16* output, float epsilon) {
++  constexpr int N = Dim / Subgroup;
++  const int lane = sg.get_local_linear_id();
++  float sum = 0;
++#pragma unroll
++  for (int k = 0; k < N; ++k) sum += x[k] * x[k];
++  const float norm = sycl::rsqrt(sycl::reduce_over_group(sg, sum, sycl::plus<float>()) / Dim + epsilon);
++  float raw[N];
++#pragma unroll
++  for (int k = 0; k < N; ++k) raw[k] = x[k] * norm * (1.f + pre.wt[k]);
++#pragma unroll
++  for (int k = 0; k < N; ++k) {
++    float result = raw[k];
++    if (k < 4) {
++      const float a = float(Bf16(raw[k])), b = float(Bf16(raw[k ^ 2]));
++      result = k < 2 ? a * pre.c[k] - b * pre.s[k] : a * pre.c[k] + b * pre.s[k];
++    }
++    output[lane + k * Subgroup] = Bf16(result);
++  }
++}
++
++inline bool qsa_co_index(Grid& grid, float* slm, uint32_t epoch, uint32_t* proj_done, int gid, uint32_t* ghist_base = nullptr, uint32_t* dist_scratch = nullptr, uint32_t dist_tag = 0) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  auto& w = *p.work;
++  const auto sg = item.get_sub_group();
++  const int sub = sg.get_group_linear_id();
++  const int lid = item.get_local_linear_id();
++  const auto& q = p.qsa;
++  Q4_STAMP(item, p, 36);
++#ifdef Q4_SCHED_FENCE36
++  // Deterministic stand-in for stamp 36 (which alone gave 128K -4.5 us): a side-effecting,
++  // never-taken store keeps IGC from sinking the EARLYPREP loads issued above into the
++  // select/prepare tail. Costs a compare; the store never executes in production.
++  if (p.stamps && item.get_local_linear_id() == 0)
++    p.stamps[item.get_group_linear_id() * 64 + 63] = sx::clock<sx::clock_scope::sub_group>();
++#endif
++#ifdef Q4_SPEC_SHIST
++  const uint32_t parity = (epoch / Groups) & 1u;
++  uint32_t* ghist = ghist_base + parity * 4096;
++  if (gid < 8) ghist_base[(parity ^ 1u) * 4096 + gid * Threads + lid] = 0;  // next launch's buffer
++  auto* lhist = reinterpret_cast<uint32_t*>(slm + M1HistOffset);
++  for (int i = lid; i < 4096; i += Threads) lhist[i] = 0;
++#else
++  uint32_t* lhist = nullptr;
++#endif
++  const int keys = visible<false>(q, 0) / Compress;
++  const bool score = keys > BlocksSelected;
++  const bool write_key = slot_row(q.compressed, q.compressed_slots[0]) != nullptr;
++  const int tiles = score ? (keys + ScoreTileKeys - 1) / ScoreTileKeys : 0;
++  int owner = -1;
++  bool early_key = false;
++  if (write_key && score) {
++    if (compress_score_group(q, keys) >= 0)
++      owner = ((keys - 1) / ScoreTileKeys) % Groups;
++    else
++      early_key = true;
++  }
++#ifndef Q4_CO_NOPRE
++  // Preloads that do not depend on the projection.
++  NrPre pre{};
++  float partial[8] = {};
++  Bf16* key_dst = nullptr;
++  bool pre_iq = false, pre_key = false;
++  if (score && sub < IndexHeads) {
++    nr_load(sg, p.weights.projection_norm[2], p.weights, position(q, 0), pre);
++    pre_iq = true;
++  }
++  if (owner == gid && sub == Subgroups - 1) {
++    const int end = q.logical[0], request = q.requests[0];
++    key_dst = slot_row(q.compressed, q.compressed_slots[0]);
++    if (end >= Compress - 1 && key_dst && request >= 0 && request < q.raw_pages.requests) {
++      const int page = q.raw_pages.ids[request * q.raw_pages.stride];
++      const int first = end - (Compress - 1);
++      const Bf16* first_key = cache_row(q.raw, page, first % q.raw.page_size);
++      if (first_key && page != 0) {
++        const int lane = sg.get_local_linear_id();
++#pragma unroll
++        for (int k = 0; k < 8; ++k) {
++          float t = 0;
++#pragma unroll
++          for (int j = 0; j < Compress - 1; ++j)
++            t += float(cache_row(q.raw, page, (first + j) % q.raw.page_size)[lane + k * Subgroup]);
++          partial[k] = t;
++        }
++        RopePosition pos{first, first, first};
++        if (q.raw_has_rope) {
++          const auto* xyz = reinterpret_cast<const int64_t*>(first_key + IndexDim);
++          pos = {xyz[0], xyz[1], xyz[2]};
++        }
++        nr_load(sg, p.weights.projection_norm[3], p.weights, pos, pre);
++        pre_key = true;
++      }
++    }
++  }
++#endif
++#ifndef Q4_CO_NOPF
++  {
++    // Idle until proj publishes: pull this sub-group's score tile (16 keys) into L2 so the
++    // score loads do not queue behind P's weight stream.
++    const int lane = sg.get_local_linear_id();
++#ifdef Q4_CO_PF_MAXKEYS
++    const int total = sycl::min(visible<false>(q, 0) / Compress, Q4_CO_PF_MAXKEYS);
++#else
++    const int total = visible<false>(q, 0) / Compress;
++#endif
++    const int req = q.requests[0];
++    for (int base = (sub * Groups + gid) * Subgroup; base < total; base += Groups * Subgroups * Subgroup) {
++      const auto* row = logical_row(q.compressed, q.compressed_pages, req, base + lane);
++      if (row && base + lane < total)
++#pragma unroll
++        for (int l = 0; l < int(IndexDim * sizeof(Bf16)) / 64; ++l)
++          sx::prefetch(reinterpret_cast<const char*>(row) + l * 64, 64,
++                       sx::properties{sx::prefetch_hint_L2});
++    }
++  }
++#endif
++  {
++    bool ready = false;
++    if (item.get_group().leader()) {
++      WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++      uint32_t polls = 0;
++      while (true) {
++        if (int32_t(poll_uncached(proj_done) - epoch) >= 0) {
++          sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
++          ready = true;
++          break;
++        }
++        if ((++polls & 255u) == 0 &&
++            (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++          record_failure(p, 0x170);
++          break;
++        }
++      }
++    }
++    item.barrier(sycl::access::fence_space::global_and_local);
++    if (!sycl::group_broadcast(item.get_group(), ready)) return false;
++  }
++  Q4_STAMP(item, p, 32);
++#ifdef Q4_SPEC_IIDX
++  {
++    // I projects the 640 index columns itself (P goes straight to the main columns).
++    const auto input = [&](int row) { return w.mixed[row]; };
++    const auto output = [&](int row, int n, float x) { w.projection[row][n] = Bf16(x); };
++    const int first = gid < 8 ? 32 * gid : 256 + Subgroup * (gid - 8);
++    const int cols = gid < 8 ? 32 : Subgroup;
++#ifndef Q4_CO_IDX_DEPTH
++#define Q4_CO_IDX_DEPTH 8
++#endif
++#ifndef Q4_CO_IDX_SPLIT
++#define Q4_CO_IDX_SPLIT 2
++#endif
++    project_rows<1, Hidden, Q4_CO_IDX_SPLIT, true, false, true, Q4_CO_IDX_DEPTH>(
++        item, slm, p.weights.projection, MainQkv + first, cols, 1, input, output);
++    if (!grid.sync()) return false;
++  }
++#endif
++  auto* iq = reinterpret_cast<Bf16*>(slm + M1IndexQueryOffset);
++#ifndef Q4_CO_LATE_OWNER
++  static_assert(Groups * (Subgroups - 1) * ScoreTileKeys >= IndexColumns);
++  const bool early_owner = owner >= 0;
++  if (early_owner && owner == gid && sub == Subgroups - 1) {
++#ifndef Q4_CO_NOPRE
++    if (pre_key) {
++      const Bf16* current = w.projection[0] + MainQkv + IndexHeads * IndexDim;
++      const int lane = sg.get_local_linear_id();
++      float x[8];
++#pragma unroll
++      for (int k = 0; k < 8; ++k)
++        x[k] = float(Bf16((partial[k] + float(current[lane + k * Subgroup])) / Compress));
++      nr_apply(sg, x, pre, key_dst, p.epsilon);
++    }
++#else
++    compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++#endif
++  }
++  if (early_owner) owner = -1;  // key is written before the barrier below: score all tiles normally
++#endif
++  if (score) {
++#ifndef Q4_CO_NOPRE
++    if (pre_iq) {
++      const Bf16* in = w.projection[0] + MainQkv + sub * IndexDim;
++      const int lane = sg.get_local_linear_id();
++      float x[8];
++#pragma unroll
++      for (int k = 0; k < 8; ++k) x[k] = float(in[lane + k * Subgroup]);
++      nr_apply(sg, x, pre, iq + sub * IndexDim, p.epsilon);
++    }
++#else
++    if (sub < IndexHeads)
++      normalize_rotate<IndexDim, 1>(
++          sg, w.projection[0] + MainQkv + sub * IndexDim, p.weights.projection_norm[2],
++          iq + sub * IndexDim, p.epsilon, p.weights, position(q, 0));
++#endif
++    item.barrier(sycl::access::fence_space::global_and_local);
++    if (gid == 0) w.index_query[0][lid] = iq[lid];
++  }
++  Q4_STAMP(item, p, 38);
++  if (early_key) {
++    if (gid == 0 && sub == 0) compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++    if (!grid.sync()) return false;
++  }
++  int deferred = -1;
++  score_keys<false, true>(item, p, owner >= 0 ? (tiles - 1) * ScoreTileKeys : -1, iq, lhist, gid);
++  if (owner >= 0 && sub * Groups + gid == tiles - 1) deferred = tiles - 1;
++  Q4_STAMP(item, p, 39);
++  if (owner == gid) {
++    if (sub == Subgroups - 1) compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++    item.barrier(sycl::access::fence_space::global_and_local);
++    Q4_STAMP(item, p, 29);
++    if (deferred >= 0) score_tile_m1(sg, p, iq, keys, deferred * ScoreTileKeys, lhist);
++  } else if (write_key && !score && gid == 0 && sub == Subgroups - 1) {
++    compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++  }
++#ifdef Q4_SPEC_SHIST
++  if (score) {
++    item.barrier(sycl::access::fence_space::local_space);
++    for (int i = lid; i < 4096; i += Threads) {
++      const uint32_t c = lhist[i];
++      if (c) Arrival(ghist[i]).fetch_add(c);
++    }
++  }
++#endif
++  Q4_STAMP(item, p, 33);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 34);
++#if defined(Q4_SPEC_LONG_ON) && defined(Q4_SPEC_SHIST)
++  if (q.long_scores) {
++    // Each I WG owns a slice; pass 0 = ghist; tagged per-WG rows instead of grid syncs.
++    const uint32_t tag = dist_tag;
++    if (!select_keys_distributed(grid, slm, score_row<false>(p, 0), visible<false>(q, 0), ghist,
++                                 dist_scratch, tag, q.selection))
++      return false;
++    item.barrier(sycl::access::fence_space::global_and_local);
++    Q4_STAMP(item, p, 35);
++    return true;
++  }
++#endif
++  auto* sel = reinterpret_cast<int32_t*>(slm + M1SelectionOffset);
++#ifdef Q4_SPEC_SHIST
++  select_keys_m1(item, slm, p, sel, ghist);
++#else
++  select_keys_m1(item, slm, p, sel);
++#endif
++  if (gid == 0)
++    for (int i = lid; i < SelectionWidth; i += Threads) q.selection[i] = sel[i];
++#ifdef Q4_SPEC_KVPF
++  {
++    // K3's sparse tiles read the selected KV rows at low bandwidth: pull them into L2 now
++    // (every I WG holds the full selection in SLM; no sync follows in this kernel).
++    item.barrier(sycl::access::fence_space::local_space);
++    constexpr int Lines = 1024 / 64;
++    const int count = sycl::clamp(sel[SelectionWidth - 1], 0, SelectionWidth - 1);
++    const int req = q.requests[0];
++    for (int e = gid * Threads + lid; e < count * Lines; e += Groups * Threads) {
++      const auto* row = logical_row(q.kv, q.kv_pages, req, sel[e / Lines]);
++      if (row)
++        sx::prefetch(reinterpret_cast<const char*>(row) + (e % Lines) * 64, 64,
++                     sx::properties{sx::prefetch_hint_L2});
++    }
++  }
++#endif
++  Q4_STAMP(item, p, 35);
++  return true;
++}
++
++#ifdef Q4_SPEC_IPREP
++// Spec I role, after the selection: run the QSA prepare (q heads, kv row, raw index key)
++// once P's main projection is published. Norm weights, MRoPE values and destinations are
++// loaded while P is still streaming; after the wait only the projection values are read.
++struct CoPrep {
++  NrPreT<HeadDim> pre{};
++  Bf16* dst = nullptr;
++  RopePosition pos{};
++  bool mine = false;
++};
++// Preloads for the I-side prepare; independent of P's output, so they can be issued
++// while I idles through hc0.
++inline CoPrep qsa_co_prepare_load(Item item, const Step& p, int gid) {
++  CoPrep c;
++  const auto sg = item.get_sub_group();
++  const int sub = sg.get_group_linear_id();
++  const auto q = p.qsa;
++  auto& w = *p.work;
++  const int task = gid;
++  c.mine = sub == 0 && task < Heads + 2 && q.logical[0] >= 0;
++  if (c.mine) {
++    c.pos = position(q, 0);
++    if (task < Heads) {
++      c.dst = w.query[0] + task * HeadDim;
++      nr_load(sg, p.weights.projection_norm[0], p.weights, c.pos, c.pre);
++    } else if (task == Heads) {
++      c.dst = slot_row(q.kv, q.kv_slots[0]);
++      nr_load(sg, p.weights.projection_norm[1], p.weights, c.pos, c.pre);
++    } else {
++      c.dst = slot_row(q.raw, q.raw_slots[0]);
++    }
++  }
++  return c;
++}
++
++inline bool qsa_co_prepare(Item item, const Step& p, uint32_t epoch, uint32_t* main_done, int gid
++#ifdef Q4_SPEC_EARLYPREP
++                           , const CoPrep& c
++#endif
++                           ) {
++  const auto sg = item.get_sub_group();
++  const int lane = sg.get_local_linear_id();
++  const auto q = p.qsa;
++  auto& w = *p.work;
++  const int task = gid;
++#ifndef Q4_SPEC_EARLYPREP
++  const CoPrep c = qsa_co_prepare_load(item, p, gid);
++#endif
++  const bool mine = c.mine;
++  Bf16* dst = c.dst;
++  const RopePosition pos = c.pos;
++  const auto& pre = c.pre;
++#if defined(Q4_SPEC_PFOUT) && Q4_SPEC_PFOUT > 0 && defined(Q4_SPEC_PFOUT_EARLY)
++  // Groups without a prepare task: pull K3's first weights into L2 across the boundary.
++  if (gid >= Heads + 2) {
++    const int worker = (gid - (Heads + 2)) * Threads + int(item.get_local_linear_id());
++    const int workers = (Groups - Heads - 2) * Threads;
++#ifndef Q4_PF_NUM
++#define Q4_PF_NUM 4
++#endif
++    prefetch_l2(p.weights.out.data, size_t(Hidden) * p.weights.out.k_stride * Q4_PF_NUM / 4, worker, workers);
++#if Q4_SPEC_PFOUT > 1
++    prefetch_l2(p.weights.hc[1].down.data, size_t(Streams) * MergeWidth * 2, worker, workers);
++#endif
++#ifdef Q4_SPEC_PFOUT_EXIT
++    return true;  // no prepare task: exit without waiting (no fence on the prefetches)
++#endif
++  }
++#endif
++#ifdef Q4_SPEC_HEADFLAGS
++  if (!mine) return true;
++  {
++    // Wait only for the P groups whose main columns this task reads.
++    constexpr int MainCols = MainQkv / Groups;
++    int c0 = 0, c1 = -1;
++    if (task < Heads) { c0 = 2 * task * HeadDim; c1 = c0 + HeadDim - 1; }
++    else if (task == Heads) { c0 = 2 * Heads * HeadDim; c1 = (2 * Heads + 2) * HeadDim - 1; }
++    bool ok = true;
++    if (c1 >= c0 && sg.leader()) {
++      uint32_t* flags = main_done + (offsetof(Control, co_main_flag) - offsetof(Control, co_main_done)) / 4;
++      WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++      for (int g = c0 / MainCols; g <= c1 / MainCols && ok; ++g) {
++        uint32_t polls = 0;
++        while (int32_t(poll_uncached(flags + g) - epoch) < 0) {
++          if ((++polls & 255u) == 0 &&
++              (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++            record_failure(p, 0x174);
++            ok = false;
++            break;
++          }
++        }
++      }
++      sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
++    }
++    ok = sycl::group_broadcast(sg, ok, 0);
++    sycl::group_barrier(sg);
++    if (!ok) return false;
++  }
++#else
++  bool ready = false;
++  if (item.get_group().leader()) {
++    WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++    uint32_t polls = 0;
++    while (true) {
++      if (int32_t(poll_uncached(main_done) - epoch) >= 0) {
++        sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
++        ready = true;
++        break;
++      }
++      if ((++polls & 255u) == 0 &&
++          (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++        record_failure(p, 0x171);
++        break;
++      }
++    }
++  }
++  item.barrier(sycl::access::fence_space::global_and_local);
++  if (!sycl::group_broadcast(item.get_group(), ready)) return false;
++#endif
++  Q4_STAMP(item, p, 11);
++#if defined(Q4_SPEC_PFOUT) && Q4_SPEC_PFOUT > 0 && !defined(Q4_SPEC_PFOUT_EARLY)
++  // Groups without a prepare task: pull K3's first weights into L2 across the boundary.
++  if (gid >= Heads + 2) {
++    const int worker = (gid - (Heads + 2)) * Threads + int(item.get_local_linear_id());
++    const int workers = (Groups - Heads - 2) * Threads;
++    prefetch_l2(p.weights.out.data, size_t(Hidden) * p.weights.out.k_stride, worker, workers);
++#if Q4_SPEC_PFOUT > 1
++    prefetch_l2(p.weights.hc[1].down.data, size_t(Streams) * MergeWidth * 2, worker, workers);
++#endif
++  }
++#endif
++  if (!mine || !dst) return true;
++  const Bf16* src = w.projection[0];
++  if (task <= Heads) {
++    const Bf16* in = task < Heads ? src + 2 * task * HeadDim : src + 2 * Heads * HeadDim;
++    float x[HeadDim / Subgroup];
++#pragma unroll
++    for (int k = 0; k < HeadDim / Subgroup; ++k) x[k] = float(in[lane + k * Subgroup]);
++    if (task == Heads)
++      for (int i = lane; i < HeadDim; i += Subgroup)
++        dst[HeadDim + i] = src[(2 * Heads + 1) * HeadDim + i];
++    nr_apply(sg, x, pre, dst, p.epsilon);
++  } else {
++    for (int i = lane; i < IndexDim; i += Subgroup)
++      dst[i] = src[MainQkv + IndexHeads * IndexDim + i];
++    if (q.raw_has_rope && lane == 0) {
++      auto* cached_pos = reinterpret_cast<int64_t*>(dst + IndexDim);
++      cached_pos[0] = pos.time;
++      cached_pos[1] = pos.height;
++      cached_pos[2] = pos.width;
++    }
++  }
++  Q4_STAMP(item, p, 25);
++  return true;
++}
++#endif
++
++#ifdef Q4_SPEC_IKV
++// Spec I role, after the selection: project the k/v columns (MainQkv - 2*HeadDim .. MainQkv),
++// 16 columns per I group, then sync the I groups so the kv prepare task sees all of them.
++inline bool qsa_co_kv(Grid& grid, float* slm, int gid) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  auto& w = *p.work;
++  constexpr int First = MainQkv - 2 * HeadDim;
++  static_assert(2 * HeadDim == Groups * Subgroup);
++#ifndef Q4_IKV_SPLIT
++#define Q4_IKV_SPLIT 16
++#endif
++  project_rows<1, Hidden, Q4_IKV_SPLIT, true, false, true, 2>(
++      item, slm, p.weights.projection, First + gid * Subgroup, Subgroup, 1,
++      [&](int row) { return w.mixed[row]; },
++      [&](int row, int n, float x) { w.projection[row][n] = Bf16(x); });
++  return grid.sync();
++}
++#endif
++
++// K3 head: sparse tiles from the global selection, merge, then the out preload.
++inline bool qsa_co_tiles(Grid& grid, float* slm, UInt8* out_prefix) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  const int lid = item.get_local_linear_id();
++  auto* sel = reinterpret_cast<int32_t*>(slm + M1SelectionOffset);
++  for (int i = lid; i < SelectionWidth; i += Threads) sel[i] = p.qsa.selection[i];
++#ifndef Q4_SPARSE_PAR
++  sparse_stage_wg_m1(item, grid.extra, p);  // page table + Q -> SLM, same load round
++#endif
++#ifdef Q4_K3_PF
++  prefetch_k3_tail(p, int(item.get_group_linear_id()) * Threads + lid, Groups * Threads);
++#endif
++  item.barrier(sycl::access::fence_space::local_space);
++  const int count = sycl::clamp(sel[SelectionWidth - 1], 0, SelectionWidth - 1);
++  const auto sel_local = sycl::address_space_cast<
++      sycl::access::address_space::local_space, sycl::access::decorated::no>(
++      static_cast<const int32_t*>(sel));
++#ifdef Q4_SPARSE_PAR
++  sparse_tiles_par_m1(item, slm, grid.extra, p, sel_local, count);
++#else
++  sparse_tiles_wg_m1(item, slm, grid.extra, p, sel_local, count);
++#endif
++  Q4_STAMP(item, p, 24);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 16);
++#ifdef Q4_SPARSE_PAR
++  sparse_merge_m1(item, slm, p, count);
++#else
++  sparse_merge_wg_m1(item, slm, grid.extra, p, count);
++#endif
++  Q4_STAMP(item, p, 17);
++  return grid.sync([&] { preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix); });
++}
++
++// ---------------------------------------------------------------------------
++// v2: the indexer chain overlaps the main qkv projection (dataflow counters).
++// ---------------------------------------------------------------------------
++constexpr int V2MainTiles = MainQkv / Subgroup;                    // 288
++constexpr int V2IndexTiles = (QkvIndex - MainQkv) / Subgroup;      // 40
++constexpr int V2MainPerGroup = V2MainTiles / Groups;               // 9
++static_assert(V2MainTiles % Groups == 0);
++constexpr int V2MainSubs = 2 * V2MainPerGroup;                     // 18
++constexpr int V2IndexSubs = 4;                                     // 2 tiles x 2 splits
++constexpr int V2ChainFirst = V2MainSubs + V2IndexSubs;             // 22
++constexpr int V2ChainSubs = Subgroups - V2ChainFirst;              // 10
++constexpr int V2PairFloats = (V2MainPerGroup + 2) * Subgroup;      // partial slots
++constexpr int V2FlagOffset = V2PairFloats;                         // uint32 flags
++constexpr int V2ChainCounter = V2FlagOffset + 16;
++constexpr int V2KeyFlag = V2ChainCounter + 1;
++constexpr int V2IndexPartial = V2FlagOffset + 32;                  // 2 x 8 x 16 floats
++static_assert(V2IndexPartial + 2 * 8 * Subgroup <= SlmReductionFloats);
++static_assert(V2IndexTiles <= 2 * Groups && V2IndexTiles > Groups);
++
++// One K half of a 16-column fp8 tile against the fp16-packed input row.
++inline float v2_half_dot(sycl::sub_group sg, Matrix weight, int col, int split, const uint32_t* packed) {
++  const int lane = sg.get_local_linear_id();
++  DpasAccumulator<1> acc{};
++  constexpr int Half = Hidden / 2, Prefetch = 4, Depth = 32;
++  for (int first = split * Half; first < (split + 1) * Half; first += Prefetch * Depth) {
++    UInt8 tiles[Prefetch];
++#pragma unroll
++    for (int t = 0; t < Prefetch; ++t) tiles[t] = kn_tile<true>(weight, Hidden, col, first + Depth * t);
++#pragma unroll
++    for (int t = 0; t < Prefetch; ++t) {
++      const int k = first + Depth * t;
++      mma_fp16(acc, UInt4{packed[k / 2 + lane % 8], 0, 0, 0}, expand_fp8_permuted_half<0>(tiles[t]));
++      mma_fp16(acc, UInt4{packed[(k + 16) / 2 + lane % 8], 0, 0, 0}, expand_fp8_permuted_half<4>(tiles[t]));
++    }
++  }
++  return acc[0];
++}
++
++// Split-K pair: split 1 hands its partial to split 0 through SLM + a flag.
++// Returns true on the sub-group that owns the finished column (split 0).
++inline bool v2_pair_tile(sycl::sub_group sg, float* slm, Matrix weight, int col, int split, int slot,
++                         const uint32_t* packed, float restore_input, float& value) {
++  const int lane = sg.get_local_linear_id();
++  const float part = v2_half_dot(sg, weight, col, split, packed);
++  auto* flags = reinterpret_cast<uint32_t*>(slm + V2FlagOffset);
++  if (split == 1) {
++    slm[slot * Subgroup + lane] = part;
++    sycl::group_barrier(sg);
++    if (lane == 0) LocalFlag(flags[slot]).store(1u, sycl::memory_order::release);
++    return false;
++  }
++  if (lane == 0)
++    while (LocalFlag(flags[slot]).load(sycl::memory_order::acquire) == 0u) {
++    }
++  sycl::group_barrier(sg);
++  float sum = 0;
++  sum += part;
++  sum += slm[slot * Subgroup + lane];
++  value = fp8_dot_result(sum * restore_input, weight.scale[0]);
++  return true;
++}
++
++// Score tiles first_tile, first_tile + step, ... (same body as score_keys).
++__attribute__((always_inline)) inline void v2_score(sycl::sub_group sg, const Step& p, const Bf16* iq, int total, int first_tile, int step, int skip_tile) {
++  const int lane = sg.get_local_linear_id();
++  const auto q = p.qsa;
++  const int req = q.requests[0];
++  auto* scores = p.work->scores[0];
++  for (int t = first_tile; t * Subgroup < total; t += step) {
++    if (t == skip_tile) continue;
++    const int base = t * Subgroup;
++    const int col = base + lane;
++    const auto* key = col < total ? logical_row(q.compressed, q.compressed_pages, req, col) : nullptr;
++    const auto* first = logical_row(q.compressed, q.compressed_pages, req, base);
++    const bool block = first && base + Subgroup <= total &&
++                       base % q.compressed.page_size + Subgroup <= q.compressed.page_size &&
++                       reinterpret_cast<uintptr_t>(first) % 64 == 0 && q.compressed.token_stride % 8 == 0;
++    DpasAccumulator<IndexHeads> acc{};
++    for (int d = 0; d < IndexDim; d += 16) {
++      UInt4 a{};
++#pragma unroll
++      for (int j = 0; j < 2; ++j) {
++        const int k = d + 2 * (lane % 8);
++        const int h = 2 * j + (lane / 8);
++        const auto* x = iq + h * IndexDim;
++        a[j] = pair(x[k], x[k + 1]);
++      }
++      UInt8 b{};
++      if (block) {
++#ifdef __SYCL_DEVICE_ONLY__
++        b = __builtin_IB_subgroup_block_read_flat_transpose_u32_k8(
++            reinterpret_cast<intptr_t>(first), IndexDim * sizeof(Bf16) - 1, Subgroup - 1,
++            q.compressed.token_stride * sizeof(Bf16) - 1, Int2{d / 2, 0});
++#endif
++      } else if (key) {
++        const auto raw = *reinterpret_cast<const sycl::vec<uint32_t, 8>*>(key + d);
++#pragma unroll
++        for (int j = 0; j < 8; ++j) b[j] = raw[j];
++      }
++      mma<IndexHeads>(acc, a, b);
++    }
++    if (col < total) {
++      float score = 0;
++#pragma unroll
++      for (int h = 0; h < IndexHeads; ++h) score += sycl::fmax(acc[h], 0.f);
++      scores[col] = score;
++    }
++  }
++}
++
++// Eligible: one row, top-k on, the new compressed key (if any) is fused into
++// the last score tile, and the ring row of the current token is prepare's row.
++inline bool v2_eligible(const Qsa& q) {
++  if (q.skip_topk || q.active_rows <= 0 || q.logical[0] < 0 || !raw_current_matches(q)) return false;
++  const int keys = visible<false>(q, 0) / Compress;
++  const bool write_key = slot_row(q.compressed, q.compressed_slots[0]) != nullptr;
++  if (write_key && keys > BlocksSelected && compress_score_group(q, keys) < 0) return false;
++  return true;
++}
++
++inline bool qsa_m1v2(Grid& grid, float* slm, UInt8* out_prefix) {
++  const auto& p = grid.step;
++  const auto item = grid.item;
++  auto& w = *p.work;
++  const auto sg = item.get_sub_group();
++  const int sub = sg.get_group_linear_id();
++  const int gid = item.get_group_linear_id();
++  const int lid = item.get_local_linear_id();
++  const int lane = sg.get_local_linear_id();
++  const auto& q = p.qsa;
++  const uint32_t epoch = grid.tags[1];
++  auto* flags = reinterpret_cast<uint32_t*>(slm + V2FlagOffset);
++  if (lid < 32) flags[lid] = 0;
++  auto* packed = reinterpret_cast<uint32_t*>(slm + SlmReductionFloats);
++  const float restore_input = pack_fp16_row_m1(item, w.mixed[0], packed);  // WG barrier inside
++  const Matrix weight = p.weights.projection;
++  const int keys = visible<false>(q, 0) / Compress;
++  const bool score = keys > BlocksSelected;
++  const bool write_key = slot_row(q.compressed, q.compressed_slots[0]) != nullptr;
++  const int tiles = score ? (keys + Subgroup - 1) / Subgroup : 0;
++  const int owner = (write_key && score) ? (tiles - 1) % Groups : -1;
++  auto* iq = reinterpret_cast<Bf16*>(slm + M1IndexQueryOffset);
++  Q4_STAMP(item, p, 11);
++  {
++    // index projection first: sub-groups 0..15 each take one split-K task
++    constexpr int IndexSplit = 8;
++    const int ntiles = gid + Groups < V2IndexTiles ? 2 : 1;
++    auto* ipart = slm + V2IndexPartial;
++    auto* icount = reinterpret_cast<uint32_t*>(slm + V2FlagOffset) + 12;
++    const int task = sub;
++    if (task < ntiles * IndexSplit) {
++      const int local = task / IndexSplit, part = task % IndexSplit;
++      const int col = MainQkv + (gid + Groups * local) * Subgroup;
++      DpasAccumulator<1> acc{};
++      constexpr int Len = Hidden / IndexSplit, Depth = 32, Prefetch = 4;
++      for (int first = part * Len; first < (part + 1) * Len; first += Prefetch * Depth) {
++        UInt8 tl[Prefetch];
++#pragma unroll
++        for (int t = 0; t < Prefetch; ++t) tl[t] = kn_tile<true>(weight, Hidden, col, first + Depth * t);
++#pragma unroll
++        for (int t = 0; t < Prefetch; ++t) {
++          const int k = first + Depth * t;
++          mma_fp16(acc, UInt4{packed[k / 2 + lane % 8], 0, 0, 0}, expand_fp8_permuted_half<0>(tl[t]));
++          mma_fp16(acc, UInt4{packed[(k + 16) / 2 + lane % 8], 0, 0, 0}, expand_fp8_permuted_half<4>(tl[t]));
++        }
++      }
++      ipart[(local * IndexSplit + part) * Subgroup + lane] = acc[0];
++      sycl::group_barrier(sg);
++      uint32_t before = 0;
++      if (lane == 0) before = LocalFlag(icount[local]).fetch_add(1u, sycl::memory_order::acq_rel);
++      before = sycl::group_broadcast(sg, before, 0);
++      if (before == IndexSplit - 1) {
++        float sum = 0;
++#pragma unroll
++        for (int s2 = 0; s2 < IndexSplit; ++s2) sum += ipart[(local * IndexSplit + s2) * Subgroup + lane];
++        w.projection[0][col + lane] = Bf16(fp8_dot_result(sum * restore_input, weight.scale[0]));
++        sg_signal_counter(sg, &p.control->qsa_index_done);
++      }
++    }
++  }
++  if (sub < V2MainSubs) {
++    // main projection: tiles gid, gid + 32, ... (9 per WG)
++    const int local = sub / 2, split = sub % 2;
++    const int col = (gid + Groups * local) * Subgroup;
++    float v;
++    if (v2_pair_tile(sg, slm, weight, col, split, local, packed, restore_input, v))
++      w.projection[0][col + lane] = Bf16(v);
++    if (sub == 0) Q4_STAMP_SG(sg, gid, p, 63);
++  } else {
++    // sub-groups 18..31: index projection (split-K 8) first, then the indexer chain
++    const int c = sub - V2MainSubs;                     // 0..13
++    constexpr int Workers = Subgroups - V2MainSubs;     // 14
++    const bool index_ok = sg_wait_counter(sg, p, &p.control->qsa_index_done, epoch * V2IndexTiles, 140);
++    if (c == 0) Q4_STAMP_SG(sg, gid, p, 60);
++    if (index_ok) {
++      if (c < IndexHeads && score) {
++        normalize_rotate<IndexDim, 1>(
++            sg, w.projection[0] + MainQkv + c * IndexDim, p.weights.projection_norm[2],
++            iq + c * IndexDim, p.epsilon, p.weights, position(q, 0));
++      } else if (c == IndexHeads && gid == 0) {
++        prepare_task_m1(sg, p, Heads + 1);  // raw ring row of the current token
++      }
++      sycl::group_barrier(sg);
++      if (lane == 0) {
++        sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::work_group);
++        LocalFlag(flags[16]).fetch_add(1u, sycl::memory_order::acq_rel);
++        while (LocalFlag(flags[16]).load(sycl::memory_order::acquire) < uint32_t(Workers)) {
++        }
++      }
++      sycl::group_barrier(sg);
++      if (c == 0) Q4_STAMP_SG(sg, gid, p, 61);
++      if (owner == gid && c == Workers - 1) {
++        compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++        sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::work_group);
++        sycl::group_barrier(sg);
++        if (lane == 0) LocalFlag(flags[17]).store(1u, sycl::memory_order::release);
++      } else if (!score && write_key && gid == 0 && c == Workers - 1) {
++        compress_key_m1(sg, reinterpret_cast<Bf16*>(slm + M1SelectionOffset), p);
++      }
++      if (score) {
++        const int j = c * Groups + gid;
++        const int step = Workers * Groups;
++        const int last = tiles - 1;
++        const bool has_last = owner >= 0 && last >= j && (last - j) % step == 0;
++        v2_score(sg, p, iq, keys, j, step, has_last ? last : -1);
++        if (has_last) {
++          if (lane == 0)
++            while (LocalFlag(flags[17]).load(sycl::memory_order::acquire) == 0u) {
++            }
++          sycl::group_barrier(sg);
++          sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::work_group);
++          v2_score(sg, p, iq, keys, last, step, -1);
++        }
++      }
++      if (c == 0) Q4_STAMP_SG(sg, gid, p, 62);
++    }
++  }
++  Q4_STAMP(item, p, 18);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 14);
++  // q heads (WG 22..29) and the KV row (WG 30) for the sparse tiles
++  if (sub == 0 && gid >= 22 && gid < 22 + Heads + 1) {
++    prepare_task_m1(sg, p, gid - 22);
++    sg_signal_counter(sg, &p.control->qsa_prep_done);
++  }
++  if (score && gid == 0 && lid < IndexHeads * IndexDim) w.index_query[0][lid] = iq[lid];
++  auto* sel = reinterpret_cast<int32_t*>(slm + M1SelectionOffset);
++  select_keys_m1(item, slm, p, sel);
++  if (gid == 0)
++    for (int i = lid; i < SelectionWidth; i += Threads) q.selection[i] = sel[i];
++  const int count = sycl::clamp(sel[SelectionWidth - 1], 0, SelectionWidth - 1);
++  Q4_STAMP(item, p, 19);
++  if (sub == 0) sg_wait_counter(sg, p, &p.control->qsa_prep_done, epoch * (Heads + 1), 141);
++  item.barrier(sycl::access::fence_space::global_and_local);
++  const auto sel_local = sycl::address_space_cast<
++      sycl::access::address_space::local_space, sycl::access::decorated::no>(static_cast<const int32_t*>(sel));
++  sparse_tiles_m1(item, slm, p, sel_local, count);
++  Q4_STAMP(item, p, 24);
++  if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 16);
++  sparse_merge_m1(item, slm, p, count);
++  Q4_STAMP(item, p, 17);
++  return grid.sync([&] { preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix); });
++}
++
+ template <bool SingleRow, bool LongContext = false>
+ inline bool
+ qsa(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+   const auto& p = grid.step;
+   const auto item = grid.item;
+   auto& w = *p.work;
++#ifndef Q4_OLD_QSA_M1
++  if constexpr (SingleRow && !LongContext) {
++#ifdef Q4_V2
++    if (v2_eligible(p.qsa)) return qsa_m1v2(grid, slm, out_prefix);
++#endif
++#ifdef Q4_M1_ONLY
++    return qsa_m1(grid, slm, front_prefix, out_prefix);
++#elif defined(Q4_M1_NEVER)
++    if (p.qsa.active_rows > 100000)
++      return qsa_m1(grid, slm, front_prefix, out_prefix);
++#else
++    if (!p.qsa.skip_topk && p.qsa.active_rows > 0 && p.qsa.logical[0] >= 0 &&
++        raw_current_matches(p.qsa))
++      return qsa_m1(grid, slm, front_prefix, out_prefix);
++#endif
++  }
++#endif
+   if constexpr (SingleRow) {
+     project_front_m1<QkvIndex>(item, slm, p, front_prefix);
+   } else {
+@@ -756,9 +1869,23 @@ qsa(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+         Hidden,
+         GdnProjection);
+   }
++  Q4_STAMP(item, p, 10);
+   if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 11);
++#ifdef Q4_TAIL_PREFETCH
++  if constexpr (SingleRow) {
++    // Score tiles occupy the first half of the grid; the second half streams
++    // the layer tail's weights into L2 meanwhile.
++    if (item.get_group_linear_id() >= Groups / 2)
++      prefetch_tail_weights(
++          p,
++          (item.get_group_linear_id() - Groups / 2) * Threads + item.get_local_linear_id(),
++          Groups / 2 * Threads);
++  }
++#endif
+   prepare_qsa(item, p);
+   if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 12);
+   bool score = !p.qsa.skip_topk;
+   if constexpr (SingleRow) {
+     const int keys = visible<LongContext>(p.qsa, 0) / Compress;
+@@ -784,20 +1911,28 @@ qsa(Grid& grid, float* slm, const UInt8* front_prefix, UInt8* out_prefix) {
+     compress_keys(item, slm, p);
+     if (!grid.sync()) return false;
+   }
++  Q4_STAMP(item, p, 13);
+   if (score) {
+     score_keys<LongContext>(item, p);
++    Q4_STAMP(item, p, 18);
+     if (!grid.sync()) return false;
+   }
++  Q4_STAMP(item, p, 14);
+   if (!p.qsa.skip_topk) {
+     select_keys<LongContext>(item, slm, p);
++    Q4_STAMP(item, p, 19);
+     if (!grid.sync()) return false;
+   }
++  Q4_STAMP(item, p, 15);
+   if constexpr (SingleRow)
+     sparse_tiles_m1(item, slm, p);
+   else
+     sparse_tiles(item, slm, p);
++  Q4_STAMP(item, p, 24);
+   if (!grid.sync()) return false;
++  Q4_STAMP(item, p, 16);
+   sparse_merge(item, slm, p);
++  Q4_STAMP(item, p, 17);
+   if constexpr (SingleRow)
+     return grid.sync([&] {
+       preload_dense_m1<Hidden, OutSplit>(item, p.weights.out, out_prefix);
+diff --git a/csrc/xpu/qwen4_mono/qsa_m1.h b/csrc/xpu/qwen4_mono/qsa_m1.h
+new file mode 100644
+index 0000000..aad00ef
+--- /dev/null
++++ b/csrc/xpu/qwen4_mono/qsa_m1.h
+@@ -0,0 +1,614 @@
++// SPDX-License-Identifier: Apache-2.0
++// One-row short-context QSA: fewer grid hand-offs (included by qsa.h).
++//
++// proj -> SYNC -> { per-WG index query in SLM, score tiles over all 32 WGs,
++//                   new compressed key in the owner WG, prepare (q / kv / raw)
++//                   on spare sub-groups } -> SYNC -> { every WG selects the
++//                   top-k itself (no select hand-off), then its sparse tiles }
++//                -> SYNC -> merge over 32 WGs -> SYNC (out preload)
++#pragma once
++
++namespace vllm::xpu::qwen4_mono {
++
++constexpr int ScoreTileKeys = Subgroup;
++// SLM layout during the one-row QSA (floats)
++constexpr int M1IndexQueryOffset = SlmFloats - IndexHeads * IndexDim / 2;  // bf16 x 512
++constexpr int M1SelectionOffset = 8704;                                    // int32 x 2052
++constexpr int M1HistOffset = 0;                                            // uint32 x 4096 (+8)
++static_assert(M1SelectionOffset + SelectionWidth <= M1IndexQueryOffset);
++static_assert(M1HistOffset + 4096 + 8 <= M1SelectionOffset);
++
++// prepare_qsa for one row without the index heads (computed per WG instead).
++// Tasks: 0..7 query heads, 8 main KV write, 9 raw index key write.
++inline void prepare_task_m1(sycl::sub_group sg, const Step& p, int task) {
++  const int lane = sg.get_local_linear_id();
++  const auto q = p.qsa;
++  auto& w = *p.work;
++  if (q.logical[0] < 0) return;
++  const auto pos = position(q, 0);
++  const Bf16* src = w.projection[0];
++  if (task < Heads) {
++    normalize_rotate<HeadDim, 1>(
++        sg, src + 2 * task * HeadDim, p.weights.projection_norm[0],
++        w.query[0] + task * HeadDim, p.epsilon, p.weights, pos);
++  } else if (task == Heads) {
++    auto* dst = slot_row(q.kv, q.kv_slots[0]);
++    if (!dst) return;
++    normalize_rotate<HeadDim, 1>(
++        sg, src + 2 * Heads * HeadDim, p.weights.projection_norm[1], dst,
++        p.epsilon, p.weights, pos);
++    for (int i = lane; i < HeadDim; i += Subgroup)
++      dst[HeadDim + i] = src[(2 * Heads + 1) * HeadDim + i];
++  } else {
++    auto* dst = slot_row(q.raw, q.raw_slots[0]);
++    if (!dst) return;
++    for (int i = lane; i < IndexDim; i += Subgroup)
++      dst[i] = src[MainQkv + IndexHeads * IndexDim + i];
++    if (q.raw_has_rope && lane == 0) {
++      auto* cached_pos = reinterpret_cast<int64_t*>(dst + IndexDim);
++      cached_pos[0] = pos.time;
++      cached_pos[1] = pos.height;
++      cached_pos[2] = pos.width;
++    }
++  }
++}
++
++// The compressed key of the newest block. The current token's raw key is read
++// from the projection (prepare writes the same values into the ring in parallel).
++// Returns false when the layout does not allow that substitution.
++inline bool compress_key_m1(sycl::sub_group sg, Bf16* local, const Step& p) {
++  const int lane = sg.get_local_linear_id();
++  const auto& q = p.qsa;
++  const int end = q.logical[0], request = q.requests[0];
++  auto* dst = slot_row(q.compressed, q.compressed_slots[0]);
++  if (end < Compress - 1 || !dst || request < 0 || request >= q.raw_pages.requests)
++    return true;
++  const int page = q.raw_pages.ids[request * q.raw_pages.stride];
++  const int first = end - (Compress - 1);
++  auto* first_key = cache_row(q.raw, page, first % q.raw.page_size);
++  if (!first_key || page == 0) return true;
++  const Bf16* current = p.work->projection[0] + MainQkv + IndexHeads * IndexDim;
++#pragma unroll
++  for (int i = lane; i < IndexDim; i += Subgroup) {
++    float total = 0;
++#pragma unroll
++    for (int j = 0; j < Compress; ++j)
++      total += float(j == Compress - 1
++                         ? current[i]
++                         : cache_row(q.raw, page, (first + j) % q.raw.page_size)[i]);
++    local[i] = Bf16(total / Compress);
++  }
++  sycl::group_barrier(sg);
++  RopePosition pos{first, first, first};
++  if (q.raw_has_rope) {
++    if constexpr (Compress == 1) {
++      pos = position(q, 0);
++    } else {
++      const auto* xyz = reinterpret_cast<const int64_t*>(first_key + IndexDim);
++      pos = {xyz[0], xyz[1], xyz[2]};
++    }
++  }
++  normalize_rotate<IndexDim, 1>(
++      sg, local, p.weights.projection_norm[3], dst, p.epsilon, p.weights, pos);
++  return true;
++}
++
++// The ring row the kernel reads for the current position must be the row prepare writes.
++inline bool raw_current_matches(const Qsa& q) {
++  const int end = q.logical[0], request = q.requests[0];
++  if (request < 0 || request >= q.raw_pages.requests) return false;
++  const int page = q.raw_pages.ids[request * q.raw_pages.stride];
++  return cache_row(q.raw, page, end % q.raw.page_size) == slot_row(q.raw, q.raw_slots[0]);
++}
++
++// One 16-key DPAS score tile against the four index heads held in SLM.
++__attribute__((always_inline)) inline void score_tile_m1(sycl::sub_group sg, const Step& p, const Bf16* iq, int total, int base, uint32_t* hist = nullptr) {
++  const int lane = sg.get_local_linear_id();
++  const auto q = p.qsa;
++  const int req = q.requests[0];
++  auto* scores = score_row<false>(p, 0);
++  const int col = base + lane;
++  const auto* key = col < total ? logical_row(q.compressed, q.compressed_pages, req, col) : nullptr;
++  const auto* first = logical_row(q.compressed, q.compressed_pages, req, base);
++  const bool block = first && base + Subgroup <= total &&
++                     base % q.compressed.page_size + Subgroup <= q.compressed.page_size &&
++                     reinterpret_cast<uintptr_t>(first) % 64 == 0 &&
++                     q.compressed.token_stride % 8 == 0;
++  DpasAccumulator<IndexHeads> acc{};
++  for (int d = 0; d < IndexDim; d += 16) {
++    UInt4 a{};
++#pragma unroll
++    for (int j = 0; j < 2; ++j) {
++      const int k = d + 2 * (lane % 8);
++      const int h = 2 * j + (lane / 8);
++      const auto* x = iq + h * IndexDim;
++      a[j] = pair(x[k], x[k + 1]);
++    }
++    UInt8 b{};
++    if (block) {
++#ifdef __SYCL_DEVICE_ONLY__
++      b = __builtin_IB_subgroup_block_read_flat_transpose_u32_k8(
++          reinterpret_cast<intptr_t>(first), IndexDim * sizeof(Bf16) - 1, Subgroup - 1,
++          q.compressed.token_stride * sizeof(Bf16) - 1, Int2{d / 2, 0});
++#endif
++    } else if (key) {
++      const auto raw = *reinterpret_cast<const sycl::vec<uint32_t, 8>*>(key + d);
++#pragma unroll
++      for (int j = 0; j < 8; ++j) b[j] = raw[j];
++    }
++    mma<IndexHeads>(acc, a, b);
++  }
++  if (col < total) {
++    float score = 0;
++#pragma unroll
++    for (int h = 0; h < IndexHeads; ++h) score += sycl::fmax(acc[h], 0.f);
++    scores[col] = score;
++    if (hist)
++      sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::work_group,
++                       sycl::access::address_space::local_space>(hist[sycl::bit_cast<uint32_t>(score) >> 20])
++          .fetch_add(1u);
++  }
++}
++
++// Exact top-k threshold with 12/12/8-bit radix passes over one shared SLM
++// histogram, then the same compaction as select_radix (ties by lower index).
++// Every WG runs it on all scores; the result lands in `selected` (SLM or global).
++inline void select_fast(Item item, float* slm, const float* scores, int n, int32_t* selected, const Step& p) {
++  constexpr int CachedItems = (IndexColumns + Threads - 1) / Threads;
++  const int items = CachedItems;
++  const int lid = item.get_local_linear_id();
++  const int lane = lid % Subgroup;
++  const int first = lid / Subgroup * items * Subgroup + lane;
++  const auto group = item.get_group();
++  const auto sg = item.get_sub_group();
++  uint32_t cached[CachedItems];
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const int i = first + j * Subgroup;
++    cached[j] = i < n ? sycl::bit_cast<uint32_t>(scores[i]) : 0u;
++  }
++  Q4_STAMP(item, p, 50);
++  auto* hist = reinterpret_cast<uint32_t*>(slm + M1HistOffset);
++  auto* chosen = hist + 4096;
++  // Bits above the first difference between the largest and smallest key are
++  // shared by every key: start the radix window right below them so the bins
++  // spread (scores cluster in a few octaves).
++  uint32_t hi = 0, lo = 0xffffffffu;
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    if (first + j * Subgroup < n) {
++      hi = sycl::max(hi, cached[j]);
++      lo = sycl::min(lo, cached[j]);
++    }
++  }
++  hi = sycl::reduce_over_group(group, hi, sycl::maximum<uint32_t>());
++  lo = sycl::reduce_over_group(group, lo, sycl::minimum<uint32_t>());
++  const int common = hi == lo ? 32 : sycl::clz(hi ^ lo);
++  uint32_t mask = common >= 32 ? 0xffffffffu : (common == 0 ? 0u : ~0u << (32 - common));
++  uint32_t threshold = hi & mask;
++  int rank = BlocksSelected;
++  int top = 31 - common;  // highest undecided bit
++#ifndef Q4_SEL12
++  // torch-style radix select: 8-bit passes, one private 256-bin histogram per
++  // sub-group (no cross-sub-group atomics), merged by 256 threads, one scan.
++  {
++    constexpr int Bins = 256;
++    static_assert(M1HistOffset + Subgroups * Bins + 8 <= M1SelectionOffset);
++    auto* phist = reinterpret_cast<uint32_t*>(slm + M1HistOffset);
++    auto* pick = phist + Subgroups * Bins;
++    uint32_t* mine = phist + (lid / Subgroup) * Bins;
++    for (int pass = 0; pass < 4 && top >= 0; ++pass) {
++      const int width = sycl::min(8, top + 1);
++      const int shift = top - width + 1;
++      const uint32_t bin_mask = (1u << width) - 1u;
++#pragma unroll
++      for (int i = 0; i < Bins / Subgroup; ++i) mine[i * Subgroup + lane] = 0;
++      sycl::group_barrier(sg);
++#pragma unroll
++      for (int j = 0; j < CachedItems; ++j) {
++        const uint32_t score = cached[j];
++        if (first + j * Subgroup < n && (score & mask) == threshold)
++          LocalCount(mine[(score >> shift) & bin_mask]).fetch_add(1);
++      }
++      item.barrier(sycl::access::fence_space::local_space);
++      Q4_STAMP(item, p, 51 + 2 * sycl::min(pass, 1));
++      int count = 0;
++      const int bin = Bins - 1 - lid;  // descending: the scan runs from the top bin
++      if (lid < Bins) {
++#pragma unroll 8
++        for (int s = 0; s < Subgroups; ++s) count += phist[s * Bins + bin];
++      }
++      const int before = sycl::exclusive_scan_over_group(group, count, sycl::plus<int>());
++      if (lid < Bins && before < rank && before + count >= rank) {
++        pick[0] = bin;
++        pick[1] = before;
++        pick[2] = count;
++      }
++      item.barrier(sycl::access::fence_space::local_space);
++      rank -= pick[1];
++      threshold |= pick[0] << shift;
++      mask |= bin_mask << shift;
++      const bool done = rank == int(pick[2]);
++      // the next pass writes `pick` only after its own barrier: no barrier here
++      Q4_STAMP(item, p, 52 + 2 * sycl::min(pass, 1));
++      top = shift - 1;
++      if (done) break;
++    }
++  }
++  if (false)
++#endif
++  for (int pass = 0; pass < 3 && top >= 0; ++pass) {
++    const int width = sycl::min(12, top + 1);
++    const int shift = top - width + 1;
++    const int bins = 1 << width;
++    const uint32_t bin_mask = uint32_t(bins - 1);
++    for (int i = lid; i < bins; i += Threads) hist[i] = 0;
++    item.barrier(sycl::access::fence_space::local_space);
++#pragma unroll
++    for (int j = 0; j < CachedItems; ++j) {
++      const uint32_t score = cached[j];
++      if (first + j * Subgroup < n && (score & mask) == threshold)
++        LocalCount(hist[(score >> shift) & bin_mask]).fetch_add(1);
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    Q4_STAMP(item, p, 51 + 2 * pass);
++    const int per = (bins + Threads - 1) / Threads;
++    const int topbin = bins - 1 - lid * per;
++    int count = 0;
++    for (int b = 0; b < per; ++b)
++      if (topbin - b >= 0) count += hist[topbin - b];
++    const int before = sycl::exclusive_scan_over_group(group, count, sycl::plus<int>());
++    if (before < rank && before + count >= rank) {
++      int acc = before;
++      for (int b = 0; b < per; ++b) {
++        const int bin = topbin - b;
++        const int c = hist[bin];
++        if (acc + c >= rank) {
++          chosen[0] = bin;
++          chosen[1] = acc;
++          chosen[2] = c;
++          break;
++        }
++        acc += c;
++      }
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    rank -= chosen[1];
++    threshold |= chosen[0] << shift;
++    mask |= bin_mask << shift;
++    const bool done = rank == int(chosen[2]);
++    item.barrier(sycl::access::fence_space::local_space);
++    Q4_STAMP(item, p, 52 + 2 * pass);
++    top = shift - 1;
++    if (done) break;
++  }
++  constexpr int TieBits = 16;
++  constexpr uint32_t TieMask = (1u << TieBits) - 1;
++  uint32_t total = 0;
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const bool valid = first + j * Subgroup < n;
++    const uint32_t score = cached[j] & mask;
++    total += (uint32_t(valid && score > threshold) << TieBits) | uint32_t(valid && score == threshold);
++  }
++  total = sycl::reduce_over_group(sg, total, sycl::plus<uint32_t>());
++  const uint32_t prefix =
++      sycl::exclusive_scan_over_group(group, lane == 0 ? total : 0u, sycl::plus<uint32_t>());
++  uint32_t seen = sycl::select_from_group(sg, prefix, 0);
++  const uint32_t lower = (1u << lane) - 1u;
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const int i = first + j * Subgroup;
++    const uint32_t score = cached[j] & mask;
++    const bool equal = i < n && score == threshold;
++    const bool better = i < n && score > threshold;
++    uint32_t equal_mask, better_mask;
++    sycl::ext::oneapi::group_ballot(sg, equal).extract_bits(equal_mask);
++    sycl::ext::oneapi::group_ballot(sg, better).extract_bits(better_mask);
++    const int ties = (seen & TieMask) + sycl::popcount(equal_mask & lower);
++    if (better || (equal && ties < rank)) {
++      const int offset = (seen >> TieBits) + sycl::popcount(better_mask & lower) + sycl::min(ties, rank);
++#pragma unroll
++      for (int k = 0; k < Compress; ++k) selected[offset * Compress + k] = i * Compress + k;
++    }
++    seen += (sycl::popcount(better_mask) << TieBits) | sycl::popcount(equal_mask);
++  }
++}
++
++inline void select_fast_hist(Item item, float* slm, const float* scores, int n, int32_t* selected, const uint32_t* ghist) {
++  constexpr int CachedItems = (IndexColumns + Threads - 1) / Threads;
++  const int items = CachedItems;
++  const int lid = item.get_local_linear_id();
++  const int lane = lid % Subgroup;
++  const int first = lid / Subgroup * items * Subgroup + lane;
++  const auto group = item.get_group();
++  const auto sg = item.get_sub_group();
++  uint32_t cached[CachedItems];
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const int i = first + j * Subgroup;
++    cached[j] = i < n ? sycl::bit_cast<uint32_t>(scores[i]) : 0u;
++  }
++  
++  auto* hist = reinterpret_cast<uint32_t*>(slm + M1HistOffset);
++  auto* chosen = hist + 4096;
++  uint32_t mask = 0, threshold = 0;
++  int rank = BlocksSelected;
++  int top = 31;
++  for (int pass = 0; pass < 3 && top >= 0; ++pass) {
++    const int width = sycl::min(12, top + 1);
++    const int shift = top - width + 1;
++    const int bins = 1 << width;
++    const uint32_t bin_mask = uint32_t(bins - 1);
++    if (pass == 0) {
++      // bits [31:20]: the score phase already counted them
++      for (int i = lid; i < bins; i += Threads) hist[i] = poll_uncached(ghist + i);
++    } else {
++      for (int i = lid; i < bins; i += Threads) hist[i] = 0;
++      item.barrier(sycl::access::fence_space::local_space);
++#pragma unroll
++      for (int j = 0; j < CachedItems; ++j) {
++        const uint32_t score = cached[j];
++        if (first + j * Subgroup < n && (score & mask) == threshold)
++          LocalCount(hist[(score >> shift) & bin_mask]).fetch_add(1);
++      }
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    
++    const int per = (bins + Threads - 1) / Threads;
++    const int topbin = bins - 1 - lid * per;
++    int count = 0;
++    for (int b = 0; b < per; ++b)
++      if (topbin - b >= 0) count += hist[topbin - b];
++    const int before = sycl::exclusive_scan_over_group(group, count, sycl::plus<int>());
++    if (before < rank && before + count >= rank) {
++      int acc = before;
++      for (int b = 0; b < per; ++b) {
++        const int bin = topbin - b;
++        const int c = hist[bin];
++        if (acc + c >= rank) {
++          chosen[0] = bin;
++          chosen[1] = acc;
++          chosen[2] = c;
++          break;
++        }
++        acc += c;
++      }
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    rank -= chosen[1];
++    threshold |= chosen[0] << shift;
++    mask |= bin_mask << shift;
++    const bool done = rank == int(chosen[2]);
++    item.barrier(sycl::access::fence_space::local_space);
++    
++    top = shift - 1;
++    if (done) break;
++  }
++  constexpr int TieBits = 16;
++  constexpr uint32_t TieMask = (1u << TieBits) - 1;
++  uint32_t total = 0;
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const bool valid = first + j * Subgroup < n;
++    const uint32_t score = cached[j] & mask;
++    total += (uint32_t(valid && score > threshold) << TieBits) | uint32_t(valid && score == threshold);
++  }
++  total = sycl::reduce_over_group(sg, total, sycl::plus<uint32_t>());
++  const uint32_t prefix =
++      sycl::exclusive_scan_over_group(group, lane == 0 ? total : 0u, sycl::plus<uint32_t>());
++  uint32_t seen = sycl::select_from_group(sg, prefix, 0);
++  const uint32_t lower = (1u << lane) - 1u;
++#pragma unroll
++  for (int j = 0; j < CachedItems; ++j) {
++    const int i = first + j * Subgroup;
++    const uint32_t score = cached[j] & mask;
++    const bool equal = i < n && score == threshold;
++    const bool better = i < n && score > threshold;
++    uint32_t equal_mask, better_mask;
++    sycl::ext::oneapi::group_ballot(sg, equal).extract_bits(equal_mask);
++    sycl::ext::oneapi::group_ballot(sg, better).extract_bits(better_mask);
++    const int ties = (seen & TieMask) + sycl::popcount(equal_mask & lower);
++    if (better || (equal && ties < rank)) {
++      const int offset = (seen >> TieBits) + sycl::popcount(better_mask & lower) + sycl::min(ties, rank);
++#pragma unroll
++      for (int k = 0; k < Compress; ++k) selected[offset * Compress + k] = i * Compress + k;
++    }
++    seen += (sycl::popcount(better_mask) << TieBits) | sycl::popcount(equal_mask);
++  }
++}
++
++// select_keys for one row into `selected` (SLM); returns the count.
++inline void select_keys_m1(Item item, float* slm, const Step& p, int32_t* selected, const uint32_t* ghist = nullptr) {
++  const auto q = p.qsa;
++  const int lid = item.get_local_linear_id();
++  const int length = visible<false>(q, 0), n = length / Compress;
++  const int kept = sycl::min(n, BlocksSelected);
++  if (n <= BlocksSelected) {
++    for (int i = lid; i < n * Compress; i += Threads) selected[i] = i;
++  } else {
++#ifdef Q4_SPEC_LONG_ON
++    if (n > IndexColumns) {
++      select_radix<true>(item, slm, score_row<false>(p, 0), n, selected);
++    } else
++#endif
++#ifdef Q4_OLD_SELECT
++    select_radix<false>(item, slm, p.work->scores[0], n, selected);
++#else
++    if (ghist)
++      select_fast_hist(item, slm, score_row<false>(p, 0), n, selected, ghist);
++    else
++    select_fast(item, slm, score_row<false>(p, 0), n, selected, p);
++#endif
++  }
++  const int tail = length % Compress;
++  if (lid < tail) selected[kept * Compress + lid] = n * Compress + lid;
++  for (int i = kept * Compress + tail + lid; i < SelectionWidth - 1; i += Threads) selected[i] = -1;
++  if (lid == 0) selected[SelectionWidth - 1] = kept * Compress + tail;
++  item.barrier(sycl::access::fence_space::local_space);
++}
++
++// Merge the 32-key softmax partitions: WG g owns head g/4, 64 columns. Each
++// column preloads every partition before the ordered sum.
++inline void sparse_merge_m1(Item item, float* slm, const Step& p, int count) {
++  auto& w = *p.work;
++  const auto sg = item.get_sub_group();
++  const int lid = item.get_local_linear_id();
++  const int lane = sg.get_local_linear_id();
++  const int gid = item.get_group_linear_id();
++  constexpr int GroupsPerHead = Groups / Heads;
++  constexpr int Cols = HeadDim / GroupsPerHead;
++  static_assert(Cols <= Threads);
++  const int head = gid / GroupsPerHead;
++  const int col = (gid % GroupsPerHead) * Cols + lid;
++  auto* factors = slm;
++  const int tiles = (count + SparseTileWidth - 1) / SparseTileWidth;
++  const auto* partial = w.partial[0][head];
++  float v[SparseTiles];
++  if (lid < Cols) {
++#pragma unroll
++    for (int t = 0; t < SparseTiles; ++t) v[t] = t < tiles ? partial[t][col] : 0.f;
++  }
++  if (lid < Subgroup) {
++    float local_max = -1.e30f;
++    for (int t = lane; t < tiles; t += Subgroup) local_max = sycl::fmax(local_max, partial[t][HeadDim]);
++    const float maximum = sycl::reduce_over_group(sg, local_max, sycl::maximum<float>());
++    float local_denom = 0;
++    for (int t = lane; t < tiles; t += Subgroup) {
++      const float factor = sycl::native::exp2(partial[t][HeadDim] - maximum);
++      factors[t] = factor;
++      local_denom += factor * partial[t][HeadDim + 1];
++    }
++    const float denom = sycl::reduce_over_group(sg, local_denom, sycl::plus<float>());
++    if (lane == 0) factors[SparseTiles] = denom;
++  }
++  item.barrier(sycl::access::fence_space::local_space);
++  if (lid < Cols) {
++    float sum = 0;
++#pragma unroll
++    for (int t = 0; t < SparseTiles; ++t)
++      if (t < tiles) sum += factors[t] * v[t];
++    const float denom = factors[SparseTiles];
++    const float attn = denom > 0 ? float(Bf16(sum / denom)) : 0.f;
++    const float gate = float(w.projection[0][(2 * head + 1) * HeadDim + col]);
++    w.mixer[0][head * HeadDim + col] = Bf16(attn * sigmoid(gate));
++  }
++}
++
++
++// Parallel sparse tiles for one row: per 32-key tile, QkWorkers sub-groups
++// split the head dimension of Q.K^T (partials summed in a fixed order in SLM),
++// then PvWorkers sub-groups each recompute the (identical) softmax and own
++// 32 columns of V. `extra` = ExtraSlmFloats of SLM.
++template <typename SelectionPtr>
++inline void sparse_tiles_par_m1(Item item, float* slm, float* extra, const Step& p,
++                                SelectionPtr selection, int count) {
++  constexpr int QkWorkers = 4, PvWorkers = HeadDim / ValuePanel;  // 4, 8
++  constexpr int QkDims = HeadDim / QkWorkers;                       // 64
++  constexpr int Slots = (SparseTiles + Groups - 1) / Groups;        // 3
++  static_assert(Slots * PvWorkers <= Subgroups);
++  static_assert(Slots * QkWorkers * 2 * Heads * Subgroup <= ExtraSlmFloats);
++  const auto sg = item.get_sub_group();
++  const int lane = sg.get_local_linear_id();
++  const int sub = sg.get_group_linear_id();
++  const int gid = item.get_group_linear_id();
++  const auto& q = p.qsa;
++  auto& w = *p.work;
++  const int req = count ? q.requests[0] : 0;
++  const int slot = sub / PvWorkers, r = sub % PvWorkers;
++  const int tile = slot * Groups + gid;
++  const int begin = tile * SparseTileWidth;
++  const bool active = slot < Slots && begin < count;
++  const auto read_key = [&](int i) -> const Bf16* {
++    return i < count ? logical_row(q.kv, q.kv_pages, req, selection[i]) : nullptr;
++  };
++  const Bf16* k0 = nullptr;
++  const Bf16* k1 = nullptr;
++  if (active) {
++    k0 = read_key(begin + lane);
++    k1 = read_key(begin + lane + Subgroup);
++  }
++  if (active && r < QkWorkers) {
++    // this worker's V columns (two lines per key) start loading with K
++    const int vdim = r * QkDims;
++    prefetch_l1_row(k0 ? k0 + HeadDim + vdim : nullptr, QkDims * sizeof(Bf16));
++    prefetch_l1_row(k1 ? k1 + HeadDim + vdim : nullptr, QkDims * sizeof(Bf16));
++    Float8 d0{}, d1{};
++#pragma unroll
++    for (int k = r * QkDims; k < (r + 1) * QkDims; k += 16) {
++      UInt4 a;
++      const int dim = k + 2 * (lane % 8);
++#pragma unroll
++      for (int j = 0; j < 4; ++j) {
++        const auto* x = w.query[0] + (2 * j + lane / 8) * HeadDim + dim;
++        a[j] = *reinterpret_cast<const uint32_t*>(x);
++      }
++      mma(d0, a, k0 ? read_pairs(k0 + k) : UInt8{});
++      mma(d1, a, k1 ? read_pairs(k1 + k) : UInt8{});
++    }
++    auto* out = extra + ((slot * QkWorkers + r) * 2 * Heads) * Subgroup;
++#pragma unroll
++    for (int h = 0; h < Heads; ++h) {
++      out[h * Subgroup + lane] = d0[h];
++      out[(Heads + h) * Subgroup + lane] = d1[h];
++    }
++  }
++  item.barrier(sycl::access::fence_space::local_space);
++  if (!active) return;
++  Float8 d0{}, d1{};
++#pragma unroll
++  for (int rr = 0; rr < QkWorkers; ++rr) {
++    const auto* in = extra + ((slot * QkWorkers + rr) * 2 * Heads) * Subgroup;
++#pragma unroll
++    for (int h = 0; h < Heads; ++h) {
++      d0[h] += in[h * Subgroup + lane];
++      d1[h] += in[(Heads + h) * Subgroup + lane];
++    }
++  }
++#pragma unroll
++  for (int h = 0; h < Heads; ++h) {
++    constexpr float Scale = 1.4426950408889634f / 16.f;
++    const float s0 = k0 ? d0[h] * Scale : -1.e30f;
++    const float s1 = k1 ? d1[h] * Scale : -1.e30f;
++    const float m = sycl::reduce_over_group(sg, sycl::fmax(s0, s1), sycl::maximum<float>());
++    d0[h] = k0 ? sycl::native::exp2(s0 - m) : 0.f;
++    d1[h] = k1 ? sycl::native::exp2(s1 - m) : 0.f;
++    const float denom = sycl::reduce_over_group(sg, d0[h] + d1[h], sycl::plus<float>());
++    if (r == 0 && lane == 0) {
++      w.partial[0][h][tile][HeadDim] = m;
++      w.partial[0][h][tile][HeadDim + 1] = denom;
++    }
++  }
++  const auto a0 = softmax_operand<false>(sg, d0);
++  const auto a1 = softmax_operand<false>(sg, d1);
++  const auto lo0 = softmax_operand<true>(sg, d0);
++  const auto lo1 = softmax_operand<true>(sg, d1);
++  auto* const values = reinterpret_cast<uint32_t*>(slm) + sub * ValueWords;
++  const int dim = r * ValuePanel;
++  Float8 out0{}, out1{};
++  const auto accumulate = [&](const Bf16* k, UInt4 a, UInt4 lo) {
++    stage_values(sg, values, k, dim);
++    sycl::group_barrier(sg);
++    UInt8 v0, v1;
++#pragma unroll
++    for (int j = 0; j < Subgroup / 2; ++j) {
++      v0[j] = values[j * ValuePitch + lane];
++      v1[j] = values[j * ValuePitch + Subgroup + lane];
++    }
++    sycl::group_barrier(sg);
++    mma(out0, a, v0);
++    mma(out1, a, v1);
++    mma(out0, lo, v0);
++    mma(out1, lo, v1);
++  };
++  accumulate(k0, a0, lo0);
++  if (begin + Subgroup < count) accumulate(k1, a1, lo1);
++#pragma unroll
++  for (int h = 0; h < Heads; ++h) {
++    auto* o = w.partial[0][h][tile] + dim + lane;
++    o[0] = out0[h];
++    o[Subgroup] = out1[h];
++  }
++}
++
++}  // namespace vllm::xpu::qwen4_mono
+diff --git a/csrc/xpu/qwen4_mono/select_dist.h b/csrc/xpu/qwen4_mono/select_dist.h
+new file mode 100644
+index 0000000..7209a4c
+--- /dev/null
++++ b/csrc/xpu/qwen4_mono/select_dist.h
+@@ -0,0 +1,446 @@
++// SPDX-License-Identifier: Apache-2.0
++// Distributed exact top-k (radix) select for the one-row long-context QSA path,
++// with no grid sync inside.
++//
++// Same selection as select_radix / select_fast_hist (bits of the nonnegative
++// FP32 scores, top BlocksSelected, ties by lower index, output in increasing
++// index order, Compress expansion), but every work-group of the 32-WG grid
++// handles its own contiguous slice of the scores (n / Groups keys, rounded up
++// to a sub-group multiple).
++//
++//   pass 0, bits [31:20]: from `ghist` (complete global histogram built by the
++//           score phase). Every WG scans it and gets the same bucket + rank.
++//   pass 1, bits [19:8] and, only if needed, pass 2, bits [7:0]:
++//     1. each WG histograms its slice keys that match the prefix (SLM),
++//     2. turns it into suffix counts S_w[j] = better_w + #(matching, bin >= j)
++//        (better_w = its keys already above the prefix) and publishes the row
++//        S_w[0..bins] plus a coarse column S_w[c * bins / 64], c = 0..64,
++//     3. every WG locates the same bin from the published values: one L2 round
++//        trip over the 65 coarse entries x 32 WGs, one over the fine entries
++//        of the chosen coarse bin x 32 WGs (Sum_w better_w = BlocksSelected - rank).
++//   The loop stops once the chosen bin is taken whole. The per-WG values read in
++//   step 3 stay in SLM, so the compaction gets the global better / equal prefix
++//   of the WGs before this one without another round trip, then uses the same
++//   ballot compaction as select_radix.
++//
++// Hand-off without grid sync: each published word is (tag << 16) | count, and a
++// reader polls exactly the words it consumes until their tag matches. Counts are
++// <= n / Groups <= 8192. Each pass has its own buffer, so a WG running ahead never
++// overwrites words someone still needs, and words are rewritten every call.
++//   scratch: DistScratchWords uint32, zero-initialised once at allocation
++//            (otherwise garbage could match the tag), used by nothing else.
++//   tag:     16-bit, nonzero, differs from the previous call's (e.g. the launch
++//            tag (launches[0] + 1) & 0xffff).
++// The caller needs its usual grid sync after the select before reading the
++// selection. Global selection only (no per-WG SLM copy).
++#pragma once
++
++namespace vllm::xpu::qwen4_mono {
++
++#ifdef DIST_STAMPS
++#define DST(k, pass) Q4_STAMP(item, grid.step, 32 + (pass) * 8 + (k))
++#else
++#define DST(k, pass) \
++  do {               \
++  } while (0)
++#endif
++
++constexpr int DistBins = 4096;
++constexpr int DistCoarse = 64;
++constexpr int DistRow1 = DistBins + 16;  // pass-1 row pitch (bins + 1 used)
++constexpr int DistRow2 = 256 + 16;       // pass-2 row pitch
++constexpr int DistColPitch = 80;
++constexpr int DistCols = DistColPitch * Groups;  // per-WG coarse columns [Groups][80] (65 used)
++constexpr int DistScratchWords = Groups * DistRow1 + DistCols + Groups * DistRow2 + DistCols;
++static_assert(DistScratchWords <= int(sizeof(Control::dist_scratch) / sizeof(uint32_t)));
++constexpr int DistMaxItems = MaxContext / Compress / Groups / Threads;  // 16 keys / work-item
++// SLM words
++constexpr int DistSlmLocal = 0;                                  // counts / suffix [bins + 1], better count
++constexpr int DistSlmBetter = DistBins + 4;
++constexpr int DistSlmPick = DistBins + 16;                       // 16
++constexpr int DistSlmScan = DistSlmPick + 16;                    // 3 x 32
++constexpr int DistSlmCoarseG = DistSlmScan + 3 * Subgroups;      // 65 (+pad)
++constexpr int DistSlmFineG = DistSlmCoarseG + DistCoarse + 16;   // 65 (+pad)
++constexpr int DistSlmCval = DistSlmFineG + DistCoarse + 16;      // [65][32] coarse S_w
++constexpr int DistSlmFval = DistSlmCval + (DistCoarse + 1) * Groups;              // [32][64] fine S_w
++constexpr int DistSlmFlag = DistSlmFval + Groups * DistCoarse;
++constexpr int DistSlmCount = DistSlmFlag + 16;                  // 2 x 32
++constexpr int DistSlmWords = DistSlmCount + 2 * Subgroups;
++static_assert(DistSlmWords <= 8704, "must fit below the M1 selection offset");
++static_assert(Groups == 32 && Threads == 512 && Subgroup == 16);
++static_assert(MaxContext / Compress / Groups < 65536);
++
++// Exclusive scan over the work-group: sub-group scans + one SLM exchange of the
++// 32 sub-group totals (one barrier). sycl::exclusive_scan_over_group(group) costs
++// 5-15 us in these kernels. `scratch` (Subgroups words) must not be rewritten
++// before the next work-group barrier.
++inline uint32_t wg_exclusive_scan(Item item, uint32_t x, uint32_t* scratch) {
++  const auto sg = item.get_sub_group();
++  const int s = sg.get_group_linear_id(), lane = sg.get_local_linear_id();
++  const uint32_t incl = sycl::inclusive_scan_over_group(sg, x, sycl::plus<uint32_t>());
++  if (lane == Subgroup - 1) scratch[s] = incl;
++  item.barrier(sycl::access::fence_space::local_space);
++  const uint32_t a = lane < s ? scratch[lane] : 0u;
++  const uint32_t b = lane + Subgroup < s ? scratch[lane + Subgroup] : 0u;
++  return sycl::reduce_over_group(sg, a + b, sycl::plus<uint32_t>()) + incl - x;
++}
++
++#ifdef __SYCL_DEVICE_ONLY__
++extern "C" SYCL_EXTERNAL void __builtin_IB_lsc_store_global_uint(
++    __attribute__((opencl_global)) uint32_t*, int, uint32_t, int);
++#endif
++// Store that bypasses L1 (LSC cache control L1UC_L3WB), visible to other cores
++// without a fence.
++inline void store_published(uint32_t* ptr, uint32_t v) {
++#if defined(__SYCL_DEVICE_ONLY__) && !defined(DIST_PLAIN_STORE)
++  const auto g = sx::static_address_cast<sycl::access::address_space::global_space>(ptr);
++  __builtin_IB_lsc_store_global_uint(g.get_decorated(), 0, v, 2);
++#else
++  *ptr = v;
++#endif
++}
++
++// Spin on a tagged word until its tag matches; returns the 16-bit count.
++inline uint32_t dist_poll(const Step& p, const uint32_t* ptr, uint32_t first, uint32_t tag, bool& ok) {
++  uint32_t v = first;
++  if ((v >> 16) != tag) {
++    WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++    uint32_t polls = 0;
++    while (true) {
++#if defined(DIST_BACKOFF) && DIST_BACKOFF > 0
++      {
++        const uint64_t t0 = sx::clock<sx::clock_scope::sub_group>();
++        while (sx::clock<sx::clock_scope::sub_group>() - t0 < DIST_BACKOFF) {
++        }
++      }
++#endif
++      if (((v = poll_uncached(ptr)) >> 16) == tag) break;
++      if ((++polls & 255u) == 0 && (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++        record_failure(p, 150);
++        ok = false;
++        break;
++      }
++    }
++  }
++  return v & 0xffffu;
++}
++
++// Writes selected[0 .. BlocksSelected * Compress) for n > BlocksSelected keys.
++// Every WG of the grid calls it. Returns false on failure / timeout.
++template <int MaxItems = DistMaxItems>
++inline bool select_distributed(
++    Grid& grid, float* slm, const float* scores, int n, const uint32_t* ghist, uint32_t* scratch,
++    uint32_t tag, int32_t* selected) {
++  const Item item = grid.item;
++  const Step& p = grid.step;
++  const int gid = int(item.get_group_linear_id()) % Groups;  // Spec I role: groups 32..63
++  const int lid = item.get_local_linear_id();
++  const auto sg = item.get_sub_group();
++  const int lane = sg.get_local_linear_id();
++  const int sub = sg.get_group_linear_id();
++  const int per = ((n + Groups - 1) / Groups + Subgroup - 1) / Subgroup * Subgroup;
++  const int items = (per + Threads - 1) / Threads;
++  const int end = sycl::min(gid * per + per, n);
++  const int first = gid * per + sub * items * Subgroup + lane;
++  tag &= 0xffffu;
++  // Loads first: the slice and the pass-0 histogram (sub-group s owns 128 bins
++  // from the top, lane-interleaved, descending).
++  constexpr int MaxK = DistBins / Subgroups / Subgroup;  // 8
++  uint32_t cached[MaxItems];
++  uint32_t valid = 0;
++#pragma unroll
++  for (int j = 0; j < MaxItems; ++j) {
++    const int i = first + j * Subgroup;
++    const bool v = j < items && i < end;
++    cached[j] = v ? sycl::bit_cast<uint32_t>(scores[i]) : 0u;
++    valid |= uint32_t(v) << j;
++  }
++  uint32_t h[MaxK];
++#pragma unroll
++  for (int k = 0; k < MaxK; ++k) h[k] = load_uncached(ghist + DistBins - 1 - sub * (DistBins / Subgroups) - k * Subgroup - lane);
++  DST(0, 0);
++  auto* u = reinterpret_cast<uint32_t*>(slm);
++  uint32_t* local = u + DistSlmLocal;
++  uint32_t* pick = u + DistSlmPick;
++  uint32_t* scan = u + DistSlmScan;
++  uint32_t* coarse_g = u + DistSlmCoarseG;
++  uint32_t* fine_g = u + DistSlmFineG;
++  uint32_t* cval = u + DistSlmCval;
++  uint32_t* fval = u + DistSlmFval;
++  uint32_t* counts = u + DistSlmCount;
++  int rank = BlocksSelected;
++  // pass-1 histogram zeroed while the loads are in flight (the pass-0 scan's
++  // barrier orders it before the pass-1 atomics)
++  for (int i = lid; i < DistBins; i += Threads) local[i] = 0;
++  if (lid == 0) local[DistSlmBetter] = 0;
++  if (lid == 0) u[DistSlmFlag] = 0;
++  // pass 0 from the global histogram
++  {
++    uint32_t total = 0;
++#pragma unroll
++    for (int k = 0; k < MaxK; ++k) total += h[k];
++    total = sycl::reduce_over_group(sg, total, sycl::plus<uint32_t>());
++    uint32_t carry = sycl::group_broadcast(sg, wg_exclusive_scan(item, lane == 0 ? total : 0u, scan), 0);
++#pragma unroll
++    for (int k = 0; k < MaxK; ++k) {
++      const uint32_t inc = sycl::inclusive_scan_over_group(sg, h[k], sycl::plus<uint32_t>());
++      const uint32_t below = carry + inc - h[k];
++      if (int(below) < rank && int(below + h[k]) >= rank) {
++        pick[0] = DistBins - 1 - sub * (DistBins / Subgroups) - k * Subgroup - lane;
++        pick[1] = below;
++      }
++      carry += sycl::group_broadcast(sg, inc, Subgroup - 1);
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++  }
++  uint32_t threshold = pick[0] << 20, mask = 0xfffu << 20, better = 0;
++  rank -= int(pick[1]);
++  int chosen = 0, cbin = 0, step = 0, fine = 0;
++  DST(1, 0);
++  for (int pass = 1;; ++pass) {
++    const int shift = pass == 1 ? 8 : 0;
++    const int bins = pass == 1 ? DistBins : 256;
++    const uint32_t bin_mask = uint32_t(bins - 1);
++    uint32_t* rows = pass == 1 ? scratch : scratch + Groups * DistRow1 + DistCols;
++    const int pitch = pass == 1 ? DistRow1 : DistRow2;
++    uint32_t* columns = rows + Groups * pitch;
++    step = bins / DistCoarse;
++    // the previous pass's reads of `local` / `pick` are behind its last barrier
++    if (pass == 2) {
++      for (int i = lid; i < bins; i += Threads) local[i] = 0;
++      item.barrier(sycl::access::fence_space::local_space);
++    }
++    uint32_t over = 0;
++#pragma unroll
++    for (int j = 0; j < MaxItems; ++j) {
++      if (j < items) {  // uniform
++        const uint32_t key = cached[j];
++        const bool ok = (valid >> j) & 1u;
++        const bool match = ok && (key & mask) == threshold;
++        const uint32_t bin = (key >> shift) & bin_mask;
++        if (pass == 1) over += uint32_t(ok && (key & mask) > threshold);
++#ifndef Q4_DIST_NO_SG_AGG
++        // a whole sub-group on one bin (ties, e.g. exact zeros) adds once
++        const bool uniform = sycl::all_of_group(sg, match && bin == sycl::group_broadcast(sg, bin, 0));
++        if (uniform) {
++          if (lane == 0) LocalCount(local[bin]).fetch_add(uint32_t(Subgroup));
++        } else if (match) {
++          LocalCount(local[bin]).fetch_add(1u);
++        }
++#else
++        if (match) LocalCount(local[bin]).fetch_add(1u);
++#endif
++      }
++    }
++    if (pass == 1) {
++      over = sycl::reduce_over_group(sg, over, sycl::plus<uint32_t>());
++      if (lane == 0 && over) LocalCount(local[DistSlmBetter]).fetch_add(over);
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    if (pass == 1) better = local[DistSlmBetter];
++    DST(2, pass);
++    const int span = bins / Subgroups;
++    uint32_t v[MaxK];
++    {
++      const int top = bins - sub * span;
++      uint32_t total = 0;
++#pragma unroll
++      for (int k = 0; k < MaxK; ++k) {
++        const int o = k * Subgroup + lane;
++        v[k] = o < span ? local[top - 1 - o] : 0u;
++        total += v[k];
++      }
++      total = sycl::reduce_over_group(sg, total, sycl::plus<uint32_t>());
++      uint32_t carry = better + sycl::group_broadcast(
++                                    sg, wg_exclusive_scan(item, lane == 0 ? total : 0u, scan + pass * Subgroups), 0);
++#pragma unroll
++      for (int k = 0; k < MaxK; ++k) {
++        if (k * Subgroup < span) {
++          const int o = k * Subgroup + lane;
++          const uint32_t inc = sycl::inclusive_scan_over_group(sg, v[k], sycl::plus<uint32_t>());
++          if (o < span) {
++            local[top - 1 - o] = carry + inc;
++            v[k] = carry + inc;
++          }
++          carry += sycl::group_broadcast(sg, inc, Subgroup - 1);
++        }
++      }
++      if (lid == 0) local[bins] = better;
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    if (lid <= DistCoarse) store_published(columns + gid * DistColPitch + lid, (tag << 16) | local[lid * step]);
++    // rows after the coarse columns (readers need the columns first), from
++    // registers; reversed layout R[i] = S[bins - 1 - i] keeps every store and the
++    // readers' fine loads ascending
++#pragma unroll
++    for (int k = 0; k < MaxK; ++k)
++      if (k * Subgroup + lane < span) store_published(rows + gid * pitch + sub * span + k * Subgroup + lane, (tag << 16) | v[k]);
++#ifdef DIST_FENCE
++    sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::device);
++#endif
++    DST(3, pass);
++    const uint32_t above_prefix = uint32_t(BlocksSelected - rank);  // Sum_w better_w
++    bool ok = true;
++    // Coarse: work-item t polls WG t / 16, c = t % 16 + 16 i (i < 4); t < 32 also c = 64
++    // of WG t (final prefix only). Then t < 64 sums G[t * step]; the chosen coarse
++    // bin = #{c : G[c * step] >= rank} - 1 (G decreases).
++    {
++      const int w = lid / Subgroup, c0 = lid % Subgroup;
++      uint32_t raw[4];
++#pragma unroll
++      for (int i = 0; i < 4; ++i) raw[i] = load_uncached(columns + w * DistColPitch + c0 + i * Subgroup);
++      const uint32_t raw64 = lid < Groups ? load_uncached(columns + lid * DistColPitch + DistCoarse) : 0u;
++#pragma unroll
++      for (int i = 0; i < 4; ++i)
++        cval[(c0 + i * Subgroup) * Groups + w] =
++            dist_poll(p, columns + w * DistColPitch + c0 + i * Subgroup, raw[i], tag, ok);
++      if (lid < Groups)
++        cval[DistCoarse * Groups + lid] = dist_poll(p, columns + lid * DistColPitch + DistCoarse, raw64, tag, ok);
++      if (!ok) u[DistSlmFlag] = 1;
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    if (u[DistSlmFlag]) return false;
++    {
++      uint32_t g = 0;
++      if (lid < DistCoarse) {
++#pragma unroll 8
++        for (int w = 0; w < Groups; ++w) g += cval[lid * Groups + w];
++        g -= above_prefix;
++        coarse_g[lid] = g;
++      }
++      if (lid == 0) coarse_g[DistCoarse] = 0;
++      uint32_t ge;
++      sycl::ext::oneapi::group_ballot(sg, lid < DistCoarse && int(g) >= rank).extract_bits(ge);
++      if (lane == 0 && sub < DistCoarse / Subgroup) counts[sub] = sycl::popcount(ge);
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    cbin = int(counts[0] + counts[1] + counts[2] + counts[3]) - 1;
++    DST(4, pass);
++    // Fine: work-item t polls f = step - 1 - t % 64 (ascending addresses), WGs (t / 64) * 4 .. + 3;
++    // then t < step sums G[cbin * step + t]. The chosen fine bin = #{f : G >= rank} - 1.
++    {
++      const int f = step - 1 - lid % DistCoarse, w0 = (lid / DistCoarse) * 4;
++      if (f >= 0) {
++        const int at = bins - 1 - cbin * step - f;  // reversed row layout
++        uint32_t raw[4];
++#pragma unroll
++        for (int i = 0; i < 4; ++i) raw[i] = load_uncached(rows + (w0 + i) * pitch + at);
++#pragma unroll
++        for (int i = 0; i < 4; ++i) fval[(w0 + i) * DistCoarse + f] = dist_poll(p, rows + (w0 + i) * pitch + at, raw[i], tag, ok);
++      }
++      if (!ok) u[DistSlmFlag] = 1;
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    if (u[DistSlmFlag]) return false;
++    {
++      uint32_t g = 0;
++      if (lid < step) {
++#pragma unroll 8
++        for (int w = 0; w < Groups; ++w) g += fval[w * DistCoarse + lid];
++        g -= above_prefix;
++        fine_g[lid] = g;
++      }
++      if (lid == 0) fine_g[step] = coarse_g[cbin + 1];
++      uint32_t ge;
++      sycl::ext::oneapi::group_ballot(sg, lid < step && int(g) >= rank).extract_bits(ge);
++      if (lane == 0 && sub < DistCoarse / Subgroup) counts[Subgroups + sub] = sycl::popcount(ge);
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    fine = int(counts[Subgroups] + counts[Subgroups + 1] + counts[Subgroups + 2] + counts[Subgroups + 3]) - 1;
++    chosen = cbin * step + fine;
++    const uint32_t before = fine_g[fine + 1];
++    rank -= int(before);
++    const bool done = rank == int(fine_g[fine] - before) || pass == 2;
++    threshold |= uint32_t(chosen) << shift;
++    mask |= bin_mask << shift;
++    better = local[chosen + 1];
++    DST(5, pass);
++    if (done) break;
++    item.barrier(sycl::access::fence_space::local_space);
++  }
++  DST(6, 3);
++  // Keys before this WG's slice: S_w[chosen] and S_w[chosen + 1] of WGs w < gid
++  // (already in SLM).
++  constexpr int TieBits = 19;
++  constexpr uint32_t TieMask = (1u << TieBits) - 1;
++  static_assert(MaxContext / Compress <= TieMask);
++  static_assert(BlocksSelected <= (1u << (32 - TieBits)));
++  uint32_t base = 0;
++#pragma unroll
++  for (int hh = 0; hh < Groups / Subgroup; ++hh) {
++    const int w = lane + hh * Subgroup;
++    if (w < gid) {
++      const uint32_t at = fval[w * DistCoarse + fine];
++      const uint32_t above = fine + 1 < step ? fval[w * DistCoarse + fine + 1] : cval[(cbin + 1) * Groups + w];
++      base += (above << TieBits) | (at - above);
++    }
++  }
++  base = sycl::reduce_over_group(sg, base, sycl::plus<uint32_t>());
++  DST(1, 3);
++  uint32_t total = 0;
++#pragma unroll
++  for (int j = 0; j < MaxItems; ++j) {
++    if (j < items) {
++      const bool ok = (valid >> j) & 1u;
++      const uint32_t key = cached[j] & mask;
++      total += (uint32_t(ok && key > threshold) << TieBits) | uint32_t(ok && key == threshold);
++    }
++  }
++  total = sycl::reduce_over_group(sg, total, sycl::plus<uint32_t>());
++  const uint32_t prefix = wg_exclusive_scan(item, lane == 0 ? total : 0u, scan);
++  uint32_t seen = base + sycl::select_from_group(sg, prefix, 0);
++  DST(2, 3);
++  const uint32_t lower = (1u << lane) - 1u;
++#pragma unroll
++  for (int j = 0; j < MaxItems; ++j) {
++    if (j < items) {
++      const int i = first + j * Subgroup;
++      const bool ok = (valid >> j) & 1u;
++      const uint32_t key = cached[j] & mask;
++      const bool equal = ok && key == threshold;
++      const bool over = ok && key > threshold;
++      uint32_t equal_mask, over_mask;
++      sycl::ext::oneapi::group_ballot(sg, equal).extract_bits(equal_mask);
++      sycl::ext::oneapi::group_ballot(sg, over).extract_bits(over_mask);
++      const int ties = int(seen & TieMask) + sycl::popcount(equal_mask & lower);
++      if (over || (equal && ties < rank)) {
++        const int at = int(seen >> TieBits) + sycl::popcount(over_mask & lower) + sycl::min(ties, rank);
++        const sycl::vec<int32_t, Compress> idx{i * Compress, i * Compress + 1, i * Compress + 2, i * Compress + 3};
++        *reinterpret_cast<sycl::vec<int32_t, Compress>*>(selected + at * Compress) = idx;
++      }
++      seen += (uint32_t(sycl::popcount(over_mask)) << TieBits) | uint32_t(sycl::popcount(equal_mask));
++    }
++  }
++  // No trailing barrier: the caller's grid sync orders this call's SLM reads
++  // before the next call (or other SLM users).
++  DST(7, 3);
++  return true;
++}
++
++// Full one-row selection for `length` visible tokens (n = length / Compress keys):
++// selected[0 .. SelectionWidth) in the select_keys / select_keys_m1 format
++// (Compress expansion, tail tokens, -1 fill, count in the last slot).
++inline bool select_keys_distributed(
++    Grid& grid, float* slm, const float* scores, int length, const uint32_t* ghist, uint32_t* scratch,
++    uint32_t tag, int32_t* selected) {
++  const auto item = grid.item;
++  const int gid = int(item.get_group_linear_id()) % Groups;  // Spec I role: groups 32..63
++  const int lid = item.get_local_linear_id();
++  const int n = length / Compress;
++  const int kept = sycl::min(n, BlocksSelected);
++  if (n <= BlocksSelected) {
++    if (gid == 0)
++      for (int i = lid; i < n * Compress; i += Threads) selected[i] = i;
++  } else if (!select_distributed(grid, slm, scores, n, ghist, scratch, tag, selected)) {
++    return false;
++  }
++  if (gid == Groups - 1) {
++    const int tail = length % Compress;
++    if (lid < tail) selected[kept * Compress + lid] = n * Compress + lid;
++    for (int i = kept * Compress + tail + lid; i < SelectionWidth - 1; i += Threads) selected[i] = -1;
++    if (lid == 0) selected[SelectionWidth - 1] = kept * Compress + tail;
++  }
++  return true;
++}
++
++}  // namespace vllm::xpu::qwen4_mono
+diff --git a/csrc/xpu/qwen4_mono/sparse_wg_m1.h b/csrc/xpu/qwen4_mono/sparse_wg_m1.h
+new file mode 100644
+index 0000000..7a23a43
+--- /dev/null
++++ b/csrc/xpu/qwen4_mono/sparse_wg_m1.h
+@@ -0,0 +1,366 @@
++// SPDX-License-Identifier: Apache-2.0
++// One-row sparse attention, WG-wide split-K. Replaces sparse_tiles_par_m1 +
++// sparse_merge_m1 inside qsa_co_tiles (included after qsa_m1.h).
++//
++// stage (before the selection barrier of qsa_co_tiles): the KV page-table row
++//   (request 0; other requests fall back to the global table) and Q, swizzled
++//   into the DPAS A layout, are copied to `extra` SLM in the same load round
++//   as the selection, so the KV loads follow the selection after one hop.
++// tiles: keys [0, 2048) are cut into 128 chunks of 16; WG g owns chunks
++//   g + 32 c (c = 0..3). Sub-group s = (c, slice) = (s / 8, s % 8) loads K and
++//   V of chunk c for dims [32 slice, +32) (lane = key, 4 x 32 B per lane, all
++//   issued before any use: 64 KB per Xe core in flight at once). Q.K^T partial
++//   per slice by DPAS -> SLM; barrier; the softmax of (chunk c, head slice) is
++//   one reduction per sub-group (bf16 hi / residual lo P, m, l -> SLM);
++//   barrier; P.V by DPAS after an in-sub-group SLM transpose of V, scaled to
++//   the WG max; the 4 chunks are summed in SLM -> one partial per WG
++//   (acc[8][256], m, l) in w.partial[0][h][g] (tile slot g < 32).
++//   Keys [2048, count) (at most 3) are not tiled: the WG that merges head
++//   g / 4 scores them itself (fp32) and keeps score + V columns in SLM.
++// merge: WG g owns head g/4, 64 columns; 512 threads = 64 columns x 8 slices
++//   of 4 WG partials; the tail keys join the final sum.
++#pragma once
++
++namespace vllm::xpu::qwen4_mono {
++
++constexpr int WgChunk = 16;
++constexpr int WgSlices = 8;                                            // dim slices
++constexpr int WgSliceDims = HeadDim / WgSlices;                        // 32
++constexpr int WgChunkGroups = Subgroups / WgSlices;                    // 4 chunks per WG
++constexpr int WgMainKeys = Groups * WgChunkGroups * WgChunk;           // 2048
++constexpr int WgTailMax = 4;                                           // keys merged directly
++constexpr int WgKSteps = HeadDim / 16;                                 // 16
++constexpr int WgMergeCols = HeadDim / (Groups / Heads);                // 64
++static_assert(SelectionWidth - 1 - WgMainKeys <= WgTailMax);
++static_assert(WgSliceDims == 2 * Subgroup && Heads == WgSlices);
++// `extra` SLM layout (dwords)
++constexpr int WgPWords = 2 * Heads * WgChunk / 2;                      // 128 per chunk (bf16 hi, lo)
++constexpr int WgPOffset = 0;                                           // P [c][hi|lo][head][key]
++constexpr int WgMOffset = WgPOffset + WgChunkGroups * WgPWords;        // 512: m [c][head]
++constexpr int WgLOffset = WgMOffset + WgChunkGroups * Heads;           // 544: l [c][head]
++constexpr int WgReqOffset = WgLOffset + WgChunkGroups * Heads;         // 576
++constexpr int WgTailSOffset = WgReqOffset + 4;                         // 580: tail scores
++constexpr int WgTailVOffset = WgTailSOffset + WgTailMax;               // 584: tail V [e][64]
++constexpr int WgQOffset = 1024;                                        // 1024 dwords
++constexpr int WgPageOffset = WgQOffset + WgKSteps * Subgroup * 4;      // 2048
++constexpr int WgPageCap = ExtraSlmFloats - WgPageOffset;               // 2048 pages
++constexpr int WgRedFloats = WgChunkGroups * Heads * HeadDim;           // 8192 (slm)
++constexpr int WgQkFloats = WgChunkGroups * WgSlices * Heads * WgChunk;  // 4096 (slm)
++constexpr int WgStagePitch = Subgroup + 2;                             // V staging (slm)
++constexpr int WgStageWords = Subgroup / 2 * WgStagePitch;              // 144 per sub-group
++static_assert(WgTailVOffset + WgTailMax * WgMergeCols <= WgQOffset && WgPageCap > 0);
++static_assert(WgRedFloats <= M1SelectionOffset && WgQkFloats + Subgroups * WgStageWords <= M1SelectionOffset);
++
++// 16 bf16 (32 B) of a row as one LSC d32x8 load per lane (the plain 32-byte
++// memcpy of read_pairs becomes 8 dword messages, and the scheduler then sinks
++// them next to their uses). Rows are at least 4-byte aligned (paged() requires
++// strides % 4 elements); offsets used here are multiples of 16 elements.
++#ifdef __SYCL_DEVICE_ONLY__
++extern "C" SYCL_EXTERNAL UInt8 __builtin_IB_lsc_load_global_uint8(
++    __attribute__((opencl_global)) const UInt8*, int, int);
++#endif
++inline UInt8 load_row16(const Bf16* ptr) {
++#ifdef __SYCL_DEVICE_ONLY__
++  const auto* g = reinterpret_cast<__attribute__((opencl_global)) const UInt8*>(
++      reinterpret_cast<uintptr_t>(ptr));
++  return __builtin_IB_lsc_load_global_uint8(g, 0, 0);
++#else
++  return read_pairs(ptr);
++#endif
++}
++
++// Call by every work-item before the barrier that publishes the selection.
++inline void sparse_stage_wg_m1(Item item, float* extra, const Step& p) {
++  const int lid = item.get_local_linear_id();
++  const auto& q = p.qsa;
++  auto* ex = reinterpret_cast<int32_t*>(extra);
++  const auto* query = reinterpret_cast<const uint32_t*>(p.work->query[0]);
++  // A operand of k-step ks for lane l, word j: head 2j + l/8, dims 16 ks + 2 (l % 8), +1
++#pragma unroll
++  for (int e = lid; e < WgKSteps * Subgroup * 4; e += Threads) {
++    const int j = e % 4, l = (e / 4) % Subgroup, ks = e / (4 * Subgroup);
++    ex[WgQOffset + e] = int32_t(query[(2 * j + l / 8) * (HeadDim / 2) + ks * 8 + l % 8]);
++  }
++  const int cols = q.kv_pages.requests > 0 ? sycl::min(q.kv_pages.columns, WgPageCap) : 0;
++  for (int i = lid; i < cols; i += Threads) ex[WgPageOffset + i] = q.kv_pages.ids[i];
++  // request 0 is cached unconditionally (no dependent load here); other
++  // requests read the table from global memory in the tiles
++  if (lid == 0) ex[WgReqOffset] = q.requests[0];
++}
++
++template <typename SelectionPtr>
++inline void sparse_tiles_wg_m1(Item item, float* slm, float* extra, const Step& p,
++                               SelectionPtr selection, int count) {
++  const auto sg = item.get_sub_group();
++  const int lane = sg.get_local_linear_id();
++  const int sub = sg.get_group_linear_id();
++  const int gid = item.get_group_linear_id();
++  const int lid = item.get_local_linear_id();
++  const auto& q = p.qsa;
++  auto& w = *p.work;
++  auto* ex = reinterpret_cast<int32_t*>(extra);
++  auto* exu = reinterpret_cast<uint32_t*>(extra);
++  auto* exf = extra;
++  constexpr float Scale = 1.4426950408889634f / 16.f;
++  const int req = ex[WgReqOffset];
++  const int slice = sub % WgSlices, chunk = sub / WgSlices;
++  const int dim0 = slice * WgSliceDims;
++  const int main = sycl::min(count, WgMainKeys);
++  const int tail = sycl::clamp(count - WgMainKeys, 0, WgTailMax);
++  const int local_chunks =
++      sycl::clamp(((main + WgChunk - 1) / WgChunk - gid + Groups - 1) / Groups, 0, WgChunkGroups);
++  const bool req_ok = req >= 0 && req < q.kv_pages.requests;
++  const auto row_of = [&](int i) -> const Bf16* {
++    if (i >= count || !req_ok) return nullptr;
++    const int pos = selection[i];
++    if (pos < 0) return nullptr;
++    const int idx = pos / q.kv.page_size;
++    if (idx >= q.kv_pages.columns) return nullptr;
++    const int page = req == 0 && idx < WgPageCap ? ex[WgPageOffset + idx]
++                                                 : q.kv_pages.ids[req * q.kv_pages.stride + idx];
++    return cache_row(q.kv, page, pos % q.kv.page_size);
++  };
++
++  // ---- issue every load first: K, V of this (chunk, slice), then the tail keys
++  const bool live = chunk < local_chunks;
++  const int key = (gid + Groups * chunk) * WgChunk + lane;
++  const Bf16* row = live && key < main ? row_of(key) : nullptr;
++  UInt8 k0{}, k1{}, v0w{}, v1w{};
++  if (row) {
++    k0 = load_row16(row + dim0);
++    k1 = load_row16(row + dim0 + 16);
++    v0w = load_row16(row + HeadDim + dim0);
++    v1w = load_row16(row + HeadDim + dim0 + 16);
++  }
++  // tail key `sub` (< tail): K . q of the head this WG merges
++  const int mhead = gid / (Groups / Heads), mcol0 = (gid % (Groups / Heads)) * WgMergeCols;
++  const Bf16* trow = sub < tail ? row_of(WgMainKeys + sub) : nullptr;
++  // branch-free (a valid dummy address when unused) so that nothing waits here
++  const Bf16* dummy = w.query[0];
++  const UInt8 tk = load_row16((trow ? trow : dummy) + 16 * lane);
++  const UInt8 tq = load_row16(w.query[0] + mhead * HeadDim + 16 * lane);
++  uint16_t tv[WgTailMax];
++  bool tvok[WgTailMax];
++#pragma unroll
++  for (int e = 0; e < WgTailMax; ++e) {
++    const Bf16* vr = lid < WgMergeCols && e < tail ? row_of(WgMainKeys + e) : nullptr;
++    tvok[e] = vr != nullptr;
++    tv[e] = *reinterpret_cast<const uint16_t*>(vr ? vr + HeadDim + mcol0 + lid : dummy);
++  }
++  UInt4 qa0, qa1;
++#pragma unroll
++  for (int j = 0; j < 4; ++j) {
++    qa0[j] = exu[WgQOffset + ((2 * slice) * Subgroup + lane) * 4 + j];
++    qa1[j] = exu[WgQOffset + ((2 * slice + 1) * Subgroup + lane) * 4 + j];
++  }
++
++  // ---- Q.K^T partial of this dim slice -> SLM qk[chunk][slice][head][key]
++  auto* qk = slm;
++  if (live) {
++    Float8 d{};
++    mma(d, qa0, k0);
++    mma(d, qa1, k1);
++    auto* out = qk + ((chunk * WgSlices + slice) * Heads) * WgChunk;
++#pragma unroll
++    for (int h = 0; h < Heads; ++h) out[h * WgChunk + lane] = d[h];
++  }
++  // V (lane = key) -> DPAS B layout (lane = dim, dword = key pair) through a
++  // private SLM block, before the barrier: it overlaps the slowest K arrival
++  UInt8 b0{}, b1{};
++  if (live) {
++    auto* const values = reinterpret_cast<uint32_t*>(slm + WgQkFloats) + sub * WgStageWords;
++    const int side = lane % 2;
++    const int start = lane / 2 * WgStagePitch;
++#pragma unroll
++    for (int i = 0; i < 2; ++i) {
++      const UInt8 words = i ? v1w : v0w;
++      if (i) sycl::group_barrier(sg);
++#pragma unroll
++      for (int j = 0; j < 8; ++j) {
++        const uint32_t other = sycl::permute_group_by_xor(sg, words[j], 1);
++        values[start + 2 * j + side] = side == 0 ? (words[j] & 0xffffu) | (other << 16)
++                                                 : (other >> 16) | (words[j] & 0xffff0000u);
++      }
++      sycl::group_barrier(sg);
++#pragma unroll
++      for (int j = 0; j < Subgroup / 2; ++j) {
++        if (i) b1[j] = values[j * WgStagePitch + lane];
++        else b0[j] = values[j * WgStagePitch + lane];
++      }
++    }
++  }
++  item.barrier(sycl::access::fence_space::local_space);
++
++  // ---- softmax of (chunk, head = slice): P bf16 hi / residual lo in
++  // [chunk][hi|lo][head][key] (dword pairs = DPAS A words), m, l in [chunk][head]
++  auto* pb = reinterpret_cast<uint16_t*>(exu + WgPOffset);
++  auto* mf = exf + WgMOffset;
++  auto* lf = exf + WgLOffset;
++  if (live) {
++    const int h = slice;
++    float x[WgSlices];
++#pragma unroll
++    for (int t = 0; t < WgSlices; ++t) x[t] = qk[((chunk * WgSlices + t) * Heads + h) * WgChunk + lane];
++    float sum = 0;
++#pragma unroll
++    for (int t = 0; t < WgSlices; ++t) sum += x[t];
++    const bool valid = row != nullptr;
++    const float sc = valid ? sum * Scale : -1.e30f;
++    const float m = sycl::reduce_over_group(sg, sc, sycl::maximum<float>());
++    const float e = valid ? sycl::native::exp2(sc - m) : 0.f;
++    const float l = sycl::reduce_over_group(sg, e, sycl::plus<float>());
++    const Bf16 hi(e);
++    const Bf16 lo(e - float(hi));
++    pb[((chunk * 2 + 0) * Heads + h) * WgChunk + lane] = sycl::bit_cast<uint16_t>(hi);
++    pb[((chunk * 2 + 1) * Heads + h) * WgChunk + lane] = sycl::bit_cast<uint16_t>(lo);
++    if (lane == 0) {
++      mf[chunk * Heads + h] = m;
++      lf[chunk * Heads + h] = l;
++    }
++  }
++  item.barrier(sycl::access::fence_space::local_space);
++
++  // ---- P.V of this (chunk, slice), scaled to the WG max (lane = head for m)
++  float mloc[WgChunkGroups];
++#pragma unroll
++  for (int c = 0; c < WgChunkGroups; ++c) mloc[c] = mf[c * Heads + lane % Heads];
++  float mx = -1.e30f;
++#pragma unroll
++  for (int c = 0; c < WgChunkGroups; ++c) mx = sycl::fmax(mx, c < local_chunks ? mloc[c] : -1.e30f);
++  Float8 out0{}, out1{};
++  if (live) {
++    const float fr = sycl::native::exp2(mf[chunk * Heads + lane % Heads] - mx);
++    const auto* pw = exu + WgPOffset;
++    UInt4 hi, lo;
++#pragma unroll
++    for (int j = 0; j < 4; ++j) {
++      const int hr = 2 * j + lane / 8;
++      hi[j] = pw[((chunk * 2 + 0) * Heads + hr) * (WgChunk / 2) + lane % 8];
++      lo[j] = pw[((chunk * 2 + 1) * Heads + hr) * (WgChunk / 2) + lane % 8];
++    }
++    mma(out0, hi, b0);
++    mma(out1, hi, b1);
++    mma(out0, lo, b0);
++    mma(out1, lo, b1);
++#pragma unroll
++    for (int h = 0; h < Heads; ++h) {
++      const float f = sycl::select_from_group(sg, fr, h);
++      out0[h] *= f;
++      out1[h] *= f;
++    }
++  }
++  // ---- the 4 chunks -> one WG partial (qk died at the softmax barrier, the
++  // staging blocks at the first one)
++  auto* red = slm;  // [chunk][head][HeadDim]
++#pragma unroll
++  for (int h = 0; h < Heads; ++h) {
++    auto* o = red + (chunk * Heads + h) * HeadDim + dim0 + lane;
++    o[0] = out0[h];
++    o[Subgroup] = out1[h];
++  }
++  // tail scores and V columns for the merge (read after the grid sync)
++  if (trow) {
++    float dot = 0;
++#pragma unroll
++    for (int j = 0; j < 8; ++j)
++      dot += unpack(tq[j], 0) * unpack(tk[j], 0) + unpack(tq[j], 1) * unpack(tk[j], 1);
++    dot = sycl::reduce_over_group(sg, dot, sycl::plus<float>());
++    if (lane == 0) exf[WgTailSOffset + sub] = dot * Scale;
++  } else if (sub < WgTailMax && lane == 0) {
++    exf[WgTailSOffset + sub] = -1.e30f;
++  }
++  if (lid < WgMergeCols) {
++#pragma unroll
++    for (int e = 0; e < WgTailMax; ++e)
++      exf[WgTailVOffset + e * WgMergeCols + lid] = tvok[e] ? float(sycl::bit_cast<Bf16>(tv[e])) : 0.f;
++  }
++  item.barrier(sycl::access::fence_space::local_space);
++  {
++    constexpr int Per = Heads * HeadDim / Threads;  // 4
++    const int h = lid / (HeadDim / Per);
++    const int d = (lid % (HeadDim / Per)) * Per;
++    float mv[WgChunkGroups], lv[WgChunkGroups];
++#pragma unroll
++    for (int c = 0; c < WgChunkGroups; ++c) {
++      mv[c] = mf[c * Heads + h];
++      lv[c] = lf[c * Heads + h];
++    }
++    float m = -1.e30f, l = 0;
++#pragma unroll
++    for (int c = 0; c < WgChunkGroups; ++c) m = sycl::fmax(m, c < local_chunks ? mv[c] : -1.e30f);
++#pragma unroll
++    for (int c = 0; c < WgChunkGroups; ++c)
++      l += c < local_chunks ? sycl::native::exp2(mv[c] - m) * lv[c] : 0.f;
++    float x[WgChunkGroups][Per];
++#pragma unroll
++    for (int c = 0; c < WgChunkGroups; ++c)
++#pragma unroll
++      for (int e = 0; e < Per; ++e) x[c][e] = red[(c * Heads + h) * HeadDim + d + e];
++    float* dst = w.partial[0][h][gid];
++#pragma unroll
++    for (int e = 0; e < Per; ++e) {
++      float sum = 0;
++#pragma unroll
++      for (int c = 0; c < WgChunkGroups; ++c) sum += x[c][e];
++      dst[d + e] = sum;
++    }
++    if (d == 0) {
++      dst[HeadDim] = m;
++      dst[HeadDim + 1] = l;
++    }
++  }
++}
++
++// `extra` must still hold what sparse_tiles_wg_m1 left there (same WG, same kernel).
++inline void sparse_merge_wg_m1(Item item, float* slm, const float* extra, const Step& p, int count) {
++  auto& w = *p.work;
++  const auto sg = item.get_sub_group();
++  const int lane = sg.get_local_linear_id();
++  const int lid = item.get_local_linear_id();
++  const int gid = item.get_group_linear_id();
++  constexpr int GroupsPerHead = Groups / Heads;  // 4
++  constexpr int Cols = WgMergeCols;              // 64
++  constexpr int Parts = Threads / Cols;          // 8
++  constexpr int PerPart = Groups / Parts;        // 4
++  static_assert(Groups == 2 * Subgroup);
++  const int head = gid / GroupsPerHead;
++  const int c = lid % Cols, part = lid / Cols;   // part is uniform per sub-group
++  const int col = (gid % GroupsPerHead) * Cols + c;
++  const int tail = sycl::clamp(count - WgMainKeys, 0, WgTailMax);
++  const auto* partial = w.partial[0][head];
++  // every load first: own 4 partial columns, (m, l) of all 32 partials lane-parallel
++  float v[PerPart], mo[PerPart];
++#pragma unroll
++  for (int t = 0; t < PerPart; ++t) {
++    v[t] = partial[part * PerPart + t][col];
++    mo[t] = partial[part * PerPart + t][HeadDim];
++  }
++  const float ma = partial[lane][HeadDim], mb = partial[lane + Subgroup][HeadDim];
++  const float la = partial[lane][HeadDim + 1], lb = partial[lane + Subgroup][HeadDim + 1];
++  const float gate = part == 0 ? float(w.projection[0][(2 * head + 1) * HeadDim + col]) : 0.f;
++  const float ts = lane < tail ? extra[WgTailSOffset + lane] : -1.e30f;
++  const float mx = sycl::reduce_over_group(
++      sg, sycl::fmax(sycl::fmax(ma, mb), ts), sycl::maximum<float>());
++  float sum = 0;
++#pragma unroll
++  for (int t = 0; t < PerPart; ++t) sum += sycl::native::exp2(mo[t] - mx) * v[t];
++  auto* red = slm;  // [part][Cols]
++  red[part * Cols + c] = sum;
++  item.barrier(sycl::access::fence_space::local_space);
++  if (part == 0) {
++    const float ft = lane < tail ? sycl::native::exp2(ts - mx) : 0.f;
++    const float denom = sycl::reduce_over_group(
++        sg, sycl::native::exp2(ma - mx) * la + sycl::native::exp2(mb - mx) * lb + ft,
++        sycl::plus<float>());
++    float total = 0;
++#pragma unroll
++    for (int s = 0; s < Parts; ++s) total += red[s * Cols + c];
++#pragma unroll
++    for (int e = 0; e < WgTailMax; ++e)
++      total += sycl::select_from_group(sg, ft, e) * extra[WgTailVOffset + e * Cols + c];
++    const float attn = denom > 0 ? float(Bf16(total / denom)) : 0.f;
++    w.mixer[0][head * HeadDim + col] = Bf16(attn * sigmoid(gate));
++  }
++}
++
++}  // namespace vllm::xpu::qwen4_mono
+diff --git a/csrc/xpu/qwen4_mono/stages.h b/csrc/xpu/qwen4_mono/stages.h
+index ac4ba1e..fedcd9d 100644
+--- a/csrc/xpu/qwen4_mono/stages.h
++++ b/csrc/xpu/qwen4_mono/stages.h
+@@ -30,24 +30,60 @@ using Mailbox = sycl::atomic_ref<
+     sycl::memory_scope::system,
+     sycl::access::address_space::global_space>;
+ 
++// Debug stage stamps (build with -DQ4_STAMPS): stamps[gid * 64 + idx] = device clock.
++#ifdef Q4_STAMPS
++#ifdef Q4_STAMP_MASK
++#define Q4_STAMP_ON(idx) ((((unsigned long long)(Q4_STAMP_MASK)) >> (idx)) & 1ull)
++#else
++#define Q4_STAMP_ON(idx) 1
++#endif
++#define Q4_STAMP(item, p, idx)                                              \
++  do {                                                                      \
++    if (Q4_STAMP_ON(idx) && (p).stamps && (item).get_local_linear_id() == 0) \
++      (p).stamps[(item).get_group_linear_id() * 64 + (idx)] =               \
++          sx::clock<sx::clock_scope::sub_group>();                              \
++  } while (0)
++#define Q4_STAMP_SG(sg, gid, p, idx)                                           \
++  do {                                                                      \
++    if ((p).stamps && (sg).get_local_linear_id() == 0)                      \
++      (p).stamps[(gid) * 64 + (idx)] = sx::clock<sx::clock_scope::sub_group>(); \
++  } while (0)
++#else
++#define Q4_STAMP_SG(sg, gid, p, idx) \
++  do {                               \
++  } while (0)
++#define Q4_STAMP(item, p, idx) \
++  do {                         \
++  } while (0)
++#endif
++
+ inline float sigmoid(float x) { return 1.f / (1.f + sycl::exp(-x)); }
+ 
++#ifdef __SYCL_DEVICE_ONLY__
++extern "C" SYCL_EXTERNAL uint32_t __builtin_IB_lsc_load_global_uint(
++    __attribute__((opencl_global)) const uint32_t*, int, int);
++#endif
++
++// L1-uncached load through the explicit LSC builtin (cache control 2). The
++// annotated_ptr read hint can be dropped once the pointer passes through the
++// generic address space in a large kernel (stale L1, stuck counter).
+ inline uint32_t load_uncached(const uint32_t* ptr) {
+-  sx::annotated_ptr<
+-      const uint32_t,
+-      decltype(sx::properties{ix::read_hint<
+-          ix::cache_control<ix::cache_mode::uncached, sx::cache_level::L1>>})>
+-      p(ptr);
+-  return *p;
++#ifdef __SYCL_DEVICE_ONLY__
++  const auto g = sx::static_address_cast<sycl::access::address_space::global_space>(ptr);
++  return __builtin_IB_lsc_load_global_uint(g.get_decorated(), 0, 2);
++#else
++  return *ptr;
++#endif
+ }
+ 
+ inline uint32_t poll_uncached(const uint32_t* ptr) {
+-  sx::annotated_ptr<
+-      const volatile uint32_t,
+-      decltype(sx::properties{ix::read_hint<
+-          ix::cache_control<ix::cache_mode::uncached, sx::cache_level::L1>>})>
+-      p(ptr);
+-  return *p;
++#ifdef __SYCL_DEVICE_ONLY__
++  const auto g = sx::static_address_cast<sycl::access::address_space::global_space>(ptr);
++  asm volatile("" ::: "memory");
++  return __builtin_IB_lsc_load_global_uint(g.get_decorated(), 0, 2);
++#else
++  return *ptr;
++#endif
+ }
+ 
+ inline bool failed(const Step& step) {
+@@ -61,12 +97,47 @@ inline void record_failure(const Step& step, int point) {
+   Health(*step.health).compare_exchange_strong(healthy, code);
+ }
+ 
++// Upcoming weights streamed into L2 from inside grid hand-offs: after a WG
++// has arrived and before it waits, every work-item issues its share of the
++// next `per_sync` bytes. Uniform across WGs (every WG passes the same syncs).
++struct PrefetchPlan {
++  const uint8_t* base[8];
++  size_t bytes[8];
++  int count = 0;
++  size_t cursor = 0;
++  size_t per_sync = 0;
++  void add(const void* p, size_t n) {
++    base[count] = static_cast<const uint8_t*>(p);
++    bytes[count++] = n;
++  }
++};
++
++inline void issue_plan(Item item, PrefetchPlan& plan) {
++  if (!plan.per_sync || !plan.count) return;
++  constexpr int Line = 64;
++  const size_t worker = size_t(item.get_group_linear_id()) * Threads + item.get_local_linear_id();
++  const size_t stop = plan.cursor + plan.per_sync;
++  for (size_t off = plan.cursor + worker * Line; off < stop; off += size_t(Groups) * Threads * Line) {
++    size_t o = off;
++    int r = 0;
++    while (r < plan.count && o >= plan.bytes[r]) o -= plan.bytes[r++];
++    if (r >= plan.count) break;
++    const auto global = sycl::address_space_cast<
++        sycl::access::address_space::global_space, sycl::access::decorated::yes>(plan.base[r] + o);
++    sx::prefetch(global, Line, sx::properties{sx::prefetch_hint_L2});
++  }
++  plan.cursor = stop;
++}
++
+ // A cohort of Groups arrivals completes a hand-off. Every work-group
+ // advances together, so short QSA steps can omit the scoring hand-offs.
+ struct Grid {
+   Item item;
+   const Step& step;
+   int phase = 0;
++  PrefetchPlan* plan = nullptr;
++  const uint32_t* tags = nullptr;
++  float* extra = nullptr;  // QSA one-row scratch (ExtraSlmFloats)
+ 
+   template <typename BeforeWait>
+   bool sync(BeforeWait before_wait) {
+@@ -82,6 +153,7 @@ struct Grid {
+       target = (previous | (Groups - 1)) + 1;
+     }
+     before_wait();
++    if (plan) issue_plan(item, *plan);
+     if (group.leader()) {
+       WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
+       uint32_t polls = 0;
+@@ -156,6 +228,94 @@ inline bool await_hc_m1(
+   return sycl::group_broadcast(group, ready);
+ }
+ 
++// Fire-and-forget L2 prefetch of a contiguous byte range, spread over `workers` work-items.
++inline void prefetch_l2(const void* base, size_t bytes, int worker, int workers) {
++  constexpr int Line = 64;
++  const auto* b = static_cast<const uint8_t*>(base);
++  for (size_t off = size_t(worker) * Line; off < bytes; off += size_t(workers) * Line) {
++    const auto global = sycl::address_space_cast<
++        sycl::access::address_space::global_space,
++        sycl::access::decorated::yes>(b + off);
++    sx::prefetch(global, Line, sx::properties{sx::prefetch_hint_L2});
++  }
++}
++
++// Weights of the layer's second half (out projection, HC1, router, shared expert),
++// streamed into L2 while the mixer is latency bound.
++inline void prefetch_tail_weights(const Step& p, int worker, int workers) {
++  const auto& w = p.weights;
++  prefetch_l2(w.out.data, size_t(Hidden) * Hidden, worker, workers);
++#if Q4_TAIL_PREFETCH_LEVEL > 1
++  prefetch_l2(w.hc[1].down.data, size_t(Streams) * MergeWidth * 2, worker, workers);
++  prefetch_l2(w.hc[1].up.data, size_t(Rank) * Streams * 2, worker, workers);
++  prefetch_l2(w.router.data, size_t(Hidden) * Experts * 2, worker, workers);
++  prefetch_l2(w.shared_gate_up.data, size_t(Hidden) * 2 * ExpertWidth, worker, workers);
++  prefetch_l2(w.shared_down.data, size_t(ExpertWidth) * Hidden, worker, workers);
++#endif
++}
++
++#if defined(Q4_K3_PF) || defined(Q4_SPEC_PTAIL)
++// K3 entry (sparse tiles leave HBM idle): the first Q4_K3_PF bytes of the tail weights,
++// in use order (hc1 down, hc1 up, router, shared expert), into L2.
++inline void prefetch_k3_tail_n(const Step& p, int worker, int workers, size_t total) {
++  const auto& w = p.weights;
++  struct Range { const void* base; size_t bytes; };
++  const Range ranges[] = {
++      {w.hc[1].down.data, size_t(Streams) * MergeWidth * 2},
++      {w.hc[1].up.data, size_t(Rank) * Streams * 2},
++      {w.router.data, size_t(Hidden) * Experts * 2},
++      {w.shared_gate_up.data, size_t(Hidden) * 2 * ExpertWidth},
++      {w.shared_down.data, size_t(ExpertWidth) * Hidden},
++  };
++  size_t left = total;
++#pragma unroll
++  for (const auto& r : ranges) {
++    const size_t n = left < r.bytes ? left : r.bytes;
++    if (n) prefetch_l2(r.base, n, worker, workers);
++    left -= n;
++  }
++}
++#ifdef Q4_K3_PF
++inline void prefetch_k3_tail(const Step& p, int worker, int workers) {
++  prefetch_k3_tail_n(p, worker, workers, size_t(Q4_K3_PF));
++}
++#endif
++#endif
++
++// Lane 0 polls `counter` until it reaches `target` (signed, wrap-safe), then the
++// sub-group continues with acquire ordering. Returns false on failure/timeout.
++inline bool sg_wait_counter(sycl::sub_group sg, const Step& p, const uint32_t* counter, uint32_t target, int code) {
++  bool ok = true;
++  if (sg.get_local_linear_id() == 0) {
++    WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++    uint32_t polls = 0;
++    while (int32_t(poll_uncached(counter) - target) < 0) {
++      if ((++polls & 255u) == 0 &&
++          (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++        record_failure(p, code);
++        ok = false;
++        break;
++      }
++    }
++    sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
++  }
++  sycl::group_barrier(sg);
++  return sycl::group_broadcast(sg, ok, 0);
++}
++
++inline void sg_signal_counter(sycl::sub_group sg, uint32_t* counter) {
++  sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::device);
++  sycl::group_barrier(sg);
++  if (sg.get_local_linear_id() == 0)
++    Arrival(*counter).fetch_add(1, sycl::memory_order::release);
++}
++
++using LocalFlag = sycl::atomic_ref<
++    uint32_t,
++    sycl::memory_order::relaxed,
++    sycl::memory_scope::work_group,
++    sycl::access::address_space::local_space>;
++
+ inline uint32_t pair(Bf16 lo, Bf16 hi) {
+   return uint32_t(sycl::bit_cast<uint16_t>(lo)) |
+          (uint32_t(sycl::bit_cast<uint16_t>(hi)) << 16);
+@@ -206,7 +366,10 @@ inline void all_reduce(
+         item.barrier(sycl::access::fence_space::local_space);
+         static_assert(8 * Owned < Threads);
+         if (lid >= values) {
+-          constexpr int PrefetchBytes = 1 << 20;
++#ifndef Q4_AR_PF_BYTES
++#define Q4_AR_PF_BYTES (1 << 20)
++#endif
++          constexpr int PrefetchBytes = Q4_AR_PF_BYTES;
+           constexpr int Line = 64;
+           const auto* down =
+               static_cast<const uint8_t*>(p.weights.hc[1].down.data);
+@@ -423,6 +586,7 @@ template <
+     bool Fp8,
+     bool Preloaded = false,
+     bool HalfInput = false,
++    int PrefetchDepth = 4,
+     typename Input,
+     typename Output,
+     typename PackInput = std::nullptr_t>
+@@ -436,7 +600,8 @@ inline void project_rows(
+     Input input,
+     Output output,
+     const UInt8* first_tiles = nullptr,
+-    PackInput pack_input = nullptr) {
++    PackInput pack_input = nullptr,
++    const float* split_scale = nullptr) {
+   if (col_count <= 0) return;
+   static_assert(!HalfInput || (Fp8 && Repeat == 1 && K == Hidden));
+   constexpr bool CacheInput = Fp8;
+@@ -515,7 +680,7 @@ inline void project_rows(
+       if (base + tile * Subgroup < col_count) {
+         const int stop = (split + 1) * (K / Split);
+         constexpr int Blocks = K / Split / Depth;
+-        constexpr int Prefetch = Blocks < 4 ? Blocks : 4;
++        constexpr int Prefetch = Blocks < PrefetchDepth ? Blocks : PrefetchDepth;
+         static_assert(Blocks % Prefetch == 0);
+         for (int first = split * (K / Split); first < stop;
+              first += Prefetch * Depth) {
+@@ -523,7 +688,8 @@ inline void project_rows(
+ #pragma unroll
+           for (int t = 0; t < Prefetch; ++t) {
+             if constexpr (Preloaded) {
+-              if (base == 0 && first == split * (K / Split)) {
++              // callers preload 4 tiles; deeper prefetch loads the rest normally
++              if (t < 4 && base == 0 && first == split * (K / Split)) {
+                 tiles[t] = first_tiles[t];
+                 continue;
+               }
+@@ -554,9 +720,10 @@ inline void project_rows(
+           for (int j = 0; j < sycl::min(Repeat, rows - start); ++j)
+             output(start + j, out, finish(acc[j]));
+       } else {
++        const float sc = split_scale ? split_scale[split] : 1.f;
+ #pragma unroll
+         for (int j = 0; j < Repeat; ++j)
+-          slm[(sub * Repeat + j) * Subgroup + lane] = acc[j];
++          slm[(sub * Repeat + j) * Subgroup + lane] = acc[j] * sc;
+         item.barrier(sycl::access::fence_space::local_space);
+         if (split == 0 && active) {
+           for (int j = 0; j < sycl::min(Repeat, rows - start); ++j) {
+@@ -653,6 +820,20 @@ inline void route_partial_m1(Item item, const Step& p, const Bf16* mixed) {
+ }
+ 
+ // The output projection and the mailbox own the same 64 columns.
++#if defined(Q4_TU) && Q4_TU == 6 && defined(Q4_K3_HC_DOWN_DEPTH)
++#define Q4_HCD Q4_K3_HC_DOWN_DEPTH
++#elif defined(Q4_TU) && Q4_TU == 9 && defined(Q4_SPEC_HC_DOWN_DEPTH)
++#define Q4_HCD Q4_SPEC_HC_DOWN_DEPTH
++#else
++#define Q4_HCD 4
++#endif
++#if defined(Q4_TU) && Q4_TU == 6 && defined(Q4_K3_HC_UP_DEPTH)
++#define Q4_HCU Q4_K3_HC_UP_DEPTH
++#elif defined(Q4_TU) && Q4_TU == 9 && defined(Q4_SPEC_HC_UP_DEPTH)
++#define Q4_HCU Q4_SPEC_HC_UP_DEPTH
++#else
++#define Q4_HCU 4
++#endif
+ constexpr int OutSplit = 8;
+ constexpr int OutColumns = Hidden / Groups;
+ constexpr int OutPrefetch = 4;
+@@ -701,7 +882,10 @@ inline void project_out_m1(
+     const UInt8* prefix,
+     PackInput pack_input = nullptr) {
+   auto& w = *p.work;
+-  project_rows<1, Hidden, OutSplit, true, true>(
++#ifndef Q4_OUT_DEPTH
++#define Q4_OUT_DEPTH 4
++#endif
++  project_rows<1, Hidden, OutSplit, true, true, false, Q4_OUT_DEPTH>(
+       item,
+       slm,
+       p.weights.out,
+@@ -721,21 +905,30 @@ struct HcM1NormInputs {
+ };
+ 
+ inline Bf16 preload_bf16(const Bf16* value) {
++#ifdef Q4_PRELOAD_PLAIN  // plain loads: the volatile form serializes the round trips
++  return *value;
++#else
+   using Bits = uint16_t __attribute__((may_alias));
+   const uint16_t bits = *reinterpret_cast<const volatile Bits*>(value);
+   return sycl::bit_cast<Bf16>(bits);
++#endif
+ }
+ 
+ inline void preload_hc_m1(Item item, const Step& p, HcM1NormInputs& input) {
+   const int branch = item.get_group_linear_id();
+   if (branch >= Branches) return;
+   const int lid = item.get_local_linear_id();
++#if defined(Q4_HC_OWNER_LOADS) && defined(Q4_HC_SERIAL_LOADS)
++#error "Q4_HC_OWNER_LOADS needs the loads-first owner norm"
++#endif
++#ifndef Q4_HC_OWNER_LOADS  // else the owners load the norm weights with their inputs
+ #pragma unroll
+   for (int i = 0; i < Hidden / Threads; ++i) {
+     const int col = branch * Hidden + lid + i * Threads;
+     input.weight[0][i] = preload_bf16(p.weights.hc[0].norm + col);
+     input.weight[1][i] = preload_bf16(p.weights.hc[1].norm + col);
+   }
++#endif
+   input.injection_factor[0] =
+       p.injection
+           ? 2.f * sigmoid(float(preload_bf16(p.injection + branch)) / Branches)
+@@ -763,6 +956,21 @@ hc(Grid& grid,
+   const HcWeights hc = p.weights.hc[stage];
+   const int lid = item.get_local_linear_id();
+   const int gid = item.get_group_linear_id();
++  if (stage == 0) Q4_STAMP(item, p, 26);
++#ifdef Q4_HC_EARLY_PREFIX
++  // Down WGs issue their first weight tiles before anything else (owners too, so their
++  // tiles are in flight during the norm instead of after it).
++  UInt8 early_prefix[4];
++  if constexpr (SingleRow) {
++    const int first = gid * Subgroup;
++    const int sub0 = item.get_sub_group().get_group_linear_id();
++    if (first < MergeWidth)
++#pragma unroll
++      for (int i = 0; i < 4; ++i)
++        early_prefix[i] = kn_tile<false>(hc.down, Streams, first, sub0 * (Streams / 32) + 16 * i);
++  }
++#endif
++  const auto owner_norm = [&] {
+   for (int task = gid; task < p.rows * Branches; task += Groups) {
+     const int row = task / Branches, branch = task % Branches;
+     const float factor =
+@@ -774,6 +982,38 @@ hc(Grid& grid,
+             : 1.f;
+     Bf16 x[Hidden / Threads];
+     float squares = 0;
++#ifndef Q4_HC_SERIAL_LOADS
++    // All loads first: the combined[] stores may alias input/feedback (generic pointers),
++    // which otherwise pins each iteration's loads behind the previous store.
++    Bf16 src[Hidden / Threads], fb[Hidden / Threads];
++#ifdef Q4_HC_OWNER_LOADS
++    // norm weights loaded here with the inputs (plain loads, issued together)
++    // instead of the volatile, one-round-trip-each preload at kernel start
++    Bf16 gw[Hidden / Threads];
++#endif
++#pragma unroll
++    for (int i = 0; i < Hidden / Threads; ++i) {
++      const int j = lid + i * Threads;
++      const int index = row * Streams + branch * Hidden + j;
++      src[i] = SingleRow && stage == 1 ? local_inputs->combined[i] : input[index];
++      fb[i] = feedback ? feedback[row * Hidden + j] : Bf16(0.f);
++#ifdef Q4_HC_OWNER_LOADS
++      gw[i] = hc.norm[branch * Hidden + j];
++#endif
++    }
++#pragma unroll
++    for (int i = 0; i < Hidden / Threads; ++i) {
++      x[i] = feedback ? Bf16(float(src[i]) + float(fb[i]) * factor) : src[i];
++      squares += float(x[i]) * float(x[i]);
++    }
++#pragma unroll
++    for (int i = 0; i < Hidden / Threads; ++i) {
++      const int index = row * Streams + branch * Hidden + lid + i * Threads;
++      combined[index] = x[i];
++      if constexpr (SingleRow)
++        if (stage == 0) local_inputs->combined[i] = x[i];
++    }
++#else
+ #pragma unroll
+     for (int i = 0; i < Hidden / Threads; ++i) {
+       const int j = lid + i * Threads;
+@@ -789,20 +1029,37 @@ hc(Grid& grid,
+         if (stage == 0) local_inputs->combined[i] = x[i];
+       squares += float(x[i]) * float(x[i]);
+     }
++#endif
++    if (stage == 0) Q4_STAMP(item, p, 27);
+     const float inv = sycl::rsqrt(
+         sycl::reduce_over_group(
+             item.get_group(), squares, sycl::plus<float>()) /
+             Hidden +
+         p.epsilon);
++    if (stage == 0) Q4_STAMP(item, p, 28);
+ #pragma unroll
+     for (int i = 0; i < Hidden / Threads; ++i) {
+       const int j = lid + i * Threads + branch * Hidden;
++#ifdef Q4_HC_OWNER_LOADS
++      w.normalized[row][j] = Bf16(float(x[i]) * inv * (1.f + float(gw[i])));
++#else
+       w.normalized[row][j] = Bf16(
+           float(x[i]) * inv *
+           (1.f +
+            float(SingleRow ? local_inputs->weight[stage][i] : hc.norm[j])));
++#endif
+     }
+   }
++  };
++#if defined(Q4_HC_KSPLIT)
++  if constexpr (!SingleRow) owner_norm();
++#elif defined(Q4_HC_DEFER_NORM)
++  if constexpr (!SingleRow) owner_norm();  // SingleRow: run after the down streaming
++#elif defined(Q4_HC_DEFER_NORM1)
++  if (!SingleRow || stage != 1) owner_norm();  // stage 1 one-row: after the down streaming
++#else
++  owner_norm();
++#endif
+   constexpr int DownSplit = 32, UpSplit = 2;
+   const int down_first = gid * Subgroup;
+   const int down_cols = sycl::min(Subgroup, MergeWidth - down_first);
+@@ -815,19 +1072,238 @@ hc(Grid& grid,
+       p.next_injection[row * Branches + col - Rank] = rounded;
+   };
+   const int sub = item.get_sub_group().get_group_linear_id();
++#ifdef Q4_HC_KSPLIT
++  // One row, K-split down projection: WG g owns rows [g*256, g*256+256) of the 8192
++  // normalized inputs (one branch, so it computes that branch's norm itself, no owner wait),
++  // streams its 256 x 272 bf16 weight slice (contiguous), and publishes fp32 partials.
++  // After the grid sync every WG sums the 32 partials for all 272 outputs.
++  if constexpr (SingleRow) {
++    constexpr int Slice = Streams / Groups;
++    static_assert(Hidden % Slice == 0 && Hidden / Threads == 4 && MergeWidth % 8 == 0);
++    const int branch = gid / (Hidden / Slice);
++    const int slice0 = (gid % (Hidden / Slice)) * Slice;  // within the branch
++    auto* local_norm = reinterpret_cast<Bf16*>(slm + SlmReductionFloats);
++    {
++      const float factor =
++          injection ? 2.f * sigmoid(float(injection[branch]) / Branches) : 1.f;
++      Bf16 x[Hidden / Threads];
++      float squares = 0;
++#pragma unroll
++      for (int i = 0; i < Hidden / Threads; ++i) {
++        const int j = lid + i * Threads;
++        const int index = branch * Hidden + j;
++        const Bf16 source = input[index];
++        x[i] = feedback ? Bf16(float(source) + float(feedback[j]) * factor) : source;
++        squares += float(x[i]) * float(x[i]);
++      }
++      const float inv = sycl::rsqrt(
++          sycl::reduce_over_group(item.get_group(), squares, sycl::plus<float>()) / Hidden +
++          p.epsilon);
++#pragma unroll
++      for (int i = 0; i < Hidden / Threads; ++i) {
++        const int j = lid + i * Threads;
++        if (j >= slice0 && j < slice0 + Slice) {
++          const int index = branch * Hidden + j;
++          combined[index] = x[i];
++          const Bf16 n = Bf16(float(x[i]) * inv * (1.f + float(hc.norm[index])));
++          w.normalized[0][index] = n;
++          local_norm[j - slice0] = n;
++        }
++      }
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    Q4_STAMP(item, p, 41 + 4 * stage);
++#ifndef Q4_HC_KS_DEPTH
++#define Q4_HC_KS_DEPTH 8
++#endif
++    {
++      // DPAS streaming over this WG's 256-row slice: 17 column tiles, one per sub-group.
++      Matrix slice = hc.down;
++      slice.data = static_cast<const Bf16*>(hc.down.data) +
++                   int64_t(branch * Hidden + slice0) * hc.down.k_stride;
++      project_rows<1, Slice, 1, false, false, false, Q4_HC_KS_DEPTH>(
++          item, slm, slice, 0, MergeWidth, 1,
++          [&](int) { return static_cast<const Bf16*>(local_norm); },
++          [&](int, int col, float v) { w.hc_partial[stage][gid][col] = v; });
++    }
++  } else
++#endif
+   if constexpr (SingleRow) {
+     UInt8 prefix[4];
+     auto& norm_arrived = p.control->hc_norm_arrived[stage];
+     if (gid < Branches) publish_hc_m1(item, norm_arrived);
++    Q4_STAMP(item, p, 40 + 4 * stage);
+     if (down_cols > 0) {
+       const int depth = sub * (Streams / DownSplit);
++#ifdef Q4_HC_EARLY_PREFIX
++#pragma unroll
++      for (int i = 0; i < 4; ++i) prefix[i] = early_prefix[i];
++      (void)depth;
++#else
+ #pragma unroll
+       for (int i = 0; i < 4; ++i)
+         prefix[i] =
+             kn_tile<false>(hc.down, Streams, down_first, depth + 16 * i);
++#endif
++#if defined(Q4_HC_DEFER_NORM) || defined(Q4_HC_DEFER_NORM1)
++#ifdef Q4_HC_DEFER_NORM
++      constexpr bool defer_on = true;
++#else
++      const bool defer_on = stage == 1;
++#endif
++      if (defer_on) {
++      // down = inv_b * (W^T (x * (1 + g))): every down WG builds x * (1 + g) for all four
++      // branches itself and computes the branch norms (same per-thread order as the owners,
++      // so inv_b is identical); no wait for the owners' normalized publish.
++      auto* local_y = reinterpret_cast<Bf16*>(slm + SlmReductionFloats);
++      auto* inv_b = slm + SlmReductionFloats + Streams / 2;  // after 8192 bf16
++      static_assert(SlmReductionFloats + Streams / 2 + Branches * Subgroups + 32 <= SlmFloats);
++      constexpr int PerBranch = Hidden / Threads;
++      float sq[Branches];
++      Bf16 src[Branches][PerBranch], gw[Branches][PerBranch], fb[PerBranch];
++      float factor[Branches];
++#pragma unroll
++      for (int b = 0; b < Branches; ++b) {
++        factor[b] = injection ? float(injection[b]) : 0.f;
++#pragma unroll
++        for (int i = 0; i < PerBranch; ++i) {
++          const int index = b * Hidden + lid + i * Threads;
++          src[b][i] = input[index];
++          gw[b][i] = hc.norm[index];
++        }
++      }
++#pragma unroll
++      for (int i = 0; i < PerBranch; ++i) fb[i] = feedback ? feedback[lid + i * Threads] : Bf16(0.f);
++#pragma unroll
++      for (int b = 0; b < Branches; ++b) {
++        const float f = injection ? 2.f * sigmoid(factor[b] / Branches) : 1.f;
++        sq[b] = 0;
++#pragma unroll
++        for (int i = 0; i < PerBranch; ++i) {
++          const Bf16 x = feedback ? Bf16(float(src[b][i]) + float(fb[i]) * f) : src[b][i];
++          sq[b] += float(x) * float(x);
++          local_y[b * Hidden + lid + i * Threads] = Bf16(float(x) * (1.f + float(gw[b][i])));
++        }
++      }
++      {
++        const auto sgp = item.get_sub_group();
++        const int lane = sgp.get_local_linear_id();
++#pragma unroll
++        for (int b = 0; b < Branches; ++b) {
++          const float t = sycl::reduce_over_group(sgp, sq[b], sycl::plus<float>());
++          if (lane == 0) inv_b[Branches + b * Subgroups + sub] = t;
++        }
++        item.barrier(sycl::access::fence_space::local_space);
++        if (lid < Branches) {
++          float t = 0;
++          for (int g = 0; g < Subgroups; ++g) t += inv_b[Branches + lid * Subgroups + g];
++          inv_b[lid] = sycl::rsqrt(t / Hidden + p.epsilon);
++        }
++        item.barrier(sycl::access::fence_space::local_space);
++        if (lid < DownSplit)
++          inv_b[Branches + Branches * Subgroups + lid] = inv_b[lid / (DownSplit / Branches)];
++        item.barrier(sycl::access::fence_space::local_space);
++      }
++      Q4_STAMP(item, p, 41 + 4 * stage);
++      project_rows<1, Streams, DownSplit, false, true, false, Q4_HCD>(
++          item, slm, hc.down, down_first, down_cols, p.rows,
++          [&](int) { return static_cast<const Bf16*>(local_y); },
++          down_output, prefix, nullptr,
++          inv_b + Branches + Branches * Subgroups);
++      if (gid < Branches) { item.barrier(sycl::access::fence_space::local_space); owner_norm(); }
++      } else {
++#endif
++#if defined(Q4_HC_DEFER_NORM)
++#elif defined(Q4_HC_LOCAL)
++      // Every down WG normalizes all four branches itself (same work-item
++      // mapping and reduction as the branch owners) instead of waiting.
++      auto* local_norm = reinterpret_cast<Bf16*>(slm + SlmReductionFloats);
++      for (int branch = 0; branch < Branches; ++branch) {
++        const float factor =
++            injection ? 2.f * sigmoid(float(injection[branch]) / Branches) : 1.f;
++        Bf16 xs[Hidden / Threads];
++        float squares = 0;
++#pragma unroll
++        for (int i = 0; i < Hidden / Threads; ++i) {
++          const int j = lid + i * Threads;
++          const int index = branch * Hidden + j;
++          const Bf16 source = input[index];
++          xs[i] = feedback ? Bf16(float(source) + float(feedback[j]) * factor) : source;
++          squares += float(xs[i]) * float(xs[i]);
++        }
++        const float inv = sycl::rsqrt(
++            sycl::reduce_over_group(item.get_group(), squares, sycl::plus<float>()) / Hidden + p.epsilon);
++#pragma unroll
++        for (int i = 0; i < Hidden / Threads; ++i) {
++          const int j = lid + i * Threads + branch * Hidden;
++          local_norm[j] = Bf16(float(xs[i]) * inv * (1.f + float(hc.norm[j])));
++        }
++      }
++      item.barrier(sycl::access::fence_space::local_space);
++      Q4_STAMP(item, p, 41 + 4 * stage);
++      project_rows<1, Streams, DownSplit, false, true, false, Q4_HCD>(
++          item,
++          slm,
++          hc.down,
++          down_first,
++          down_cols,
++          p.rows,
++          [&](int) { return static_cast<const Bf16*>(local_norm); },
++          down_output,
++          prefix);
++#else
++#ifdef Q4_SPEC_HCHELP
++      if (stage == 0) {
++        // I helper streams rows [Streams/2, Streams) of this column block (hc0_help_down);
++        // this WG streams the first half, then adds the helper's partials.
++        constexpr int Half = Streams / 2;
++        UInt8 hp[4];
++#ifndef Q4_HC_LATEPREFIX
++#pragma unroll
++        for (int i = 0; i < 4; ++i)
++          hp[i] = kn_tile<false>(hc.down, Half, down_first, sub * (Half / DownSplit) + 16 * i);
++#endif
++        if (!await_hc_m1(item, p, norm_arrived, tags, Branches, 130))
++          return false;
++#ifdef Q4_HC_LATEPREFIX
++#pragma unroll
++        for (int i = 0; i < 4; ++i)
++          hp[i] = kn_tile<false>(hc.down, Half, down_first, sub * (Half / DownSplit) + 16 * i);
++#endif
++        Q4_STAMP(item, p, 41);
++        float mine = 0;
++        project_rows<1, Half, DownSplit, false, true>(
++            item, slm, hc.down, down_first, down_cols, 1, down_input,
++            [&](int, int, float v) { mine = v; }, hp);
++        bool ready = false;
++        if (item.get_group().leader()) {
++          WaitClock clock{sx::clock<sx::clock_scope::sub_group>()};
++          uint32_t polls = 0;
++          while (true) {
++            if (int32_t(poll_uncached(&p.control->co_hc_help[gid]) - tags[1]) >= 0) {
++              sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
++              ready = true;
++              break;
++            }
++            if ((++polls & 255u) == 0 &&
++                (failed(p) || clock.expired(sx::clock<sx::clock_scope::sub_group>()))) {
++              record_failure(p, 0x172);
++              break;
++            }
++          }
++        }
++        item.barrier(sycl::access::fence_space::global_and_local);
++        if (!sycl::group_broadcast(item.get_group(), ready)) return false;
++        const int lane = item.get_sub_group().get_local_linear_id();
++        if (sub == 0 && lane < down_cols)
++          down_output(0, down_first + lane, mine + w.hc_help[down_first + lane]);
++      } else
++#endif
++      {
+       if (!await_hc_m1(item, p, norm_arrived, tags, Branches, 130 + 2 * stage))
+         return false;
+-      project_rows<1, Streams, DownSplit, false, true>(
++      Q4_STAMP(item, p, 41 + 4 * stage);
++      project_rows<1, Streams, DownSplit, false, true, false, Q4_HCD>(
+           item,
+           slm,
+           hc.down,
+@@ -837,6 +1313,11 @@ hc(Grid& grid,
+           down_input,
+           down_output,
+           prefix);
++      }
++#endif
++#if defined(Q4_HC_DEFER_NORM) || defined(Q4_HC_DEFER_NORM1)
++      }
++#endif
+     }
+   } else {
+     if (!grid.sync()) return false;
+@@ -871,11 +1352,35 @@ hc(Grid& grid,
+             prefix[i] = kn_tile<false>(hc.up, Rank, column, depth + 16 * i);
+         }))
+       return false;
++    Q4_STAMP(item, p, 42 + 4 * stage);
++#ifdef Q4_HC_KSPLIT
++    auto* local_low = reinterpret_cast<Bf16*>(slm + SlmFloats - MergeWidth);
++    for (int c = lid; c < MergeWidth; c += Threads) {
++      float out = 0;
++#pragma unroll 8
++      for (int g = 0; g < Groups; ++g) out += w.hc_partial[stage][g][c];
++      const Bf16 rounded = Bf16(out);
++      const float x = float(rounded) / Branches;
++      const Bf16 low = c < Rank ? Bf16(x * sigmoid(x)) : rounded;
++      local_low[c] = low;
++      if (gid == 0) {
++        w.lowrank[0][c] = low;
++        if (stage == 1 && c >= Rank && c < Rank + Branches) p.next_injection[c - Rank] = rounded;
++      }
++    }
++    item.barrier(sycl::access::fence_space::local_space);
++    if (stage == 0 && gid < Branches)
++      local_inputs->injection_factor[1] =
++          2.f * sigmoid(float(local_low[Rank + gid]) / Branches);
++    project_rows<1, Rank, UpSplit, false, true, false, Q4_HCU>(
++        item, slm, hc.up, up_first, HcColumns, p.rows,
++        [&](int) { return static_cast<const Bf16*>(local_low); }, up_output, prefix);
++#else
+     if (stage == 0 && gid < Branches)
+       local_inputs->injection_factor[1] =
+           2.f *
+           sigmoid(float(preload_bf16(&w.lowrank[0][Rank + gid])) / Branches);
+-    project_rows<1, Rank, UpSplit, false, true>(
++    project_rows<1, Rank, UpSplit, false, true, false, Q4_HCU>(
+         item,
+         slm,
+         hc.up,
+@@ -885,6 +1390,7 @@ hc(Grid& grid,
+         up_input,
+         up_output,
+         prefix);
++#endif
+   } else {
+     if (!grid.sync()) return false;
+     projection<Rank, UpSplit, false>(
+@@ -913,7 +1419,47 @@ hc(Grid& grid,
+       route_partial_m1(item, p, mixed_for_router);
+     }
+   }
++  Q4_STAMP(item, p, 43 + 4 * stage);
+   return grid.sync(before_wait);
+ }
+ 
++#ifdef Q4_SPEC_HCHELP
++// Spec I role (idle during hc0): stream the second K half of hc0 down for column block h.
++inline void hc0_help_down(Item item, float* slm, const Step& p, int h) {
++  constexpr int Half = Streams / 2, DownSplit = 32;
++  const int first = h * Subgroup;
++  const int cols = sycl::min(Subgroup, MergeWidth - first);
++  if (cols <= 0) return;
++  const HcWeights hc = p.weights.hc[0];
++  Matrix view = hc.down;
++  view.data = static_cast<const Bf16*>(hc.down.data) + int64_t(Half) * hc.down.k_stride;
++  const int sub = item.get_sub_group().get_group_linear_id();
++  UInt8 prefix[4];
++#ifndef Q4_HC_LATEPREFIX
++#pragma unroll
++  for (int i = 0; i < 4; ++i)
++    prefix[i] = kn_tile<false>(view, Half, first, sub * (Half / DownSplit) + 16 * i);
++#endif
++  const uint32_t tag = load_uncached(&p.control->moe_route_epoch) + 1;
++  uint32_t tags[2] = {0, tag};
++  if (!await_hc_m1(item, p, p.control->hc_norm_arrived[0], tags, Branches, 0x173)) return;
++#ifdef Q4_HC_LATEPREFIX
++#pragma unroll
++  for (int i = 0; i < 4; ++i)
++    prefix[i] = kn_tile<false>(view, Half, first, sub * (Half / DownSplit) + 16 * i);
++#endif
++  auto& w = *p.work;
++  project_rows<1, Half, DownSplit, false, true>(
++      item, slm, view, first, cols, 1,
++      [&](int) { return static_cast<const Bf16*>(w.normalized[0] + Half); },
++      [&](int, int col, float v) { w.hc_help[col] = v; }, prefix);
++  sycl::atomic_fence(sycl::memory_order::release, sycl::memory_scope::device);
++  item.barrier(sycl::access::fence_space::global_and_local);
++  if (item.get_group().leader())
++    sycl::atomic_ref<uint32_t, sycl::memory_order::relaxed, sycl::memory_scope::device,
++                     sycl::access::address_space::global_space>(p.control->co_hc_help[h])
++        .store(tag, sycl::memory_order::release);
++}
++#endif
++
+ }  // namespace vllm::xpu::qwen4_mono

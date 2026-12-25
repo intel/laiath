@@ -1,0 +1,46 @@
+# Pre-fix text of V04, restored verbatim from a local harness run (path omitted):24
+# (record `case_def`, outcome FAIL, def_hash 7bbee45fdb8e); the archived validation-testset.yaml holds the post-fix text.
+schema: validation-testset/v2
+cases:
+  - {
+      "acs": [
+        "AC2"
+      ],
+      "baseline": "n/a",
+      "deps": [
+        ".laiath/scripts/validation_status.py"
+      ],
+      "est_min": 0.5,
+      "evidence_required": [
+        {
+          "pattern": "REPLAY V10 matched=(\\d+)/\\1 ",
+          "why": "prints matched == total only when every V10 pattern is in its recorded log"
+        },
+        {
+          "pattern": "REPLAY V13 matched=(\\d+)/\\1 ",
+          "why": "prints matched == total only when every V13 pattern is in its recorded log"
+        }
+      ],
+      "id": "V04",
+      "landing_reason": "replay of recorded task-local GPU logs; it re-checks evidence patterns without a GPU",
+      "lands_at": "none",
+      "machine": "local",
+      "new": true,
+      "pass": "exit 0; every REPLAY line matched=n/n",
+      "provenance": {
+        "anchors": [],
+        "pid": "new/harness/unit/cpux-replay",
+        "pool": "new"
+      },
+      "required_by": [
+        "R15"
+      ],
+      "run": {
+        "cmd": "python .laiath/scripts/validation_status.py replay .laiath/tasks/10-28-issue-1662 V10 --output .laiath/tasks/10-28-issue-1662/fixtures/V10.log && python .laiath/scripts/validation_status.py replay .laiath/tasks/10-28-issue-1662 V11 --output .laiath/tasks/10-28-issue-1662/fixtures/V11.log && python .laiath/scripts/validation_status.py replay .laiath/tasks/10-28-issue-1662 V13 --output .laiath/tasks/10-28-issue-1662/fixtures/V13.log"
+      },
+      "tier": "tier1",
+      "title": "replay of the tier0 GPU case logs (V10, V11, V13)",
+      "wp": [
+        "WP-Va"
+      ]
+    }

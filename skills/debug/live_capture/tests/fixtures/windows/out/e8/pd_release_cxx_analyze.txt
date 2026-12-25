@@ -1,0 +1,356 @@
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.031 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29661.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Loading Dump File [C:\Users\user\dbgskill-exp\out\e8\pd_release_cxx\hangtest.exe_261030_024529.dmp]
+User Mini Dump File with Full Memory : Only application data is available
+
+Comment: '
+*** "C:\Users\user\dbgskill-exp\tools\procdump\procdump64.exe"  -accepteula -e -ma -x "C:\Users\user\dbgskill-exp\out\e8\pd_release_cxx" "C:\Users\user\dbgskill-exp\hangtest\target\release\hangtest.exe" cxx 
+*** Unhandled exception: C0000409'
+Symbol search path is: srv*
+Executable search path is: 
+Windows 10 Version 26100 MP (16 procs) Free x64
+Product: WinNt, suite: SingleUserTS
+Edition build lab: 26100.1.amd64fre.ge_release.240331-1435
+Debug session time: Fri Oct 30 02:45:29.000 2026 (UTC + 8:00)
+System Uptime: 15 days 12:19:30.762
+Process Uptime: 0 days 0:00:01.000
+.......
+This dump file has an exception of interest stored in it.
+The stored exception information can be accessed via .ecxr
+(36f8.1db4): Security check failure or stack buffer overrun - code c0000409 (first/second chance not available)
+Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT 
+
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+
+For analysis of this file, run !analyze -v
+*** WARNING: Unable to verify checksum for hangtest.exe
+hangtest!std::sys::pal::windows::abort_internal+0x5 [inlined in hangtest!std::panicking::__rust_foreign_exception+0xe0]:
+00007ff6`e04b9b30 cd29            int     29h
+0:000> cdb: Reading initial command '!analyze -v;.ecxr;kn 12;~*k;q'
+.*** WARNING: Unable to verify checksum for hangtest.exe
+......
+ClrmaManagedAnalysis::AssociateClient
+Loading extension C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\winext\sos\extensions\Microsoft.Diagnostics.DataContractReader.dll
+Loading extension C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\winext\sos\extensions\Microsoft.Diagnostics.DataContractReader.Extension.dll
+Loading extension C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\winext\sos\extensions\Microsoft.Diagnostics.DebuggerCommands.dll
+AssociateClient trying managed CLRMA
+AssociateClient got managed CLRMA service
+AssociateClient trying DAC CLRMA
+AssociateClient GetRuntime FAILED 80004002
+ERROR: FindPlugIns 800701c0
+*******************************************************************************
+*                                                                             *
+*                        Exception Analysis                                   *
+*                                                                             *
+*******************************************************************************
+
+Failed to find runtime module (coreclr.dll or clr.dll or libcoreclr.so), 0x80004002
+Extension commands need it in order to have something to do.
+For more information see https://go.microsoft.com/fwlink/?linkid=2135652
+Failed to find runtime module (coreclr.dll or clr.dll or libcoreclr.so), 0x80004002
+Extension commands need it in order to have something to do.
+For more information see https://go.microsoft.com/fwlink/?linkid=2135652
+
+KEY_VALUES_STRING: 1
+
+    Key  : Analysis.CPU.mSec
+    Value: 1281
+
+    Key  : Analysis.Elapsed.mSec
+    Value: 12651
+
+    Key  : Analysis.IO.Other.Mb
+    Value: 0
+
+    Key  : Analysis.IO.Read.Mb
+    Value: 1
+
+    Key  : Analysis.IO.Write.Mb
+    Value: 1
+
+    Key  : Analysis.Init.CPU.mSec
+    Value: 296
+
+    Key  : Analysis.Init.Elapsed.mSec
+    Value: 445
+
+    Key  : Analysis.Memory.CommitPeak.Mb
+    Value: 82
+
+    Key  : Analysis.Version.DbgEng
+    Value: 10.0.29661.1004
+
+    Key  : Analysis.Version.Description
+    Value: 10.2608.26.1 amd64fre
+
+    Key  : Analysis.Version.Ext
+    Value: 1.2608.26.1
+
+    Key  : FailFast.Name
+    Value: FATAL_APP_EXIT
+
+    Key  : FailFast.Type
+    Value: 7
+
+    Key  : Failure.Bucket
+    Value: FAIL_FAST_FATAL_APP_EXIT_c0000409_hangtest.exe!std::panicking::__rust_foreign_exception
+
+    Key  : Failure.Exception.Code
+    Value: 0xc0000409
+
+    Key  : Failure.Exception.IP.Address
+    Value: 0x7ff6e04b9b30
+
+    Key  : Failure.Exception.IP.Module
+    Value: hangtest
+
+    Key  : Failure.Exception.IP.Offset
+    Value: 0x9b30
+
+    Key  : Failure.Hash
+    Value: {06c317d0-6700-23ae-2ad2-8e2758f3f862}
+
+    Key  : Failure.ProblemClass.Primary
+    Value: FAIL_FAST
+
+    Key  : Faulting.IP.Type
+    Value: Paged
+
+    Key  : Timeline.OS.Boot.DeltaSec
+    Value: 1340370
+
+    Key  : Timeline.Process.Start.DeltaSec
+    Value: 1
+
+    Key  : WER.OS.Branch
+    Value: ge_release
+
+    Key  : WER.OS.Version
+    Value: 10.0.26100.1
+
+
+FILE_IN_CAB:  hangtest.exe_261030_024529.dmp
+
+COMMENT:  
+*** "C:\Users\user\dbgskill-exp\tools\procdump\procdump64.exe"  -accepteula -e -ma -x "C:\Users\user\dbgskill-exp\out\e8\pd_release_cxx" "C:\Users\user\dbgskill-exp\hangtest\target\release\hangtest.exe" cxx 
+*** Unhandled exception: C0000409
+
+NTGLOBALFLAG:  70
+
+APPLICATION_VERIFIER_FLAGS:  0
+
+CONTEXT:  (.ecxr)
+rax=0000000000000000 rbx=00000066462fd6e8 rcx=0000000000000007
+rdx=0000000000000044 rsi=0000000000000000 rdi=00007ff6e04d338c
+rip=00007ff6e04b9b30 rsp=00000066462fd6c0 rbp=00000066462fd700
+ r8=00000066462fd558  r9=0000000000000000 r10=0000000000000000
+r11=0000000000000246 r12=000000000000002a r13=0000000000000000
+r14=00000066462fd6f0 r15=00007ff6e04d56a8
+iopl=0         nv up ei pl zr na pe nc
+cs=0033  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246
+hangtest!std::sys::pal::windows::abort_internal+0x5 [inlined in hangtest!std::panicking::__rust_foreign_exception+0xe0]:
+00007ff6`e04b9b30 cd29            int     29h
+Resetting default scope
+
+EXCEPTION_RECORD:  (.exr -1)
+ExceptionAddress: 00007ff6e04b9b30 (hangtest!std::sys::pal::windows::abort_internal+0x0000000000000005)
+   ExceptionCode: c0000409 (Security check failure or stack buffer overrun)
+  ExceptionFlags: 00000001
+NumberParameters: 1
+   Parameter[0]: 0000000000000007
+Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT 
+
+PROCESS_NAME:  hangtest.exe
+
+ERROR_CODE: (NTSTATUS) 0xc0000409 - <Unable to get error code text>
+
+EXCEPTION_CODE: (NTSTATUS) 0xc0000409 - <Unable to get error code text>
+
+EXCEPTION_CODE_STR:  c0000409
+
+EXCEPTION_PARAMETER1:  0000000000000007
+
+STACK_TEXT:  
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::sys::pal::windows::abort_internal+0x5
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::process::abort+0x5
+00000066`462fd6c0 00007ff6`e04c42ec     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : hangtest!std::panicking::__rust_foreign_exception+0xe0
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!core::option::Option::take+0x39
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!panic_unwind::imp::cleanup+0x52
+00000066`462fd740 00007ff6`e04d144d     : 00000220`7858b1f0 00000066`462fd848 00000220`7858a3c0 00000000`00000000 : hangtest!panic_unwind::__rust_panic_cleanup+0x5c
+00000066`462fd780 00007ff6`e04bbc07     : 00000000`00000015 00000220`7858a390 00000066`462fe5f0 00007ffa`92035972 : hangtest!std::panicking::catch_unwind::cleanup+0x1a
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::rt::lang_start_internal::closure$0+0x1bd
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panicking::catch_unwind::do_call+0x1bd
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panicking::catch_unwind+0x1bd
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panic::catch_unwind+0x1bd
+00000066`462fd7d0 00007ffa`9204bb00     : 00007ff6`e04bbbf0 00000066`462ffbc0 00000066`462ffbc0 00000000`00000000 : hangtest!std::rt::lang_start_internal+0x1d7
+00000066`462fd820 00007ffa`920333c7     : 00007ff6`e04bbbf0 00000066`462fe740 00000000`00000100 00000220`7858a3a0 : VCRUNTIME140!_CallSettingFrame+0x20
+00000066`462fd850 00007ffa`b7a84646     : 00330032`00000000 00000066`462ff570 00000000`00000000 00007ff6`e04dbe34 : VCRUNTIME140!__FrameHandler3::CxxCallCatchBlock+0x107
+00000066`462fd920 00007ff6`e04bbae0     : 00000220`78587620 00007ff6`e04d2688 00000066`462ffc80 00000000`00000000 : ntdll!RcConsolidateFrames+0x6
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::rt::lang_start_internal::closure$0+0x96
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panicking::catch_unwind::do_call+0x96
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panicking::catch_unwind+0x96
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!std::panic::catch_unwind+0x96
+00000066`462ffbc0 00007ff6`e04b76bc     : 00007ff6`e04d2348 00007ff6`e04cfd2e 00000000`00000007 00000000`00000000 : hangtest!std::rt::lang_start_internal+0xb0
+00000066`462ffc50 00007ff6`e04cfa4f     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : hangtest!main+0x2c
+(Inline Function) --------`--------     : --------`-------- --------`-------- --------`-------- --------`-------- : hangtest!invoke_main+0x22
+00000066`462ffc90 00007ffa`b63cdda7     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : hangtest!__scrt_common_main_seh+0x10f
+00000066`462ffcd0 00007ffa`b79dee4c     : 00000000`00000000 00000000`00000000 000004f0`fffffb30 000004d0`fffffb30 : kernel32!BaseThreadInitThunk+0x17
+00000066`462ffd00 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x2c
+
+
+STACK_COMMAND: ~0s; .ecxr ; kb
+
+IP_IN_PAGED_CODE: 
+hangtest!std::panicking::__rust_foreign_exception+e0 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 57]
+00007ff6`e04b9b30 cd29            int     29h
+
+FAULTING_SOURCE_LINE:  /rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs
+
+FAULTING_SOURCE_FILE:  /rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs
+
+FAULTING_SOURCE_LINE_NUMBER:  57
+
+SYMBOL_NAME:  hangtest!std::panicking::__rust_foreign_exception+e0
+
+MODULE_NAME: hangtest
+
+IMAGE_NAME:  hangtest.exe
+
+FAILURE_BUCKET_ID:  FAIL_FAST_FATAL_APP_EXIT_c0000409_hangtest.exe!std::panicking::__rust_foreign_exception
+
+OS_VERSION:  10.0.26100.1
+
+BUILDLAB_STR:  ge_release
+
+OSPLATFORM_TYPE:  x64
+
+OSNAME:  Windows 10
+
+FAILURE_ID_HASH:  {06c317d0-6700-23ae-2ad2-8e2758f3f862}
+
+Followup:     MachineOwner
+---------
+
+CLRMAReleaseInstance
+~ClrmaManagedAnalysis
+rax=0000000000000000 rbx=00000066462fd6e8 rcx=0000000000000007
+rdx=0000000000000044 rsi=0000000000000000 rdi=00007ff6e04d338c
+rip=00007ff6e04b9b30 rsp=00000066462fd6c0 rbp=00000066462fd700
+ r8=00000066462fd558  r9=0000000000000000 r10=0000000000000000
+r11=0000000000000246 r12=000000000000002a r13=0000000000000000
+r14=00000066462fd6f0 r15=00007ff6e04d56a8
+iopl=0         nv up ei pl zr na pe nc
+cs=0033  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246
+hangtest!std::sys::pal::windows::abort_internal+0x5 [inlined in hangtest!std::panicking::__rust_foreign_exception+0xe0]:
+00007ff6`e04b9b30 cd29            int     29h
+ # Child-SP          RetAddr               Call Site
+00 (Inline Function) --------`--------     hangtest!std::sys::pal::windows::abort_internal+0x5 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\mod.rs @ 270]
+01 (Inline Function) --------`--------     hangtest!std::process::abort+0x5 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\process.rs @ 2533]
+02 00000066`462fd6c0 00007ff6`e04c42ec     hangtest!std::panicking::__rust_foreign_exception+0xe0 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 57]
+03 (Inline Function) --------`--------     hangtest!core::option::Option::take+0x39 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\core\src\option.rs @ 1016]
+04 (Inline Function) --------`--------     hangtest!panic_unwind::imp::cleanup+0x52 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\panic_unwind\src\seh.rs @ 385]
+05 00000066`462fd740 00007ff6`e04d144d     hangtest!panic_unwind::__rust_panic_cleanup+0x5c [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\panic_unwind\src\lib.rs @ 98]
+06 00000066`462fd780 00007ff6`e04bbc07     hangtest!std::panicking::catch_unwind::cleanup+0x1a [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 562]
+07 (Inline Function) --------`--------     hangtest!std::rt::lang_start_internal::closure$0+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 175]
+08 (Inline Function) --------`--------     hangtest!std::panicking::catch_unwind::do_call+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 581]
+09 (Inline Function) --------`--------     hangtest!std::panicking::catch_unwind+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 544]
+0a (Inline Function) --------`--------     hangtest!std::panic::catch_unwind+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panic.rs @ 359]
+0b 00000066`462fd7d0 00007ffa`9204bb00     hangtest!std::rt::lang_start_internal+0x1d7 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 171]
+0c 00000066`462fd820 00007ffa`920333c7     VCRUNTIME140!_CallSettingFrame+0x20 [D:\a\_work\1\s\src\vctools\crt\vcruntime\src\eh\amd64\handlers.asm @ 50]
+0d 00000066`462fd850 00007ffa`b7a84646     VCRUNTIME140!__FrameHandler3::CxxCallCatchBlock+0x107 [D:\a\_work\1\s\src\vctools\crt\vcruntime\src\eh\frame.cpp @ 1567]
+0e 00000066`462fd920 00007ff6`e04bbae0     ntdll!RcConsolidateFrames+0x6
+0f (Inline Function) --------`--------     hangtest!std::rt::lang_start_internal::closure$0+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 175]
+10 (Inline Function) --------`--------     hangtest!std::panicking::catch_unwind::do_call+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 581]
+11 (Inline Function) --------`--------     hangtest!std::panicking::catch_unwind+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 544]
+
+.  0  Id: 36f8.1db4 Suspend: 0 Teb: 00000066`461b1000 Unfrozen "main"
+Child-SP          RetAddr               Call Site
+(Inline Function) --------`--------     hangtest!std::sys::pal::windows::abort_internal+0x5 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\mod.rs @ 270]
+(Inline Function) --------`--------     hangtest!std::process::abort+0x5 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\process.rs @ 2533]
+00000066`462fd6c0 00007ff6`e04c42ec     hangtest!std::panicking::__rust_foreign_exception+0xe0 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 57]
+(Inline Function) --------`--------     hangtest!core::option::Option::take+0x39 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\core\src\option.rs @ 1016]
+(Inline Function) --------`--------     hangtest!panic_unwind::imp::cleanup+0x52 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\panic_unwind\src\seh.rs @ 385]
+00000066`462fd740 00007ff6`e04d144d     hangtest!panic_unwind::__rust_panic_cleanup+0x5c [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\panic_unwind\src\lib.rs @ 98]
+00000066`462fd780 00007ff6`e04bbc07     hangtest!std::panicking::catch_unwind::cleanup+0x1a [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 562]
+(Inline Function) --------`--------     hangtest!std::rt::lang_start_internal::closure$0+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 175]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind::do_call+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 581]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 544]
+(Inline Function) --------`--------     hangtest!std::panic::catch_unwind+0x1bd [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panic.rs @ 359]
+00000066`462fd7d0 00007ffa`9204bb00     hangtest!std::rt::lang_start_internal+0x1d7 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 171]
+00000066`462fd820 00007ffa`920333c7     VCRUNTIME140!_CallSettingFrame+0x20 [D:\a\_work\1\s\src\vctools\crt\vcruntime\src\eh\amd64\handlers.asm @ 50]
+00000066`462fd850 00007ffa`b7a84646     VCRUNTIME140!__FrameHandler3::CxxCallCatchBlock+0x107 [D:\a\_work\1\s\src\vctools\crt\vcruntime\src\eh\frame.cpp @ 1567]
+00000066`462fd920 00007ff6`e04bbae0     ntdll!RcConsolidateFrames+0x6
+(Inline Function) --------`--------     hangtest!std::rt::lang_start_internal::closure$0+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 175]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind::do_call+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 581]
+(Inline Function) --------`--------     hangtest!std::panicking::catch_unwind+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panicking.rs @ 544]
+(Inline Function) --------`--------     hangtest!std::panic::catch_unwind+0x96 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\panic.rs @ 359]
+00000066`462ffbc0 00007ff6`e04b76bc     hangtest!std::rt::lang_start_internal+0xb0 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\rt.rs @ 171]
+00000066`462ffc50 00007ff6`e04cfa4f     hangtest!main+0x2c
+(Inline Function) --------`--------     hangtest!invoke_main+0x22 [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 78]
+00000066`462ffc90 00007ffa`b63cdda7     hangtest!__scrt_common_main_seh+0x10f [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 288]
+00000066`462ffcd0 00007ffa`b79dee4c     kernel32!BaseThreadInitThunk+0x17
+00000066`462ffd00 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+
+   1  Id: 36f8.360c Suspend: 0 Teb: 00000066`461b3000 Unfrozen
+Child-SP          RetAddr               Call Site
+00000066`463ff9a8 00007ffa`b7984d0e     ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000066`463ff9b0 00007ffa`b63cdda7     ntdll!TppWorkerThread+0x37e
+00000066`463ffd10 00007ffa`b79dee4c     kernel32!BaseThreadInitThunk+0x17
+00000066`463ffd40 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+
+   2  Id: 36f8.1e20 Suspend: 0 Teb: 00000066`461b5000 Unfrozen
+Child-SP          RetAddr               Call Site
+00000066`464ff968 00007ffa`b7984d0e     ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000066`464ff970 00007ffa`b63cdda7     ntdll!TppWorkerThread+0x37e
+00000066`464ffcd0 00007ffa`b79dee4c     kernel32!BaseThreadInitThunk+0x17
+00000066`464ffd00 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+
+   3  Id: 36f8.37d0 Suspend: 0 Teb: 00000066`461b7000 Unfrozen
+Child-SP          RetAddr               Call Site
+00000066`465ff558 00007ffa`b7984d0e     ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000066`465ff560 00007ffa`b63cdda7     ntdll!TppWorkerThread+0x37e
+00000066`465ff8c0 00007ffa`b79dee4c     kernel32!BaseThreadInitThunk+0x17
+00000066`465ff8f0 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'
+CLRMAReleaseInstance

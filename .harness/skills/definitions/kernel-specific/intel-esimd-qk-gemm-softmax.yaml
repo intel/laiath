@@ -1,0 +1,8 @@
+---
+id: S-216
+name: "intel-esimd-qk-gemm-softmax"
+description: "name: intel-esimd-qk-gemm-softmax"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-qk-gemm-softmax/SKILL.md"
+status: active
+---

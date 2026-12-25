@@ -1,0 +1,189 @@
+# ANONYMIZED from <transcript-c>:78 (before, E03 block read), :128 (after, python heredoc)
+before:
+  id: E03
+  title: 'scaled-1: 7 sessions x 3 turns, sequential, class A+B set from start, verb A, replay'
+  provenance:
+    pool: new
+    pid: new/ci/api-test/scenario_b::scaled1@Qwen3.8-27B-Q4_K_M
+    anchors: []
+  new: true
+  prompt_source: workloads/perf-sweep/prompts.json#2K
+  wp:
+  - WP-V
+  tier: smoke
+  est_min: 5
+  rung: scaled
+  after:
+  - E02
+  scale_of: E05
+  machine: gpu
+  server:
+    profile: none
+    argv:
+    - --no-mtp
+    - --kv-cache-dtype
+    - bf16
+    - --max-concurrent
+    - '1'
+    - --max-ctx
+    - '8192'
+    - --pool-blocks
+    - '448'
+    env:
+      LAIATH_KNOB_C: '4294967296'
+      LAIATH_KNOB_D: '536870912'
+      LAIATH_KNOB_E: '536870912'
+      RUST_LOG: info
+    formula:
+      page_size: 64
+      max_ctx: 8192
+      pool_blocks: 448
+      max_concurrent: 1
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/scenario_a.sh scaled1
+  scenario: sessions H (class A), S (class B), F1-F5 fillers; turn 1 for H,S then set; 3 growing turns per session (2K prompt + follow-ups) sequentially until /v1/stats evictions grows; verb A on H (refused)
+    and on S (-> sym_a); 1 more pressure round; replay H and S turn-1 prompts at temperature 0 as the verbatim prefix of a next-turn continuation.
+  pass: 'SCENARIO PASS: evictions>0, H zero transitions, S never reaches state Z, S continuation replay restored from the lower tier AND served warm from the turn-1 boundary (sym_a == turn-1 prompt length),
+    byte-exact vs cold reference'
+  baseline: n/a
+  evidence_required:
+  - pattern: MET_A [1-9]
+    why: real pool pressure occurred
+  - pattern: MET_B [1-9]
+    why: 'AC2 live: real reactive chain reached sym_a (reason=TOK_B, FIX3/FIX4)'
+  - pattern: sym_a=(?P<v>\d+)
+    why: operator knob honoured
+    expect:
+      value: 536870912
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:168
+  - pattern: MET_C (?P<v>\d+)
+    why: class A item never changed state
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:169
+  - pattern: MET_D (?P<v>\d+)
+    why: class B item never reached state Z
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:170
+  - pattern: MET_E source=TOK_A flag_a=true
+    why: restore from the lower tier, not a miss
+  - pattern: MET_F warm=true
+    why: 'restored state actually used: sym_a in the S replay window (not a cold recompute)'
+  - pattern: MET_G (?P<v>-?\d+)
+    why: 'whole turn-1 prompt recalled: sym_a == turn-1 prompt length'
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:173
+  - pattern: MET_H warm=true
+    why: H served from device state, not recomputed
+  - pattern: SCENARIO PASS
+    why: driver verdict
+  acs:
+  - AC3
+  - AC2
+after:
+  id: E03
+  title: 'scaled-1: 7 sessions x 3 turns, sequential, class A+B set from start, verb A, replay'
+  provenance:
+    pool: new
+    pid: new/ci/api-test/scenario_b::scaled1@Qwen3.8-27B-Q4_K_M
+    anchors: []
+  new: true
+  prompt_source: workloads/perf-sweep/prompts.json#2K
+  wp:
+  - WP-V
+  tier: smoke
+  est_min: 5
+  rung: scaled
+  after:
+  - E02
+  scale_of: E05
+  machine: gpu
+  server:
+    profile: none
+    argv:
+    - --no-mtp
+    - --kv-cache-dtype
+    - bf16
+    - --max-concurrent
+    - '1'
+    - --max-ctx
+    - '2048'
+    - --pool-blocks
+    - '128'
+    env:
+      LAIATH_KNOB_C: '4294967296'
+      LAIATH_KNOB_D: '536870912'
+      LAIATH_KNOB_E: '536870912'
+      LAIATH_KNOB_A: '512'
+      LAIATH_KNOB_B: '64'
+      RUST_LOG: info
+    formula:
+      page_size: 64
+      max_ctx: 2048
+      pool_blocks: 128
+      max_concurrent: 1
+  run:
+    cmd: bash .laiath/tasks/task-a/scenarios/scenario_a.sh scaled1
+  scenario: sessions H (class A), S (class B), F1-F5 fillers; turn 1 for H,S then set; 3 growing turns per session (2K prompt + follow-ups) sequentially against a 128-block pool until /v1/stats evictions
+    grows; verb A on H (refused) and on S (-> sym_a); 1 more pressure round; replay H and S turn-1 prompts at temperature 0 as the verbatim prefix of a next-turn continuation.
+  pass: 'SCENARIO PASS: evictions>0, H zero transitions, S never reaches state Z, S continuation replay restored from the lower tier AND served warm from the turn-1 boundary (sym_a == floor((L1-7)/512)*512,
+    plan.md F10), byte-exact vs cold reference'
+  baseline: n/a
+  evidence_required:
+  - pattern: MET_A [1-9]
+    why: real pool pressure occurred
+  - pattern: MET_B [1-9]
+    why: 'AC2 live: real reactive chain reached sym_a (reason=TOK_B, FIX3/FIX4)'
+  - pattern: sym_a=(?P<v>\d+)
+    why: operator knob honoured
+    expect:
+      value: 536870912
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:168
+  - pattern: MET_C (?P<v>\d+)
+    why: class A item never changed state
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:169
+  - pattern: MET_D (?P<v>\d+)
+    why: class B item never reached state Z
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:170
+  - pattern: MET_E source=TOK_A flag_a=true
+    why: restore from the lower tier, not a miss
+  - pattern: MET_F warm=true
+    why: 'restored state actually used: sym_a in the S replay window (not a cold recompute)'
+  - pattern: MET_G (?P<v>-?\d+)
+    why: 'turn-1 prefix recalled up to the last surviving snapshot: sym_a - floor((L1-7)/C)*C'
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:173
+  - pattern: MET_I (?P<v>-?\d+)
+    why: H turn-1 prefix reused up to the last surviving snapshot
+    expect:
+      value: 0
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:173
+  - pattern: sym_a source=LAIATH_KNOB_A value=(?P<v>\d+)
+    why: 'chunk knob honoured: snapshots at multiples of 512 make a warm turn-1 replay possible'
+    expect:
+      value: 512
+      tol_pct: 0
+    formula_ref: .laiath/tasks/task-a/plan.md:174
+  - pattern: MET_H warm=true
+    why: H served from device state, not recomputed
+  - pattern: SCENARIO PASS
+    why: driver verdict
+  acs:
+  - AC3
+  - AC2

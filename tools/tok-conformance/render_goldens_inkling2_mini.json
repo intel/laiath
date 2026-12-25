@@ -1,0 +1,98 @@
+[
+  {
+    "index": 0,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 1,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 2,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 3,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 4,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.1<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 5,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.2<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 6,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.7<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 7,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 8,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.99<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 9,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.99<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 10,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 11,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 12,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 13,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 14,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.1<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 15,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.2<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 16,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.7<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 17,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 18,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.99<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 19,
+    "rendered": "<|message_system|><|content_text|>Thinking effort level: 0.99<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|><|message_user|><|content_text|>Again.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 20,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.2<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 21,
+    "rendered": "<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 22,
+    "rendered": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Get the current weather for a location.\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"_city_name\":{\"description\":\"City name\",\"type\":\"string\"},\"_days\":{\"type\":\"integer\"},\"_include_forecast\":{\"type\":\"boolean\"},\"_unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"_city_name\"],\"type\":\"object\"},\"type\":\"function\"},{\"description\":\"Book a multi-city trip with passenger and pricing details.\",\"name\":\"book_trip\",\"parameters\":{\"properties\":{\"_budget\":{\"type\":\"number\"},\"_destinations\":{\"description\":\"Ordered list of destination cities\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"_passenger\":{\"properties\":{\"age\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"}},\"type\":\"object\"},\"_refundable\":{\"type\":\"boolean\"}},\"required\":[\"_destinations\",\"_passenger\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  },
+  {
+    "index": 23,
+    "rendered": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Get the current weather for a location.\",\"name\":\"get_weather\",\"parameters\":{\"properties\":{\"_city_name\":{\"description\":\"City name\",\"type\":\"string\"},\"_days\":{\"type\":\"integer\"},\"_include_forecast\":{\"type\":\"boolean\"},\"_unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"_city_name\"],\"type\":\"object\"},\"type\":\"function\"},{\"description\":\"Book a multi-city trip with passenger and pricing details.\",\"name\":\"book_trip\",\"parameters\":{\"properties\":{\"_budget\":{\"type\":\"number\"},\"_destinations\":{\"description\":\"Ordered list of destination cities\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"_passenger\":{\"properties\":{\"age\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"}},\"type\":\"object\"},\"_refundable\":{\"type\":\"boolean\"}},\"required\":[\"_destinations\",\"_passenger\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi.<|end_message|><|message_model|>"
+  }
+]

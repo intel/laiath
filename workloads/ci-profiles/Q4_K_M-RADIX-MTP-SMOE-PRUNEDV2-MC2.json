@@ -1,0 +1,12 @@
+{
+  "_comment": "mc=2 counterpart of Q4_K_M-RADIX-MTP-SMOE-PRUNEDV2, used by WL-17 (smoe-arena-mc2, suite=none, on-demand only) to exercise the SMOE prefill-arena's cross-session availability + coherence under --max-concurrent 2. max-ctx=16384 (not 32768): the WL-17 fixture is ~9.5K+512 tokens per session, and mc=2 auto-cushions the block pool 3x -- there is no need to reserve extra KV headroom the way the mc=1 WL-14 profile does, and doing so anyway would mask real arena memory pressure under concurrency behind spare KV slack. No --kv-cache-dtype turboquant_* flag here: the SMOE x TurboQuant combination is unvalidated, and this profile's purpose is isolating the mc=2 arena path, not confounding it with an orthogonal, separately-tracked precision axis -- KV stays bf16 (the default). Same gguf/model_id/model_dir/mtp_gguf as the mc=1 profile. The prefill-arena is now implied by --ssd-moe-enable (previously env-var-only via LAIATH_SMOE_PREFILL_ARENA=1, no dedicated CLI flag) -- no server_args change needed here since --ssd-moe-enable was already present.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 2 --max-ctx 16384 --ssd-moe-enable --ssd-pool-stats",
+  "clear_kv_cache": false,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36-pruned-v2",
+  "report_group": "SMoE",
+  "gguf": "Qwen36_35B-A3B-pruned-v2.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen36_35B-A3B-pruned-v2"
+}

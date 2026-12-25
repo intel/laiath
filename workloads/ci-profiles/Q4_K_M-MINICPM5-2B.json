@@ -1,0 +1,12 @@
+{
+  "_comment": "MiniCPM5-2B (arch llama) AR profile for the S1 quality session. --max-concurrent 1 (the llama arch serves one session until S3); --max-ctx 8192 mirrors the V03/V10-V13/V15 cases (V14/V17 launch 32768 and V18/V19 launch 131072 with their own argv). model_dir '.' because the GGUF sits directly under the model root on the GPU box ($LAIATH_MODEL_DIR).",
+  "server_args": "--max-concurrent 1 --max-ctx 8192 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": ".",
+  "report_model": "minicpm5",
+  "report_group": "AR",
+  "gguf": "MiniCPM5-2B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "MiniCPM5-2B-Q4_K_M"
+}

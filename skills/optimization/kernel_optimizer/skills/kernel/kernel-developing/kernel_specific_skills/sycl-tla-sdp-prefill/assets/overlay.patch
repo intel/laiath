@@ -1,0 +1,566 @@
+diff -ruN a/applications/flash_attention_v2/collective/xe_fmha_fwd_epilogue.hpp b/applications/flash_attention_v2/collective/xe_fmha_fwd_epilogue.hpp
+--- a/applications/flash_attention_v2/collective/xe_fmha_fwd_epilogue.hpp	2026-09-23 18:33:03.365103675 +0800
++++ b/applications/flash_attention_v2/collective/xe_fmha_fwd_epilogue.hpp	2026-09-23 18:33:03.369373556 +0800
+@@ -165,6 +165,28 @@
+ 
+     /* Tile output */
+     Tensor cO = make_identity_tensor(O.shape());          // (q,v)
++#if defined(X_SPLIT) && X_SPLIT
++    // O split over subgroups in v (X_SPLIT): FragA's VV stacking does not match the WG-wide
++    // O tile, so write each (Q, V_TILE) VV tile separately.
++    {
++      TiledCopyO copy_o{O};
++      auto thr_copy_o = copy_o.get_slice(thr_id);
++      constexpr int kVT = int(size<3>(FragA{}.shape()));
++      CUTLASS_PRAGMA_UNROLL
++      for (int VV = 0; VV < kVT; VV++) {
++        Tensor gO = local_tile(cO, select<0,1>(TileShapePV{}), make_coord(get<0>(blk_qv), VV));
++        auto tOrO = thr_copy_o.partition_sg_fragment_S(gO);
++        auto tOgO = thr_copy_o.partition_D(gO);
++        typename CollectiveMainloop::SingleFragA rA1;     // one VV tile as a subgroup fragment
++        auto rA_vv = rA(_,_,_,VV);
++        CUTLASS_PRAGMA_UNROLL
++        for (int i = 0; i < rA1.size(); i++) rA1(i) = rA_vv(i);
++        reorder(rA1, tOrO);
++        copy(copy_o, tOrO, tOgO);
++      }
++      return;
++    }
++#endif
+     Tensor gO = local_tile(cO, TileShapeO{}, blk_qv);     // (q,v)
+ 
+     /* Prepare slices */
+diff -ruN a/applications/flash_attention_v2/collective/xe_fmha_fwd_mainloop.hpp b/applications/flash_attention_v2/collective/xe_fmha_fwd_mainloop.hpp
+--- a/applications/flash_attention_v2/collective/xe_fmha_fwd_mainloop.hpp	2026-09-23 18:33:03.365120347 +0800
++++ b/applications/flash_attention_v2/collective/xe_fmha_fwd_mainloop.hpp	2026-09-23 18:33:03.369301984 +0800
+@@ -46,6 +46,45 @@
+ 
+ };
+ 
++
++#if defined(X_SPLIT) && X_SPLIT
++// X_SPLIT (head dim 256): SIMD1 transposed SLM block messages, as ESIMD slm_block_load/store.
++// 64 contiguous dwords <-> 4 GRFs (dword 16*r + lane in register r); addr = uniform SLM byte
++// offset. The address is copied into a GRF-aligned temporary inside the asm: IGC may pack
++// several scalar "rw.u" addresses into sub-registers (r4.1, ...), but a SIMD1 send reads
++// sub-register 0, so without the copy every message after the first uses a wrong address.
++namespace cutlass::fmha::collective::x_slm {
++// 8 rows x 16 lanes of bf16 bits: element j occupies words [16j, 16j+16) of the 4 GRFs, i.e.
++// the planar row-pair layout DPAS expects for 16-bit operands (no unpacking movs).
++using V8h = cute::intel::vector_t<uint16_t, 8>;
++using V2 = cute::intel::vector_t<uint32_t, 2>;
++CUTLASS_DEVICE void load64h(uint32_t addr, V8h& v) {
++#if defined(__SYCL_DEVICE_ONLY__)
++  asm volatile("{\n.decl XA v_type=G type=ud num_elts=1 align=GRF\nmov (M1_NM, 1) XA(0,0)<1> %1(0,0)<0;1,0>\n"
++               "lsc_load.slm (M1_NM, 1) %0:d32x64t flat[XA]:a32\n}\n" : "=rw"(v) : "rw.u"(addr));
++#endif
++}
++CUTLASS_DEVICE void store64h(uint32_t addr, V8h const& v) {
++#if defined(__SYCL_DEVICE_ONLY__)
++  asm volatile("{\n.decl XA v_type=G type=ud num_elts=1 align=GRF\nmov (M1_NM, 1) XA(0,0)<1> %0(0,0)<0;1,0>\n"
++               "lsc_store.slm (M1_NM, 1) flat[XA]:a32 %1:d32x64t\n}\n" :: "rw.u"(addr), "rw"(v));
++#endif
++}
++CUTLASS_DEVICE void load32(uint32_t addr, V2& v) {
++#if defined(__SYCL_DEVICE_ONLY__)
++  asm volatile("{\n.decl XA v_type=G type=ud num_elts=1 align=GRF\nmov (M1_NM, 1) XA(0,0)<1> %1(0,0)<0;1,0>\n"
++               "lsc_load.slm (M1_NM, 1) %0:d32x32t flat[XA]:a32\n}\n" : "=rw"(v) : "rw.u"(addr));
++#endif
++}
++CUTLASS_DEVICE void store32(uint32_t addr, V2 const& v) {
++#if defined(__SYCL_DEVICE_ONLY__)
++  asm volatile("{\n.decl XA v_type=G type=ud num_elts=1 align=GRF\nmov (M1_NM, 1) XA(0,0)<1> %0(0,0)<0;1,0>\n"
++               "lsc_store.slm (M1_NM, 1) flat[XA]:a32 %1:d32x32t\n}\n" :: "rw.u"(addr), "rw"(v));
++#endif
++}
++}  // namespace cutlass::fmha::collective::x_slm
++#endif
++
+ namespace cutlass::fmha::collective {
+ 
+ using namespace cute;
+@@ -158,7 +197,45 @@
+   using Params = Arguments;
+ 
+   // SLM data
++#if defined(X_SPLIT) && X_SPLIT
++  // X_SPLIT = G: groups of G subgroups share Q rows (oneDNN micro_sdpa / ESIMD rev256 layout
++  // for head dim 256). QK is split over KV (SG j of a group: 16-key column blocks j, j+G, ..),
++  // PV over the head dim, so the fp32 O accumulator is rows x HEAD_DIM/G per SG. Per KV block
++  // the group merges row block-maxima and exchanges P (bf16) through SLM; row sums stay per-SG
++  // partial (identical rescale history) and are merged at the end. Q is staged once in SLM.
++  static constexpr int kQSG = int(size<0>(SubgroupLayoutQK{}));     // row groups per WG
++  static constexpr int kGroup = int(size<1>(SubgroupLayoutQK{}));   // SGs per row group
++  static_assert(kGroup == X_SPLIT && int(size<2>(SubgroupLayoutQK{})) == 1, "X_SPLIT: SG layout (Q, G, 1)");
++  static constexpr int kSGs = int(SGPerWG{});
++  static constexpr int kTileQ = int(get<0>(TileShapeQK{}));
++  static constexpr int kTileK = int(get<1>(TileShapeQK{}));
++  // FragS = (8 rows, kMb row blocks, kOwnN 16-col blocks); PV's A fragment has the same
++  // (lane = key column, values = rows) layout as the full-row S C-fragment.
++  static constexpr int kMb = int(size<1>(FragS{}.shape()));
++  static constexpr int kOwnN = int(size<2>(FragS{}.shape()));
++  static constexpr int kNFull = kOwnN * kGroup;
++  static constexpr int kRowN = int(decltype(size(FragSRow{}))::value);   // row values per lane
++  static constexpr int kPVK = int(get<2>(TileShapePV{}));          // PV key chunk (P streamed from SLM)
++  static constexpr int kPVChunks = kTileK / kPVK;
++  static_assert(int(size<0>(FragS{}.shape())) == 8 && kRowN == 2, "X_SPLIT: 8-row DPAS atoms, 32 rows per SG");
++  static_assert(kPVChunks * kPVK == kTileK && kPVK % 16 == 0, "X_SPLIT: KV tile must be a multiple of the PV chunk");
++  // Q staged once per tile in MMA-A fragment order: [qsg][D step][8-element chunk] x 256 B.
++  using FragQ = decltype(TiledMMAQK{}.get_slice(0).partition_sg_fragment_A(
++                           make_identity_tensor(select<0,2>(TileShapeQK{}))));
++  static constexpr int kQChunks = int(sizeof(FragQ)) / 16;          // 8 bf16 per lane each
++  static constexpr int kDSteps = VTiles * int(get<1>(TileShapePV{})) / int(get<2>(TileShapeQK{}));
++  // Single buffers: the max barrier of block K+1 orders every P read of block K before the
++  // next P write, and the P barrier of block K orders every max read before the next write.
++  struct SharedStorage {
++    uint32_t bmax[kSGs][kRowN][intel::sg_size];                     // 128 B per SG
++    uint32_t pw[kQSG][kNFull][kMb][4][intel::sg_size];              // 256 B per (n, m)
++    ElementS bsum[kSGs][kRowN][intel::sg_size];
++    alignas(64) uint32_t q[kQSG][kDSteps][kQChunks][64];
++  };
++  SharedStorage* shared_ = nullptr;
++#else
+   struct SharedStorage {};
++#endif
+ 
+   Params params;
+ 
+@@ -166,7 +243,11 @@
+   // Methods
+   //
+ 
++#if defined(X_SPLIT) && X_SPLIT
++  FMHAFwdMainloop(Params const& params_, SharedStorage& s) : params(params_), shared_(&s) {}
++#else
+   FMHAFwdMainloop(Params const& params_, SharedStorage&) : params(params_) {}
++#endif
+ 
+   static constexpr
+   Params to_underlying_arguments(Arguments const &args, void * /* workspace */) {
+@@ -275,13 +356,18 @@
+ 
+     /* Create register fragments for MMA and copies */
+     auto tQrQ = thr_copy_q.partition_sg_fragment_D(gQ(_,_,0));
++    decltype(tQrQ) tQrQ_cached0;
+     auto tSrQ = thr_mma_qk.partition_sg_fragment_A(gQ(_,_,0));
+ 
+     auto tKrK = thr_copy_k.partition_sg_fragment_D(gK(_,_,0,0));
+     auto tSrK = thr_mma_qk.partition_sg_fragment_B(gK(_,_,0,0));
+ 
+     auto tSrS = thr_mma_qk.partition_sg_fragment_C(cP);
++#if defined(X_SPLIT) && X_SPLIT
++    auto tArP = thr_mma_pv.partition_sg_fragment_A(make_identity_tensor(select<0,2>(TileShapePV{})));  // one PV key chunk
++#else
+     auto tArP = thr_mma_pv.partition_sg_fragment_A(cP);
++#endif
+ 
+     auto tVrV = thr_copy_v.partition_sg_fragment_D(gV_split(_,_,0,0));
+     auto tArV = thr_mma_pv.partition_sg_fragment_B(gV_split(_,_,0,0));
+@@ -310,6 +396,9 @@
+     for (int D = 0; D < size<3>(pQgQ); D++) {
+       prefetch(prefetch_q, pQgQ(_,_,_,D));
+     }
++#if !(defined(X_SPLIT) && X_SPLIT)
++    copy(copy_q, tQgQ(_,_,_,0), tQrQ_cached0);
++#endif
+     for (int D = 0; D < size<4>(pKgK); D++) {
+       CUTLASS_PRAGMA_UNROLL
+       for (int K = 0; K < Stages; K++) {
+@@ -334,8 +423,166 @@
+     /* Check if */
+     bool check_remainder_k = (seq_len % get<1>(TileShapeQK{}) != 0);
+ 
++#if defined(X_SPLIT) && X_SPLIT
++    static_assert(!CachedKV, "X_SPLIT: non-cached KV only (paged/cached: adjust K/V addressing)");
++    // sub-group id from the SG builtin so IGC treats it (and the SLM addresses) as uniform
++    const int x_sg = int(get_sub_group().get_group_linear_id());
++    const int x_lane = int(get_sub_group().get_local_linear_id());
++    const int x_qsg = x_sg % kQSG;                        // row group (shared by the G SGs)
++    const int x_j = x_sg / kQSG;                          // KV slice (QK) / head-dim slice (PV)
++    const uint32_t x_pw_base = cast_smem_ptr_to_uint(&shared_->pw[x_qsg][0][0][0][0]);
++    const uint32_t x_bmax_base = cast_smem_ptr_to_uint(&shared_->bmax[0][0][0]);
++    const uint32_t x_q_base = cast_smem_ptr_to_uint(&shared_->q[x_qsg][0][0][0]);
++    static_assert(is_same_v<decltype(tSrQ), FragQ>, "X_SPLIT: Q fragment type");
++
++    /* Stage the WG's Q tile in SLM, in MMA-A fragment order (SG j stages D steps j, j+G, ..) */
++    for (int D = x_j; D < kDSteps; D += kGroup) {
++      copy(copy_q, tQgQ(_,_,_,D), tQrQ);
++      reorder(tQrQ, tSrQ);
++      CUTLASS_PRAGMA_UNROLL
++      for (int j = 0; j < kQChunks; j++)
++        x_slm::store64h(x_q_base + (D * kQChunks + j) * 256, *reinterpret_cast<x_slm::V8h*>(&tSrQ(8 * j)));
++    }
++    sycl::group_barrier(get_work_group<3>());
++
++    /* S += Q K^T over D steps [d0, d1): Q from SLM, K from global, K prefetched one step
++       ahead (into the next block past the last step) */
++    auto qk_steps = [&](FragS& S, int Kb, auto d0, auto d1) {
++      CUTLASS_PRAGMA_UNROLL
++      for (int D = decltype(d0)::value; D < decltype(d1)::value; D++) {
++        if (D + 1 < kDSteps) prefetch(prefetch_k, pKgK(_,_,_,Kb,D + 1));
++        else prefetch(prefetch_k, pKgK(_,_,_,Kb + 1,D + 1 - kDSteps));
++        CUTLASS_PRAGMA_UNROLL
++        for (int j = 0; j < kQChunks; j++)
++          x_slm::load64h(x_q_base + (D * kQChunks + j) * 256, *reinterpret_cast<x_slm::V8h*>(&tSrQ(8 * j)));
++        copy(copy_k, tKgK(_,_,_,Kb,D), tKrK);
++        reorder(tKrK, tSrK);
++        cute::gemm(mma_qk, tSrQ, tSrK, S);
++      }
++    };
++    // FragS element i = v + 8*(m + kMb*t): row = v + 8m of this SG's contiguous rows,
++    // col = lane + 16*(j + G*t) of the KV tile. Plain index math (identity-tensor coordinates
++    // get hoisted by IGC and cost ~30 GRFs).
++    const int x_row0 = get<0>(blk_qv) * kTileQ + x_qsg * (8 * kMb);
++    auto mask = [&](FragS& S, int Kb) {
++      const bool diag = CausalMask && (Kb >= total_blk - kTileQ / kTileK);
++      const bool rem = check_remainder_k && Kb == total_blk - 1;
++      if (diag || rem) {
++        CUTLASS_PRAGMA_UNROLL
++        for (int t = 0; t < kOwnN; t++) {
++          const int col = Kb * kTileK + x_lane + 16 * (x_j + kGroup * t);
++          CUTLASS_PRAGMA_UNROLL
++          for (int m = 0; m < kMb; m++)
++            CUTLASS_PRAGMA_UNROLL
++            for (int v = 0; v < 8; v++) {
++              const int row = x_row0 + v + 8 * m;
++              bool masked = col >= seq_len;
++              if constexpr (CausalMask)
++                masked = masked || (col - seq_len_kv_cache - full_tile_offset > row - discard_seq_coord);
++              if (masked) S(v + 8 * (m + kMb * t)) = ElementS(-INFINITY);
++            }
++        }
++      }
++    };
++    /* One KV block, software-pipelined across blocks: the Q*K MMAs of block K+1 are issued
++       between the split-barrier arrive/wait pairs of block K's max and P exchanges, so XMX
++       stays busy while the workgroup synchronizes. */
++    constexpr int kDH = kDSteps / 2;
++    auto body = [&](FragS& Sc, FragS& Sn, int Kb) {
++      CUTLASS_PRAGMA_UNROLL
++      for (int VV = 0; VV < VTiles; VV++)
++        prefetch(prefetch_v, pVgV(_,_,_,VV,Kb * kPVChunks));
++      const bool has_next = Kb + 1 < blk_k1;
++      mask(Sc, Kb);
++      /* (1) local row max -> SLM, arrive */
++      auto tS_bmax = reduce<1>(Sc, sycl::maximum{});
++      {
++        x_slm::V2 bm;
++        bm[0] = sycl::bit_cast<uint32_t>(tS_bmax(0)); bm[1] = sycl::bit_cast<uint32_t>(tS_bmax(1));
++        x_slm::store32(x_bmax_base + x_sg * 128, bm);
++      }
++      barrier_arrive(ScopeWorkgroup, SemanticsRelease | SemanticsWGMemory);
++      /* (2) first half of the next block's Q*K */
++      if (has_next) { clear(Sn); qk_steps(Sn, Kb + 1, Int<0>{}, Int<kDH>{}); }
++      barrier_wait(ScopeWorkgroup, SemanticsAcquire | SemanticsWGMemory);
++      /* (3) group-merged max, exp, P (bf16) -> SLM, arrive */
++      {
++        x_slm::V2 bm;
++        ElementS m0 = ElementS(-INFINITY), m1 = ElementS(-INFINITY);
++        CUTLASS_PRAGMA_UNROLL
++        for (int j = 0; j < kGroup; j++) {
++          x_slm::load32(x_bmax_base + (x_qsg + j * kQSG) * 128, bm);
++          m0 = sycl::max(m0, sycl::bit_cast<ElementS>(bm[0]));
++          m1 = sycl::max(m1, sycl::bit_cast<ElementS>(bm[1]));
++        }
++        tS_bmax(0) = m0; tS_bmax(1) = m1;
++      }
++      bool needs_rescale;
++      auto rescale = softmax_finish(Kb == blk_k0, Sc, tA_max, tA_sum, needs_rescale, tS_bmax);
++      CUTLASS_PRAGMA_UNROLL
++      for (int t = 0; t < kOwnN; t++)
++        CUTLASS_PRAGMA_UNROLL
++        for (int m = 0; m < kMb; m++) {
++          x_slm::V8h pk;
++          CUTLASS_PRAGMA_UNROLL
++          for (int v = 0; v < 8; v++)
++            pk[v] = sycl::bit_cast<uint16_t>(cutlass::bfloat16_t(Sc(v + 8 * (m + kMb * t))));
++          x_slm::store64h(x_pw_base + ((x_j + kGroup * t) * kMb + m) * 256, pk);
++        }
++      barrier_arrive(ScopeWorkgroup, SemanticsRelease | SemanticsWGMemory);
++      /* (4) second half of the next block's Q*K */
++      if (has_next) qk_steps(Sn, Kb + 1, Int<kDH>{}, Int<kDSteps>{});
++      barrier_wait(ScopeWorkgroup, SemanticsAcquire | SemanticsWGMemory);
++      /* (5) O += P V over key chunks: P chunk from SLM straight into tArP, V from global
++         (prefetched one chunk ahead); fp32 accumulate, rescale fused into the first chunk */
++      CUTLASS_PRAGMA_UNROLL
++      for (int c = 0; c < kPVChunks; c++) {
++        if (c + 1 < kPVChunks) {
++          CUTLASS_PRAGMA_UNROLL
++          for (int VV = 0; VV < VTiles; VV++)
++            prefetch(prefetch_v, pVgV(_,_,_,VV,Kb * kPVChunks + c + 1));
++        }
++        CUTLASS_PRAGMA_UNROLL
++        for (int n = 0; n < kPVK / 16; n++)
++          CUTLASS_PRAGMA_UNROLL
++          for (int m = 0; m < kMb; m++)
++            x_slm::load64h(x_pw_base + ((c * (kPVK / 16) + n) * kMb + m) * 256,
++                           *reinterpret_cast<x_slm::V8h*>(&tArP(8 * (m + kMb * n))));
++        CUTLASS_PRAGMA_UNROLL
++        for (int VV = 0; VV < VTiles; VV++) {
++          copy(copy_v, tVgV(_,_,_,VV,Kb * kPVChunks + c), tVrV);
++          reorder(tVrV, tArV);
++          if (c == 0 && needs_rescale) {
++            CUTLASS_PRAGMA_UNROLL
++            for (int i = 0; i < tArA.size() / VTiles; i++)
++              tArA(_,_,_,VV)(i) *= broadcast<0>(rescale, tArA, i);
++          }
++          cute::gemm(mma_pv, tArP, tArV, tArA(_,_,_,VV));
++        }
++      }
++    };
++    FragS tS0, tS1;
++    clear(tS0);
++    qk_steps(tS0, blk_k0, Int<0>{}, Int<kDSteps>{});
++    for (int K = blk_k0; K < blk_k1; K += 2) {        // unrolled by 2: S buffers stay in registers
++      body(tS0, tS1, K);
++      if (K + 1 < blk_k1) body(tS1, tS0, K + 1);
++    }
++
++    /* merge the per-SG partial row sums of the group */
++    CUTLASS_PRAGMA_UNROLL
++    for (int i = 0; i < kRowN; i++) shared_->bsum[x_sg][i][x_lane] = tA_sum(i);
++    sycl::group_barrier(get_work_group<3>());
++    CUTLASS_PRAGMA_UNROLL
++    for (int i = 0; i < kRowN; i++) {
++      ElementS t = 0;
++      CUTLASS_PRAGMA_UNROLL
++      for (int j = 0; j < kGroup; j++) t += shared_->bsum[x_qsg + j * kQSG][i][x_lane];
++      tA_sum(i) = t;
++    }
++#else
+     /* Main loop body */
+-    auto mainloop_body = [&](auto cached_k, int K,
++    auto mainloop_body = [&](auto cached_k, auto may_mask, int K,
+                             auto& copy_k_cur, auto& copy_v_cur,
+                             auto& prefetch_v_cur, auto& tKgK_cur,
+                             auto& tVgV_cur, auto& pVgV_cur) {
+@@ -353,26 +600,45 @@
+         k_idx = K - kblocks_cache;
+       }
+ 
++      /* Start V fetch before Q*K so its latency overlaps GEMM 1. */
++      CUTLASS_PRAGMA_UNROLL
++      for (int VV = 0; VV < VTiles; VV++) {
++        prefetch(prefetch_v_cur, pVgV_cur(_,_,_,VV,k_idx));
++      }
++
+       /* GEMM 1: S = K * Q */
+       clear(tSrS);
++#if defined(X_D_UNROLL) && X_D_UNROLL
++      // Compile-time head-dim step count (head_size_qk == VTiles * V_TILE, checked by the host
++      // wrapper) so IGC fully unrolls GEMM1. X_D_UNROLL=2 restricts it to the causal instantiation.
++      constexpr bool x_unroll_d = (X_D_UNROLL == 1) || CausalMask;
++      constexpr int x_dsteps_ct = VTiles * int(get<1>(TileShapePV{})) / int(get<2>(TileShapeQK{}));
++      const int x_dsteps = x_unroll_d ? x_dsteps_ct : int(size<4>(tKgK));
++#else
++      const int x_dsteps = size<4>(tKgK);
++#endif
+       CUTLASS_PRAGMA_UNROLL
+-      for (int D = 0; D < size<4>(tKgK); D++) {
+-        copy(copy_q, tQgQ(_,_,_,D), tQrQ);
++      for (int D = 0; D < x_dsteps; D++) {
++        if (D == 0) {
++          reorder(tQrQ_cached0, tSrQ);
++        } else {
++          copy(copy_q, tQgQ(_,_,_,D), tQrQ);
++          reorder(tQrQ, tSrQ);
++        }
+         copy(copy_k_cur, tKgK_cur(_,_,_,k_idx,D), tKrK);
+-        reorder(tQrQ, tSrQ);
+         reorder(tKrK, tSrK);
+ 
+         cute::gemm(mma_qk, tSrQ, tSrK, tSrS);
+       }
+ 
+-      /* V prefetch for GEMM 2 */
+-      CUTLASS_PRAGMA_UNROLL
+-      for (int VV = 0; VV < VTiles; VV++) {
+-        prefetch(prefetch_v_cur, pVgV_cur(_,_,_,VV,k_idx));
+-      }
+       /* Causal masking - only in non-cache mode */
+-      if constexpr (!is_cache && CausalMask) {
++      if constexpr (!is_cache && CausalMask && decltype(may_mask)::value) {
++#if defined(X_CAUSAL_WG_UNIFORM) && X_CAUSAL_WG_UNIFORM
++        // diagonal may span the last Q_TILE/KV_TILE blocks for the WG's first subgroups
++        if (K >= total_blk - get<0>(TileShapeQK{}) / get<1>(TileShapeQK{})) {
++#else
+         if (K == total_blk - 1) {
++#endif
+           // Need to get global col and row indices to mask the elements
+           Tensor cPgP = make_identity_tensor(make_shape(seq_len, seq_len));
+           Tensor gP = local_tile(cPgP, take<0,2>(TileShapeQK{}), make_coord(get<0>(blk_qv), K));
+@@ -388,24 +654,28 @@
+         }
+       }
+       /* k masking for remainder tiles */
+-      if constexpr (!is_cache) {
++      if constexpr (!is_cache && decltype(may_mask)::value) {
+         if (check_remainder_k && K == total_blk - 1) {
+-          FragSRow k_rem_mask;
+-          int k_val = get<0>(tKgK_cur(0,0,0,k_idx,0)) + kblocks_cache * get<1>(TileShapeQK{});
+-          int k = k_val + get_sub_group().get_local_id()[0];
+-          CUTLASS_PRAGMA_UNROLL
+-          for (int i = 0; i < k_rem_mask.size(); i++, k += intel::sg_size) {
+-            k_rem_mask(i) = (k < seq_len) ? ElementS(sycl::nan(0u)) : ElementS(-INFINITY);
+-          }
++          Tensor cPgP = make_identity_tensor(make_shape(seq_len, seq_len));
++          Tensor gP = local_tile(
++              cPgP, take<0,2>(TileShapeQK{}),
++              make_coord(get<0>(blk_qv), K));
++          auto cS_thread = thr_mma_qk.partition_C(gP);
+           CUTLASS_PRAGMA_UNROLL
+-          for (int i = 0; i < tSrS.size(); i++) {
+-            tSrS(i) = sycl::fmin(tSrS(i), broadcast<1>(k_rem_mask, tSrS, i));
++          for (int i = 0; i < tSrS.size(); ++i) {
++            int col_idx = get<1>(cS_thread(i));
++            if (col_idx >= seq_len) {
++              tSrS(i) = ElementS(-INFINITY);
++            }
+           }
+         }
+       }
+ 
+       /* Apply softmax and scaling (tA rescaling fused into GEMM2 VTile loop) */
+-      auto rescale = softmax(K == blk_k0, tSrS, tA_max, tA_sum);
++      bool h3_subgroup_needs_rescale;
++      auto rescale = softmax(
++          K == blk_k0, tSrS, tA_max, tA_sum,
++          h3_subgroup_needs_rescale);
+       reorder(tSrS, tArP);
+ 
+       /* GEMM 2: A += P * V, split in v dimension.
+@@ -414,7 +684,7 @@
+       for (int VV = 0; VV < VTiles; VV++) {
+         copy(copy_v_cur, tVgV_cur(_,_,_,VV,k_idx), tVrV);
+         reorder(tVrV, tArV);
+-        if (K != blk_k0) {
++        if (h3_subgroup_needs_rescale) {
+           CUTLASS_PRAGMA_UNROLL
+           for (int i = 0; i < tArA.size() / VTiles; i++)
+             tArA(_,_,_,VV)(i) *= broadcast<0>(rescale, tArA, i);
+@@ -449,7 +719,7 @@
+     /* Main loop, blocked in k. */
+     if constexpr (CachedKV) {
+       for (int K = blk_k0; K < kblocks_cache; K++) {
+-        mainloop_body(std::bool_constant<true>{}, K,
++        mainloop_body(std::bool_constant<true>{}, std::bool_constant<true>{}, K,
+                       copy_k_cache, copy_v_cache,
+                       prefetch_v_cache, tKgK_cache,
+                       tVgV_cache, pVgV_cache);
+@@ -457,30 +727,84 @@
+     }
+ 
+     for (int K = (blk_k0 > kblocks_cache ? blk_k0 : kblocks_cache); K < blk_k1; K++) {
+-      mainloop_body(std::bool_constant<false>{}, K,
++      mainloop_body(std::bool_constant<false>{}, std::bool_constant<true>{}, K,
+                     copy_k, copy_v,
+                     prefetch_v, tKgK,
+                     tVgV, pVgV);
+     }
++#endif  // X_SPLIT
+   }
+ 
++#if defined(X_SPLIT) && X_SPLIT
++  // Blocked softmax step given the (group-merged) row block maxima.
++  CUTLASS_DEVICE
++  FragSRow
++  softmax_finish(bool first_block, FragS& tS, FragSRow& tS_max, FragSRow& tS_sum,
++                 bool& subgroup_needs_rescale, FragSRow const& tS_bmax) {
++    FragSRow rescale;
++    bool local_max_unchanged = true;
++    CUTLASS_PRAGMA_UNROLL
++    for (int i = 0; i < tS_max.size(); i++) {
++      ElementS new_max = sycl::max(tS_max(i), params.scale * tS_bmax(i));
++      rescale(i) = tS_max(i) - new_max;
++      local_max_unchanged = local_max_unchanged && (rescale(i) == ElementS(0));
++      tS_max(i) = new_max;
++    }
++    bool subgroup_max_unchanged = sycl::all_of_group(
++        sycl::ext::oneapi::this_work_item::get_sub_group(), local_max_unchanged);
++    subgroup_needs_rescale = !first_block && !subgroup_max_unchanged;
++    if (subgroup_needs_rescale) {
++      CUTLASS_PRAGMA_UNROLL
++      for (int i = 0; i < rescale.size(); i++) rescale(i) = sycl::native::exp2(rescale(i));
++    } else {
++      fill(rescale, ElementS(1));
++    }
++    CUTLASS_PRAGMA_UNROLL
++    for (int i = 0; i < tS.size(); i++)
++      tS(i) = sycl::native::exp2(params.scale * tS(i) - broadcast<0>(tS_max, tS, i));
++    if (subgroup_needs_rescale) {
++      CUTLASS_PRAGMA_UNROLL
++      for (int i = 0; i < tS_sum.size(); i++) tS_sum(i) *= rescale(i);
++    }
++    auto tS_bsum = reduce<1>(tS, sycl::plus<void>{});
++    CUTLASS_PRAGMA_UNROLL
++    for (int i = 0; i < tS_sum.size(); i++) tS_sum(i) += tS_bsum(i);
++    return rescale;
++  }
++#endif
++
+   // Single step of blocked softmax.
+   CUTLASS_DEVICE
+   FragSRow
+-  softmax(bool       first_block, // First softmax block?
+-          FragS    & tS,          // Softmax src/dst block
+-          FragSRow & tS_max,      // Softmax row-wise max accumulator
+-          FragSRow & tS_sum) {    // Softmax row-wise sum accumulator
++  softmax(bool       first_block,             // First softmax block?
++          FragS    & tS,                      // Softmax src/dst block
++          FragSRow & tS_max,                  // Row-wise max accumulator
++          FragSRow & tS_sum,                  // Row-wise sum accumulator
++          bool     & subgroup_needs_rescale) {
+     /* Compute row-wise maxima for this block */
+     auto tS_bmax = reduce<1>(tS, sycl::maximum{});
+ 
+     FragSRow rescale;
++    bool local_max_unchanged = true;
+     CUTLASS_PRAGMA_UNROLL
+     for (int i = 0; i < tS_max.size(); i++) {
+       ElementS new_max = sycl::max(tS_max(i), params.scale * tS_bmax(i));
+-      rescale(i) = sycl::native::exp2(tS_max(i) - new_max);
++      rescale(i) = tS_max(i) - new_max;
++      local_max_unchanged =
++          local_max_unchanged && (rescale(i) == ElementS(0));
+       tS_max(i) = new_max;
+     }
++    bool subgroup_max_unchanged = sycl::all_of_group(
++        sycl::ext::oneapi::this_work_item::get_sub_group(),
++        local_max_unchanged);
++    subgroup_needs_rescale = !first_block && !subgroup_max_unchanged;
++    if (subgroup_needs_rescale) {
++      CUTLASS_PRAGMA_UNROLL
++      for (int i = 0; i < rescale.size(); i++)
++        rescale(i) = sycl::native::exp2(rescale(i));
++    } else {
++      fill(rescale, ElementS(1));
++    }
+ 
+     /* Scale S and subtract maxima, then exponentiate */
+     CUTLASS_PRAGMA_UNROLL
+@@ -488,7 +812,7 @@
+       tS(i) = sycl::native::exp2(params.scale * tS(i) - broadcast<0>(tS_max, tS, i));
+ 
+     /* Rescale existing S sums */
+-    if (!first_block) {
++    if (subgroup_needs_rescale) {
+       CUTLASS_PRAGMA_UNROLL
+       for (int i = 0; i < tS_sum.size(); i++) {
+         tS_sum(i) *= rescale(i);
+diff -ruN a/applications/flash_attention_v2/kernel/xe_fmha_fwd_kernel.hpp b/applications/flash_attention_v2/kernel/xe_fmha_fwd_kernel.hpp
+--- a/applications/flash_attention_v2/kernel/xe_fmha_fwd_kernel.hpp	2026-09-23 18:33:03.365298112 +0800
++++ b/applications/flash_attention_v2/kernel/xe_fmha_fwd_kernel.hpp	2026-09-23 18:33:03.369455247 +0800
+@@ -221,7 +221,13 @@
+       auto offset = cute::min(seq_len_qo, seq_len_kv);
+       auto discard_seq_coord = seq_len_qo - offset;
+       auto full_tile_offset = seq_len_kv - offset;
++#if defined(X_CAUSAL_WG_UNIFORM) && X_CAUSAL_WG_UNIFORM
++      // WG-uniform causal bound: every subgroup runs to the tile's last row, so the
++      // per-iteration workgroup split barrier sees matching arrive/wait counts.
++      int seq_coord = cute::min(seq_len_qo, (blk_q * get<0>(TileShapeQK{}) + get<0>(TileShapeQK{}) - q_sg_tile));
++#else
+       int seq_coord = cute::min(seq_len_qo, (blk_q * get<0>(TileShapeQK{}) + q_offset_sg));
++#endif
+ 
+       if (CollectiveMainloop::CausalMask && seq_coord < discard_seq_coord) continue;
+       const int seq_len_new = CollectiveMainloop::CausalMask ? full_tile_offset + cute::min(seq_len_kv, seq_coord - discard_seq_coord) + q_sg_tile : seq_len_kv;

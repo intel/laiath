@@ -1,0 +1,467 @@
+{
+ "schema": "laiath.injection-budget/v1",
+ "note": "Numbers are fixture values measured by core_gates/test_injection_budget.py (a floor: live hooks reading git or ledger state add more). Caps are measured + small headroom rounded up to 500. Never loosen: a raise needs a new changelog entry whose totals equal the new totals. Design: docs/harness/hook-injection-methodology.md section 4.",
+ "targets": {
+  "startup": 17000,
+  "resume": 6000,
+  "always_loaded": 80000
+ },
+ "totals": {
+  "startup": 26000,
+  "resume": 12000,
+  "clear": 26000,
+  "compact": 26000,
+  "subagent-first": 12000,
+  "subagent-next": 12000
+ },
+ "hooks": [
+  {
+   "hook": "session-start.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "startup"
+    ]
+   },
+   "max_chars": 4500,
+   "fires": "each-start",
+   "placement": "P1",
+   "priority": 2,
+   "owner": "workflow",
+   "shed": "pointer",
+   "verified_by": "core_gates/test_session_start_size.py"
+  },
+  {
+   "hook": "inject-workflow-context.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "startup"
+    ]
+   },
+   "max_chars": 8500,
+   "fires": "each-start",
+   "placement": "P2",
+   "priority": 4,
+   "owner": "workflow",
+   "shed": "pointer",
+   "verified_by": "core_gates/test_session_start_size.py"
+  },
+  {
+   "hook": "inject-workflow-digest.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "startup"
+    ]
+   },
+   "max_chars": 2000,
+   "fires": "each-start",
+   "placement": "P0",
+   "priority": 1,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_workflow_digest_hook.py"
+  },
+  {
+   "hook": "inject-guidelines-context.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "startup"
+    ]
+   },
+   "max_chars": 6000,
+   "fires": "each-start",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "workflow",
+   "shed": "pointer",
+   "verified_by": "core_gates/test_session_start_size.py"
+  },
+  {
+   "hook": "inject-task-learnings.py",
+   "events": {
+    "SessionStart": [
+     "compact",
+     "resume",
+     "startup"
+    ]
+   },
+   "max_chars": 8500,
+   "fires": "each-start",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_inject_task_learnings.py"
+  },
+  {
+   "hook": "inject-validation-status.py",
+   "events": {
+    "SessionStart": [
+     "compact"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "each-start",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "validation",
+   "shed": "none",
+   "verified_by": "core_gates/test_session_start_sidechain_compact.py"
+  },
+  {
+   "hook": "inject-subtasks-ledger.py",
+   "events": {
+    "SessionStart": [
+     "compact"
+    ]
+   },
+   "max_chars": 6000,
+   "fires": "each-start",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "validation",
+   "shed": "none",
+   "verified_by": "core_gates/test_context_injection_limits.py"
+  },
+  {
+   "hook": "option-pipeline-conduct.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "fork",
+     "resume",
+     "startup"
+    ],
+    "SubagentStart": [
+     "*"
+    ]
+   },
+   "max_chars": 7000,
+   "fires": "per-subagent",
+   "placement": "P0",
+   "priority": 1,
+   "owner": "decisions",
+   "shed": "none",
+   "verified_by": "core_gates/test_context_injection_limits.py"
+  },
+  {
+   "hook": "rule-card.py",
+   "events": {
+    "PostToolUse": [
+     "Agent"
+    ],
+    "SessionStart": [
+     "clear",
+     "compact",
+     "fork",
+     "resume",
+     "startup"
+    ],
+    "SubagentStart": [
+     "*"
+    ]
+   },
+   "max_chars": 5500,
+   "fires": "per-subagent",
+   "placement": "P0",
+   "priority": 1,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_rule_card.py"
+  },
+  {
+   "hook": "kill-switch-notice.py",
+   "events": {
+    "SessionStart": [
+     "clear",
+     "compact",
+     "fork",
+     "resume",
+     "startup"
+    ],
+    "UserPromptSubmit": [
+     "*"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P1",
+   "priority": 2,
+   "owner": "claims",
+   "shed": "none",
+   "verified_by": "claim_audit/test_kill_switch_notice.py"
+  },
+  {
+   "hook": "phase-audit-enforcer.py",
+   "events": {
+    "PostToolUse": [
+     "*"
+    ],
+    "UserPromptSubmit": [
+     "*"
+    ]
+   },
+   "max_chars": 8500,
+   "fires": "per-event",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_silent_pass.py"
+  },
+  {
+   "hook": "claim-handback-ledger.py",
+   "events": {
+    "PostToolUse": [
+     "Agent"
+    ],
+    "UserPromptSubmit": [
+     "*"
+    ]
+   },
+   "max_chars": 8500,
+   "fires": "per-event",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "claims",
+   "shed": "none",
+   "verified_by": "claim_audit/test_claim_audit_mode.py"
+  },
+  {
+   "hook": "option-pipeline-auq.py",
+   "events": {
+    "PostToolUse": [
+     "AskUserQuestion"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "decisions",
+   "shed": "none",
+   "verified_by": "claim_audit/test_claim_bypass_approval.py"
+  },
+  {
+   "hook": "claim-bypass-approval.py",
+   "events": {
+    "PostToolUse": [
+     "AskUserQuestion"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P1",
+   "priority": 3,
+   "owner": "claims",
+   "shed": "none",
+   "verified_by": "claim_audit/test_claim_bypass_approval.py"
+  },
+  {
+   "hook": "bg-idle-notice.py",
+   "events": {
+    "PostToolUse": [
+     "*"
+    ]
+   },
+   "max_chars": 700,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "hooks",
+   "shed": "none",
+   "verified_by": "core_gates/test_bg_idle_notice.py"
+  },
+  {
+   "hook": "hook-compile-check.py",
+   "events": {
+    "PostToolUse": [
+     "Write|Edit|MultiEdit|NotebookEdit|Bash|Task|Agent"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "hooks",
+   "shed": "none",
+   "verified_by": "core_gates/test_silent_pass.py"
+  },
+  {
+   "hook": "post-code-review-reminder.py",
+   "events": {
+    "PostToolUse": [
+     "Edit",
+     "Write"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "test_post_reminder_hooks.py"
+  },
+  {
+   "hook": "post-test-marker-reminder.py",
+   "events": {
+    "PostToolUse": [
+     "Edit",
+     "Write"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "test_post_reminder_hooks.py"
+  },
+  {
+   "hook": "check-doc-tier.py",
+   "events": {
+    "PostToolUse": [
+     "Edit",
+     "MultiEdit",
+     "Write"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "docs",
+   "shed": "none",
+   "verified_by": "core_gates/test_check_doc_tier.py"
+  },
+  {
+   "hook": "post-task-done-audit-reminder.py",
+   "events": {
+    "PostToolUse": [
+     "TaskUpdate"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_find_repo_root_worktree.py"
+  },
+  {
+   "hook": "post-testset-lint.py",
+   "events": {
+    "PostToolUse": [
+     "Write|Edit|MultiEdit"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "validation",
+   "shed": "none",
+   "verified_by": "test_hook_errors.py"
+  },
+  {
+   "hook": "post-step-done-audit-reminder.py",
+   "events": {
+    "PostToolUse": [
+     "TodoWrite"
+    ]
+   },
+   "max_chars": 4000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "workflow",
+   "shed": "none",
+   "verified_by": "core_gates/test_find_repo_root_worktree.py"
+  }
+ ],
+ "always_loaded": {
+  "total_max_chars": 111000,
+  "files": [
+   {
+    "file": "CLAUDE.md",
+    "max_chars": 57000
+   },
+   {
+    "file": "AGENTS.md",
+    "max_chars": 23500
+   },
+   {
+    "file": ".claude/rules/behavioral-guidelines.md",
+    "max_chars": 12500
+   },
+   {
+    "file": ".claude/rules/environment-and-shell.md",
+    "max_chars": 12000
+   },
+   {
+    "file": ".claude/rules/validation-and-fix-loop.md",
+    "max_chars": 6000
+   }
+  ]
+ },
+ "non_injecting": [
+  "claim-seal-key-provision.py",
+  "enable_laiath_telemetry.py",
+  "post-submodule-sync.py",
+  "post-step-k-skill-reminder.py",
+  "subtask-run-bind.py",
+  "run-registry-record.py"
+ ],
+ "changelog": [
+  {
+   "date": "2026-12-22",
+   "note": "Adoption: freezes the measured volume (no text changed).",
+   "totals": {
+    "startup": 26000,
+    "resume": 12000,
+    "clear": 26000,
+    "compact": 26000,
+    "subagent-first": 12000,
+    "subagent-next": 12000
+   },
+   "always_loaded_total": 117000
+  },
+  {
+   "date": "2026-12-24",
+   "note": "Tightening: path-scoped rules files leave the always-loaded total (hooks-governance counted 6542 chars it never loads at start); no hook text changed.",
+   "totals": {
+    "startup": 26000,
+    "resume": 12000,
+    "clear": 26000,
+    "compact": 26000,
+    "subagent-first": 12000,
+    "subagent-next": 12000
+   },
+   "always_loaded_total": 111000
+  }
+ ],
+ "path_scoped": {
+  "note": "Rules files with `paths:` frontmatter load only when a matching file is read or edited; they are capped per file and are not part of the always-loaded total.",
+  "files": [
+   {
+    "file": ".claude/rules/hooks-governance.md",
+    "max_chars": 7000
+   },
+   {
+    "file": ".claude/rules/instruction-file-edits.md",
+    "max_chars": 4000
+   }
+  ]
+ }
+}

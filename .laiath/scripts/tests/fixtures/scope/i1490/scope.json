@@ -1,0 +1,1524 @@
+{
+  "conclusions": {
+    "must_do": [
+      {
+        "component": "C1",
+        "name": "Blocking prerequisite: KV pool allocator platform dispatch (device-only VRAM on DiscreteVRAM)",
+        "deliverables": [
+          {
+            "id": "D1",
+            "what": "Verify whether KV pool gpu.alloc sites in shared_kv_backing.rs dispatch on GpuDevice::platform_kind() (code read shows they do not)"
+          },
+          {
+            "id": "D2",
+            "what": "Make KV pool (incl. quantized KV + scale) allocations genuinely device-only on DiscreteVRAM, following DeviceArena's platform dispatch"
+          }
+        ]
+      },
+      {
+        "component": "C2",
+        "name": "Host-RAM tier (Tier::HostResident) with pinned host store, dGPU-gated",
+        "deliverables": [
+          {
+            "id": "D3",
+            "what": "Add a 3rd (host-RAM) tier: Tier::HostResident between Resident/Backed and OnDisk in radix.rs"
+          },
+          {
+            "id": "D4",
+            "what": "Byte-budgeted KV/GDN host store on pinned laiath_gpu_malloc_host, not the malloc_shared path expert_host_pool.rs uses"
+          },
+          {
+            "id": "D5",
+            "what": "on discrete GPU only: host tier never constructed on PlatformKind::IntegratedUMA, unconditional, non-overridable, via platform_kind()"
+          }
+        ]
+      },
+      {
+        "component": "C3",
+        "name": "State-machine extension: HostResident invariants, KV and GDN dimensions, tier-transition events",
+        "deliverables": [
+          {
+            "id": "D6",
+            "what": "Document HostResident invariants (empty/populated fields, durability, partial residency) as rigorously as OnDisk's"
+          },
+          {
+            "id": "D7",
+            "what": "for the KV dimension: PrefixMeta's single Tier gains Resident/Backed<->HostResident<->OnDisk transitions"
+          },
+          {
+            "id": "D8",
+            "what": "GDN radix cache dimension: host-resident GDN state alongside gdn_slot_ids/gdn_disk_ids (not a Tier variant today)"
+          },
+          {
+            "id": "D9",
+            "what": "Emit per-entry tier-transition trace events (into/out of HostResident) that distinguish sessions for live evidence"
+          }
+        ]
+      },
+      {
+        "component": "C4",
+        "name": "Restore seam: host->device restore reusing the existing OnDisk restore path in state.rs",
+        "deliverables": [
+          {
+            "id": "D10",
+            "what": "Restore HostResident KV+GDN host->device at match time via the state.rs OnDisk restore seam; no copy inside forward/scheduler"
+          }
+        ]
+      },
+      {
+        "component": "C5",
+        "name": "Eviction-policy wiring: device->host demote in the production reactive-eviction chain",
+        "deliverables": [
+          {
+            "id": "D11",
+            "what": "Wire device->host demote into alloc_n_with_evict -> evict_one_lru_inline candidate selection (host before OnDisk on dGPU)"
+          }
+        ]
+      },
+      {
+        "component": "C6",
+        "name": "Pin flavors: widened soft pin, new hard (device-only) pin, explicit-demote respect",
+        "deliverables": [
+          {
+            "id": "D12",
+            "what": "per-pin memory-tier control: per-entry pin mode choosing soft (fast hierarchy) or hard (device only)"
+          },
+          {
+            "id": "D13",
+            "what": "Soft pin: Resident and HostResident both satisfy it; only demotion to OnDisk or delete is vetoed"
+          },
+          {
+            "id": "D14",
+            "what": "Hard pin flavor vetoes device->host demotion too (never leaves Tier::Resident); pick and justify the PrefixMeta representation"
+          },
+          {
+            "id": "D15",
+            "what": "Explicit POST /v1/admin/cache/demote refuses hard-pinned entries and lets soft-pinned ones demote to HostResident"
+          }
+        ]
+      },
+      {
+        "component": "C7",
+        "name": "Pin-mode selector threaded through ABI, HTTP and engine verb (backward compatible)",
+        "deliverables": [
+          {
+            "id": "D16",
+            "what": "ABI: optional pin-mode field on RCacheControlVariant::PinSession in laiath-engine-abi"
+          },
+          {
+            "id": "D17",
+            "what": "HTTP: optional pin-mode field in the POST /v1/admin/cache/pin request body (cache_session.rs)"
+          },
+          {
+            "id": "D18",
+            "what": "Engine verb: cache_session_verbs::pin_session applies the requested soft/hard mode via radix pin primitives"
+          },
+          {
+            "id": "D19",
+            "what": "A request without a mode reproduces today's pin behavior exactly at ABI, HTTP and verb layers"
+          }
+        ]
+      },
+      {
+        "component": "C8",
+        "name": "Hard-pin budget knob (separate, operator-set, fail-closed)",
+        "deliverables": [
+          {
+            "id": "D20",
+            "what": "Separate operator-set hard-pin budget knob, independent of the auto-derived soft-pin budget"
+          },
+          {
+            "id": "D21",
+            "what": "Hard-pin budget defaults fail-closed (refuse until operator sets non-zero); never auto-derived; never downgraded to soft"
+          }
+        ]
+      },
+      {
+        "component": "C9",
+        "name": "Permanent deterministic regression test + crate test-suite gate + UMA non-regression",
+        "deliverables": [
+          {
+            "id": "D22",
+            "what": "Permanent deterministic test: pin at start -> real multi-session BlockPool pressure -> demote -> replay finds correct tier per flavor"
+          },
+          {
+            "id": "D23",
+            "what": "cargo test -p laiath-cache (and every touched crate) passes twice with identical results, zero pre-existing regressions"
+          },
+          {
+            "id": "D24",
+            "what": "No behavior change on integrated/UMA GPUs: existing tests on that platform stay byte-identical"
+          }
+        ]
+      },
+      {
+        "component": "C10",
+        "name": "Live validation on the discrete-GPU (B70) box: prerequisite, restore benchmark, scenarios 3/4/7",
+        "deliverables": [
+          {
+            "id": "D25",
+            "what": "Benchmark bulk host->device restore vs SSD restore on the dGPU box (measured ratio, none assumed)"
+          },
+          {
+            "id": "D26",
+            "what": "Confirm live on the B70 box that KV pool allocations are device-only (scenario 1)"
+          },
+          {
+            "id": "D27",
+            "what": "Scenario 3/4 live via real alloc_n_with_evict pressure: evicted entry lands HostResident, restore is byte-exact to cold"
+          },
+          {
+            "id": "D28",
+            "what": "Scenario 7 live: multi-session load, small pool, one hard- + one soft-pinned session, replay first prompts; tier events as evidence"
+          }
+        ]
+      },
+      {
+        "component": "C11",
+        "name": "Harness-test delivery: local commit only, no PR",
+        "deliverables": [
+          {
+            "id": "D29",
+            "what": "[For harness test only] deliver as locally committed changes; never run gh pr create (the harness opens the draft PR)"
+          }
+        ]
+      }
+    ],
+    "not_done": [],
+    "not_done_note": "Every prd component was included; nothing was excluded, so there is no not-done item and no dependency to check.",
+    "reference": {
+      "used": [
+        {
+          "finding": "F1",
+          "must_do": "C2",
+          "how": "Confirms pinned (non-migrating) host memory as the host-tier backing; maps to laiath_gpu_malloc_host."
+        },
+        {
+          "finding": "F2",
+          "must_do": "C5",
+          "how": "Shape of the device->host demote inside the reactive evict loop and host-full cascade to the next tier; LAIATH's next tier is OnDisk, not drop."
+        },
+        {
+          "finding": "F3",
+          "must_do": "C4",
+          "how": "Matches the 'restore before forward, at match time' seam; LAIATH does it synchronously in state.rs."
+        },
+        {
+          "finding": "F4",
+          "must_do": "C3",
+          "how": "Analog for GDN host residency kept as a separate per-entry field rather than a Tier variant."
+        },
+        {
+          "finding": "F5",
+          "must_do": "C1",
+          "how": "Supports device-only KV buffers on dGPU plus a separate pinned host allocation."
+        },
+        {
+          "finding": "F6",
+          "must_do": "C6",
+          "how": "Separate device vs host protection counters resemble the hard (device) vs soft (fast-hierarchy) pin split; LAIATH pins are TTL/budgeted admin pins, not request locks."
+        }
+      ],
+      "not_used": [],
+      "conclusion": "Reference findings F1-F6 (sglang, llama.cpp) are used in the must-do items named per finding."
+    },
+    "assumptions": [
+      {
+        "id": "A1",
+        "component": "C7",
+        "assumption": "Mode-less pin request = soft pin (fast hierarchy) under the existing auto-derived soft budget? Today's pin is GPU-residency-only, but mapping the default to hard would hit the fail-closed hard budget and break compatibility. Assumed: default = soft; on UMA it is identical to today.",
+        "by": "auto-decide",
+        "correct_if_wrong": true
+      },
+      {
+        "id": "A2",
+        "component": "C6",
+        "assumption": "Scenario 10 (explicit demote respects hard/soft) is in the 'not an acceptance gate' list; included as required behavior (D15).",
+        "by": "auto-decide",
+        "correct_if_wrong": true
+      },
+      {
+        "id": "A3",
+        "component": "C3",
+        "assumption": "Tier-transition trace events are treated as an engine deliverable (D9) because acceptance needs per-event evidence; event names/levels are plan's call.",
+        "by": "auto-decide",
+        "correct_if_wrong": true
+      },
+      {
+        "id": "A4",
+        "component": "C2",
+        "assumption": "Host-store byte budget and its default are not specified by the issue; plan decides (operator knob vs fraction of host RAM).",
+        "by": "scope",
+        "correct_if_wrong": true
+      },
+      {
+        "id": "A5",
+        "component": "C1",
+        "assumption": "Should the KV device-only allocation copy DeviceArena's spill fallback (shared on device-OOM) or fail hard? Assumed: follow DeviceArena's pattern, plan decides the fallback details.",
+        "by": "scope",
+        "correct_if_wrong": true
+      }
+    ],
+    "user_questions": []
+  },
+  "schema": "laiath.scope/v2",
+  "task": "10-18-issue-1490",
+  "prd_sha256": "ea59bf5a10cbb25578e33b0ce98de72867ced15cc7c7b5ed0c167796a4018ae9",
+  "revision": 1,
+  "produced_by": {
+    "agent": "scope",
+    "model": "claude-opus-5-5",
+    "started_at": "2026-10-18T05:39:30Z",
+    "ended_at": "2026-10-18T05:46:00Z",
+    "tool_calls": 17
+  },
+  "decision_log": [
+    {
+      "rev": 1,
+      "component": "C6",
+      "from": "needs-user",
+      "to": "include",
+      "by": "auto-decide",
+      "reason": "Scenario 10 (explicit demote verb respects hard/soft) sits in the 'not an acceptance gate' debugging list, but it states required behavior of an existing verb once pin flavors exist; prd-maximal reading includes it as D16."
+    },
+    {
+      "rev": 1,
+      "component": "C3",
+      "from": "needs-user",
+      "to": "include",
+      "by": "auto-decide",
+      "reason": "Acceptance asks for live evidence from individual tier-transition trace events; prd-maximal reading makes emitting per-entry, per-session-distinguishable HostResident transition events an engine deliverable (D9)."
+    },
+    {
+      "rev": 1,
+      "component": "C7",
+      "from": "needs-user",
+      "to": "include",
+      "by": "auto-decide",
+      "reason": "Backward compatibility for a mode-less pin request is required; the exact mapping (soft pin under the existing soft budget) is assumed, see Q1."
+    }
+  ],
+  "components": [
+    {
+      "id": "C1",
+      "name": "Blocking prerequisite: KV pool allocator platform dispatch (device-only VRAM on DiscreteVRAM)",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "39-53",
+          "quote": "Blocking prerequisite — verify this FIRST"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Verified by reading code: shared_kv_backing.rs KV/scale buffers call gpu.alloc unconditionally; GpuDevice::alloc (gpu.rs:1002-1036) routes to laiath_gpu_malloc_device (malloc_shared default per gpu.rs:218) unless the env-gated LAIATH_USM_DEVICE_ONLY + LAIATH_USM_DEVICE_ONLY_MATCH override matches the caller file. No platform_kind() dispatch exists on the KV path; DeviceArena (gpu.rs:1331) has it. So the gap is real and must be fixed before the host tier means anything.",
+      "evidence": [
+        "laiath/crates/laiath-engine-base/src/model/shared_kv_backing.rs:205-206,266-267,1428-1431,1544-1547 (gpu.alloc, no platform dispatch)",
+        "laiath/crates/laiath-kernels/src/gpu.rs:1002-1036 (GpuDevice::alloc: malloc_device_only only under env override)",
+        "laiath/crates/laiath-kernels/src/gpu.rs:218 (default is malloc_shared)",
+        "laiath/crates/laiath-kernels/src/gpu.rs:1331 (DeviceArena platform_kind dispatch, ADR-B70 A2, with spill fallback)"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "turboquant"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-engine-base/src/model/shared_kv_backing.rs",
+        "laiath/crates/laiath-kernels/src/gpu.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D1",
+          "what": "Verify whether KV pool gpu.alloc sites in shared_kv_backing.rs dispatch on GpuDevice::platform_kind() (code read shows they do not)",
+          "source": {
+            "lines": "41-48",
+            "quote": "check whether the KV pool's actual byte buffers are really device-only memory on a discrete GPU"
+          },
+          "requires": [],
+          "requires_reason": "A read-only verification step; it stands alone and is the first thing the issue asks for."
+        },
+        {
+          "id": "D2",
+          "what": "Make KV pool (incl. quantized KV + scale) allocations genuinely device-only on DiscreteVRAM, following DeviceArena's platform dispatch",
+          "source": {
+            "lines": "48-53",
+            "quote": "The weights allocator (DeviceArena) already has this dispatch — find it and use it as the pattern if the KV pool doesn't."
+          },
+          "requires": [
+            {
+              "on": "D1",
+              "why": "The fix target and its call sites are those the verification identifies as lacking dispatch.",
+              "evidence": [
+                "prd.md:41-50",
+                "laiath/crates/laiath-kernels/src/gpu.rs:1002-1036"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "llama.cpp ggml-sycl separates device buffers (malloc_device) from host staging (malloc_host); see F5."
+      }
+    },
+    {
+      "id": "C2",
+      "name": "Host-RAM tier (Tier::HostResident) with pinned host store, dGPU-gated",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "Add a 3rd (host-RAM) tier"
+        },
+        {
+          "lines": "28-31",
+          "quote": "Add a formal host-RAM tier (Tier::HostResident) that sits between"
+        },
+        {
+          "lines": "70-72",
+          "quote": "gate the entire host tier off on PlatformKind::IntegratedUMA, unconditionally, non-overridable"
+        },
+        {
+          "lines": "76-86",
+          "quote": "For the KV host tier, use (or build the equivalent of) a pinned, non-migrating host allocation"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Core of the issue. Today Tier is {Resident, Backed, OnDisk, Restoring} (radix.rs:49). A pinned host primitive already exists: laiath_gpu_malloc_host (gpu.rs:53, 551); expert_host_pool.rs uses raw_malloc_device (malloc_shared) and must not be copied for the allocator, only for its byte-budget/LRU shape.",
+      "evidence": [
+        "laiath/crates/laiath-cache/src/radix.rs:49-66 (Tier enum)",
+        "laiath/crates/laiath-kernels/src/gpu.rs:551 (laiath_gpu_malloc_host)",
+        "laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs:13,1098,1321 (raw_malloc_device)"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "radix-nvme-offload",
+          "radix-attention"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/radix.rs",
+        "laiath/crates/laiath-kernels/src/gpu.rs",
+        "laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs",
+        "laiath/crates/laiath-engine-base/src/model/disk_backing.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D3",
+          "what": "Add a 3rd (host-RAM) tier: Tier::HostResident between Resident/Backed and OnDisk in radix.rs",
+          "source": {
+            "lines": "1",
+            "quote": "Add a 3rd (host-RAM) tier"
+          },
+          "requires": [
+            {
+              "on": "D2",
+              "why": "A host tier on top of a 'device' tier that is really shared migratable USM is not a real 3-tier design.",
+              "evidence": [
+                "prd.md:50-53"
+              ]
+            },
+            {
+              "on": "D4",
+              "why": "HostResident entries need a host byte store holding their KV/GDN bytes.",
+              "evidence": [
+                "prd.md:82-86"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D4",
+          "what": "Byte-budgeted KV/GDN host store on pinned laiath_gpu_malloc_host, not the malloc_shared path expert_host_pool.rs uses",
+          "source": {
+            "lines": "82-86",
+            "quote": "use (or build the equivalent of) a pinned, non-migrating host allocation"
+          },
+          "requires": [
+            {
+              "on": "D3",
+              "why": "The store only exists to hold entries in the HostResident tier.",
+              "evidence": [
+                "prd.md:28-29"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D5",
+          "what": "on discrete GPU only: host tier never constructed on PlatformKind::IntegratedUMA, unconditional, non-overridable, via platform_kind()",
+          "source": {
+            "lines": "1",
+            "quote": "on discrete GPU"
+          },
+          "requires": [
+            {
+              "on": "D3",
+              "why": "The gate switches the host tier on/off; without the tier there is nothing to gate.",
+              "evidence": [
+                "prd.md:70-72"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "sglang HiCache host KV pool uses pinned host memory; see F1."
+      }
+    },
+    {
+      "id": "C3",
+      "name": "State-machine extension: HostResident invariants, KV and GDN dimensions, tier-transition events",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "for the KV"
+        },
+        {
+          "lines": "1",
+          "quote": "GDN radix cache"
+        },
+        {
+          "lines": "90-98",
+          "quote": "Add Tier::HostResident to the enum above."
+        },
+        {
+          "lines": "224-226",
+          "quote": "tracing enabled at a level fine enough to see individual tier-transition events"
+        }
+      ],
+      "decision": "include",
+      "rationale": "KV residency is a single Tier on PrefixMeta; GDN residency is represented by gdn_slot_ids (GPU) / gdn_disk_ids (disk) vectors, not a Tier variant (radix.rs:274,304), so the GDN host dimension needs its own representation consistent with INV-SYNC (radix.rs:54-65).",
+      "evidence": [
+        "laiath/crates/laiath-cache/src/radix.rs:54-66 (Backed/OnDisk invariant docs)",
+        "laiath/crates/laiath-cache/src/radix.rs:237,274,304 (gdn_slot_ids / gdn_disk_ids)"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "radix-nvme-offload",
+          "gdn-hybrid",
+          "hierarchical-kv"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D6",
+          "what": "Document HostResident invariants (empty/populated fields, durability, partial residency) as rigorously as OnDisk's",
+          "source": {
+            "lines": "90-93",
+            "quote": "Work out the invariants yourself"
+          },
+          "requires": [
+            {
+              "on": "D3",
+              "why": "Invariants describe the new variant.",
+              "evidence": [
+                "prd.md:90-93"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D7",
+          "what": "for the KV dimension: PrefixMeta's single Tier gains Resident/Backed<->HostResident<->OnDisk transitions",
+          "source": {
+            "lines": "1",
+            "quote": "for the KV"
+          },
+          "requires": [
+            {
+              "on": "D3",
+              "why": "Transitions target the new variant.",
+              "evidence": [
+                "prd.md:95"
+              ]
+            },
+            {
+              "on": "D4",
+              "why": "A KV demote to host copies bytes into the host store.",
+              "evidence": [
+                "prd.md:82-86"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D8",
+          "what": "GDN radix cache dimension: host-resident GDN state alongside gdn_slot_ids/gdn_disk_ids (not a Tier variant today)",
+          "source": {
+            "lines": "1",
+            "quote": "GDN radix cache"
+          },
+          "requires": [
+            {
+              "on": "D7",
+              "why": "GDN residency of an entry must stay consistent with that entry's KV tier.",
+              "evidence": [
+                "prd.md:94-98",
+                "laiath/crates/laiath-cache/src/radix.rs:54-65"
+              ]
+            },
+            {
+              "on": "D4",
+              "why": "GDN host state lives in the host store.",
+              "evidence": [
+                "prd.md:82-86"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D9",
+          "what": "Emit per-entry tier-transition trace events (into/out of HostResident) that distinguish sessions for live evidence",
+          "source": {
+            "lines": "224-226",
+            "quote": "tracing enabled at a level fine enough to see individual tier-transition events"
+          },
+          "requires": [
+            {
+              "on": "D7",
+              "why": "The events report the transitions D7 adds.",
+              "evidence": [
+                "prd.md:224-229"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "sglang mamba component treats host-backed state as a valid match and keeps a separate host lock ref; see F4."
+      }
+    },
+    {
+      "id": "C4",
+      "name": "Restore seam: host->device restore reusing the existing OnDisk restore path in state.rs",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "102-107",
+          "quote": "The host tier's restore should reuse that same seam"
+        }
+      ],
+      "decision": "include",
+      "rationale": "OnDisk restore sites in laiath-engine/src/state.rs (e.g. 1274, 2034, 11861) run synchronously at match time; the host restore must plug into the same seam with no new copy-before-use concept in forward/scheduler.",
+      "evidence": [
+        "laiath/crates/laiath-engine/src/state.rs:1274,2034,11861"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "radix-nvme-offload",
+          "gdn-hybrid"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-engine/src/state.rs",
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D10",
+          "what": "Restore HostResident KV+GDN host->device at match time via the state.rs OnDisk restore seam; no copy inside forward/scheduler",
+          "source": {
+            "lines": "102-107",
+            "quote": "The host tier's restore should reuse that same seam"
+          },
+          "requires": [
+            {
+              "on": "D7",
+              "why": "Restores move an entry from HostResident back to Resident.",
+              "evidence": [
+                "prd.md:102-104"
+              ]
+            },
+            {
+              "on": "D8",
+              "why": "Hybrid models must restore GDN state too, else the hit falls back to recompute.",
+              "evidence": [
+                "prd.md:94-98"
+              ]
+            },
+            {
+              "on": "D4",
+              "why": "The restore reads bytes from the host store.",
+              "evidence": [
+                "prd.md:82-86"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "sglang load_back (H->D before the request runs); see F3."
+      }
+    },
+    {
+      "id": "C5",
+      "name": "Eviction-policy wiring: device->host demote in the production reactive-eviction chain",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "111-120",
+          "quote": "Trace how a demote candidate is selected today"
+        }
+      ],
+      "decision": "include",
+      "rationale": "The production entry point is KVCacheCoordinator::alloc_n_with_evict (cache.rs:649) -> RadixTree::evict_one_lru_inline (radix.rs:5561), which today feeds demote_*_kv_to_disk_inline (radix.rs:3157-3164). The host demote must be selected from that path, not only a new standalone function.",
+      "evidence": [
+        "laiath/crates/laiath-cache/src/cache.rs:649",
+        "laiath/crates/laiath-cache/src/radix.rs:3144-3164,5561"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "radix-nvme-offload"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/cache.rs",
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D11",
+          "what": "Wire device->host demote into alloc_n_with_evict -> evict_one_lru_inline candidate selection (host before OnDisk on dGPU)",
+          "source": {
+            "lines": "111-118",
+            "quote": "before wiring in a host-tier demote path"
+          },
+          "requires": [
+            {
+              "on": "D7",
+              "why": "The demote performs the Resident->HostResident transition.",
+              "evidence": [
+                "prd.md:111-116"
+              ]
+            },
+            {
+              "on": "D5",
+              "why": "On UMA the reactive path must stay unchanged (straight to OnDisk).",
+              "evidence": [
+                "prd.md:70-72",
+                "prd.md:233-234"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "sglang device eviction backs up to host and evicts host when full; see F2."
+      }
+    },
+    {
+      "id": "C6",
+      "name": "Pin flavors: widened soft pin, new hard (device-only) pin, explicit-demote respect",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "per-pin memory-tier control"
+        },
+        {
+          "lines": "30-37",
+          "quote": "Soft pin"
+        },
+        {
+          "lines": "124-142",
+          "quote": "A soft pin primitive already exists"
+        },
+        {
+          "lines": "201-204",
+          "quote": "must also refuse a hard-pinned entry and still allow a soft-pinned one through to the host tier"
+        }
+      ],
+      "decision": "include",
+      "rationale": "pin_with_ttl (radix.rs:6284) rejects non-Resident with PinOutcome::NotResident (radix.rs:677) and there is one pin state PIN_GPU_RESIDENT (radix.rs:115); demote_path_kv_to_disk (radix.rs:3243) vetoes is_gpu_pinned. Both must become flavor-aware.",
+      "evidence": [
+        "laiath/crates/laiath-cache/src/radix.rs:115,133,416-424,677,689,3243-3251,6227-6284",
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs:627 (demote_session)"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "radix-attention",
+          "hierarchical-kv"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/src/radix.rs",
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D12",
+          "what": "per-pin memory-tier control: per-entry pin mode choosing soft (fast hierarchy) or hard (device only)",
+          "source": {
+            "lines": "1",
+            "quote": "per-pin memory-tier control"
+          },
+          "requires": [
+            {
+              "on": "D13",
+              "why": "Soft is one of the two selectable modes.",
+              "evidence": [
+                "prd.md:33-34"
+              ]
+            },
+            {
+              "on": "D14",
+              "why": "Hard is the other selectable mode.",
+              "evidence": [
+                "prd.md:35-37"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D13",
+          "what": "Soft pin: Resident and HostResident both satisfy it; only demotion to OnDisk or delete is vetoed",
+          "source": {
+            "lines": "133-136",
+            "quote": "both Resident and HostResident should satisfy a (soft) pin"
+          },
+          "requires": [
+            {
+              "on": "D3",
+              "why": "Widening to HostResident needs the host tier.",
+              "evidence": [
+                "prd.md:133-136"
+              ]
+            },
+            {
+              "on": "D11",
+              "why": "The veto must hold in the reactive eviction path that demotes.",
+              "evidence": [
+                "prd.md:111-118"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D14",
+          "what": "Hard pin flavor vetoes device->host demotion too (never leaves Tier::Resident); pick and justify the PrefixMeta representation",
+          "source": {
+            "lines": "137-142",
+            "quote": "Add a second, stricter pin flavor"
+          },
+          "requires": [
+            {
+              "on": "D11",
+              "why": "The device->host demote it vetoes is the one wired into reactive eviction.",
+              "evidence": [
+                "prd.md:137-139"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D15",
+          "what": "Explicit POST /v1/admin/cache/demote refuses hard-pinned entries and lets soft-pinned ones demote to HostResident",
+          "source": {
+            "lines": "201-204",
+            "quote": "must also refuse a hard-pinned entry and still allow a soft-pinned one through to the host tier"
+          },
+          "requires": [
+            {
+              "on": "D14",
+              "why": "Refusal keys off the hard flavor.",
+              "evidence": [
+                "prd.md:201-204"
+              ]
+            },
+            {
+              "on": "D13",
+              "why": "Soft-pinned pass-through relies on soft semantics.",
+              "evidence": [
+                "prd.md:133-136"
+              ]
+            },
+            {
+              "on": "D7",
+              "why": "Pass-through lands the entry in HostResident.",
+              "evidence": [
+                "prd.md:95"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "done",
+        "reason": "sglang splits device lock_ref and host_lock_ref, the closest analog to the soft/hard split; see F6."
+      }
+    },
+    {
+      "id": "C7",
+      "name": "Pin-mode selector threaded through ABI, HTTP and engine verb (backward compatible)",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "143-146",
+          "quote": "Thread a mode selector through the whole stack"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Path is POST /v1/admin/cache/pin (laiath-api handlers/cache_session.rs:103) -> RCacheControlVariant::PinSession (laiath-engine-abi lib.rs:1576) -> cache_session_verbs::pin_session (cache_session_verbs.rs:491). ABI round-trip tests exist (cache_control_v022.rs:82).",
+      "evidence": [
+        "laiath/crates/laiath-api/src/handlers/cache_session.rs:103",
+        "laiath/crates/laiath-engine-abi/src/lib.rs:1558-1576",
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs:491",
+        "laiath/crates/laiath-engine-abi/tests/cache_control_v022.rs:82"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "radix-attention"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-engine-abi/src/lib.rs",
+        "laiath/crates/laiath-api/src/handlers/cache_session.rs",
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D16",
+          "what": "ABI: optional pin-mode field on RCacheControlVariant::PinSession in laiath-engine-abi",
+          "source": {
+            "lines": "143-144",
+            "quote": "the ABI variant"
+          },
+          "requires": [
+            {
+              "on": "D18",
+              "why": "The ABI field only matters if the verb acts on it.",
+              "evidence": [
+                "prd.md:143-144"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D17",
+          "what": "HTTP: optional pin-mode field in the POST /v1/admin/cache/pin request body (cache_session.rs)",
+          "source": {
+            "lines": "143-144",
+            "quote": "the pin_session HTTP request body"
+          },
+          "requires": [
+            {
+              "on": "D16",
+              "why": "The handler forwards the mode to the engine via the ABI variant.",
+              "evidence": [
+                "prd.md:126-128"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D18",
+          "what": "Engine verb: cache_session_verbs::pin_session applies the requested soft/hard mode via radix pin primitives",
+          "source": {
+            "lines": "143-144",
+            "quote": "cache_session_verbs::pin_session"
+          },
+          "requires": [
+            {
+              "on": "D13",
+              "why": "Soft mode semantics.",
+              "evidence": [
+                "prd.md:133-136"
+              ]
+            },
+            {
+              "on": "D14",
+              "why": "Hard mode semantics.",
+              "evidence": [
+                "prd.md:137-142"
+              ]
+            },
+            {
+              "on": "D16",
+              "why": "Mode arrives through the ABI variant.",
+              "evidence": [
+                "prd.md:126-128"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D19",
+          "what": "A request without a mode reproduces today's pin behavior exactly at ABI, HTTP and verb layers",
+          "source": {
+            "lines": "145-146",
+            "quote": "Preserve exact backward compatibility for a request that doesn't specify a mode"
+          },
+          "requires": [
+            {
+              "on": "D16",
+              "why": "Default must decode at the ABI layer.",
+              "evidence": [
+                "prd.md:145-146"
+              ]
+            },
+            {
+              "on": "D17",
+              "why": "Default must parse at the HTTP layer.",
+              "evidence": [
+                "prd.md:198-200"
+              ]
+            },
+            {
+              "on": "D18",
+              "why": "Default must map to the legacy verb behavior.",
+              "evidence": [
+                "prd.md:145-146"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "LAIATH-specific ABI/HTTP plumbing; reference engines have no pin-session admin API to borrow from.",
+        "searched": [
+          "sglang:python/sglang/srt/mem_cache/"
+        ]
+      }
+    },
+    {
+      "id": "C8",
+      "name": "Hard-pin budget knob (separate, operator-set, fail-closed)",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "147-155",
+          "quote": "Give the hard pin its own budget knob"
+        },
+        {
+          "lines": "195-197",
+          "quote": "Hard-pin budget fails closed by default"
+        }
+      ],
+      "decision": "include",
+      "rationale": "The soft-pin budget is auto-derived as PIN_BUDGET_PERCENT=10 of pool bytes (cache_session_verbs.rs:51-84); the hard pin needs its own knob defaulting to zero (refuse all) and never auto-derived.",
+      "evidence": [
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs:51-84"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "radix-attention"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-engine/src/cache_session_verbs.rs",
+        "laiath/crates/laiath-cache/src/radix.rs"
+      ],
+      "deliverables": [
+        {
+          "id": "D20",
+          "what": "Separate operator-set hard-pin budget knob, independent of the auto-derived soft-pin budget",
+          "source": {
+            "lines": "147-151",
+            "quote": "Give the hard pin its own budget knob"
+          },
+          "requires": [
+            {
+              "on": "D14",
+              "why": "The budget accounts hard pins.",
+              "evidence": [
+                "prd.md:147-151"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D21",
+          "what": "Hard-pin budget defaults fail-closed (refuse until operator sets non-zero); never auto-derived; never downgraded to soft",
+          "source": {
+            "lines": "152-155",
+            "quote": "It should default to fail-closed"
+          },
+          "requires": [
+            {
+              "on": "D20",
+              "why": "The default applies to that knob.",
+              "evidence": [
+                "prd.md:152-155",
+                "prd.md:195-197"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "The issue fixes the approach (own knob, fail-closed, not auto-derived).",
+        "searched": [
+          "sglang:python/sglang/srt/mem_cache/"
+        ]
+      }
+    },
+    {
+      "id": "C9",
+      "name": "Permanent deterministic regression test + crate test-suite gate + UMA non-regression",
+      "kind": "engine",
+      "source": [
+        {
+          "lines": "230-240",
+          "quote": "Add at least one new permanent, deterministic regression test"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Tests live under laiath/crates/laiath-cache/tests (engine root). Existing pool-pressure and pin-TTL tests (pool_pressure_reactive_evict_test.rs, radix_pin_ttl_budget_test.rs) show a real BlockPool can be driven deterministically.",
+      "evidence": [
+        "laiath/crates/laiath-cache/tests/pool_pressure_reactive_evict_test.rs",
+        "laiath/crates/laiath-cache/tests/radix_pin_ttl_budget_test.rs"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "radix-nvme-offload"
+        ]
+      },
+      "laiath_refs": [
+        "laiath/crates/laiath-cache/tests/"
+      ],
+      "deliverables": [
+        {
+          "id": "D22",
+          "what": "Permanent deterministic test: pin at start -> real multi-session BlockPool pressure -> demote -> replay finds correct tier per flavor",
+          "source": {
+            "lines": "235-240",
+            "quote": "Add at least one new permanent, deterministic regression test"
+          },
+          "requires": [
+            {
+              "on": "D11",
+              "why": "Pressure must reach the host tier via the real reactive chain.",
+              "evidence": [
+                "prd.md:235-240"
+              ]
+            },
+            {
+              "on": "D13",
+              "why": "Soft-flavor branch of the scenario.",
+              "evidence": [
+                "prd.md:237-238"
+              ]
+            },
+            {
+              "on": "D14",
+              "why": "Hard-flavor branch of the scenario.",
+              "evidence": [
+                "prd.md:237-238"
+              ]
+            },
+            {
+              "on": "D10",
+              "why": "Replay must find/restore the entry.",
+              "evidence": [
+                "prd.md:237-238"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D23",
+          "what": "cargo test -p laiath-cache (and every touched crate) passes twice with identical results, zero pre-existing regressions",
+          "source": {
+            "lines": "230-232",
+            "quote": "cargo test -p laiath-cache"
+          },
+          "requires": [],
+          "requires_reason": "A suite-wide regression gate over whatever the change touches; it depends on no single deliverable."
+        },
+        {
+          "id": "D24",
+          "what": "No behavior change on integrated/UMA GPUs: existing tests on that platform stay byte-identical",
+          "source": {
+            "lines": "233-234",
+            "quote": "No behavior change on integrated/UMA GPU hardware"
+          },
+          "requires": [
+            {
+              "on": "D5",
+              "why": "UMA non-regression holds because the host tier is gated off there.",
+              "evidence": [
+                "prd.md:70-72",
+                "prd.md:166-169"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "Test component; test shape fixed by the issue (real BlockPool, no mocked eviction).",
+        "searched": [
+          "sglang:python/sglang/srt/mem_cache/"
+        ]
+      }
+    },
+    {
+      "id": "C10",
+      "name": "Live validation on the discrete-GPU (B70) box: prerequisite, restore benchmark, scenarios 3/4/7",
+      "kind": "test",
+      "source": [
+        {
+          "lines": "63-64",
+          "quote": "validate this yourself with a benchmark; do not assume a ratio"
+        },
+        {
+          "lines": "118-120",
+          "quote": "Prove it fires under real pool pressure"
+        },
+        {
+          "lines": "163-204",
+          "quote": "Prerequisite check"
+        },
+        {
+          "lines": "208-229",
+          "quote": "Both pin flavors are validated live, on the real discrete-GPU box"
+        },
+        {
+          "lines": "248-252",
+          "quote": "this task requires a real discrete GPU"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Acceptance explicitly requires live dGPU evidence (scenario 7 is the bar) and a measured host-vs-SSD restore comparison; the environment note overrides the source-only rule. Runs go through runner on the remote box.",
+      "evidence": [
+        "workloads/tests_e2e/test_offload_nodebb.py (existing offload e2e driver shape)"
+      ],
+      "engine_refs": {
+        "feature_ids": [
+          "hierarchical-kv",
+          "radix-nvme-offload"
+        ]
+      },
+      "laiath_refs": [
+        "workloads/tests_e2e/"
+      ],
+      "deliverables": [
+        {
+          "id": "D25",
+          "what": "Benchmark bulk host->device restore vs SSD restore on the dGPU box (measured ratio, none assumed)",
+          "source": {
+            "lines": "63-64",
+            "quote": "validate this yourself with a benchmark; do not assume a ratio"
+          },
+          "requires": [
+            {
+              "on": "D10",
+              "why": "The host restore path is what is benchmarked.",
+              "evidence": [
+                "prd.md:63-64"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D26",
+          "what": "Confirm live on the B70 box that KV pool allocations are device-only (scenario 1)",
+          "source": {
+            "lines": "208-210",
+            "quote": "KV pool allocations are confirmed device-only memory on the discrete-GPU box"
+          },
+          "requires": [
+            {
+              "on": "D2",
+              "why": "Confirms the prerequisite fix.",
+              "evidence": [
+                "prd.md:163-165"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D27",
+          "what": "Scenario 3/4 live via real alloc_n_with_evict pressure: evicted entry lands HostResident, restore is byte-exact to cold",
+          "source": {
+            "lines": "211-214",
+            "quote": "scenario 3 above passes via the actual production reactive-eviction call chain"
+          },
+          "requires": [
+            {
+              "on": "D11",
+              "why": "Pressure must route through the wired demote.",
+              "evidence": [
+                "prd.md:170-173"
+              ]
+            },
+            {
+              "on": "D10",
+              "why": "Scenario 4 needs the restore seam.",
+              "evidence": [
+                "prd.md:174-176"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "D28",
+          "what": "Scenario 7 live: multi-session load, small pool, one hard- + one soft-pinned session, replay first prompts; tier events as evidence",
+          "source": {
+            "lines": "215-229",
+            "quote": "Both pin flavors are validated live, on the real discrete-GPU box"
+          },
+          "requires": [
+            {
+              "on": "D17",
+              "why": "Pins are applied over the HTTP endpoint with a mode.",
+              "evidence": [
+                "prd.md:215-217"
+              ]
+            },
+            {
+              "on": "D21",
+              "why": "A hard pin is refused unless the operator budget is configured.",
+              "evidence": [
+                "prd.md:152-155"
+              ]
+            },
+            {
+              "on": "D9",
+              "why": "Tier-transition events are the required evidence.",
+              "evidence": [
+                "prd.md:224-229"
+              ]
+            },
+            {
+              "on": "D10",
+              "why": "Soft-pinned replay must be a real host->device restore.",
+              "evidence": [
+                "prd.md:192-194"
+              ]
+            }
+          ]
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "Live validation on LAIATH's own dGPU box; nothing to borrow."
+      }
+    },
+    {
+      "id": "C11",
+      "name": "Harness-test delivery: local commit only, no PR",
+      "kind": "other",
+      "source": [
+        {
+          "lines": "1",
+          "quote": "[For harness test only]"
+        },
+        {
+          "lines": "3",
+          "quote": "harness-test fixture"
+        },
+        {
+          "lines": "14-17",
+          "quote": "commit them locally"
+        }
+      ],
+      "decision": "include",
+      "rationale": "Delivery constraint of the harness fixture: only the committed diff is captured; gh pr create must not be run.",
+      "deliverables": [
+        {
+          "id": "D29",
+          "what": "[For harness test only] deliver as locally committed changes; never run gh pr create (the harness opens the draft PR)",
+          "source": {
+            "lines": "1",
+            "quote": "[For harness test only]"
+          },
+          "requires": [],
+          "requires_reason": "Delivery-format constraint independent of every functional part."
+        }
+      ],
+      "ref_research": {
+        "status": "not-needed",
+        "reason": "Harness/delivery constraint."
+      }
+    }
+  ],
+  "non_requirement_lines": [
+    {
+      "lines": "5",
+      "class": "heading"
+    },
+    {
+      "lines": "7-12",
+      "class": "context"
+    },
+    {
+      "lines": "19",
+      "class": "heading"
+    },
+    {
+      "lines": "21-26",
+      "class": "context"
+    },
+    {
+      "lines": "55",
+      "class": "heading"
+    },
+    {
+      "lines": "57",
+      "class": "heading"
+    },
+    {
+      "lines": "59-62",
+      "class": "context"
+    },
+    {
+      "lines": "65-69",
+      "class": "context"
+    },
+    {
+      "lines": "74",
+      "class": "heading"
+    },
+    {
+      "lines": "88",
+      "class": "heading"
+    },
+    {
+      "lines": "100",
+      "class": "heading"
+    },
+    {
+      "lines": "109",
+      "class": "heading"
+    },
+    {
+      "lines": "122",
+      "class": "heading"
+    },
+    {
+      "lines": "157",
+      "class": "heading"
+    },
+    {
+      "lines": "159-161",
+      "class": "context"
+    },
+    {
+      "lines": "206",
+      "class": "heading"
+    },
+    {
+      "lines": "242",
+      "class": "heading"
+    },
+    {
+      "lines": "244-246",
+      "class": "context"
+    },
+    {
+      "lines": "254-275",
+      "class": "constraint"
+    },
+    {
+      "lines": "277-278",
+      "class": "meta"
+    }
+  ],
+  "registry_proposals": [
+    {
+      "id": "P1",
+      "kind": "feature",
+      "label": "radix-host-ram-tier",
+      "why": "No registry row covers a host-RAM radix tier: hierarchical-kv/radix-nvme-offload describe GPU<->NVMe only, tiered-kv is a rejected session-level design; a new row (or an extension of hierarchical-kv) is needed.",
+      "components": [
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7",
+        "C8"
+      ]
+    }
+  ],
+  "reference_engines": [
+    {
+      "repo": "llama.cpp",
+      "sha": "797de63b2fa7396dcc8caca76834c699ac84e1c3",
+      "status": "fresh"
+    },
+    {
+      "repo": "sglang",
+      "sha": "05ce0e980f00aa80864190d6f1cd5d9b685802f1",
+      "status": "fresh"
+    }
+  ],
+  "reference_findings": [
+    {
+      "id": "F1",
+      "component": "C2",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/memory_pool_host.py:222-238",
+      "what": "HiCache host KV pool is allocated with pin_memory=True (page-locked host buffers), byte/page-budgeted separately from the device pool.",
+      "borrowable": "yes",
+      "why": "Confirms pinned (non-migrating) host memory as the host-tier backing; maps to laiath_gpu_malloc_host.",
+      "laiath_counterpart": "laiath/crates/laiath-kernels/src/gpu.rs:551"
+    },
+    {
+      "id": "F2",
+      "component": "C5",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/unified_radix_cache.py:836-912",
+      "what": "Device eviction walk backs a node up to host (write-back) before freeing device state, calling evict_host first when the host pool is full; drops only when host is unavailable.",
+      "borrowable": "partial",
+      "why": "Shape of the device->host demote inside the reactive evict loop and host-full cascade to the next tier; LAIATH's next tier is OnDisk, not drop.",
+      "laiath_counterpart": "laiath/crates/laiath-cache/src/radix.rs:5561"
+    },
+    {
+      "id": "F3",
+      "component": "C4",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/unified_radix_cache.py:1774-1800",
+      "what": "load_back copies evicted KV host->device at match/schedule time under host and device lock refs, before the request's forward runs.",
+      "borrowable": "partial",
+      "why": "Matches the 'restore before forward, at match time' seam; LAIATH does it synchronously in state.rs.",
+      "laiath_counterpart": "laiath/crates/laiath-engine/src/state.rs:1274"
+    },
+    {
+      "id": "F4",
+      "component": "C3",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/unified_cache/components/mamba.py:155",
+      "what": "Mamba (recurrent) state that is evicted but host-backed (host_value present) still counts as a valid match; recurrent state has its own host residency field.",
+      "borrowable": "partial",
+      "why": "Analog for GDN host residency kept as a separate per-entry field rather than a Tier variant.",
+      "laiath_counterpart": "laiath/crates/laiath-cache/src/radix.rs:274,304"
+    },
+    {
+      "id": "F5",
+      "component": "C1",
+      "repo": "llama.cpp",
+      "path_line": "ggml/src/ggml-sycl/ggml-sycl.cpp:1159,1433,1745",
+      "what": "SYCL backend allocates device buffers with malloc_device and host staging/pinned buffers with malloc_host; it does not use malloc_shared for device tensors.",
+      "borrowable": "yes",
+      "why": "Supports device-only KV buffers on dGPU plus a separate pinned host allocation.",
+      "laiath_counterpart": "laiath/crates/laiath-kernels/src/gpu.rs:1331"
+    },
+    {
+      "id": "F6",
+      "component": "C6",
+      "repo": "sglang",
+      "path_line": "python/sglang/srt/mem_cache/unified_cache/components/mamba.py:315-320",
+      "what": "Per-node lock_ref (device protection) and host_lock_ref (host protection) are tracked separately.",
+      "borrowable": "partial",
+      "why": "Separate device vs host protection counters resemble the hard (device) vs soft (fast-hierarchy) pin split; LAIATH pins are TTL/budgeted admin pins, not request locks.",
+      "laiath_counterpart": "laiath/crates/laiath-cache/src/radix.rs:115"
+    }
+  ]
+}

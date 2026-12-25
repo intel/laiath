@@ -1,0 +1,12 @@
+{
+  "_comment": "Gemma 4 26B-A4B-it AR-only perf sweep profile (1K-8K). max-ctx=10240 covers up to 8K input + 1024 output tokens with headroom. per_wl_restart=true for cold-start isolation between context sizes (matches the Qwen Q4_K_M-RADIX-MTP-PERF profile).",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 10240 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "gemma-4-26B-A4B-it-GGUF",
+  "report_model": "gemma4",
+  "report_group": "AR",
+  "gguf": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "gemma-4-26B-A4B-it-UD-Q4_K_M"
+}

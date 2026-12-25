@@ -1,0 +1,80 @@
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\Users\user\dbgskill-exp\hangtest\target\release
+Deferred                                       srv*
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.031 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29661.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\Users\user\dbgskill-exp\hangtest\target\release
+Deferred                                       srv*
+Symbol search path is: C:\Users\user\dbgskill-exp\hangtest\target\release;srv*
+Executable search path is: 
+WARNING: Process 19608 is not attached as a debuggee
+         The process can be examined but debug events will not be received
+.......
+(4c98.2618): Wake debugger - code 80000007 (first chance)
+
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+
+ntdll!NtWaitForSingleObject+0x14:
+00007ffa`b7ac1dd4 c3              ret
+0:000> cdb: Reading initial command '~28k;qd'
+Child-SP          RetAddr               Call Site
+000000b4`61dff558 00007ffa`b79cca73     ntdll!NtWaitForAlertByThreadId+0x14
+000000b4`61dff560 00007ffa`b4e3e158     ntdll!RtlWaitOnAddress+0x213
+*** WARNING: Unable to verify checksum for C:\Users\user\dbgskill-exp\hangtest\target\release\hangtest.exe
+000000b4`61dff5d0 00007ff6`e04d0b74     KERNELBASE!WaitOnAddress+0x38
+(Inline Function) --------`--------     hangtest!std::sys::pal::windows::futex::wait_on_address+0x18 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\futex.rs @ 67]
+(Inline Function) --------`--------     hangtest!std::sys::pal::windows::futex::futex_wait+0x18 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\pal\windows\futex.rs @ 87]
+000000b4`61dff610 00007ff6`e04b55b6     hangtest!std::sys::sync::mutex::futex::Mutex::lock_contended+0x84 [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\sync\mutex\futex.rs @ 61]
+000000b4`61dff670 00007ff6`e04b4b09     hangtest!ZN8hangtest10deadlock_a17h02ea035225c6bce3E+0x176
+000000b4`61dff700 00007ff6`e04b37f2     hangtest!ZN3std3sys9backtrace28__rust_begin_short_backtrace17hfc6b06852fcb48b3E+0x9
+000000b4`61dff730 00007ff6`e04c022c     hangtest!ZN3std6thread9lifecycle18JoinInner$LT$T$GT$4join17hf50d540d5c0b8090E+0x6a2
+000000b4`61dff810 00007ffa`b63cdda7     hangtest!std::sys::thread::windows::impl$0::new::thread_start+0x1cc [/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library\std\src\sys\thread\windows.rs @ 58]
+000000b4`61dff8b0 00007ffa`b79dee4c     KERNEL32!BaseThreadInitThunk+0x17
+000000b4`61dff8e0 00000000`00000000     ntdll!RtlUserThreadStart+0x2c
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2610.1001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

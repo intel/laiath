@@ -1,0 +1,30 @@
+{
+ "caller": "subagent",
+ "env": {
+  "HOME": "/replay/home"
+ },
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [],
+  "system": null,
+  "text": ""
+ },
+ "kind": "integrity",
+ "ledger": [],
+ "name": "wp0-smoke-pretool-allow",
+ "now": 5000.0,
+ "payload": {
+  "agent_id": "a1",
+  "cwd": "/replay/project",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "command": "ls .laiath"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01"
+ },
+ "root": "/replay/project",
+ "tool": "Bash"
+}

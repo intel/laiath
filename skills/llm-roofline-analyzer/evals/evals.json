@@ -1,0 +1,103 @@
+{
+  "skill_name": "llm-roofline-analyzer",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "qwen36-35b-a3b-moe-mixed-quant",
+      "prompt": "Analyze Qwen3.6-35B-A3B from https://hf-mirror.com/unsloth/Qwen3.6-35B-A3B-GGUF Q4_K_M for 8K input 1K output single session on Panther Lake",
+      "expected_output": "Complete roofline report with: (1) Extracted actual mixed quantization showing Q8_0 attention, Q4_K/Q5_K experts, Q6_K LM head; (2) Executive summary first with performance metrics; (3) Correct expert union calculations for prefill vs decode; (4) TTFT and TPS properly separated; (5) Architecture diagram; (6) Detailed calculations in appendix",
+      "files": [],
+      "assertions": [
+        {
+          "name": "extracted_actual_quantization",
+          "description": "Report must show actual per-tensor quantization extracted from GGUF (Q8_0 for attention, Q4_K/Q5_K for experts, Q6_K for LM head, F32 for routers) - NOT assumed uniform Q4_K"
+        },
+        {
+          "name": "executive_summary_first",
+          "description": "Report must start with 'Executive Summary' section before any detailed analysis"
+        },
+        {
+          "name": "expert_union_calculation",
+          "description": "Report must correctly calculate expert union for prefill using birthday problem formula, showing ~256 experts at T=1024, NOT just 8 experts"
+        },
+        {
+          "name": "ttft_tps_separation",
+          "description": "Report must clearly separate TTFT (prefill + first decode) from TPS (tokens 2+ only), showing different metrics for each"
+        },
+        {
+          "name": "baseline_consistency",
+          "description": "If comparing to baseline, baseline must be internally consistent (e.g., true uniform Q4_K with Q4_K LM head, not mixed with FP32)"
+        },
+        {
+          "name": "architecture_diagram",
+          "description": "Report must include ASCII diagram showing model architecture with layer types and data flow"
+        },
+        {
+          "name": "calculations_in_appendix",
+          "description": "Detailed step-by-step calculations must be in appendix section, not cluttering executive summary"
+        },
+        {
+          "name": "correct_active_decode_bandwidth",
+          "description": "Decode bandwidth must use ONLY active experts (top-8 × expert_size × layers ≈ 734 MB), NOT full model size (24.56 GB)"
+        },
+        {
+          "name": "layer_by_layer_quantization_table",
+          "description": "Architecture section must include detailed layer-by-layer quantization table showing component, format, bytes/weight, shape, size, and rationale for EACH layer type"
+        },
+        {
+          "name": "summary_calculation_consistency",
+          "description": "Executive Summary metrics (TTFT, TPS, E2E time) MUST match the detailed calculation sections - no 2× errors or inconsistencies between summary and details"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "qwen35-9b-dense-state-analysis",
+      "prompt": "Analyze Qwen3.5-9B from https://huggingface.co/unsloth/Qwen3.5-9B-GGUF Q4_K_M for 8K input 1K output single session on Panther Lake, and compare different state save frequencies [1, 32, 128, 512, 1024]",
+      "expected_output": "Complete roofline report with: (1) Actual quantization extracted from GGUF; (2) Identification of linear attention layers; (3) State frequency comparison table showing BW/TPS tradeoffs; (4) Recommendation for optimal frequency; (5) Executive summary with key findings; (6) Architecture showing hybrid attention pattern",
+      "files": [],
+      "assertions": [
+        {
+          "name": "state_frequency_comparison_table",
+          "description": "Report must include comparison table showing TPS/TTFT/bandwidth for all requested frequencies [1, 32, 128, 512, 1024]"
+        },
+        {
+          "name": "identified_linear_attention_layers",
+          "description": "Report must identify which layers use linear attention vs full attention (hybrid architecture)"
+        },
+        {
+          "name": "state_size_calculation",
+          "description": "Report must calculate state size using correct formula: num_key_heads × key_head_dim × value_head_dim × 4 (NOT using num_value_heads)"
+        },
+        {
+          "name": "frequency_recommendation",
+          "description": "Report must provide clear recommendation for optimal state save frequency with quality/performance tradeoff explanation"
+        },
+        {
+          "name": "extracted_gguf_quantization",
+          "description": "Report must extract actual quantization from GGUF file, not assume uniform Q4_K"
+        },
+        {
+          "name": "executive_summary_present",
+          "description": "Report must start with Executive Summary showing key findings"
+        },
+        {
+          "name": "bandwidth_impact_quantified",
+          "description": "Report must show quantified bandwidth impact for each frequency (e.g., 30 MB at freq=1 vs 0.94 MB at freq=32)"
+        },
+        {
+          "name": "quality_degradation_discussed",
+          "description": "Report must discuss quality degradation implications of less frequent state saves (longer context may lose coherence)"
+        },
+        {
+          "name": "layer_by_layer_quantization_table",
+          "description": "Architecture section must include detailed layer-by-layer quantization table showing component, format, bytes/weight, shape, size, and rationale"
+        },
+        {
+          "name": "summary_calculation_consistency",
+          "description": "Executive Summary metrics (TTFT, TPS, E2E time) MUST match the detailed calculation sections - no 2× errors or inconsistencies"
+        }
+      ]
+    }
+  ]
+}

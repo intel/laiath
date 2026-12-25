@@ -1,0 +1,36 @@
+[New LWP 118729]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x000074c0c1b5b2fe in ?? () from /lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+warning: File "/opt/intel/oneapi/compiler/2026.1/lib/libsycl.so.9.0.0-gdb.py" auto-loading has been declined by your `auto-load safe-path' set to "$debugdir:$datadir/auto-load".
+To enable execution of this file add
+	add-auto-load-safe-path /opt/intel/oneapi/compiler/2026.1/lib/libsycl.so.9.0.0-gdb.py
+line to your configuration file "/root/.config/gdb/gdbinit".
+To completely disable this security protection add
+	set auto-load safe-path /
+line to your configuration file "/root/.config/gdb/gdbinit".
+For more information about this security protection see the
+"Auto-loading safe path" section in the GDB manual.  E.g., run from the shell:
+	info "(gdb)Auto-loading safe path"
+
+Thread 2 (Thread 0x74c0a13476c0 (LWP 118729) "gpuwait"):
+#0  0x000074c0c88f1e51 in __futex_abstimed_wait_common64 (private=-1590399904, cancel=true, abstime=0x74c0a1346d70, op=137, expected=0, futex_word=0x16b2ee64) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=-1590399904, abstime=0x74c0a1346d70, clockid=29888, expected=0, futex_word=0x16b2ee64) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x16b2ee64, expected=expected@entry=0, clockid=clockid@entry=1, abstime=abstime@entry=0x74c0a1346d70, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x000074c0c88f51f6 in __pthread_cond_wait_common (abstime=<optimized out>, clockid=<optimized out>, mutex=0x16b2ee68, cond=0x16b2ee38) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_clockwait64 (abstime=<optimized out>, clockid=<optimized out>, mutex=0x16b2ee68, cond=0x16b2ee38) at ./nptl/pthread_cond_wait.c:691
+#5  ___pthread_cond_clockwait64 (cond=0x16b2ee38, mutex=0x16b2ee68, clockid=<optimized out>, abstime=<optimized out>) at ./nptl/pthread_cond_wait.c:679
+#6  0x000074c0c2034fd5 in ?? () from /lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#7  0x000074c0c88f5b84 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#8  0x000074c0c8982cc4 in clone () at ../sysdeps/unix/sysv/linux/x86_64/clone.S:100
+
+Thread 1 (Thread 0x74c0c5d0ccc0 (LWP 118728) "gpuwait"):
+#0  0x000074c0c1b5b2fe in ?? () from /lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#1  0x000074c0c1b59d32 in ?? () from /lib/x86_64-linux-gnu/libze_intel_gpu.so.1
+#2  0x000074c0c574bc5a in ur::level_zero::urEventWait(unsigned int, ur_event_handle_t_* const*) () from /opt/intel/oneapi/compiler/2026.1/lib/libur_adapter_level_zero_v2.so.0
+#3  0x000074c0c7ff5647 in urEventWait () from /opt/intel/oneapi/compiler/2026.1/lib/libur_loader.so.0
+#4  0x000074c0c8c7c6b5 in sycl::_V1::detail::event_impl::waitInternal(bool*) () from /opt/intel/oneapi/compiler/2026.1/lib/libsycl.so.9
+#5  0x000074c0c8c7c9fd in sycl::_V1::detail::event_impl::wait(bool*) () from /opt/intel/oneapi/compiler/2026.1/lib/libsycl.so.9
+#6  0x0000000000404164 in h2d_wait (q=..., d=d@entry=0xffffd556b6400000, h=h@entry=0x74c09f323010, n=n@entry=4194304) at gpuwait.cpp:16
+#7  0x00000000004045c3 in main (argc=<optimized out>, argv=<optimized out>) at gpuwait.cpp:27
+[Inferior 1 (process 118728) detached]

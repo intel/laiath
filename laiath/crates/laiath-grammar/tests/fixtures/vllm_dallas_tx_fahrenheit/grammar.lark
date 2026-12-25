@@ -1,0 +1,16 @@
+// Auto-generated from OpenAI tools schema — do not edit by hand.
+// Format: Qwen3.5/3.6-35B-A3B XML-in-XML tool-call envelope.
+
+start: tool_call+
+tool_call: "<tool_call>\n" func_any "\n</tool_call>" NL?
+func_any: f_0
+
+f_0: "<function=get_current_weather>\n" f_0_p0_city f_0_p1_state f_0_p2_unit "</function>"
+v_f_0_0[suffix="\n</parameter>"]: /(.|\n)+/
+f_0_p0_city: "<parameter=city>\n" v_f_0_0 "\n"
+v_f_0_1[suffix="\n</parameter>"]: /(.|\n)+/
+f_0_p1_state: "<parameter=state>\n" v_f_0_1 "\n"
+v_f_0_2[suffix="\n</parameter>"]: /(.|\n)+/
+f_0_p2_unit: "<parameter=unit>\n" v_f_0_2 "\n"
+
+NL: /\n/

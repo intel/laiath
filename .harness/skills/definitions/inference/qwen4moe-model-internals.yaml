@@ -1,0 +1,22 @@
+---
+id: S-612
+name: "laiath-qwen4moe-model-internals"
+description: "Qwen4-35B-A3B (qwen4moe) prefill internals: shape (GDN/FA split, 256-expert MoE, mHC 4 streams, QSA indexer, PLE, MTP), per-layer GGUF formats, host data paths (PLE/embedding packed rows, GDN state, arenas, scratch), chunking, env switches"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_prefill.rs"
+    - "laiath/crates/laiath-engine-base/src/model/layers/*.rs"
+  write: []
+prerequisites:
+  knowledge:
+    - "skills/pipeline/laiath-new-arch-prefill-playbook.md"
+  tools: []
+tags:
+  - qwen4
+  - model-architecture
+  - prefill
+  - gdn
+  - moe
+status: active
+source: "skills/pipeline/laiath-qwen4moe-model-internals.md"

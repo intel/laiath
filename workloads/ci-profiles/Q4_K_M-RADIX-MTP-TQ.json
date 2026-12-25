@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP + TurboQuant k3v4 KV compression (radix prefix cache is always enabled). Single-session long-context (32K/64K). TurboQuant compresses KV cache ~1.78x effective (theoretical 2.286x; K=3-bit Lloyd-Max, V=4-bit uniform with per-vector (scale, zero) — see workloads/def/wl-12-turboquant-decode.md), reducing per-step decode BW at long context. --max-ctx 65536 supports both 32K and 64K input scenarios. per_wl_restart=true ensures fresh radix tree per WL (TQ changes KV layout, cross-WL residue would corrupt).",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 65536 --kv-cache-dtype turboquant_k3v4",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "TQ",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

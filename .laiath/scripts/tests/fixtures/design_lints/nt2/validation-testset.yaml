@@ -1,0 +1,695 @@
+schema: validation-testset/v2
+task: 10-26-issue-1662
+task_type: [FE]
+pass_policy: explicit
+budget: {max_cases: 21, reserve_rt: 1}
+target:
+  model: Qwen3.6-35B-A3B
+  gguf: /models/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+  profiles: [Q4_K_M-RADIX-MTP-SMOE, Q4_K_M-RADIX-MTP-PERF]
+sources: {laiath_3: 086577f0}
+deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+deps_exclude: ["doctor/**", "**/*.md"]
+coverage:
+  - {aspect: "A1 prerequisite numbers: pinned read BW, host-read share per rung/sub mode, per-layer hand-off floor", cases: [V11, V15, V27, V28, V23]}
+  - {aspect: "A2 off by default: no flag/env -> no window, init reason, perf unchanged", cases: [V11, V26]}
+  - {aspect: "A3 production table decode path computes host-resident experts on the CPU; export/skip/combine; selection", cases: [V12, V20, V05]}
+  - {aspect: "A4 CPU math int8/f32 vs GPU, worker/token invariance", cases: [V12, V05]}
+  - {aspect: "A5 MTP verify windows of 3 and 6 rows; two concurrent sessions on/off", cases: [V13]}
+  - {aspect: "A6 slot lifetime and DRAM contention under maintenance traffic", cases: [V12, V25]}
+  - {aspect: "A7 policy: natural-trigger auto mode, hysteresis, force", cases: [V12, V20, V23]}
+  - {aspect: "A8 quality: GSM8K on vs off, AR vs MTP agreement", cases: [V14, V24]}
+  - {aspect: "A9 measured rung table with spreads", cases: [V11, V22, V27, V28, V23]}
+  - {aspect: "E1 host helper: canary reads LAIATH_HOST_HELPERS where it exists; heavy cases run as host-helper pages-limit <pages> -- <cmd>", cases: [V06, V27, V28, V23]}
+mandatory:
+  perf_sweep: [V26, V22, V23]
+  api_ladder: [V10, V11, V12, V13, V14]
+cases:
+  - id: V01
+    title: "engine-base cpu_experts rules + laiath-api CLI flags (unit, deterministic)"
+    provenance: {pool: new, pid: "new/harness/unit/rust/laiath-engine-base::cpu_experts+laiath-api::smoe_cli", anchors: []}
+    new: true
+    prompt_source: "new — unit tests, no prompt"
+    tier: full
+    est_min: 3
+    latency_reason: "R11 D43-D50: the cpu_experts rule tests need a crate build of laiath-engine-base and laiath-api"
+    machine: local
+    wp: [WP2, WP3a, WP4]
+    required_by: [R11, R9, R8, R7]
+    lands_at: laiath/crates/laiath-engine-base/src/
+    enroll: ci
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-api/src/smoe_cli.rs"]
+    run: {cmd: "cd laiath && cargo test -p laiath-engine-base --lib cpu_experts 2>&1 && cargo test -p laiath-api --lib smoe_cli 2>&1"}
+    pass: "both cargo runs exit 0 and every named test reports ok"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'window_layout_and_order_contract \.\.\. ok', why: "prints only when the layout/order test passes (D43)"}
+      - {pattern: 'pool_idle_rule \.\.\. ok', why: "prints only when the idle test passes, incl. begin refusing while any window is open (D44)"}
+      - {pattern: 'abandon_leaves_pool_defined \.\.\. ok', why: "prints only when the abandon test passes (D45)"}
+      - {pattern: 'regrow_returns_to_idle \.\.\. ok', why: "prints only when the regrow test passes (D46)"}
+      - {pattern: 'timeout_latches_off \.\.\. ok', why: "prints only when the timeout latch test passes (D18)"}
+      - {pattern: 'combine_plan_per_outcome \.\.\. ok', why: "prints only when the outcome table passes: TimedOut -> rerun unmasked gate/up and down, plain accum, latch off"}
+      - {pattern: 'quiesce_defers_maint_seed_unpin \.\.\. ok', why: "prints only when the lifetime test passes (D24-D26)"}
+      - {pattern: 'selection_matrix_incl_staged_slot \.\.\. ok', why: "prints only when the staged-slot matrix passes (D49)"}
+      - {pattern: 'dtype_gate_q5k_q6k_only \.\.\. ok', why: "prints only when the dtype gate test passes (D13)"}
+      - {pattern: 'policy_transitions_hysteresis_force \.\.\. ok', why: "prints only when the policy test passes (D50)"}
+      - {pattern: 'gate_resolve_and_init_reason \.\.\. ok', why: "prints only when the gate/init-reason test passes (D29-D33)"}
+      - {pattern: 'cpu_experts_host_ranges_merge \.\.\. ok', why: "prints only when the host range merge test passes"}
+      - {pattern: 'cli_cpu_experts_flags_env_wins \.\.\. ok', why: "prints only when the CLI env-wins test passes (D31/D32)"}
+      - {pattern: 'cli_cpu_experts_no_flags_sets_nothing \.\.\. ok', why: "prints only when no flag writes no env"}
+  - id: V03
+    title: "laiath-engine-base --lib runs twice with identical results"
+    provenance: {pool: new, pid: "new/harness/unit/rust/laiath-engine-base::twice", anchors: []}
+    new: true
+    prompt_source: "new — unit test suites, no prompt"
+    tier: full
+    est_min: 7
+    latency_reason: "R11 D54 (prd acceptance 'run at least twice'): two full runs of the engine-base lib suite"
+    machine: local
+    wp: [WP-Va]
+    required_by: [R11]
+    lands_at: none
+    landing_reason: "one-off acceptance check that two runs of the already-enrolled crate suite agree"
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/src/**", "laiath/crates/laiath-kernels/tests/**", ".laiath/tasks/10-26-issue-1662/scenarios/tests_unchanged.py"]
+    run: {cmd: "bash .laiath/tasks/10-26-issue-1662/scenarios/twice.sh eb 'cd laiath && cargo test -p laiath-engine-base --lib' && python3 .laiath/tasks/10-26-issue-1662/scenarios/tests_unchanged.py 086577f0 laiath/crates/laiath-engine-base laiath/crates/laiath-kernels"}
+    pass: "TWICE_IDENTICAL eb (same pass set, no failure in either run); TESTS_UNCHANGED for both crates (no pre-existing #[test] fn modified or removed)"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'TWICE_IDENTICAL eb n=[1-9]', why: "prints only when both engine-base runs pass with identical sorted result lines"}
+      - {pattern: 'TESTS_UNCHANGED laiath-engine-base n=[1-9]\d* changed=0', why: "prints only when every base #[test] fn of the crate exists at HEAD with an identical body (changed == 0, D54)"}
+      - {pattern: 'TESTS_UNCHANGED laiath-kernels n=[1-9]\d* changed=0', why: "prints only when every base #[test] fn of the crate exists at HEAD with an identical body (changed == 0, D53)"}
+  - id: V05
+    title: "laiath-kernels --features sycl twice on the B70 incl. export/mask/accum-add, CPU math, pool and BW tests"
+    provenance: {pool: new, pid: "new/harness/unit/rust/laiath-kernels::moe_cpu_export+cpu_expert@B70", anchors: []}
+    new: true
+    prompt_source: "new — kernel integration tests, no prompt"
+    tier: full
+    est_min: 25
+    cost: heavy
+    latency_reason: "R11 D51-D53: GPU-vs-CPU math on the same bytes and two full sycl kernel test runs need the B70"
+    covered_early_by: [WP1/U1, WP5a/U1, WP5b/U1]
+    machine: gpu
+    replay: skip
+    replay_reason: "cargo test case with no server log; the evidence is the test binary output itself"
+    wp: [WP1, WP5a, WP5b]
+    required_by: [R2, R3, R4, R11]
+    lands_at: laiath/crates/laiath-kernels/tests/
+    enroll: ci
+    deps: ["laiath/crates/laiath-kernels/**"]
+    after: [V30]
+    run: {cmd: "bash .laiath/tasks/10-26-issue-1662/scenarios/twice.sh kern 'cd laiath && cargo test -p laiath-kernels --lib' && bash .laiath/tasks/10-26-issue-1662/scenarios/twice.sh kgpu 'cd laiath && cargo test -p laiath-kernels --features sycl -- --test-threads=1 --exact --skip gemma4_geglu_q4k_fused_matches_cpu_reference --skip gemma4_geglu_q4k_fused_gemma_production_shape --skip test_gpu_q4_0_larger_matrix --skip test_gpu_gdn_bf16_batch_n_equivalence --skip test_gpu_gdn_verify_f32state_io_nosnap_and_replay --skip v12_b_engine --skip q8_0_aosparity_vecacc_hoist_bit_identical_to_prehoist --skip q8_0_aosparity_vecacc_m_self_consistent'"}
+    pass: "TWICE_IDENTICAL kern and kgpu; every named new test ok in both runs. Known base failures excluded by name only: 8 pre-existing tests that fail on the B70 at base 086577f0 (plan.md section V05 known base failure; SC1: the 2 tests of tests/gemma4_geglu_q4k_fused_test.rs, test-oracle defect; SC2: gpu_compute_verify test_gpu_q4_0_larger_matrix, gpu_gdn_batch_n_test test_gpu_gdn_bf16_batch_n_equivalence, gpu_gdn_verify_f32state_test test_gpu_gdn_verify_f32state_io_nosnap_and_replay, moe_prefetch_overlap v12_b_engine, q8_0_aosparity_vecacc_test q8_0_aosparity_vecacc_hoist_bit_identical_to_prehoist and q8_0_aosparity_vecacc_m_self_consistent) are skipped by eight --exact --skip filters (whole-name match, each name unique in the crate, nothing else skipped); V30 (after:) proves exactly these 8 fail with the same panic signatures at base 086577f0 and at HEAD. Every other laiath-kernels test must pass twice with identical results"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'test result: ok\. [1-9]', why: "prints only when a cargo test binary passes"}
+      - {pattern: 'TWICE_IDENTICAL kern n=[1-9]', why: "prints only when both featureless kernels runs pass with identical sorted result lines (D53)"}
+      - {pattern: 'TWICE_IDENTICAL kgpu n=[1-9]', why: "prints only when both sycl runs pass with identical sorted result lines (D53)"}
+      - {pattern: 'export_buffers_64b_aligned \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when every GPU-written host region is 64-B aligned (D22)"}
+      - {pattern: 'export_selection_matrix_staged_ptr_not_cpu \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when the staged pointer is counted other, not cpu (D12/D49)"}
+      - {pattern: 'mask_skip_writes_zero_rows_no_weight_read \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when skipped slots read no weight (D10)"}
+      - {pattern: 'export_skip_combine_matches_full_gpu \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when export+skip+accum-add equals the unmasked GPU result per row for n_rows 1, 3 and 6 with distinct rows incl. 0-CPU and 8-CPU rows (D9/D11)"}
+      - {pattern: 'cpu_expert_int8_vs_gpu_rel_l2 \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when int8 rel-L2 <= 4e-2 (D51)"}
+      - {pattern: 'cpu_expert_f32_vs_gpu_rel_l2 \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when f32 rel-L2 <= 5e-3 (D52)"}
+      - {pattern: 'cpu_expert_worker_count_invariance \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when 1 and 4 workers are bit-equal (D47)"}
+      - {pattern: 'cpu_expert_token_count_invariance \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when 3-row == 3x1-row bit-equal (D48)"}
+      - {pattern: 'pool_abandoned_window_drains \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when an abandoned window lets the pool go idle (D17/D18)"}
+      - {pattern: 'timeout_recompute_matches_full_gpu \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when masked pass + unmasked rerun + plain accum equals the unmasked GPU accum per row (rows 1 and 6)"}
+      - {pattern: 'pool_spins_on_seq_during_export \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when >= 1000 windows with workers spinning on seq during the export kernel are bit-equal to the sync compute"}
+      - {pattern: 'pool_worker_count_invariance \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when pool runs with 1 and 4 workers are bit-equal in int8 and f32 (D47)"}
+      - {pattern: 'pool_window_roundtrip_matches_sync_compute \.\.\. (?:\[LAIATH\][^\n]*\n)*ok$', why: "prints only when a pool window result equals the sync compute"}
+  - id: V06
+    title: "local canary: E1 host helper in the harness LAIATH_HOST_HELPERS ok= list + driver selftests against stub server and canned logs"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-drivers-selftest", anchors: []}
+    new: true
+    rung: canary
+    tier: full
+    est_min: 1
+    machine: local
+    wp: [WP-Va, WP-Vb, WP-Vd]
+    deps: [".laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py", ".laiath/tasks/10-26-issue-1662/scenarios/b70_common.py", ".laiath/tasks/10-26-issue-1662/scenarios/b70_measure.py", ".laiath/tasks/10-26-issue-1662/scenarios/gsm8k_judge.py", ".laiath/tasks/10-26-issue-1662/scenarios/rung_report.py", ".laiath/tasks/10-26-issue-1662/scenarios/twice.sh"]
+    run: {cmd: "python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py helper-canary --case V06 && bash .laiath/tasks/10-26-issue-1662/scenarios/twice.sh --selftest && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py --selftest && python3 .laiath/tasks/10-26-issue-1662/scenarios/b70_measure.py --selftest && python3 .laiath/tasks/10-26-issue-1662/scenarios/gsm8k_judge.py --selftest && python3 .laiath/tasks/10-26-issue-1662/scenarios/rung_report.py --selftest"}
+    pass: "CANARY_HELPER ok=pages-limit (else exit 75, never a PASS branch); each selftest prints SELFTEST ok and exits 0"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'CANARY_HELPER ok=pages-limit v=\S+', why: "prints only when pages-limit is in the ok= list of $LAIATH_HOST_HELPERS read in the harness env where the var exists (E1; validation-testset.md:833); missing -> CANARY_HELPER ok=<list> missing=pages-limit and exit 75"}
+      - {pattern: 'SELFTEST twice ok', why: "prints only when identical and differing canned result sets are judged right"}
+      - {pattern: 'SELFTEST cpu_experts_b70 ok', why: "prints only when every arm's flow passes against the stub, incl. helper-canary ok/none and an unwrapped heavy boot"}
+      - {pattern: 'SELFTEST b70_measure ok', why: "prints only when TTM_PAGES equals the V27/V28/V23 cmd literals and every ttm_verdict case is judged right"}
+      - {pattern: 'SELFTEST gsm8k_judge ok', why: "prints only when the paired rule cases pass"}
+      - {pattern: 'SELFTEST rung_report ok', why: "prints only when win/flat/loss/missing-leg cases pass"}
+  - id: V07
+    title: "replay of every GPU scenario case's evidence on its recorded server.log"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-replay", anchors: []}
+    new: true
+    tier: full
+    est_min: 1
+    machine: local
+    wp: [WP-Va]
+    after: [V15, V20, V22, V23, V24, V25, V27, V28]
+    deps: [".laiath/scripts/validation_status.py"]
+    run: {cmd: "T=.laiath/tasks/10-26-issue-1662; for c in V10 V11 V12 V13 V14 V15 V20 V22 V23 V24 V25 V27 V28; do python3 .laiath/scripts/validation_status.py replay $T $c --output $T/fixtures/$c.server.log || exit 1; done"}
+    pass: "every REPLAY line matched=m/m"
+    baseline: n/a
+  - id: V08
+    title: "feature doc sections, registry row, local commit present"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-docs-registry", anchors: []}
+    new: true
+    prompt_source: "new — doc check, no prompt"
+    tier: full
+    est_min: 1
+    machine: local
+    wp: [WP-D]
+    required_by: [R15, R16]
+    lands_at: none
+    landing_reason: "one-off acceptance check of this task's doc, registry row and local commit"
+    deps: ["docs/features/feature-registry.yaml", "docs/features/dgpu-smoe-cpu-host-experts.md"]
+    run: {cmd: "python3 .laiath/scripts/validate_feature_registry.py && grep -q 'feature_id: dgpu-smoe-cpu-host-experts' docs/features/feature-registry.yaml && for h in '## Knobs' '## Policy' '## Prerequisite measurements' '## Measured rung table' '## Known gaps'; do grep -q \"^$h\" docs/features/dgpu-smoe-cpu-host-experts.md || exit 1; done && test -z \"$(git status --porcelain -- laiath)\" && test \"$(git rev-list --count 086577f0..HEAD)\" -ge 1 && echo DOCS_OK"}
+    pass: "DOCS_OK"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'DOCS_OK', why: "prints only when the registry validates, all headings exist and engine changes are committed"}
+  - id: V10
+    title: "canary: dGPU/model preconditions, boot with --moe-cpu-experts force, /ready, one chat call, init line"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[canary]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: canary
+    tier: smoke
+    est_min: 3
+    machine: gpu
+    wp: [WP-Va, WP-Vd]
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "4096", "--pool-blocks", "64", "--kv-cache-dtype", "bf16", "--ssd-moe-enable", "--moe-prefetch", "--moe-cpu-experts"]
+      env: {LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 64, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py canary --case V10"}
+    pass: "CANARY_GPU/MODEL ok, init line state=force reason=ok, CHAT_RESP status=200; missing dGPU/model -> exit 75 (E1 helper is V06, read where the var exists)"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'CANARY_GPU discrete=1 device=\d+', why: "prints only when parse_gpus finds >=1 discrete level_zero GPU (disc non-empty; device = its level_zero index, 0 under ONEAPI_DEVICE_SELECTOR=level_zero:0); iGPU-only prints discrete=0 device=none and exits 75 (E2)"}
+      - {pattern: 'CANARY_MODEL size_ok=1', why: "prints only when both GGUF sizes equal gguf-analysis.md (E3)"}
+      - {pattern: '\[moe_cpu\] init state=force reason=ok', why: "prints only when the env gate resolved force with a table and AVX-VNNI"}
+      - {pattern: 'layers_eligible=(?P<v>\d+)/40', why: "prints the eligible layer count from the init line", expect: {value: 40, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/gguf-analysis.md:74"}
+      - {pattern: 'CHAT_RESP status=200', why: "prints only when the chat call returns 200"}
+  - id: V11
+    title: "cheap: default config (no flag/env), tiered rung C, 1K AR -> path off, init reason gate_off, windows=0"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[cheap]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: cheap
+    tier: smoke
+    est_min: 4
+    after: [V10]
+    machine: gpu
+    wp: [WP-Va]
+    required_by: [R8, R1]
+    lands_at: none
+    landing_reason: "one-off B70 acceptance run for issue 1662; permanent coverage is the V01 gate tests"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "4096", "--pool-blocks", "64", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 64, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py cheap --case V11"}
+    pass: "init state=off reason=gate_off; run line windows=0 experts_cpu=0; host_share and decode tok/s printed; no GPU fault"
+    baseline: n/a
+    evidence_required:
+      - {pattern: '\[moe_cpu\] init state=off reason=gate_off', why: "prints only when no flag and no env resolve the path off (D29/D33)"}
+      - {pattern: '\[moe_cpu\] run windows=(?P<v>\d+) ', why: "request-end counters with the path off", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:38"}
+      - {pattern: 'exports=0 ', why: "prints only when exports == 0: no export, mask or policy sample ran with the gate off"}
+      - {pattern: 'host_share=[0-9.]+ ', why: "prints the raw host-read share with the CPU path absent (D2)"}
+      - {pattern: 'DECODE_TPS [0-9.]+', why: "prints only when the decode phase completed with a timing"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when the server log has no fault/device-lost line"}
+  - id: V12
+    title: "scaled AR: force int8, rung C, substitution+prefetch on, shadow every 8 -> CPU computes host experts on the production path"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[smoke-ar]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: scaled
+    scale_of: V20
+    tier: smoke
+    est_min: 5
+    after: [V11]
+    machine: gpu
+    wp: [WP-Va, WP3b]
+    required_by: [R2, R3, R5, R6, R10]
+    lands_at: none
+    landing_reason: "one-off B70 acceptance run for issue 1662; permanent coverage is V01/V05 tests"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "4096", "--pool-blocks", "64", "--kv-cache-dtype", "bf16", "--ssd-moe-enable", "--moe-prefetch", "--moe-cpu-experts"]
+      env: {LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_CPU_EXPERTS_SHADOW_EVERY: "8", LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 64, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py smoke-ar --case V12"}
+    pass: "windows = 40 x 47 forwards exactly (driver exits 75 unless completion_tokens == 48 and finish_reason length), experts_cpu > 0, ptr_other > 0, CLASS_CONSERVED, free_cpus >= 2, join_timeouts=0, abandoned=0, shadow_checks > 0, shadow_fail=0, policy line with raw share, no GPU fault"
+    baseline: n/a
+    evidence_required:
+      - {pattern: '\[moe_cpu\] run windows=(?P<v>\d+) ', why: "one window per eligible layer per decode forward (48 tokens, 47 forwards)", expect: {value: 1880, tol_pct: 0}, formula_ref: "laiath/crates/laiath-engine-base/src/model/layers/moe_qwen.rs:2192"}
+      - {pattern: 'experts_cpu=[1-9]\d* ', why: "prints only when experts_cpu > 0 in the request-end line (D6/D39)"}
+      - {pattern: 'ptr_other=[1-9]\d* ', why: "prints only when ptr_other > 0: staged (prefetch-patched) pointers occurred on the production path and were classed other, not cpu (D12)"}
+      - {pattern: 'CLASS_CONSERVED ok=1', why: "prints only when cls_cpu+ptr_vram+ptr_other+ptr_null == 8 x rows_total and experts_cpu == cls_cpu (join_timeouts == abandoned == 0)"}
+      - {pattern: 'free_cpus=([2-9]|[1-9]\d+) ', why: "prints only when the init line reports >= 2 allowed CPUs not pinned by pool workers (D17)"}
+      - {pattern: 'join_timeouts=0 abandoned=0 ', why: "prints only when join_timeouts == 0 and abandoned == 0"}
+      - {pattern: 'shadow_checks=[1-9]\d* shadow_fail=0 ', why: "prints only when shadow_checks > 0 and shadow_fail == 0 (D42)"}
+      - {pattern: '\[moe_cpu\] policy share=[0-9.]+ t_on=[0-9.]+ t_off=[0-9.]+ state=on', why: "prints the raw share with the forced branch taken"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when the server log has no fault/device-lost line"}
+  - id: V13
+    title: "scaled MTP verify K>=2, two concurrent sessions, CPU on then off: rows 3 and 6, correct answers, no fault"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[smoke-mtp]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/prompts/gsm8k-test-200.jsonl#1-2"
+    rung: scaled
+    scale_of: V22
+    tier: smoke
+    est_min: 5
+    after: [V11]
+    machine: gpu
+    passes: 1
+    passes_reason: "two-session correctness is judged on known answers, not timing or ordering"
+    wp: [WP-Va, WP3b]
+    required_by: [R5, R12]
+    lands_at: none
+    landing_reason: "one-off B70 acceptance run for issue 1662; permanent coverage is V01/V05 tests"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "128", "--kv-cache-dtype", "bf16", "--ssd-moe-enable", "--moe-cpu-experts"]
+      env: {LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_CPU_EXPERTS_SHADOW_EVERY: "8", LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 128, max_concurrent: 2}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py smoke-mtp --case V13"}
+    pass: "on leg: rows3 > 0, rows_max = 6, shadow_fail=0; both legs: 2/2 MTP sessions and 2/2 AR sessions (per-request engine.disable_mtp) answer correctly; no GPU fault"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'rows3=[1-9]\d* ', why: "prints only when 3-row verify windows ran (one session, K=2)"}
+      - {pattern: 'rows_max=(?P<v>\d+) ', why: "largest verify window: 2 sessions x (K+1)", expect: {value: 6, tol_pct: 0}, formula_ref: "laiath/crates/laiath-engine-base/src/model/layers/moe_qwen.rs:2186"}
+      - {pattern: 'CONC_RESULT on sessions=2 ok=2', why: "prints only when both sessions answer correctly with the path on (D28)"}
+      - {pattern: 'CONC_RESULT off sessions=2 ok=2', why: "prints only when both sessions answer correctly with the path off (D28)"}
+      - {pattern: 'CONC_RESULT ar-on sessions=2 ok=2', why: "prints only when both concurrent AR sessions (engine.disable_mtp) answer correctly with the path on (D28)"}
+      - {pattern: 'CONC_RESULT ar-off sessions=2 ok=2', why: "prints only when both concurrent AR sessions answer correctly with the path off (D28)"}
+      - {pattern: 'shadow_fail=0 ', why: "prints only when shadow_fail == 0 on the on leg"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+  - id: V14
+    title: "scaled GSM8K: 16 items AR, rung D, off vs int8 force"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[gsm8k-small]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/prompts/gsm8k-test-200.jsonl#1-16"
+    rung: scaled
+    scale_of: V24
+    tier: smoke
+    est_min: 5
+    after: [V11]
+    machine: gpu
+    passes: 1
+    passes_reason: "paired accuracy rule with a 2-item margin, greedy decode, judged once"
+    wp: [WP-Vb]
+    required_by: [R14]
+    lands_at: none
+    landing_reason: "one-off B70 acceptance run for issue 1662; the permanent quality fixture is the GSM8K jsonl"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**", "workloads/prompts/gsm8k-test-200.jsonl"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "128", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.44", LAIATH_MOE_HOST_TIER_MB: "11300"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 128, max_concurrent: 2}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py gsm8k-small --case V14"}
+    pass: "GSM8K_VERDICT ok=1 (acc_on >= acc_off - 2 items), both legs 16 items, no GPU fault"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'GSM8K_LEG off n=(?P<v>\d+) correct=\d+', why: "prints the off-leg item count", expect: {value: 16, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/wp/WP-Vb.md:30"}
+      - {pattern: 'GSM8K_LEG int8 n=16 correct=\d+', why: "prints only when the int8 leg completed 16 items"}
+      - {pattern: 'GSM8K_VERDICT ok=1', why: "prints only when acc_on >= acc_off - 2 items"}
+      - {pattern: 'TIER_SPLIT rung=D vram_share=[0-9.]+ want_vram=[0-9.]+ host_share=[0-9.]+ want_host=[0-9.]+ coverage_full=1 ok=1', why: "prints ok=1 only when a rung-D leg's [moe_tiers] init has coverage_full == 1 and vram/host shares within SPLIT_TOL of 0.44/0.56 (pool fraction 0.44, LAIATH_MOE_HOST_TIER_MB=11300, plan.md sections Rung D host tier and Host pinned sizing)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when Hyg.faults == 0: no leg's server log matched FAULT_RE (b70_measure.Hyg.lines); shared with default-config twin V11"}
+  - id: V15
+    title: "prerequisites (R1): pinned vs anon read BW, host-read share + decode tok/s per default-limit rung C/D x sub mode (path absent; heavy rungs' SHARE in V27/V28/V23), per-layer floor host-join vs none, PROXY check, no_table init leg"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[prereq]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: scaled
+    scale_of: V23
+    tier: full
+    est_min: 26
+    cost: heavy
+    latency_reason: "R1 D1-D5: BW test, rungs C/D x substitution mode share legs, prefetch leg, floor and force legs (heavy rungs moved to V27/V28/V23, one ttm limit per case)"
+    covered_early_by: [V10, V11]
+    after: [V11]
+    machine: gpu
+    passes: 1
+    passes_reason: "measurement record; pass is completeness plus the 30% PROXY band, not a perf threshold"
+    wp: [WP-Vb, WP5b, WP3b]
+    required_by: [R1]
+    lands_at: none
+    landing_reason: "one-off B70 prerequisite measurement for issue 1662 reported in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "4096", "--pool-blocks", "64", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 64, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py prereq --case V15"}
+    pass: "BW line for 4 and 6 threads; SHARE line for the 4 rung C/D x sub legs; FLOOR host and none; PROXY_CHECK floor ok=1 cpu ok=1; sha256 ok; PREREQ_SUMMARY; missing leg -> exit 75"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'BW alloc=malloc_host threads=4 pinned_gbs=[0-9.]+ anon_gbs=[0-9.]+', why: "prints only when the 4-thread BW measurement ran and alloc is the sycl::get_pointer_type result of a HostBuffer::new pointer == host (D1)"}
+      - {pattern: 'BW alloc=malloc_host threads=6 pinned_gbs=[0-9.]+ anon_gbs=[0-9.]+', why: "prints only when the 6-thread BW measurement ran with the queried alloc == host (D1)"}
+      - {pattern: 'SHARE rung=C sub=on host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the rung C leg reported host_share and the [moe_tiers] table stats host_reads/(host_reads+vram_reads) ratio (D2)"}
+      - {pattern: 'DEFAULT_OFF legs=5 ok=1', why: "prints only when all 4 SHARE legs and the prefetch-on leg show reason=gate_off windows=0 exports=0 (D29)"}
+      - {pattern: 'RUNGS_MEASURED (?P<v>\d+)', why: "count of rung C/D x substitution legs with a share and decode tok/s (2 rungs x 2 sub)", expect: {value: 4, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:168"}
+      - {pattern: 'FLOOR join=host us_per_layer=[0-9.]+ spread=[0-9.]+', why: "prints only when the host-join floor legs completed (D3)"}
+      - {pattern: 'FLOOR join=none us_per_layer=[0-9.]+ spread=[0-9.]+', why: "prints only when the no-join floor legs completed (D4)"}
+      - {pattern: 'PROXY_CHECK floor ok=1 cpu ok=1', why: "prints only when measured floor and cpu_us are within 30% of the policy constants"}
+      - {pattern: 'GGUF_SHA ok=1', why: "prints only when the box GGUF sha256 equals gguf-analysis.md"}
+      - {pattern: 'PREREQ_SUMMARY ', why: "prints only when every prerequisite number above exists"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=na legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0 (no control-marker leakage), radix off on every request, cotenant == 0, and preboot == na (1: every heavy boot passed MemAvailable/buddyinfo; na: no heavy boot) (D65/D68/D70/D71)"}
+      - {pattern: 'INIT_NOTABLE rung=D state=auto reason=no_table coverage_full=0 ok=1', why: "prints ok=1 only when the notable-D leg (rung D, LAIATH_MOE_HOST_TIER_MB unset, --moe-cpu-experts) has [moe_tiers] init coverage_full == 0 and [moe_cpu] init state == auto and reason == no_table (D33)"}
+  - id: V20
+    title: "production proof under real serving traffic (wl-14 prompts, 2 sessions, rung D): auto leg (natural trigger) + force/shadow leg"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[proof]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/prompts/wl-14 smoe-throughput fixture (path in WP-Vb Facts)"
+    rung: full
+    tier: full
+    est_min: 20
+    cost: heavy
+    latency_reason: "R12 D55 + R9 D34: real serving traffic long enough for several policy decision windows"
+    covered_early_by: [V12, V13]
+    after: [V12, V13]
+    machine: gpu
+    passes: 1
+    passes_reason: "verdict is counters and policy consistency, not timing; two sessions only as traffic"
+    wp: [WP-Vb, WP3a, WP3b]
+    required_by: [R9, R10, R12]
+    lands_at: none
+    landing_reason: "one-off B70 acceptance run for issue 1662; permanent coverage is V01/V05 tests"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "16384", "--pool-blocks", "512", "--kv-cache-dtype", "bf16", "--ssd-moe-enable", "--moe-prefetch", "--moe-cpu-experts"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.44", LAIATH_MOE_HOST_TIER_MB: "11300"}
+      formula: {page_size: 64, max_ctx: 16384, pool_blocks: 512, max_concurrent: 2}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py proof --case V20"}
+    pass: "auto leg: every policy line consistent with section C6 from its raw share (POLICY_CONSISTENT ok=1); force leg: windows>0, experts_cpu>0, join_timeouts=0, abandoned=0, shadow_fail=0; no fault/memory-gate violation"
+    baseline: n/a
+    evidence_required:
+      - {pattern: '\[moe_cpu\] init state=auto reason=ok', why: "prints only when the CLI flag alone resolved auto"}
+      - {pattern: 'POLICY_CONSISTENT ok=1 decisions=[1-9]\d*', why: "prints only when every auto-leg decision follows T_ON/T_OFF from the printed raw share"}
+      - {pattern: 'FORCE_LEG windows=[1-9]\d* experts_cpu=[1-9]\d* join_timeouts=0 abandoned=0 shadow_checks=[1-9]\d*', why: "prints only when the force leg counters show CPU work, no timeout/abandon and shadow_checks > 0 (D55)"}
+      - {pattern: 'POLICY_BRANCH ok=1 on_reqs=\d+ off_reqs=\d+', why: "prints only when, per request, the windows delta is > 0 only if a state=on interval overlaps it and == 0 when the state was off throughout (D34)"}
+      - {pattern: 'shadow_fail=(?P<v>\d+) ', why: "shadow failures in the force leg", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:170"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+      - {pattern: 'MEMGATE ok=1', why: "prints only when every pre-boot memory check passed and no OOM/memory-gate line appeared (D65)"}
+      - {pattern: 'TIER_SPLIT rung=D vram_share=[0-9.]+ want_vram=[0-9.]+ host_share=[0-9.]+ want_host=[0-9.]+ coverage_full=1 ok=1', why: "prints ok=1 only when a rung-D leg's [moe_tiers] init has coverage_full == 1 and vram/host shares within SPLIT_TOL of 0.44/0.56 (pool fraction 0.44, LAIATH_MOE_HOST_TIER_MB=11300, plan.md sections Rung D host tier and Host pinned sizing)"}
+  - id: V22
+    title: "rung table, rungs C and D (default ttm): AR + MTP, 1K + 8K, substitution on/off, force vs off, 3 reps"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[rungs-light]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K,8K"
+    rung: full
+    tier: full
+    est_min: 75
+    cost: heavy
+    latency_reason: "R13 D56/D57/D60/D61: 16 boots x interleaved off/on reps for spreads"
+    covered_early_by: [V12, V13]
+    after: [V13, V15]
+    machine: gpu
+    passes: 1
+    passes_reason: "pass is table completeness and fault-free legs; ratios are reported, not thresholded"
+    wp: [WP-Vb]
+    required_by: [R13]
+    lands_at: none
+    landing_reason: "one-off B70 measurement for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.60"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py rungs-light --case V22"}
+    pass: "RUNG_TABLE complete=1 rows=16 with verdict per row (G_MIN 5%, 2x spread), MTP rows on ms per verify round; no fault; radix off; no co-tenant"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'RUNG_TABLE complete=1 rows=(?P<v>\d+)', why: "2 rungs x 2 sub x AR/MTP x 1K/8K rows", expect: {value: 16, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:168"}
+      - {pattern: 'RUNG_ROW rung=C sub=on mode=MTP ctx=8K ratio=[0-9.]+ spread=[0-9.]+ metric=ms_per_round verdict=(win|flat|loss)', why: "prints only when the MTP row is judged on time per verify round (D61)"}
+      - {pattern: 'G_MIN=5%', why: "prints the stated minimum gain before verdicts (D60)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+      - {pattern: 'RADIX off=all COTENANT none', why: "prints only when every request had radix off and no co-tenant was seen (D70/D71)"}
+      - {pattern: 'CLASS_CONSERVED ok=1 other0=1', why: "prints only when every force leg conserves the class counts and has ptr_other == 0 with prefetch off"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=na legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0 (no control-marker leakage), radix off on every request, cotenant == 0, and preboot == na (1: every heavy boot passed MemAvailable/buddyinfo; na: no heavy boot) (D65/D68/D70/D71)"}
+      - {pattern: 'TIER_SPLIT rung=D vram_share=[0-9.]+ want_vram=[0-9.]+ host_share=[0-9.]+ want_host=[0-9.]+ coverage_full=1 ok=1', why: "prints ok=1 only when a rung-D leg's [moe_tiers] init has coverage_full == 1 and vram/host shares within SPLIT_TOL of 0.44/0.56 (pool fraction 0.44, LAIATH_MOE_HOST_TIER_MB=11300, plan.md sections Rung D host tier and Host pinned sizing)"}
+  - id: V27
+    title: "heavy rung 65% under host-helper pages-limit 4372032 (= engine pinned_total 16834101248 B + 1 GiB, in 4 KiB pages; host tier 13100 MiB): SHARE (path absent) + rung table rows"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[rungs-heavy-65]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K,8K"
+    rung: scaled
+    scale_of: V23
+    tier: full
+    est_min: 30
+    cost: heavy
+    latency_reason: "R13 D58 + R1 D2: one authorised ttm limit per case run (the helper brackets the whole case), 8 boots at 65%"
+    covered_early_by: [V12, V13]
+    after: [V06, V15, V22]
+    machine: gpu
+    passes: 1
+    passes_reason: "pass is table completeness, raise readback and fault-free legs; ratios are reported"
+    wp: [WP-Vb, WP-Vd]
+    required_by: [R13, R1]
+    lands_at: none
+    landing_reason: "one-off B70 measurement for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.35", LAIATH_MOE_HOST_TIER_MB: "13100"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    run: {cmd: "host-helper pages-limit 4372032 -- cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py rungs-heavy-65 --ttm-pages 4372032 --case V27"}
+    pass: "TTM_RAISED ok=1 (or readable=0) before the first boot; SHARE for sub on/off; DEFAULT_OFF legs=4 ok=1; RUNG_TABLE complete=1 rows=8; SWAP_OFF; CLASS_CONSERVED with ptr_other=0; PREBOOT_MEM; no fault; limit below the rung's need -> exit 75 before any boot"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'TTM_RAISED (pages=\d+ want=4372032 default=\d+ ok=1|readable=0 want=4372032)', why: "prints ok=1 only when --ttm-pages == TTM_PAGES['65'] and the read pages_limit satisfies want <= pages <= max(want, default); readable=0 only when the sysfs file cannot be read in the container (D58)"}
+      - {pattern: 'SHARE rung=65 sub=on host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg (path absent) with substitution on reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'SHARE rung=65 sub=off host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg with substitution off reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'DEFAULT_OFF legs=4 ok=1', why: "prints only when all 4 off legs show reason=gate_off windows=0 exports=0 (D29)"}
+      - {pattern: 'RUNG_TABLE complete=1 rows=(?P<v>\d+)', why: "1 rung x 2 sub x AR/MTP x 1K/8K rows", expect: {value: 8, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:168"}
+      - {pattern: 'SWAP_OFF ok=1 legs=[1-9]\d*', why: "prints only when /proc/swaps shows no active swap inside every raised leg (D58)"}
+      - {pattern: 'CLASS_CONSERVED ok=1 other0=1', why: "prints only when every force leg conserves class counts with ptr_other == 0, prefetch off"}
+      - {pattern: 'PREBOOT_MEM ok=1 legs=[1-9]\d*', why: "prints only when MemAvailable and order>=9 free blocks covered every heavy boot (D68)"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=1 legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0, radix off on every request, cotenant == 0 and preboot == 1 (every heavy boot passed MemAvailable/buddyinfo) (D65/D68/D70/D71)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+  - id: V28
+    title: "heavy rung 75% under host-helper pages-limit 4881984 (= engine pinned_total 18922864640 B + 1 GiB, in 4 KiB pages; host tier 15100 MiB): SHARE (path absent) + rung table rows"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[rungs-heavy-75]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K,8K"
+    rung: scaled
+    scale_of: V23
+    tier: full
+    est_min: 30
+    cost: heavy
+    latency_reason: "R13 D58 + R1 D2: one authorised ttm limit per case run (the helper brackets the whole case), 8 boots at 75%"
+    covered_early_by: [V12, V13]
+    after: [V06, V15, V22]
+    machine: gpu
+    passes: 1
+    passes_reason: "pass is table completeness, raise readback and fault-free legs; ratios are reported"
+    wp: [WP-Vb, WP-Vd]
+    required_by: [R13, R1]
+    lands_at: none
+    landing_reason: "one-off B70 measurement for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.25", LAIATH_MOE_HOST_TIER_MB: "15100"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    run: {cmd: "host-helper pages-limit 4881984 -- cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py rungs-heavy-75 --ttm-pages 4881984 --case V28"}
+    pass: "TTM_RAISED ok=1 (or readable=0) before the first boot; SHARE for sub on/off; DEFAULT_OFF legs=4 ok=1; RUNG_TABLE complete=1 rows=8; SWAP_OFF; CLASS_CONSERVED with ptr_other=0; PREBOOT_MEM; no fault; limit below the rung's need -> exit 75 before any boot"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'TTM_RAISED (pages=\d+ want=4881984 default=\d+ ok=1|readable=0 want=4881984)', why: "prints ok=1 only when --ttm-pages == TTM_PAGES['75'] and the read pages_limit satisfies want <= pages <= max(want, default); readable=0 only when the sysfs file cannot be read in the container (D58)"}
+      - {pattern: 'SHARE rung=75 sub=on host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg (path absent) with substitution on reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'SHARE rung=75 sub=off host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg with substitution off reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'DEFAULT_OFF legs=4 ok=1', why: "prints only when all 4 off legs show reason=gate_off windows=0 exports=0 (D29)"}
+      - {pattern: 'RUNG_TABLE complete=1 rows=(?P<v>\d+)', why: "1 rung x 2 sub x AR/MTP x 1K/8K rows", expect: {value: 8, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:168"}
+      - {pattern: 'SWAP_OFF ok=1 legs=[1-9]\d*', why: "prints only when /proc/swaps shows no active swap inside every raised leg (D58)"}
+      - {pattern: 'CLASS_CONSERVED ok=1 other0=1', why: "prints only when every force leg conserves class counts with ptr_other == 0, prefetch off"}
+      - {pattern: 'PREBOOT_MEM ok=1 legs=[1-9]\d*', why: "prints only when MemAvailable and order>=9 free blocks covered every heavy boot (D68)"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=1 legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0, radix off on every request, cotenant == 0 and preboot == 1 (every heavy boot passed MemAvailable/buddyinfo) (D65/D68/D70/D71)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+  - id: V23
+    title: "heavy rung 85% under host-helper pages-limit 5391936 (= engine pinned_total 21011628032 B + 1 GiB, in 4 KiB pages; host tier 17000 MiB): SHARE (path absent) + rung table rows + natural-trigger auto leg"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[rungs-heavy-85]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K,8K"
+    rung: full
+    tier: full
+    est_min: 38
+    cost: heavy
+    latency_reason: "R13 D58 + R9 D34 + R1 D2: one authorised ttm limit per case run, 8 boots at 85% plus the natural-trigger auto leg"
+    covered_early_by: [V12, V13]
+    after: [V06, V15, V22]
+    machine: gpu
+    passes: 1
+    passes_reason: "pass is table completeness, raise readback and fault-free legs; ratios are reported"
+    wp: [WP-Vb, WP-Vd]
+    required_by: [R13, R9, R1]
+    lands_at: none
+    landing_reason: "one-off B70 measurement for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.15", LAIATH_MOE_HOST_TIER_MB: "17000"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    run: {cmd: "host-helper pages-limit 5391936 -- cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py rungs-heavy-85 --ttm-pages 5391936 --case V23"}
+    pass: "TTM_RAISED ok=1 (or readable=0) before the first boot; SHARE for sub on/off; DEFAULT_OFF legs=4 ok=1; RUNG_TABLE complete=1 rows=8; SWAP_OFF; CLASS_CONSERVED with ptr_other=0; host_ranges printed; auto leg POLICY_BRANCH and POLICY_CONSISTENT ok=1; PREBOOT_MEM; no fault; limit below the rung's need -> exit 75 before any boot"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'TTM_RAISED (pages=\d+ want=5391936 default=\d+ ok=1|readable=0 want=5391936)', why: "prints ok=1 only when --ttm-pages == TTM_PAGES['85'] and the read pages_limit satisfies want <= pages <= max(want, default); readable=0 only when the sysfs file cannot be read in the container (D58)"}
+      - {pattern: 'SHARE rung=85 sub=on host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg (path absent) with substitution on reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'SHARE rung=85 sub=off host_share=[0-9.]+ table_ratio=[0-9.]+ decode_tps=[0-9.]+', why: "prints only when the AR off leg with substitution off reported host_share and the table stats ratio (D2)"}
+      - {pattern: 'DEFAULT_OFF legs=4 ok=1', why: "prints only when all 4 off legs show reason=gate_off windows=0 exports=0 (D29)"}
+      - {pattern: 'RUNG_TABLE complete=1 rows=(?P<v>\d+)', why: "1 rung x 2 sub x AR/MTP x 1K/8K rows", expect: {value: 8, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:168"}
+      - {pattern: 'SWAP_OFF ok=1 legs=[1-9]\d*', why: "prints only when /proc/swaps shows no active swap inside every raised leg (D58)"}
+      - {pattern: 'host_ranges=\d+ ', why: "prints only when the 85% init line reports the merged host range count and the path was not refused for host_ranges > 512"}
+      - {pattern: 'CLASS_CONSERVED ok=1 other0=1', why: "prints only when every 85% force leg conserves class counts with ptr_other == 0, prefetch off"}
+      - {pattern: 'POLICY_BRANCH ok=1 on_reqs=\d+ off_reqs=\d+', why: "prints only when the 85% auto leg windows delta follows the printed state per request (D34)"}
+      - {pattern: 'POLICY_CONSISTENT ok=1 decisions=[1-9]\d*', why: "prints only when the 85% auto leg decisions follow T_ON/T_OFF from the raw share"}
+      - {pattern: 'PREBOOT_MEM ok=1 legs=[1-9]\d*', why: "prints only when MemAvailable and order>=9 free blocks covered every heavy boot (D68)"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=1 legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0, radix off on every request, cotenant == 0 and preboot == 1 (every heavy boot passed MemAvailable/buddyinfo) (D65/D68/D70/D71)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+  - id: V24
+    title: "GSM8K 200: AR off vs int8 vs f32 (calibrated paired rule), MTP vs AR agreement on 50 items (off and int8)"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[gsm8k]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/prompts/gsm8k-test-200.jsonl"
+    rung: full
+    tier: full
+    est_min: 90
+    cost: heavy
+    latency_reason: "R14 D62/D63: 200-item GSM8K per CPU mode plus MTP agreement legs"
+    covered_early_by: [V14]
+    after: [V14]
+    machine: gpu
+    passes: 1
+    passes_reason: "calibrated paired rule absorbs near-tie greedy variation; judged once"
+    wp: [WP-Vb]
+    required_by: [R14]
+    lands_at: none
+    landing_reason: "one-off B70 quality check for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**", "workloads/prompts/gsm8k-test-200.jsonl"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "2", "--max-ctx", "4096", "--pool-blocks", "128", "--kv-cache-dtype", "bf16", "--ssd-moe-enable"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.44", LAIATH_MOE_HOST_TIER_MB: "11300"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 128, max_concurrent: 2}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py gsm8k --case V24"}
+    pass: "GSM8K_VERDICT ok=1 for int8 and f32 (paired tolerance) and AGREE ok=1 (MTP vs AR, int8 >= off - 5 pp)"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'GSM8K_LEG ar-off n=(?P<v>\d+) correct=\d+', why: "prints the AR off-leg item count", expect: {value: 200, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:170"}
+      - {pattern: 'GSM8K_VERDICT mode=int8 ok=1 diff_pp=-?[0-9.]+ tol_pp=[0-9.]+', why: "prints only when the int8 paired difference is within its tolerance (D62)"}
+      - {pattern: 'GSM8K_VERDICT mode=f32 ok=1 diff_pp=-?[0-9.]+ tol_pp=[0-9.]+', why: "prints only when the f32 paired difference is within its tolerance (D62)"}
+      - {pattern: 'AGREE ok=1 off=[0-9.]+ int8=[0-9.]+', why: "prints only when MTP-vs-AR agreement with int8 >= off - 5 pp (D63)"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=na legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0 (no control-marker leakage), radix off on every request, cotenant == 0, and preboot == na (1: every heavy boot passed MemAvailable/buddyinfo; na: no heavy boot) (D65/D68/D70/D71)"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+      - {pattern: 'TIER_SPLIT rung=D vram_share=[0-9.]+ want_vram=[0-9.]+ host_share=[0-9.]+ want_host=[0-9.]+ coverage_full=1 ok=1', why: "prints ok=1 only when a rung-D leg's [moe_tiers] init has coverage_full == 1 and vram/host shares within SPLIT_TOL of 0.44/0.56 (pool fraction 0.44, LAIATH_MOE_HOST_TIER_MB=11300, plan.md sections Rung D host tier and Host pinned sizing)"}
+  - id: V25
+    title: "contention: force + shadow every 4 with maintenance every forward vs default, rung D"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_experts_b70[contention]@Q4_K_M-RADIX-MTP-SMOE", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: scaled
+    scale_of: V20
+    tier: full
+    est_min: 18
+    covered_early_by: [V12]
+    latency_reason: "R13 D66 + R7 + D18 natural trigger: sustained decode with promotion traffic plus the timeout leg"
+    after: [V12]
+    machine: gpu
+    passes: 1
+    passes_reason: "verdict is shadow_fail and counters; the contention ratio is reported, not thresholded"
+    wp: [WP-Vb, WP3a]
+    required_by: [R7, R13]
+    lands_at: none
+    landing_reason: "one-off B70 measurement for issue 1662 quoted in the feature doc"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**"]
+    server:
+      profile: none
+      argv: ["--no-mtp", "--max-concurrent", "1", "--max-ctx", "4096", "--pool-blocks", "64", "--kv-cache-dtype", "bf16", "--ssd-moe-enable", "--moe-cpu-experts"]
+      env: {LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_CPU_EXPERTS_SHADOW_EVERY: "4", LAIATH_MOE_SSD_POOL_FRACTION: "0.44", LAIATH_MOE_HOST_TIER_MB: "11300", LAIATH_MOE_TABLE_MAINT_EVERY: "1"}
+      formula: {page_size: 64, max_ctx: 4096, pool_blocks: 64, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/cpu_experts_b70.py contention --case V25"}
+    pass: "promotions > 0, overlap printed, shadow_fail=0 in both legs, CONTENTION line printed; timeout leg (pinned busy loops on worker_cpus): join_timeouts >= 1, latch-off line, policy=off after, GSM8K items 1-2 correct (no timeout -> exit 75); no fault"
+    baseline: n/a
+    evidence_required:
+      - {pattern: 'CONTENTION cpu_us_med quiet=[0-9.]+ maint=[0-9.]+ ratio=[0-9.]+ promotions=[1-9]\d* overlap=\d+', why: "prints only when both legs ran and promotions > 0; overlap = win_copy_overlap of the maint leg (D66)"}
+      - {pattern: 'TIMEOUT_LEG join_timeouts=[1-9]\d* latched=1 policy_after=off answers_ok=2', why: "prints only when the natural-trigger leg saw join_timeouts >= 1, the latch off reason=join_timeout line, policy=off in the next run line and both known answers correct (D18)"}
+      - {pattern: 'shadow_fail=(?P<v>\d+) ', why: "shadow failures with maintenance every forward", expect: {value: 0, tol_pct: 0}, formula_ref: ".laiath/tasks/10-26-issue-1662/prd.md:170"}
+      - {pattern: 'GPU_FAULT none', why: "prints only when no leg's server log has a fault line"}
+      - {pattern: 'HYGIENE memgate=1 contam=0 radix_off=all cotenant=0 preboot=na legs=[1-9]\d*', why: "prints only when every leg had memgate == 1, contam == 0 (no control-marker leakage), radix off on every request, cotenant == 0, and preboot == na (1: every heavy boot passed MemAvailable/buddyinfo; na: no heavy boot) (D65/D68/D70/D71)"}
+      - {pattern: 'TIER_SPLIT rung=D vram_share=[0-9.]+ want_vram=[0-9.]+ host_share=[0-9.]+ want_host=[0-9.]+ coverage_full=1 ok=1', why: "prints ok=1 only when a rung-D leg's [moe_tiers] init has coverage_full == 1 and vram/host shares within SPLIT_TOL of 0.44/0.56 (pool fraction 0.44, LAIATH_MOE_HOST_TIER_MB=11300, plan.md sections Rung D host tier and Host pinned sizing)"}
+  - id: V26
+    title: "perf sweep bf16 1K-32K, default config (path off): no regression vs base"
+    provenance: {pool: perf-sweep, pid: "suite/perf/e2e/test_perf_sweep.py::test_perf_sweep_bf16@Q4_K_M-RADIX-MTP-PERF", anchors: ["workloads/tests_catalog.csv:90", "workloads/tests_catalog.csv:95", "workloads/tests_e2e/test_perf_sweep.py:39"]}
+    new: false
+    rung: cheap
+    tier: full
+    est_min: 45
+    cost: heavy
+    latency_reason: "R8 D29 + validation-testset section 2 FE perf sweep: all six CASES_BF16 points"
+    covered_early_by: [V11]
+    after: [V10]
+    machine: gpu
+    passes: 2
+    passes_reason: "perf: decode tok/s ratio against the at-base run varies run to run"
+    deps: ["laiath/crates/laiath-engine-base/src/model/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/src/**", "workloads/tests_e2e/test_perf_sweep.py", "workloads/tests_e2e/server_echo.py", ".laiath/tasks/10-26-issue-1662/scenarios/perf_sweep_launch.py"]
+    server:
+      profile: Q4_K_M-RADIX-MTP-PERF
+      argv: ["--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "37888", "--kv-cache-dtype", "bf16"]
+      formula: {page_size: 64, max_ctx: 37888, pool_blocks: 592, max_concurrent: 1}
+    run: {cmd: "cd laiath && cargo build --release -p laiath-engine --features sycl && cargo build --release -p laiath-api --features sycl,http && cd .. && python3 .laiath/tasks/10-26-issue-1662/scenarios/perf_sweep_launch.py --case V26"}
+    pass: "pytest PASS; per point decode_tps >= 0.97 x the run --at-base record of this case (one-sided)"
+    baseline: PASS
+    evidence_required:
+      - {pattern: '(?P<v>\d+) passed', why: "pytest summary count of passed sweep points", expect: {value: 6, tol_pct: 0}, formula_ref: "workloads/tests_e2e/test_perf_sweep.py:39"}
+  - id: V30
+    title: "known base failures: the 8 pre-existing laiath-kernels sycl tests that fail on the B70 (gemma4 GeGLU oracle SC1 + 6 more SC2) fail at base 086577f0 and at HEAD with the same panic signatures, next to a passing positive control"
+    provenance: {pool: catalog, pid: "harness/unit/rust/laiath-kernels::gemma4_geglu_q4k_fused_test@B70-base-known-fail", anchors: ["workloads/tests_catalog.csv:109", "laiath/crates/laiath-kernels/tests/gemma4_geglu_q4k_fused_test.rs:167", "laiath/crates/laiath-kernels/tests/gemma4_geglu_q4k_fused_test.rs:246", "laiath/crates/laiath-kernels/tests/gpu_compute_verify.rs:228", "laiath/crates/laiath-kernels/tests/gpu_gdn_batch_n_test.rs:207", "laiath/crates/laiath-kernels/tests/gpu_gdn_verify_f32state_test.rs:336", "laiath/crates/laiath-kernels/tests/moe_prefetch_overlap.rs:1175", "laiath/crates/laiath-kernels/tests/q8_0_aosparity_vecacc_test.rs:129", "laiath/crates/laiath-kernels/tests/q8_0_aosparity_vecacc_test.rs:329"]}
+    new: false
+    prompt_source: "n/a — pre-existing kernel tests, no prompt"
+    tier: full
+    est_min: 12
+    latency_reason: "R11 D53 base proof: one sycl build per role plus 7 test binaries on the B70 (control, 5 known-fail binaries in full, moe_prefetch_overlap filtered to v12_b_engine only; its stress tests, 185 s of the 244 s binary, stay in V05)"
+    machine: gpu
+    required_by: [R11]
+    deps: ["laiath/crates/laiath-kernels/sycl/**", "laiath/crates/laiath-kernels/src/**", "laiath/crates/laiath-kernels/build.rs", "laiath/crates/laiath-kernels/tests/esimd_elementwise_misc_ult.rs", "laiath/crates/laiath-kernels/tests/gemma4_geglu_q4k_fused_test.rs", "laiath/crates/laiath-kernels/tests/gpu_compute_verify.rs", "laiath/crates/laiath-kernels/tests/gpu_gdn_batch_n_test.rs", "laiath/crates/laiath-kernels/tests/gpu_gdn_verify_f32state_test.rs", "laiath/crates/laiath-kernels/tests/moe_prefetch_overlap.rs", "laiath/crates/laiath-kernels/tests/q8_0_aosparity_vecacc_test.rs"]
+    run:
+      cmd: >-
+        set -o pipefail; c=$(mktemp); o=$(mktemp); r=$(mktemp); (cd laiath && cargo test -p laiath-kernels --features sycl --test esimd_elementwise_misc_ult -- --test-threads=1) >"$c" 2>&1; crc=$?; cat "$c";
+        nz=0; for b in gemma4_geglu_q4k_fused_test gpu_compute_verify gpu_gdn_batch_n_test gpu_gdn_verify_f32state_test q8_0_aosparity_vecacc_test; do (cd laiath && cargo test -p laiath-kernels --features sycl --test "$b" -- --test-threads=1) >"$r" 2>&1; [ $? -ne 0 ] && nz=$((nz+1)); cat "$r"; cat "$r" >>"$o"; done;
+        (cd laiath && cargo test -p laiath-kernels --features sycl --test moe_prefetch_overlap -- --test-threads=1 v12_b_engine) >"$r" 2>&1; [ $? -ne 0 ] && nz=$((nz+1)); cat "$r"; cat "$r" >>"$o";
+        grep -m1 -oE 'mismatch at i=[0-9]+: got=[^ ]+ want=[^ ]+' "$o" | sed 's/^/SIG_FIRST /';
+        want=$(printf '%s\n' gemma4_geglu_q4k_fused_gemma_production_shape@gemma4_geglu_q4k_fused_test.rs:337:5 gemma4_geglu_q4k_fused_matches_cpu_reference@gemma4_geglu_q4k_fused_test.rs:237:9 test_gpu_q4_0_larger_matrix@gpu_compute_verify.rs:228:5 test_gpu_gdn_bf16_batch_n_equivalence@gpu_gdn_batch_n_test.rs:207:5 test_gpu_gdn_verify_f32state_io_nosnap_and_replay@gpu_gdn_verify_f32state_test.rs:336:9 v12_b_engine@moe_prefetch_overlap.rs:1175:5 q8_0_aosparity_vecacc_hoist_bit_identical_to_prehoist@q8_0_aosparity_vecacc_test.rs:329:9 q8_0_aosparity_vecacc_m_self_consistent@q8_0_aosparity_vecacc_test.rs:129:9 | LC_ALL=C sort | tr '\n' ' ');
+        got=$(grep -oE "^thread '[A-Za-z0-9_:]+' panicked at [^ ]+\.rs:[0-9]+:[0-9]+:" "$o" | sed -E "s#^thread '([^']+)' panicked at (.*/)?([^/]+\.rs:[0-9]+:[0-9]+):#\1@\3#" | LC_ALL=C sort | tr '\n' ' ');
+        np=$(LC_ALL=C comm -23 <(printf '%s\n' $want) <(printf '%s\n' $got) | tr '\n' ' '); nw=$(LC_ALL=C comm -13 <(printf '%s\n' $want) <(printf '%s\n' $got) | tr '\n' ' ');
+        nf=$(grep -oE '^test result: FAILED\. [0-9]+ passed; [0-9]+ failed;' "$o" | awk '{s+=$6} END{print s+0}'); nres=$(grep -cE '^test result: ' "$o");
+        mok=1; for p in 'gemma4_geglu_q4k_fused_test.rs:337:5:|mismatches at production shape' 'gemma4_geglu_q4k_fused_test.rs:237:9:|mismatch at i=' 'gpu_compute_verify.rs:228:5:|Q4_0 max error' 'gpu_gdn_batch_n_test.rs:207:5:|batch-N GDN state diverges from sequential reference' 'gpu_gdn_verify_f32state_test.rs:336:9:|io no-snap final/dst != legacy at M=2' 'moe_prefetch_overlap.rs:1175:5:|' 'q8_0_aosparity_vecacc_test.rs:329:9:|NOT bit-identical to PRE-HOIST' 'q8_0_aosparity_vecacc_test.rs:129:9:|batched vecacc NOT bit-identical to vecacc M=1 x1'; do s=${p%%|*}; m=${p#*|}; grep -A1 -F "$s" "$o" | grep -qF "$m" || { mok=0; echo "KNOWN_FAIL_SIG_MISSING $s"; }; done;
+        echo "KNOWN_FAIL_SET failed_sum=$nf results=$nres nonzero=$nz got=[$got]"; [ -n "$np" ] && echo "KNOWN_FAIL_NOW_PASSING $np (stale exclusion list: report it, V05 skip list must shrink)"; [ -n "$nw" ] && echo "KNOWN_FAIL_NEW $nw";
+        if [ "$crc" -eq 0 ] && grep -qE '^test result: ok\. 3 passed; 0 failed;' "$c" && ! grep -qE '^error(\[E[0-9]+\])?: (could not compile|aborting)' "$o" "$c" && [ "$nz" -eq 6 ] && [ "$nres" -eq 6 ] && [ "$nf" -eq 8 ] && [ "$got" = "$want" ] && [ "$mok" -eq 1 ] && grep -qF 'test result: FAILED. 0 passed; 2 failed;' "$o";
+        then echo "BASE_KNOWN_FAIL gemma4_geglu_q4k_fused failed=2 sig=237,337 role=${LAIATH_VALIDATION_ROLE:-unset}"; echo "BASE_KNOWN_FAIL kernels8 failed=8 binaries=6 set=match role=${LAIATH_VALIDATION_ROLE:-unset}"; rm -f "$o" "$c" "$r"; exit 0;
+        else echo "BASE_KNOWN_FAIL_ABSENT control_rc=$crc nonzero=$nz results=$nres failed_sum=$nf sigs_ok=$mok now_passing=[$np] new_fail=[$nw] role=${LAIATH_VALIDATION_ROLE:-unset}"; rm -f "$o" "$c" "$r"; exit 1; fi
+    pass: "exit 0 with BASE_KNOWN_FAIL kernels8 ... set=match role=head and BASE_KNOWN_FAIL gemma4_geglu_q4k_fused ... role=head at HEAD, the positive-control binary esimd_elementwise_misc_ult (unchanged since base) printing test result: ok. 3 passed; 0 failed, AND a run --at-base record of this case at 086577f0 that exited 0 with BASE_KNOWN_FAIL kernels8 ... role=base (check gate confirms both records). Exit 0 only when, over the 6 targeted runs (5 known-fail binaries in full + moe_prefetch_overlap filtered to v12_b_engine), every run exits nonzero, prints a test result line, the failed counts sum to exactly 8, the set of panicking tests (name@file:line:col) equals exactly the 8 known signatures (a ninth failure or a known failure that now passes -> exit 1 with KNOWN_FAIL_NEW / KNOWN_FAIL_NOW_PASSING), each panic is followed by its stable message fragment (v12_b_engine: panic line only), and no compile error. Proves the 8 tests V05 skips (plan.md section V05 known base failure, SC1 + SC2) fail before and after this task with the same assertions while a known-good kernels test binary on the same build passes; it does not make them pass"
+    baseline: PASS
+    evidence_required:
+      - {pattern: 'test result: ok\. [1-9]\d* passed; 0 failed', why: "prints only when the positive-control binary esimd_elementwise_misc_ult ran with passed >= 1 and failed == 0 (every other binary in this cmd can only print test result: FAILED while V30 passes); satisfies validation_status.py rule D3 positive-evidence for a machine: gpu cargo test case"}
+      - {pattern: 'test result: ok\. [1-9]', why: "prints only when a cargo test binary passes with passed >= 1; while V30 passes only the positive-control binary esimd_elementwise_misc_ult can print it (all 6 known-fail runs must exit nonzero); literal copy of V05's evidence pattern so V30 is a valid default twin for V05's --skip knob (validation_status.py _twin_refusal shared-pattern check)"}
+      - {pattern: 'BASE_KNOWN_FAIL gemma4_geglu_q4k_fused failed=2 sig=237,337 role=head', why: "prints only on the exit-0 branch: control rc == 0 with test result: ok. 3 passed; 0 failed, the gemma4 binary summary is FAILED with passed == 0 and failed == 2, both panics are at test lines 237:9 and 337:5, and there is no compile error in either log"}
+      - {pattern: 'BASE_KNOWN_FAIL kernels8 failed=8 binaries=6 set=match role=head', why: "prints only on the exit-0 branch: nonzero == 6, results == 6, failed_sum == 8, got == want (the 8 name@file:line:col panic signatures exactly), sigs_ok == 1, control passed, no compile error"}
+smoke: {rationale: "ladder canary -> cheap default-off -> scaled force AR, MTP+2 sessions, GSM8K small: one short e2e case per aspect A1-A9 basic path", est_total_min: 22}
+full: {est_total_min: 411}
+fail_followup: "smoke fail -> debug (raw artifacts; its NEXT: decides) -> rerun --tier smoke; full fail -> debug -> run <id> -> run --stale --target, one full pass at the end (S-591 section 8)"

@@ -1,0 +1,2285 @@
+# LAIATH Feature Registry
+#
+# Canonical machine-readable feature-status registry. Validated against
+# docs/features/feature-registry.schema.json by
+# the feature-registry validator script.
+#
+# Vocabulary distinction:
+#   * claimed_delivery_level -- registry vocabulary, 7-value
+#       {proposed, specified, implemented, verified, benchmarked,
+#        production-ready, deprecated}
+#   * audit_status -- audit-derived, 4-value
+#       {pending, verified, mismatch, unverifiable}
+#   * feature-doc `status:` frontmatter -- separate 6-value vocabulary
+#       {DONE, IN_PROGRESS, PLANNED, DEFERRED, BLOCKED, DEPRECATED}
+#     The schema's $defs.status_mapping block declares the canonical
+#     cross-walk (declarative data; no collector currently enforces it).
+#
+# Row population:
+#   - 54 rows whose spec doc exists under docs/features/ carry `spec:`
+#     populated (67 rows in total).
+#   - 13 rows lack a spec; `spec: null`, which is intentional.
+#
+# Sorted by category then feature_id alphabetically.
+
+schema_version: 1
+last_reviewed: "2026-11-27"
+generator_version: "laiath-audit-cli@v1"
+
+features:
+  # =====================================================  # Performance category
+  # ============================================================
+
+  - feature_id: chunked-prefill
+    feature_name: Chunked Prefill Interleaving
+    category: performance
+    spec: docs/features/chunked-prefill.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-runtime/src/scheduler.rs
+        - laiath/crates/laiath-engine-base/src/model/generate.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-model/src/arches.rs
+        - laiath/crates/laiath-engine-base/src/lib.rs
+      tests:
+        - laiath/crates/laiath-core/tests/scheduler_concurrent_chunking_test.rs
+        - laiath/crates/laiath-core/tests/gdn_chunk_continuity_matrix_test.rs
+      metrics:
+        - laiath_prefill_duration_us_total
+        - laiath_prefill_milliseconds
+        - prefill_normal_chunk_events_total
+        - prefill_normal_chunk_tokens_total
+      log_markers:
+        - prefill_chunk_wall
+        - prefill_chunk_size_set
+      benchmarks: []
+      model_docs: []
+    magnitude:
+      value: "Default chunk size is per architecture: 4096 for qwen35moe/qwen35/qwen4exp, 2048 for gemma4/minicpm5, 512 otherwise (laiath-model/src/arches.rs); per-request prefill_chunk_count is recorded in WL run JSON"
+      unit: tokens_per_chunk
+      confidence: measured
+    next_gate: "Author a chunked-prefill-specific micro-benchmark (TTFT vs atomic-prefill baseline at the same chunk_size sweep) to promote claimed_delivery_level from implemented to benchmarked"
+    known_gaps:
+      - "EWMA chunk-size shrink is disabled by default"
+      - "chunked_prefill_iterations is never incremented"
+      - "The chunk-size clamp counter is not exported as a metric"
+      - "Warm radix replay is not interleaved with decode"
+    last_audited: null
+
+  - feature_id: continuous-batching
+    feature_name: Continuous Batching
+    category: performance
+    spec: docs/features/continuous-batching.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    status_by_scope:
+      # Bonsai 27B rotated batched decode (path batch: cb_ar, cb_spec).
+      - scope:
+          model: "Bonsai 27B (Hadamard-rotated PTQ1_0, rotated batched AR + MTP verify, N sessions)"
+          quant: PTQ1_0
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-runtime/src/scheduler.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/batched_rot.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs
+      tests:
+        - laiath/crates/laiath-api/tests/perf_e2e_test.rs
+        - laiath/crates/laiath-core/tests/bonsai_cb_n_m_verify_equiv_test.rs
+      metrics:
+        - m3_decode_steps_total
+        - m3_batched_decode_steps
+        - m3_batched_draft_steps
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    magnitude:
+      value: "batched_decode_steps vs decode_steps_total recorded per run via the m3_* counters"
+      unit: decode_steps_per_request
+      confidence: measured
+    next_gate: "Author a CB-specific micro-benchmark (batched-step share vs concurrency) and feed the scheduler admitted/rejected counters in production to promote from implemented to benchmarked"
+    known_gaps:
+      - "Scheduler admitted/rejected counters are not fed in production; only the m3_* decode-step counters are live"
+    last_audited: null
+
+  - feature_id: dflash-speculative-decoding
+    feature_name: DFlash Speculative Decoding
+    category: performance
+    spec: docs/features/dflash-speculative-decoding.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    status_by_scope:
+      # DFlash1 on Qwen3-8B is library / bench code only; the engine does not serve it.
+      - scope:
+          model: Qwen3-8B
+          quant: BF16
+          workload: WL-04
+        claimed_delivery_level: implemented
+        audit_status: pending
+      # DSpark: Qwen35Dense + Qwen35Moe targets, single session.
+      - scope:
+          model: Qwen35Dense + Qwen35Moe targets (DSpark, single session)
+          quant: '*'
+          workload: '*'
+        claimed_delivery_level: implemented
+        audit_status: pending
+      # DFlash2: Qwen35Dense only, N-session co-batched.
+      - scope:
+          model: Qwen3.8-27B
+          quant: '*'
+          workload: '*'
+        # DFlash2 vision/radix parity: images are now supported end-to-end
+        # on this scope (M-RoPE threaded onto the DFlash2 bypass Session,
+        # radix prefix-cache reuse NOT force-disabled for image-bearing
+        # requests) -- see qwen3vl-vision-support's Qwen3.8-27B scope entry.
+        # Downgraded to `proposed`: no live-GPU end-to-end run has validated
+        # this yet.
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # hcin capture default; the earlier accept and perf numbers were measured with a quantized drafter and are void (see dflash-speculative-decoding.md section 12).
+      - scope:
+          model: "Qwen4-35B-A3B (Qwen4Moe, DFlash2 BF16 drafter, solo S1)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # Evidence: docs/features/dflash-speculative-decoding.md section 13
+      - scope:
+          model: "Qwen4-35B-A3B (Qwen4Moe, DFlash2 BF16 drafter, solo, PTL iGPU)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # wl8K 39.7-43.2% of roofline (60% goal met only for prose3K; see known_gaps). See dflash-speculative-decoding.md section 12.2.
+      - scope:
+          model: "Qwen4-35B-A3B (Qwen4Moe, DFlash2 Q4_K_M drafter, batched S2: up to 4 sessions)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # DSpine S1 (AR path only: draft load, init gates, AR route).
+      - scope:
+          model: "Qwen3.8-27B (DSpine b16 draft, AR path S1)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # DSpine S2 (spec_solo, N=1: draft forward, serial refinement, verify width 16
+      # (4/8/12 via --dspine-width), one-slot scheduler rule).
+      - scope:
+          model: "Qwen3.8-27B (DSpine b16 draft, spec_solo N=1 S2)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+      # DSpine S3 (batch path cb_ar, cb_spec: N-slot pool, batched draft, fused N x M verify,
+      # radix replay, TurboQuant KV refused at init). Quality
+      - scope:
+          model: "Qwen3.8-27B (DSpine b16 draft, batch path N sessions S3)"
+          quant: Q4_K_M
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/drafts/dflash.rs
+        - laiath/crates/laiath-engine-base/src/model/weights_dflash.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dflash.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dflash2.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspark.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine_ref.rs
+        - laiath/crates/laiath-engine-base/src/model/drafts/dspine.rs
+        - laiath/crates/laiath-kernels/src/dspine.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/model/weights_dspine.rs
+        - laiath/crates/laiath-model/src/draft_kind.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+        - laiath/crates/laiath-api/src/bin/laiath-api.rs
+      tests:
+        - laiath/crates/laiath-core/tests/e2e_dflash_test.rs
+        - laiath/crates/laiath-core/tests/dflash_forward_test.rs
+        - laiath/crates/laiath-core/tests/dflash_weights_load_test.rs
+        - laiath/crates/laiath-core/tests/dspark_oracle_forward_test.rs
+        - laiath/crates/laiath-core/tests/dflash2_gguf_load_test.rs
+        - laiath/crates/laiath-core/tests/dflash2_generate_smoke_test.rs
+        - laiath/crates/laiath-core/tests/dflash2_draft_batched_equiv_test.rs
+        - laiath/crates/laiath-core/tests/df2_q4m_capture_verify_test.rs
+        - laiath/crates/laiath-core/tests/df2_q4m_verify_test.rs
+        - laiath/crates/laiath-core/tests/dflash_gguf_load_test.rs
+        - laiath/crates/laiath-engine-base/src/model/weights_dspine.rs::config_table
+        - laiath/crates/laiath-engine-base/src/model/weights_dspine.rs::tensor_table
+        - laiath/crates/laiath-engine-base/src/model/weights_dspine.rs::parsed_fields
+        - laiath/crates/laiath-engine-base/src/model/config.rs::dspine_route_table
+        - laiath/crates/laiath-model/src/draft_kind.rs::classify_table
+        - laiath/crates/laiath-api/src/bin/laiath-api.rs::draft_flag_table
+        - laiath/crates/laiath-api/src/bin/laiath-api.rs::width_flag_table
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine_ref.rs::bridge_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine_ref.rs::tables_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine_ref.rs::refine_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine_ref.rs::accept_cut_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine.rs::finalize_rows
+        - laiath/crates/laiath-engine-base/src/model/drafts/dspine.rs::window_rows
+        - laiath/crates/laiath-engine-base/src/lib.rs::dspine_slot_count_rows
+        - laiath/crates/laiath-engine-base/src/model/config.rs::dspine_init_gate_rows
+        - laiath/crates/laiath-engine/src/state.rs::slot_pool_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine.rs::cobatch_group_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspine.rs::padded_width_cut_rows
+        - laiath/crates/laiath-core/tests/dspine_s3_cb_verify_equiv_test.rs::cb_verify_equiv_matrix
+        - laiath/crates/laiath-core/tests/dspine_s3_cb_draft_parity_test.rs::cb_draft_step_equals_solo
+        - laiath/crates/laiath-kernels/tests/dspine_s3_kd_nsess_ult.rs::kd_kv_write_nsess_bitwise
+        - laiath/crates/laiath-core/tests/dspine_s2_gpu_parity_test.rs::dspine_device_layout_roundtrip
+        - laiath/crates/laiath-core/tests/dspine_s2_gpu_parity_test.rs::dspine_bridge_parity_vs_ref
+        - laiath/crates/laiath-core/tests/dspine_s2_gpu_parity_test.rs::dspine_tables_parity_vs_ref
+        - laiath/crates/laiath-core/tests/dspine_s2_gpu_parity_test.rs::dspine_refine_parity_vs_ref
+        - laiath/crates/laiath-core/tests/dspine_s2_gpu_parity_test.rs::dspine_attn_block_causal_parity
+      metrics: []
+      log_markers:
+        - "DSPINE_LOADED"
+        - "DSPINE_ROUTE"
+        - "DSPINE_REFUSED"
+        - "DSPINE_SPEC"
+        - "DSPINE_ACCEPT"
+        - "DSPINE_STATE"
+        - "[dflash] prefill"
+        - "[dflash] first_token"
+        - "[dflash] round"
+        - "[dflash] done"
+        - "[dflash] config"
+        - "[dflash] target_layer_ids"
+        - "[dflash] safetensors"
+        - "[dflash] loaded layer"
+        - "[dflash] load complete"
+      benchmarks: []
+      model_docs: []
+    knowledge_refs: []
+    next_gate: "Land acceptance-length gates and a measured WL decode tok/s number for the DSpark and DFlash2 paths"
+    known_gaps:
+      - "DFlash1 (Qwen3-8B) is not wired to the engine; library/bench only"
+      - "DFlash2 admission does not test temperature"
+      - "DSpark and the DFlash2 bypass do not stream or check cancel mid-loop"
+      - "No measured WL decode tok/s number for the DFlash paths"
+      - "Qwen4Moe batched DFlash2 (4 sessions) is below the 60% roofline goal on code4K (~37%) and wl8K (~40-43%); only prose3K reaches it (61-67%, varies with the adaptive verify width)"
+      - "engine-base lib tests filtered by dflash abort under default parallel threads (double free; also on origin/main); pass with --test-threads=1"
+      - "Draft model uses flat 1D RoPE positions while the target uses M-RoPE for image-bearing prompts; speculative accept-rate on image prompts is unmeasured and may be lower than text-only baselines (correctness is unaffected -- target-side verify is the arbiter)."
+    last_audited: null
+
+
+
+  - feature_id: dspark-speculative-decoding
+    feature_name: DSpark Speculative Decoding
+    category: performance
+    spec: docs/features/dspark-speculative-decoding.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/spec_decode/dspark.rs
+        - laiath/crates/laiath-engine-base/src/model/weights_dflash.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-core/tests/dspark_oracle_forward_test.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs::dspark_init_decision_table
+        - laiath/crates/laiath-engine-base/src/model/config.rs::dspark_route_table
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+    next_gate: "Record a benchmark run to promote from implemented to benchmarked"
+    known_gaps:
+      - "Greedy-only, single session; no dedicated Prometheus metrics (only RFeatureTrace.m5_*)"
+      - "minicpm5: admitted arch beside qwen35/qwen35moe; logprobs requests go to AR; speed-up and accept_mean not measured yet"
+    last_audited: null
+  - feature_id: gemma4-mtp-speculative-decoding
+    feature_name: Gemma 4 MTP Speculative Decoding
+    category: performance
+    spec: docs/features/gemma4-mtp-speculative-decoding.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine/src/state.rs  # run_mtp_speculative_gemma4, step_spec_{draft,verify}_gemma4
+        - laiath/crates/laiath-engine-base/src/model/forward/gemma4/verify.rs  # verify_seq_gemma4, batched_verify_n_sessions_m_gemma4
+        - laiath/crates/laiath-engine-base/src/model/forward/gemma4/batched_decode.rs  # batched_verify_n_m_gemma4
+        - laiath/crates/laiath-engine-base/src/model/drafts/gemma4_mtp.rs  # MTP draft head (SOA+bf16 batched)
+      tests:
+        - laiath/crates/laiath-engine-base/tests/gemma4_verify_parity.rs
+        - laiath/crates/laiath-engine-base/tests/gemma4_chunked_repro.rs
+        - laiath/crates/laiath-engine-base/tests/gemma4_mtp_loader_test.rs
+        - laiath/crates/laiath-engine-base/tests/gemma4_mtp_forward_smoke.rs
+        - laiath/crates/laiath-engine-base/tests/gemma4_mtp_real_prompt_dump.rs
+        - workloads/tests_e2e/test_perf_sweep.py  # test_perf_sweep_gemma4_mtp
+      metrics:
+        - m5_mtp_drafted
+        - m5_mtp_accepted
+        - m3_batched_draft_steps
+      log_markers:
+        - gemma4-mtp-loaded
+        - gemma4-mtp-driver  # a tracing event, not a stdout marker
+        - gemma4-mtp-premise
+      benchmarks:
+        - docs/models/gemma-4-26b-a4b-it/gemma-4-26b-a4b-it_MTP_Roofline_Analysis.md
+      model_docs:
+        - docs/models/gemma-4-26b-a4b-it/gemma-4-26b-a4b-it_MTP_Roofline_Analysis.md
+    next_gate: "Standalone-driver perf gate on B390 (quality-test run); verify the mtp_mul=2 KV reservation"
+    known_gaps:
+      - "Hard-wired to the 30-layer Gemma 4 layout"
+      - "Standalone-driver overflow hazard"
+      - "mtp_mul=2 KV over-reservation is UNVERIFIED"
+    last_audited: null
+
+  - feature_id: hyper-connections
+    feature_name: Hyper-Connections Residual Stream
+    category: performance
+    spec: docs/features/hyper-connections.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_prefill.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/hc_mix_kernel_test.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_prefill.rs::layer_major_equals_chunk_major
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp.rs
+      metrics: []
+      log_markers:
+        - MODEL-LOADED
+        - KERNEL-TIER
+      benchmarks: []
+      model_docs: []
+    next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
+    known_gaps:
+      - "No end-to-end test set is recorded for this port"
+    last_audited: null
+
+  - feature_id: mtp-speculative-decoding
+    feature_name: MTP Speculative Decoding
+    category: performance
+    spec: docs/features/mtp-speculative-decoding.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    status_by_scope:
+      - scope:
+          model: Qwen3.6-35B-A3B
+          quant: Q4_K_M
+          workload: WL-04
+        claimed_delivery_level: implemented
+        audit_status: pending
+      - scope:
+          model: Qwen3.6-35B-A3B
+          quant: Q4_K_M
+          workload: WL-07
+        claimed_delivery_level: implemented
+        audit_status: pending
+      - scope:
+          model: Ternary-Bonsai-2.5-27B
+          quant: PTQ1_0
+          workload: Hadamard-rotated trunk, embedded head; docs/features/mtp-speculative-decoding.md section 11)
+        claimed_delivery_level: implemented
+        audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/lib.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_scratch_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/generate.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-engine-base/tests/gdn_lifecycle_audit_test.rs
+        - laiath/crates/laiath-kernels/tests/gpu_turboquant_radix_mtp_integration.rs
+        - laiath/crates/laiath-core/tests/cb_batch_n_m_draft_paged_equiv_test.rs
+        - laiath/crates/laiath-core/tests/cb_batch_n_m_verify_paged_equiv_test.rs
+        - laiath/crates/laiath-engine-base/tests/qwen_verify_parity.rs
+        - laiath/crates/laiath-engine-base/tests/qwen_verify_m_invariance.rs
+      metrics:
+        - laiath_metrics.features.m5_mtp_drafted
+        - laiath_metrics.features.m5_mtp_accepted
+        - laiath_metrics.features.m5_mtp_step0_survived
+        - laiath_metrics.features.m5_mtp_step1_survived
+        - m3_batched_draft_steps
+      log_markers:
+        - mtp_radix_reuse_eligible
+        - mtp_radix_hit_disabled
+        - mtp_radix_insert
+        - mtp_prefill_skipped_shared_kv
+        - mtp_scratch_pool_init
+        - mtp_scratch_pool_alloc_failed
+      benchmarks:
+        - docs/models/qwen3.6-35b-a3b/roofline/Qwen36_35B_A3B_MTP_Roofline_Analysis.md
+      model_docs:
+        - docs/models/qwen3.6-35b-a3b/roofline/Qwen36_35B_A3B_MTP_Roofline_Analysis.md
+    magnitude:
+      value: "1.4-1.8x decode tok/s"
+      unit: decode_tok_per_s
+      confidence: measured
+    knowledge_refs: []
+    next_gate: "Promote to verified; spec doc already closed to DONE"
+    known_gaps:
+      - "Behaviour at MTP pool overflow is unspecified"
+      - "max_new_tokens can possibly be overshot by a speculative round"
+      - "Sampling parameters are ignored under MTP"
+    last_audited: null
+
+  - feature_id: multi-lora
+    feature_name: Multi-LoRA Adapter Loading
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/multi-lora.md"
+    known_gaps:
+      - "No spec doc; no shipped code"
+    last_audited: null
+
+  - feature_id: priority-scheduling
+    feature_name: Request Priority Scheduling
+    category: performance
+    spec: docs/features/priority-scheduling.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-runtime/src/scheduler.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-api/src/protocol/priority.rs
+        - "laiath/crates/laiath-engine/src/state.rs park_preempted (speculative victim park: commit, drop drafts, release pool handle)"
+        - "laiath/crates/laiath-engine/src/state.rs reacquire_spec_on_resume (resume through the normal spec admission)"
+        - "laiath/crates/laiath-engine/src/state.rs gemma4_standalone_taken (Gemma 4 standalone bypass gate)"
+        - "laiath/crates/laiath-engine/src/dropkv_gate.rs dflash2_force_scheduler (DFlash2 force-scheduler input)"
+        - "laiath/crates/laiath-engine/src/state.rs q4m_take_deferred (deferred q4m state acquire at the first prefill action)"
+        - "laiath/crates/laiath-engine/src/state.rs q4m_settle_insert (q4m park settle and radix insert)"
+        - "laiath/crates/laiath-engine/src/state.rs kv_trigger_fires (KV trigger gate at the prefill Defer arm)"
+        - "laiath/crates/laiath-api/src/bin/laiath-api.rs prio_model_default and resolve_priority_scheduling (default on only for Qwen3.6-35B-A3B (arch qwen35moe + GGUF basename, else name), off for other models; --priority-scheduling=false / --priority-scheduling win; multicard off automatically)"
+      tests:
+        - laiath/crates/laiath-runtime/src/scheduler.rs::prio_queue_orders_by_level_then_arrival
+        - laiath/crates/laiath-runtime/src/scheduler.rs::prio_slot_pressure_preempts_worst_victim
+        - laiath/crates/laiath-engine/src/state.rs::park_plan_orders_publish_before_release
+        - "Product tests: state::preempt_tests::s2_gemma4_standalone_gate_flag_off_equals_pre_change, s2_gemma4_standalone_gate_skip_rule, s2_preempt_publish_allowed_rules, s2_spec_publish_ok_rule, s2_park_plan_spec_order, s2_spec_kind_of_order, s2_dspine_pool_park_resume_taken, s2_resume_relookup_allowed, dropkv_gate::tests::dflash2_force_scheduler_priority_input"
+        - "Product tests: state::preempt_tests::s3_q4m_acquire_at_open, s3_q4m_insert_skip_park, s3_q4m_spec_label, s3_kv_trigger_fires, s3_spec_kind_q4m_sched_str, nsf_spec_take_fail_errors_kinds"
+      metrics:
+        - laiath_scheduler_preemptions_total
+        - laiath_scheduler_request_preemptions
+        - laiath_scheduler_resume_replayed_tokens_total
+        - laiath_scheduler_resume_total
+        - laiath_scheduler_snapshot_capture_refused_total
+        - laiath_scheduler_queue_wait_by_priority_seconds
+      log_markers:
+        - "[laiath/prio] preempt"
+        - "[laiath/prio] resume"
+        - "[laiath/prio] hold"
+      benchmarks: []
+      model_docs: []
+    next_gate: "All planned stages delivered; nothing further planned"
+    known_gaps:
+      - "DSpark has no scheduler route: a DSpark request is not queued by level and a higher-level request waits for its whole run"
+      - "Qwen4Moe DFlash2 N=1, Inkling2 spec, Gemma 4 standalone at max_concurrent 1 and Qwen4Moe MTP Solo with the flag off are bypasses (not preempted); Qwen4Moe MTP at max_concurrent 1 with the flag on is a scheduler route; the Qwen4Moe DFlash2 N=1 bypass ignores cancel"
+      - "DSpine has no GPU case on the integrated-GPU test box (no draft on the box)"
+      - "After a resume a spec request's mtp_drafted/mtp_accepted usage and accept-rate lines count only post-resume rounds (rounds_before= on the preempt line is the pre-park evidence)"
+      - "Decoding victims resume by replay only, no exact parked resume (owner decision D37/D38)"
+      - "A prefill that defers on an exhausted pool with no strictly-lower-level victim waits up to PREFILL_DEFER_BUDGET (5 s), then the request fails with 503"
+      - "DFlash2 has no end-to-end run since the deferred-take and lowest-level-hold changes (deferred take, lowest-level hold); the last batched DFlash2 runs predate them"
+      - "Every GPU case of this feature ran on the PTL integrated-GPU box only"
+    last_audited: null
+
+  - feature_id: prometheus-metrics
+    feature_name: Prometheus Metrics Endpoint
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/handlers/metrics.rs
+        - laiath/crates/laiath-api/src/metrics.rs
+      tests:
+        - laiath/crates/laiath-api/tests/metrics_test.rs
+      metrics:
+        - laiath_requests_total
+        - laiath_prompt_tokens_total
+        - laiath_completion_tokens_total
+        - laiath_prefill_duration_us_total
+        - laiath_generation_duration_us_total
+        - laiath_ttft_milliseconds
+        - laiath_tpot_milliseconds
+        - laiath_prefill_milliseconds
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/prometheus-metrics.md to promote to verified"
+    known_gaps:
+      - "No spec doc; /v1/metrics endpoint is shipped and tested"
+    last_audited: null
+
+  - feature_id: qwen3vl-vision-support
+    feature_name: Qwen3.6-35B-A3B / Qwen3.8-27B Vision (Image Input) Support
+    category: performance
+    spec: docs/features/qwen3vl-vision-support.md  # video: section 11 "Video (frame list)"
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    status_by_scope:
+      - scope:
+          model: Qwen3.6-35B-A3B
+          quant: '*'
+          workload: '*'
+        claimed_delivery_level: implemented
+        audit_status: pending
+      - scope:
+          model: Qwen3.8-27B
+          quant: '*'
+          workload: '*'
+        # Downgraded to `proposed`: no live-GPU end-to-end run has validated
+        # Qwen3.8-27B vision (+ DFlash2 radix/vision parity) yet.
+        claimed_delivery_level: proposed
+        audit_status: pending
+      - scope:
+          model: Qwen4-35B-A3B
+          quant: UD-Q4_K_M
+          workload: '*'
+        # Image and video validated on the PTL 32 GB box (section 12 of the spec); batch image leg not run.
+        claimed_delivery_level: implemented
+        audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-model/src/vision_preprocess.rs
+        - laiath/crates/laiath-engine-base/src/model/vit.rs
+        - laiath/crates/laiath-engine-base/src/model/vit_forward.rs
+        - laiath/crates/laiath-engine-base/src/model/vit_output_cache.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/mrope.rs
+        - laiath/crates/laiath-api/src/image_fetch.rs
+        - laiath/crates/laiath-api/src/pdf_render.rs
+        - laiath/crates/laiath-api/src/protocol/openai/schema.rs
+        - laiath/crates/laiath-api/src/protocol/anthropic/schema.rs
+        - laiath/crates/laiath-api/src/protocol/anthropic/handler.rs
+      tests:
+        - laiath/crates/laiath-engine-base/tests/mrope_position_oracle_test.rs
+        - laiath/crates/laiath-kernels/tests/pytorch_reference_test.rs
+        - laiath/crates/laiath-model/src/gguf.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      metrics:
+        - vit_cache_hit_total
+        - vit_cache_miss_total
+        - radix_image_guard_fired_total
+      log_markers:
+        - vit_cache_lookup
+        - radix_image_guard_fired
+        - vision_weights_loaded
+      benchmarks: []
+      model_docs: []
+    next_gate: "Cover more of the 11 WL-13 cases in the quality-test suite (currently 4); reverify ViT VRAM-scratch estimate against real measured VRAM"
+    known_gaps:
+      - "WL-13 quality-test suite covers only 4 of its 11 defined cases"
+      - "Anthropic source.type: file (Files-API reference) is not implemented; only base64/url are wired"
+      - "video: frame-list input on the AR path (S1); spec and batch paths route video to AR until S2/S3 (spec drafts: video_route_ar reason=spec_path_unverified; multi-session servers: reason=batched_decode_unverified, video decodes solo); ffmpeg mp4 entry is a later phase"
+      - "smart_resize panics on an aspect ratio above 200 on the driver thread (UNVERIFIED end-to-end)"
+      - "mrope_position_delta after a radix hit on an image prefix is 0 (UNVERIFIED correctness)"
+      - "Qwen4-35B-A3B: the batch (multi-slot) image route is proven by a unit test only; the end-to-end leg needs a box of at least 40 GB (a 4-slot server does not fit on the 32 GB box)"
+      - "Qwen3.8-27B + DFlash2 mid-image chunk-boundary radix replay: covered by a new unit test (state.rs), not yet exercised by a live-GPU e2e run at time of this entry."
+    last_audited: null
+
+  - feature_id: qwen36-35b-a3b-video-mtp-radix
+    feature_name: Qwen3.6-35B-A3B Video Input with Radix Prefix Cache and MTP
+    category: performance
+    spec: docs/features/qwen36-35b-a3b-video-mtp-radix.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    status_by_scope:
+      - scope:
+          model: Qwen3.6-35B-A3B
+          quant: UD-Q4_K_M
+          workload: WL-13
+        # path ar (S1): proposed until the video radix e2e cases pass at HEAD; path spec_solo (S2, video MTP at max-concurrent 1): proposed until the video MTP e2e cases pass at HEAD.
+        claimed_delivery_level: proposed
+        audit_status: pending
+    evidence:
+      code_refs:
+        - workloads/modelenable/vision/vl_video_cache.py
+        - workloads/modelenable/vision/video_frames_extract.py
+        - workloads/modelenable/vision/tests/test_vl_video_cache.py
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/mrope.rs
+      tests:
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/mrope.rs
+        - "workloads/modelenable/vision/vl_video_cache.py (video e2e cases: canary, radix pairs with control and coordinate check, 10-clip radix, in-envelope hit rung, image baseline, multi-turn video, streaming on a hit, MTP route at max-concurrent 1, video MTP with and without radix, long video MTP, mixed multi-turn under MTP, MTP stream equals non-stream)"
+      metrics:
+        - m2_radix_hit
+        - m2_radix_matched_tokens
+        - m5_mtp_drafted
+        - m5_mtp_accepted
+      log_markers:
+        - video_route_ar
+        - vit_splice_rows
+        - mtp_prefill_mrope_delta
+      benchmarks: []
+      model_docs: []
+    next_gate: "S1 cases V01, V02, V04-V08 pass at HEAD, then promote path ar to implemented; S2 cases M01-M07 pass at HEAD, then promote path spec_solo to implemented"
+    known_gaps:
+      - "video MTP at max-concurrent 1 takes the scheduler MTP route (spec section 7) but its S2 cases have not passed yet; video with a DFlash2, DSpark or DSpine draft decodes on AR (video_route_ar reason=spec_path_unverified)"
+      - "batched video (several slots) decodes solo until S3"
+    last_audited: null
+
+  - feature_id: radix-attention
+    feature_name: Radix Attention (Prefix-Tree KV Cache Reuse)
+    category: performance
+    spec: docs/features/radix-attention.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-cache/src/radix.rs
+        - laiath/crates/laiath-cache/src/cache.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/prefix_state.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-cache/tests/radix_tree_test.rs
+        - laiath/crates/laiath-cache/tests/radix_eviction_test.rs
+        - laiath/crates/laiath-cache/tests/radix_concurrency_test.rs
+        - laiath/crates/laiath-cache/tests/radix_lock_ref_test.rs
+        - laiath/crates/laiath-cache/tests/radix_mamba_lru_test.rs
+        - laiath/crates/laiath-cache/tests/radix_pin_ttl_budget_test.rs
+        - laiath/crates/laiath-engine/tests/radix_reuse_observability.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/prefix_state.rs::tests::store_lookup_largest_boundary
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/prefix_state.rs::tests::capture_restore_roundtrip
+        - laiath/crates/laiath-engine/src/state.rs::radix_gate_tests::radix_gate_split_inkling2
+        - workloads/modelenable/me_radix_hit.py
+      metrics:
+        - laiath_prefix_cache_hits_total
+        - laiath_prefix_cache_misses_total
+        - laiath_prefix_cache_partial_total
+        - laiath_cached_tokens_total
+        - "/v1/stats radix_cache fields"
+      log_markers:
+        - radix_insert
+        - radix_split
+        - radix_evict_one_lru
+        - radix_reuse_eligible
+        - radix_prefix_match_duration
+        - radix_mid_prefill_insert
+        - radix_hit_fallback_to_cold
+        - INKLING2-RADIX
+        - INKLING2-RADIX-CAPTURE
+        - INKLING2-PREFIX-STORE
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Ship TTFT measurement anchoring radix hit-rate vs cold-prefill baseline on WL-04 to promote to verified"
+    known_gaps:
+      - "cache_control is accepted but ignored"
+      - "lock_ref_violations is never incremented"
+      - "No committed TTFT measurement of radix hit vs cold prefill"
+    last_audited: null
+
+  - feature_id: gdn-snapshot-retention-policy
+    feature_name: GDN Snapshot Retention Policy (execution_plan evict_policy)
+    category: performance
+    spec: docs/features/gdn-snapshot-retention-policy.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-abi/src/lib.rs
+      tests:
+        - laiath/crates/laiath-engine-abi/tests/feature_trace_v026_policy.rs
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+        - laiath/crates/laiath-engine/src/state.rs  # gdn_policy_tests
+        - laiath/crates/laiath-api/tests/mock_engine_test.rs
+        - laiath/crates/laiath-api/src/protocol/openai/schema.rs
+      metrics: []
+      log_markers:
+        - exec_plan_admit
+        - radix_snapshot_captured
+        - radix_snapshot_evicted
+        - gdn_decode_start_trim
+        - exec_plan_value_ignored
+        - exec_plan_status_only_refused
+      benchmarks: []
+      model_docs: []
+    next_gate: "Add a GPU end-to-end case asserting radix_snapshot_captured / radix_snapshot_evicted under evict_policy=recent to promote to verified"
+    known_gaps:
+      - "Policy is per request; no session-level plan state (the Frontend must attach execution_plan to every call it wants governed)"
+      - "placement_hints, lifecycle_hooks and all other plan parts are parsed-only"
+      - "The server default cannot be UniformPrefix; only `recent` is accepted"
+      - "Decode-start trim needs an offload store"
+    last_audited: null
+
+  - feature_id: swa-ring-radix-interaction
+    feature_name: "SWA KV Ring Buffer vs. Radix Prefix-Cache Interaction (Gemma4 + DFlash2/Qwen3.8-27B)"
+    category: performance
+    spec: docs/features/swa-ring-radix-interaction.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine/src/state.rs  # gemma4_swa_reuse_eligible
+        - laiath/crates/laiath-engine-base/src/lib.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs  # scatter_swa_window
+        - laiath/crates/laiath-engine-base/src/model/swa_snapshot.rs  # stager, turn tips, tip budget
+      tests: []
+      metrics: []
+      log_markers:
+        - swa_turn_tip_captured
+        - swa_snapshot_evicted
+        - radix_reuse_eligible
+      benchmarks: []
+      model_docs: []
+    next_gate: "Add an automated test covering the Gemma4 and DFlash2 SWA ring vs radix reuse decision to promote to verified"
+    known_gaps:
+      - "Turn-tip capture (request field `prompt_tail_snapshot: true`, default off, per request; tip budget LAIATH_GEMMA4_SWA_TIP_CAP, default cap/4 carved out of LAIATH_GEMMA4_SWA_SNAPSHOT_CAP): warm-reuse output parity on discrete B70 not proven (a parity check failed and the root cause is not localized); default reuse is grid-only"
+    last_audited: null
+
+  - feature_id: cascade-attention
+    feature_name: Cascade Attention (Shared-Prefix Batched Decode SDP)
+    category: performance
+    spec: docs/features/cascade-attention.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/verify.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+        - laiath/crates/laiath-engine-base/src/model/utils.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/cascade_shared_tail_phase1_ult.rs
+        - laiath/crates/laiath-kernels/tests/gqa6_cascade_batch_parity_test.rs
+      metrics: []
+      log_markers:
+        - "[CASCADE_DIAG]"
+        - "[DRAFT_CASCADE]"
+        - "[LAIATH][cascade-fallback-regression]"
+      benchmarks:
+        - workloads/ci-profiles/Q4_K_M-RADIX-MTP-WL11-VAR-120K-8K.json
+      model_docs:
+        - workloads/def/wl-11-128k-3session-q4km.md
+    next_gate: "Add dedicated cascade group-size / fallback counters and an engine-level correctness test independent of WL-11 e2e to promote to verified"
+    known_gaps:
+      - "No dedicated Prometheus/JSON metrics surface; observability limited to LAIATH_CASCADE_DIAG diagnostic logging"
+      - "The AR path has no LAIATH_CASCADE_SDP gate and no backing-identity guard"
+    last_audited: null
+
+  - feature_id: session-management-api
+    feature_name: Session Management API
+    category: performance
+    spec: docs/features/session-management-api.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine/src/cache_session.rs
+        - laiath/crates/laiath-engine/src/cache_session_verbs.rs
+        - laiath/crates/laiath-api/src/handlers/cache_session.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-api/tests/cache_session_admin_endpoints_test.rs
+        - laiath/crates/laiath-engine-abi/tests/cache_control_v022.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "The radix-based cache-session verbs are the feature as shipped; extend/transfer verbs are not planned in code"
+    known_gaps:
+      - "The session-level tier cache (TieredCacheManager) was removed in ABI v0.7; session management is now expressed on radix-tree state only"
+    last_audited: null
+
+  - feature_id: sparse-attention
+    feature_name: Sparse Attention
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/sparse-attention.md"
+    known_gaps:
+      - "No spec doc; no shipped code"
+    last_audited: null
+
+  - feature_id: xgrammar-integration
+    feature_name: Grammar-Constrained Decoding (llguidance, crate laiath-grammar)
+    category: performance
+    spec: docs/features/xgrammar-integration.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-grammar/src/cache.rs
+        - laiath/crates/laiath-grammar/src/factory.rs
+        - laiath/crates/laiath-grammar/src/json_schema.rs
+        - laiath/crates/laiath-grammar/src/lib.rs
+        - laiath/crates/laiath-grammar/src/qwen_envelope.rs
+        - laiath/crates/laiath-grammar/src/session.rs
+        - laiath/crates/laiath-grammar/src/tokenizer.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Surface compile/schema/runtime grammar errors to the client (422) instead of silently downgrading to unconstrained sampling"
+    known_gaps:
+      - "Compile, schema and runtime errors silently downgrade to unconstrained sampling (no 422)"
+      - "GPU mask kernel and force-forward/rollback are defined but unwired"
+      - "No speculative decoding together with grammar"
+      - "Tool grammar is the Qwen XML envelope only"
+    last_audited: null
+
+  - feature_id: tokendance-multi-agent-kv-sharing
+    feature_name: TokenDance Multi-Agent KV Sharing
+    category: performance
+    spec: docs/features/tokendance-multi-agent-kv-sharing.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-cache/src/radix.rs
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+        - laiath/crates/laiath-engine-base/src/model/layers/attention_qwen.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-cache/tests/radix_tree_test.rs
+        - laiath/crates/laiath-engine/tests/radix_reuse_observability.rs
+        - laiath/crates/laiath-kernels/tests/cascade_shared_tail_phase1_ult.rs
+      metrics:
+        - laiath_prefix_cache_hits_total
+        - laiath_prefix_cache_misses_total
+        - laiath_prefix_cache_partial_total
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "No TokenDance code exists; the mechanism ships only as radix prefix sharing plus cascade attention"
+    known_gaps:
+      - "No agent-aware sharing exists"
+      - "No token-level copy-on-write exists"
+      - "No TokenDance-specific telemetry exists"
+    last_audited: null
+
+  # ============================================================
+  # Memory / capacity category
+  # ============================================================
+
+  - feature_id: hashed-ngram-per-layer-embedding
+    feature_name: Hashed N-gram Per-Layer Embedding
+    category: memory
+    spec: docs/features/hashed-ngram-per-layer-embedding.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp_ple.rs
+        - laiath/crates/laiath-engine-base/src/model/weights.rs
+        - laiath/crates/laiath-engine-base/src/model/scratch.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp_ple.rs::ple_row_ids_golden
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp_ple.rs::ple_params_from_meta
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_prefill.rs::ple_chunk_row_ids_match_per_token
+        - laiath/crates/laiath-kernels/tests/gpu_ple_mix_test.rs
+      metrics: []
+      log_markers:
+        - MODEL-LOADED
+        - "[mem] ple"
+      benchmarks: []
+      model_docs: []
+    next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
+    known_gaps:
+      - "No end-to-end test set is recorded for this port"
+      - "Quality session: no measured magnitude recorded"
+    last_audited: null
+
+  - feature_id: gdn-hybrid
+    feature_name: GDN Hybrid Cache
+    category: memory
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/gdn_state_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/layers/gdn.rs
+      tests:
+        - laiath/crates/laiath-engine-base/tests/gdn_state_pool_test.rs
+        - laiath/crates/laiath-engine-base/tests/gdn_lifecycle_audit_test.rs
+        - laiath/crates/laiath-core/tests/gdn_chunk_continuity_matrix_test.rs
+        - laiath/crates/laiath-kernels/tests/gpu_gdn_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen3.6-35b-a3b/roofline/Qwen36_35B_A3B_MTP_Roofline_Analysis.md
+    next_gate: "Author docs/features/gdn-hybrid.md to promote to verified"
+    known_gaps:
+      - "No spec doc; GDN state pool ships in laiath-engine-base and is production-active on all A3B workloads"
+    last_audited: null
+
+  - feature_id: hierarchical-kv
+    feature_name: Radix-Entry KV Tiering (GPU-resident + NVMe spill/restore)
+    category: memory
+    spec: docs/features/hierarchical-kv.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-cache/src/cache.rs
+        - laiath/crates/laiath-cache/src/shared_block_pool.rs
+        - laiath/crates/laiath-cache/src/radix.rs
+        - laiath/crates/laiath-engine-base/src/model/host_blob_store.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-cache/tests/pool_conservation_test.rs
+        - laiath/crates/laiath-cache/tests/pool_pressure_reactive_evict_test.rs
+        - laiath/crates/laiath-cache/tests/blockpool_atomic_refcount_concurrency.rs
+        - laiath/crates/laiath-cache/tests/radix_concurrency_test.rs
+        - laiath/crates/laiath-cache/tests/radix_eviction_test.rs
+        - laiath/crates/laiath-cache/tests/radix_kv_stability_test.rs
+        - laiath/crates/laiath-cache/tests/radix_host_demote_test.rs
+        - laiath/crates/laiath-cache/tests/radix_host_restore_test.rs
+        - laiath/crates/laiath-cache/tests/radix_host_tier_internal_node_test.rs
+        - laiath/crates/laiath-cache/tests/radix_host_tier_pressure_test.rs
+        - laiath/crates/laiath-cache/tests/radix_wave5_gdn_host_tier_test.rs
+        - laiath/crates/laiath-cache/tests/radix_pin_device_only_test.rs
+        - laiath/crates/laiath-cache/tests/radix_pin_device_only_real_pressure_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Add a committed end-to-end measurement of host-tier demote/restore latency to promote to verified"
+    known_gaps:
+      - "Gemma 4 + NVMe offload + max_concurrent >= 2 is rejected at engine init; whether the host tier alone is guarded for max_concurrent >= 2 on Gemma 4 is UNVERIFIED"
+    last_audited: null
+
+  - feature_id: moe-expert-loading
+    feature_name: MoE Expert Cache Loading
+    category: memory
+    spec: docs/features/moe-expert-loading.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/expert_cache.rs
+        - laiath/crates/laiath-engine-base/src/model/weights.rs
+        - laiath/crates/laiath-engine-base/src/model/layers/moe_qwen.rs
+      tests:
+        - laiath/crates/laiath-core/tests/expert_cache_logic_test.rs
+        - laiath/crates/laiath-core/tests/streaming_moe_test.rs
+        - laiath/crates/laiath-core/tests/moe_router_tensor_test.rs
+        - laiath/crates/laiath-core/tests/pytorch_q6k_moe_down_test.rs
+      metrics:
+        - laiath_expert_cache_hits_total
+        - laiath_expert_cache_misses_total
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Feed the laiath_expert_cache_* metrics (record_expert_cache has no non-test caller) and extend the streaming path beyond single-session decode and MTP verify (prefill and batched decode are not covered)"
+    known_gaps:
+      - "Entry is env-only (LAIATH_STREAM_WEIGHTS=1)"
+      - "Serves single-session decode and MTP verify only; not prefill or batched decode"
+      - "laiath_expert_cache_* metrics are never fed: record_expert_cache has no non-test caller"
+    last_audited: null
+
+  - feature_id: moe-expert-ssd-offload
+    feature_name: MoE Expert SSD Offload with Cross-Layer Predictive Prefetch
+    category: memory
+    spec: docs/features/moe-expert-ssd-offload.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/expert_ssd_store.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_tiers.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_table.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_slot_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/ssd_io_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/prefill_soa_arena.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_prefill_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/moe_offload_policy.rs
+        - laiath/crates/laiath-api/src/smoe_cli.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_offload.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_stage.rs
+        - laiath/crates/laiath-engine-base/src/model/mem_budget.rs
+        - laiath/crates/laiath-kernels/src/qwen4moe.rs
+        - "laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs (try_smoe_substitute_row, fetch_layer_unlocked_resolved)"
+        - "laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_offload.rs (smoe_top16)"
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/moe_offload_policy.rs
+        - laiath/crates/laiath-api/src/smoe_cli.rs
+        - laiath/crates/laiath-api/tests/moe_offload_metrics_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks:
+        - "Qwen4-35B-A3B plain offload on 16 GiB PTL: AR 13.14 tok/s, MTP 12.72 tok/s, pool hit rate 0.6385/0.6267"
+      model_docs: []
+    next_gate: "Record a committed hit-rate and decode tok/s measurement for the offload path on Qwen3.6-35B-A3B-Q4_K_M to promote to verified"
+    known_gaps:
+      - "No combined-tenancy model yet for this feature sharing one physical SSD with radix-nvme-offload"
+      - "Every drop-percentage number in the doc is confidence: projected"
+    last_audited: null
+
+  - feature_id: qwen4exp-mtp
+    feature_name: MTP speculative decode on qwen4exp (Qwen3.8-Flash-Next IQ2_XS)
+    category: performance
+    spec: docs/features/qwen4exp-mtp.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4exp.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_verify.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe_policy.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/gpu_qwen4exp_mrow_test.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_quality_tests.rs
+      metrics: []
+      log_markers:
+        - "[q4e_mtp] route=mtp"
+        - "[q4e_mtp] done"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen38-flash-next/qwen38-flash-next.requirements.md
+    next_gate: "Release validation: cargo test --workspace and the end-to-end suites on the PR tree"
+    known_gaps:
+      - "No laiath_* metric is wired to this route; it reports through [q4e_mtp] log lines"
+    last_audited: null
+
+  - feature_id: dgpu-smoe-3tier-table-mode
+    feature_name: dGPU SMOE 3-tier table mode (VRAM / pinned host / SSD) with opt-in next-layer prefetch
+    category: memory
+    spec: docs/features/dgpu-smoe-3tier-table-mode.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/expert_tiers.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_table.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_prefetch.rs
+        - laiath/crates/laiath-kernels/sycl/moe_prefetch.cpp
+        - laiath/crates/laiath-kernels/sycl/moe_tier_ops.cpp
+        - laiath/crates/laiath-api/src/smoe_cli.rs
+        - laiath/crates/laiath-api/src/handlers/metrics.rs
+      tests:
+        - laiath/crates/laiath-api/tests/moe_offload_metrics_test.rs
+        - laiath/crates/laiath-api/src/smoe_cli.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_prefetch.rs
+      metrics:
+        - laiath_moe_offload_prefetch_enabled
+        - laiath_moe_offload_prefetch_issued
+        - laiath_moe_offload_prefetch_useful
+        - laiath_moe_offload_prefetch_late
+        - laiath_moe_offload_prefetch_wasted
+        - laiath_moe_offload_prefetch_bytes
+      log_markers:
+        - "table prefetch"
+        - "PF_VERDICT_POOLED"
+        - "pf diag req="
+        - "table prefetch ablate="
+        - "prefetch patch verify"
+        - "readback route="
+      benchmarks: []
+      model_docs: []
+    next_gate: "Prefetch is EXPERIMENTAL and default off (pooled FLAG_OFF: AR-8K 0.9864 < floor 0.9900); advance only if AR lag-bound useful rate and warm MTP gain are fixed and a pooled verdict reaches FLAG_ON"
+    known_gaps:
+      - "Prefetch default off: warm MTP neutral, AR about -1 %; only cold MTP first request gains (+3.7-4.1 % at 8K)"
+      - "AR-32K measured only once; startup copy-engine fault on B70 unproven environmental"
+      - "No committed run logs for the prefetch verdict numbers"
+      - "q4e (qwen4exp) SMOE substitution (A, LAIATH_Q4E_SMOE): supported, default off, measured g = -4.57 % (8K -2.90 / 16K -5.05 / 32K -5.75, slots 14708, overlap 0); a teacher-forced quality check passed. With LAIATH_Q4E_SMOE=1 the table maintenance runs serially (overlap fallback reason q4e_smoe)"
+      - "q4e A + B combined: not quality-gated (substitution decided first, patch re-points only the remaining host entries); the combined arm is a speed REPORT"
+    last_audited: null
+
+  - feature_id: dropkv-kv-eviction
+    feature_name: DropKV opt-in KV eviction for Qwen3.8-27B (AR, MTP, DFlash2) and Qwen3.6-35B-A3B (AR, MTP) decode (per-(FA layer, KV head) sets, --dropkv-budget)
+    category: memory
+    spec: docs/features/dropkv-kv-eviction.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-cache/src/dropkv.rs
+        - laiath/crates/laiath-engine-base/src/model/dropkv_round.rs
+        - laiath/crates/laiath-engine-base/src/model/dropkv_emu.rs
+        - laiath/crates/laiath-engine/src/dropkv_gate.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-kernels/sycl/dropkv_kernels.cpp
+      tests:
+        - laiath/crates/laiath-kernels/tests/dropkv_ult.rs
+        - laiath/crates/laiath-cache/src/dropkv.rs
+        - laiath/crates/laiath-engine-base/src/model/dropkv_round.rs
+        - laiath/crates/laiath-engine/src/dropkv_gate.rs
+      metrics: []
+      log_markers:
+        - DROPKV_ROUND
+        - DROPKV_EVICT
+      benchmarks:
+        - workloads/ci-profiles/Q4_K_M-MTP-QWEN38-27B-DROPKV.json
+        - workloads/ci-profiles/Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP-DROPKV.json
+        - workloads/ci-profiles/Q4_K_M-RADIX-MTP-PERF-DROPKV.json
+        - workloads/ci-profiles/Q4_K_M-PERF-QWEN36-35B-AR-DROPKV.json
+        - workloads/ci-profiles/Q4_K_M-PERF-QWEN36-35B-MTP-EMB-DROPKV.json
+      model_docs: []
+    next_gate: "Default off (opt-in); the verdict in the spec's Verdict section decides whether it advances"
+    known_gaps:
+      - "MTP covered for the embedded Qwen3.8-27B head and DFlash2 (draft alone, workloads/ci-profiles/Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP-DROPKV.json) on the scheduler path only; DSpark, DFlash2 with another spec source, Gemma4 MTP, external --mtp-gguf and LAIATH_MTP_SCHEDULER=0 rejected at startup"
+      - "Gate v1 oracle verdict was NO-GO at budget 0.25; a gate GO covers prefill-round eviction only"
+      - "No committed benchmark logs; the ci-profile JSONs are the only artifacts in the tree"
+    last_audited: null
+
+  - feature_id: smoe-cpu-expert-compute
+    feature_name: SMoE CPU-side expert compute for host-tier experts (dGPU 3-tier offload)
+    category: performance
+    spec: docs/features/smoe-cpu-expert-compute.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/cpu_expert.rs
+        - laiath/crates/laiath-kernels/cpu/cpu_expert.cpp
+        - laiath/crates/laiath-kernels/cpu/cpu_expert.h
+        - laiath/crates/laiath-kernels/cpu/cpu_expert_pool.cpp
+        - laiath/crates/laiath-kernels/src/cpu_expert.rs
+        - laiath/crates/laiath-api/src/smoe_cli.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_offload.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_host_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe_policy.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_offload.rs # qwen4moe tests: cpu_split_matches_gpu_only_q4k, cpu_split_fallback_matches_gpu_only, offload_arm_bitequal_resident_per_band (spec section 12), qwen4moe_moe_offload::tests::cpu_split_verify_rows_q4k (spec section 13)
+        - laiath/crates/laiath-engine-base/src/model/cpu_expert.rs
+        - laiath/crates/laiath-kernels/tests/cpu_expert_test.rs
+        - laiath/crates/laiath-kernels/tests/cpu_expert_pool_test.rs
+        - laiath/crates/laiath-kernels/tests/moe_cpu_expert_test.rs
+        - laiath/crates/laiath-kernels/tests/moe_null_skip_test.rs
+      metrics: []
+      log_markers:
+        - "[moe_cpu] init"
+        - "[moe_cpu] stats"
+        - "[moe_cpu] policy"
+      benchmarks: []
+      model_docs: []
+    next_gate: "Default stays off (EXPERIMENTAL): enable by default only after rung H is measured, the SSD-offload placeholder-reply issue is resolved separately, and a multi-model/quant check beyond Qwen3.6 Q5_K/Q6_K down layers"
+    known_gaps:
+      - "Default off; wins only at L75/L85 (AR x1.02-1.15, MTP round x1.05-1.24); flat at L65"
+      - "Rung H not measured; prefetch pf_ratio is na by construction (use cpu_us_med of pf1 legs)"
+      - "SSD-offload placeholder replies (6 of ~780 replies, CPU path on and off) are a separate pre-existing issue"
+      - "HOSTSIG host-signalled event measured feasible but dropped (saves at most 4.3 us/layer of an 11.4-17.7 us sync floor, ~1 % of an L85 token)"
+      - "C/D rungs not measured at HEAD (auto policy off there, q < 0.05); prefetch-on AR forced on 0.97 (one run)"
+      - "The run logs behind the measured numbers are not committed"
+      - "q4e (qwen4exp) CPU experts (C, LAIATH_MOE_CPU_EXPERTS): supported, default off; no speed gain expected on q4e. M-35-0 verdict (perf/host-read-time-m35-0.md): primary rule C NO-GO (primary fit unresolved); REPORT-only C: NO-GO (min c_lo x reads/step 0.878 / 0.909 ms vs 1.699 ms threshold). T791 fallback PASS (LAIATH_MOE_CPU_EXPERTS=force, fb=1 x2, cpu init on/force/ok, md5 b46bef64, slots 14708; perf/T791-gates-smoe.md)"
+      - "qwen4moe (4k code prompt, thinking false, radix off): MTP vs AR ratio 1.2650 and 1.2686; an open-ended prompt gave ratio 0.9418 (shortfall); opt-in LAIATH_MOE_CPU_EXPERTS_PROMOTE_AFTER (force only) lowers MTP decode (ratios 0.9346 at N=2, 0.8783 at N=3) and is unresolved on AR, so it stays off by default"
+    last_audited: null
+
+  - feature_id: kv-lifecycle-placement-hints
+    feature_name: KV Lifecycle Placement Hints (execution_plan.placement_hints)
+    category: memory
+    spec: docs/features/kv-lifecycle-placement-hints.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs
+        - laiath/crates/laiath-engine/src/plan_hints.rs
+        - laiath/crates/laiath-engine/src/cache_session_verbs.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-cache/src/radix.rs
+      tests:
+        - laiath/crates/laiath-cache/src/radix.rs
+        - laiath/crates/laiath-engine/src/plan_hints.rs
+        - laiath/crates/laiath-engine/src/cache_session_verbs.rs
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs
+        - laiath/crates/laiath-engine-abi/tests/feature_trace_v028_hints.rs
+      metrics: []
+      log_markers:
+        - placement_hint_p3_degraded
+        - alloc_blocked_by_pins
+      benchmarks: []
+      model_docs: []
+    next_gate: "GPU validation of the hinted path at HEAD; tune the 30 % pin budget default from measured runs"
+    known_gaps:
+      - "share_scope SESSION is parsed but behaves like GLOBAL (radix is content-addressed); SESSION isolation is a follow-up"
+    last_audited: null
+
+  - feature_id: quant-iq-family
+    feature_name: IQ-Family and Type-42 Weight Loading
+    category: memory
+    spec: docs/features/quant-iq-family.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-model/src/dequant_ref.rs
+        - laiath/crates/laiath-model/src/gguf.rs
+        - laiath/crates/laiath-engine-base/src/model/kernels.rs
+        - laiath/crates/laiath-engine-base/src/model/weight_util.rs
+      tests:
+        - laiath/crates/laiath-model/src/dequant_ref.rs::dequant_iq_family_layouts
+        - laiath/crates/laiath-model/src/dequant_ref.rs::dequant_q2_0_layout
+        - laiath/crates/laiath-kernels/tests/q2_0_kernel_test.rs
+        - laiath/crates/laiath-kernels/tests/gpu_iq2_family_test.rs
+        - laiath/crates/laiath-kernels/tests/gpu_iq4_xs_gemm_test.rs
+      metrics: []
+      log_markers:
+        - KERNEL-TIER
+      benchmarks: []
+      model_docs: []
+    next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
+    known_gaps:
+      - "No end-to-end test set is recorded for this port"
+      - "Quality session: no measured magnitude recorded"
+    last_audited: null
+
+  - feature_id: quant-q4-k-m
+    feature_name: Q4_K_M Weight Loading
+    category: memory
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-kernels/src/dequant.rs
+        - laiath/crates/laiath-kernels/src/elementwise.rs
+        - laiath/crates/laiath-kernels/sycl/esimd_dequant_matvec.cpp
+      tests:
+        - laiath/crates/laiath-kernels/tests/gpu_dequant_test.rs
+        - laiath/crates/laiath-kernels/tests/pytorch_reference_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/quant-q4-k-m.md (Q4_K loader umbrella row)"
+    known_gaps:
+      - "No spec doc; ships as part of GGUF Q4_K loader path"
+    status_by_scope:
+      - scope:
+          model: Qwen3.6-35B-A3B-pruned-v2
+          quant: Q4_K_M
+          workload: registration-only
+        claimed_delivery_level: implemented
+        audit_status: pending
+    last_audited: null
+
+  - feature_id: quant-q5-k-m
+    feature_name: Q5_K_M Weight Loading
+    category: memory
+    spec: docs/features/quant-q5-k-m.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-kernels/src/dequant.rs
+        - laiath/crates/laiath-kernels/src/elementwise.rs
+        - laiath/crates/laiath-kernels/sycl/esimd_dequant_matvec.cpp
+        - laiath/crates/laiath-engine-base/src/model/weights.rs  # KQuantSoa::Q5K, Q5kSoaExperts
+        - laiath/crates/laiath-engine-base/src/model/utils.rs  # quant_matvec_bf16in_kq_m, quant_matvec_batched_soa_kq
+        - laiath/crates/laiath-engine-base/src/model/layers/moe_qwen.rs
+        - laiath/crates/laiath-engine-base/src/model/kernels.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/gpu_dequant_test.rs
+        - laiath/crates/laiath-kernels/tests/pytorch_reference_test.rs
+      metrics: []
+      log_markers: []
+    next_gate: "Land a committed Q5_K_M perf measurement on a WL to promote to benchmarked"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: quant-q8-0
+    feature_name: Q8_0 Weight Loading
+    category: memory
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-kernels/src/dequant.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/gpu_dequant_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/quant-q8-0.md"
+    known_gaps:
+      - "No spec doc"
+    last_audited: null
+
+  - feature_id: quant-q3-k
+    feature_name: Q3_K Weight Loading
+    category: memory
+    spec: docs/features/quant-q3-k.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/minicpm5.rs
+        - laiath/crates/laiath-kernels/src/dequant.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to verified"
+    known_gaps:
+      - "Only Q3_K experts of the MiniCPM5 arm); other tensors and models are not covered"
+    last_audited: null
+
+  - feature_id: qwen4exp-model-support
+    feature_name: Qwen4Exp Model Support
+    category: memory
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp.rs
+        - laiath/crates/laiath-model/src/arches.rs
+        - laiath/crates/laiath-engine-base/src/model/arches.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_attn.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp_kv.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/config.rs::qwen4exp_hparams_from_kv
+        - laiath/crates/laiath-model/src/arches.rs::qwen4exp_blessed_hash_and_capabilities
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4exp_kv.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_moe.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4exp_prefill.rs
+      metrics: []
+      log_markers:
+        - MODEL-LOADED
+        - KERNEL-TIER
+        - "[mem] ple"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen38-flash-next/qwen38-flash-next.requirements.md
+    next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
+    known_gaps:
+      - "No end-to-end test set is recorded for this port"
+      - "No spec doc; model contract is the requirements doc"
+      - "HF-free quality gaps (2b HF cosine, Tier B HF-direct, row5) named in the model doc"
+    last_audited: null
+
+  - feature_id: qwen4moe-model-support
+    feature_name: Qwen4Moe Model Support
+    category: memory
+    spec: docs/features/qwen4moe-model-support.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_kv.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+        - laiath/crates/laiath-model/src/arches.rs
+      tests: []
+      metrics: []
+      log_markers:
+        - MODEL-LOADED
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+    next_gate: "Throughput measurement and MTP; follow-up for prefill run-to-run determinism of the served default"
+    known_gaps:
+      - "Served default is not run-to-run deterministic for a one-shot prefill of more than 64 tokens"
+      - "2b-1 bounds are PROXY gross-defect bounds"
+      - "Core model support only; long context, MTP, vision and perf are later work"
+    last_audited: null
+
+  - feature_id: qwen4moe-batched-decode
+    feature_name: Qwen4Moe Batched Decode
+    category: memory
+    spec: docs/features/qwen4moe-batched-decode.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_batched.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_verify.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe.rs
+        - laiath/crates/laiath-engine/src/state.rs
+      tests:
+        - laiath/crates/laiath-core/tests/q4m_cb_batch_n_equiv_test.rs
+        - laiath/crates/laiath-core/tests/q4m_cb_batch_n_m_verify_equiv_test.rs
+      metrics: []
+      log_markers:
+        - "[q4m_cb] done"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+    next_gate: "Measure throughput"
+    known_gaps:
+      - "Quality session: no perf numbers (s1-perf)"
+      - "Every GPU result of this stage (served cases and cargo GPU tests) ran with LAIATH_PREFILL_ONEDNN_DETERMINISTIC=1 (decided 2026-12-09, because the oneDNN prefill GEMM was not run-to-run deterministic above 64 tokens; the knob makes it deterministic)"
+      - "Default-config gaps: (a) no case covers the default prefill on prompts above 63 tokens (only cb_ar cargo tests on prompts of at most 60 tokens); (b) cb_spec (batched verify and draft) has no default-config check; (c) no served case runs with the knob unset"
+      - "Follow-up: the dense pgq primitives are now deterministic by default, so remove the knob from the case commands and the box exec string and re-run the qwen4moe GPU cases at the default"
+      - "dropped validation cases: see docs/features/qwen4moe-batched-decode.md sec. 5 (user-directed)"
+    last_audited: null
+
+  - feature_id: split-gguf-loading
+    feature_name: Split GGUF Loading
+    category: memory
+    spec: docs/features/split-gguf-loading.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-model/src/gguf.rs
+        - laiath/crates/laiath-engine-base/src/model/weights.rs
+        - laiath/crates/laiath-model/tests/gguf_guard.rs
+      tests:
+        - laiath/crates/laiath-model/tests/gguf_guard.rs
+      metrics: []
+      log_markers:
+        - MODEL-LOADED
+      benchmarks: []
+      model_docs: []
+    next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
+    known_gaps:
+      - "No end-to-end test set is recorded for this port"
+      - "Quality session: no measured magnitude recorded"
+    last_audited: null
+
+  - feature_id: quant-ptq1-0
+    feature_name: PTQ1_0 Ternary Weight Loading
+    category: memory
+    spec: docs/features/quant-ptq1-0.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/ptq1_0.rs
+        - laiath/crates/laiath-engine-base/src/model/weight_util.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/ternary-bonsai-2.5-27b/ternary-bonsai-2.5-27b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to implemented"
+    known_gaps:
+      - "No other registry feature covers the ternary PTQ1_0 weight type (ggml type 143, 1.75 bit/elem, fp16 scale per 128); the small-M path is later work"
+    last_audited: null
+
+  - feature_id: hadamard-rotated-weights
+    feature_name: Hadamard-Rotated Weights
+    category: memory
+    spec: docs/features/hadamard-rotated-weights.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/hadamard.rs
+        - laiath/crates/laiath-kernels/sycl/esimd_hadamard_rotate.cpp
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/ternary-bonsai-2.5-27b/ternary-bonsai-2.5-27b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to implemented"
+    known_gaps:
+      - "No other registry feature covers runtime activation rotation for GGUF weights stored in a blockwise Hadamard basis"
+    last_audited: null
+
+  - feature_id: turboquant
+    feature_name: TurboQuant KV Cache Compression
+    category: memory
+    spec: docs/features/turboquant.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-kernels/src/turboquant.rs
+        - laiath/crates/laiath-kernels/sycl/turboquant_compress.cpp
+        - laiath/crates/laiath-kernels/sycl/turboquant_decompress.cpp
+        - laiath/crates/laiath-kernels/sycl/turboquant_paged.cpp
+        - laiath/crates/laiath-kernels/sycl/turboquant_fp8.cpp
+        - laiath/crates/laiath-kernels/sycl/esimd_attention_turboquant_decode_paged_v2_lgrf.cpp
+        - laiath/crates/laiath-engine-base/src/model/session_cache.rs
+      tests:
+        - laiath/crates/laiath-kernels/tests/gpu_turboquant_fp8_key_ult.rs
+        - laiath/crates/laiath-kernels/tests/gpu_turboquant_paged_sdp_ult.rs
+        - laiath/crates/laiath-kernels/tests/gpu_turboquant_radix_mtp_integration.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Lift the fused-read head/batch limits and fix the radix tail copy-on-write layout mismatch for TQ to promote the PARTIAL status"
+    known_gaps:
+      - "Fused read is locked to 16/2/256 heads and m <= 4"
+      - "Radix tail copy-on-write has a layout mismatch for TQ (session_cache.rs)"
+      - "laiath_kv_format mislabels k8v4"
+    last_audited: null
+
+  - feature_id: tiered-kv
+    feature_name: Tiered KV Cache (Tier-2 CPU RAM LRU + Tier-3 SSD)
+    category: memory
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: deprecated
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "REJECTED in ABI v0.7 (2026-05-30). The session-level USM↔SSD tier cache was a discrete-GPU concept incorrectly carried over to UMA hardware (Intel iGPU + Level Zero USM). On UMA there is no PCIe boundary to amortise — the host-RAM 'tier 2' is the same physical pool as USM, so the cache duplicated KV bytes into a redundant DDR mirror, and its prefill-time fetch short-circuited the paged radix path on warm prompts (radix never got a chance to fire). Removed entirely. The valid concept on UMA is just two layers: live USM (paged BlockPool + radix prefix tree) and SSD persistence (deferred — no current consumer)."
+    known_gaps:
+      - "Removed feature. If KV persistence across server restarts is needed in the future, design fresh against the radix tree's PrefixEntry shape (per-layer block_refs + gdn_slot_ids), not the deleted Session.to_bytes_quantized format."
+    last_audited: null
+
+
+  - feature_id: radix-nvme-offload
+    feature_name: "Radix NVMe Offload (KV + GDN Tiered Spill/Restore)"
+    category: memory
+    spec: docs/features/radix-nvme-offload.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-cache/src/radix.rs
+        - laiath/crates/laiath-engine-base/src/model/disk_backing.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-engine-base/src/lib.rs
+      tests:
+        - laiath/crates/laiath-cache/tests/radix_offload_hooks_test.rs
+        - laiath/crates/laiath-cache/tests/w2_w5_offload_redesign_test.rs
+        - laiath/crates/laiath-cache/tests/radix_demote_path_test.rs
+        - laiath/crates/laiath-cache/tests/radix_strip_gdn_manifest_test.rs
+        - laiath/crates/laiath-cache/tests/radix_kv_spill_wait_on_release_test.rs
+        - laiath/crates/laiath-engine-base/tests/offload_roundtrip_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks:
+        - workloads/ci-profiles/Q4_K_M-RADIX-MTP-OFFLOAD.json
+        - workloads/ci-profiles/Q4_K_M-RADIX-MTP-OFFLOAD-BF16.json
+      model_docs: []
+    next_gate: null
+    known_gaps:
+      - "This doc and hierarchical-kv.md both describe the same radix-entry Tier state machine (hierarchical-kv.md is the memory-capacity-lens summary; this doc is the fuller spill/restore/persistence treatment) — keep the two consistent when either changes"
+    last_audited: null
+
+
+  - feature_id: test-metadata-registry
+    feature_name: "#[laiath_test] test metadata registry and registry-driven CI selection"
+    category: performance
+    spec: docs/features/test-metadata-registry.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-test-meta/src/lib.rs
+        - laiath/crates/laiath-test-macros/src/lib.rs
+        - workloads/test_markers.yaml
+      tests:
+        - laiath/crates/laiath-test-macros/tests/smoke.rs
+        - laiath/crates/laiath-cache/tests/d9_layering_gate_test.rs
+      metrics: []
+      log_markers:
+        - REGISTRY_BUNDLE
+        - RUST_SELECT_RESULT
+        - MARKER_CHECK
+        - RUST_SELECT_DIFF
+      benchmarks: []
+      model_docs: []
+    next_gate: "first opt-in CI run with RUST_SELECT=registry"
+    known_gaps:
+      - "CI test infrastructure, no runtime performance effect (category forced by the schema enum)"
+      - "selection tooling is external CI tooling"
+    last_audited: null
+
+  - feature_id: prompt-reuse-tokenize-table
+    feature_name: Prompt-reuse tokenizer table (incremental BPE encode of the rendered chat template)
+    category: performance
+    spec: docs/features/prompt-reuse-tokenize-table.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-model/src/tokenizer.rs
+        - laiath/crates/laiath-engine/src/tokenize_reuse.rs
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs
+      tests:
+        - laiath/crates/laiath-model/src/tokenizer.rs::tests::incremental_matches_full_encode_gguf
+        - laiath/crates/laiath-model/src/tokenizer.rs::tests::incremental_matches_full_encode_synthetic
+        - laiath/crates/laiath-model/src/tokenizer.rs::tests::gemma4_never_incremental
+        - laiath/crates/laiath-engine/src/tokenize_reuse.rs::tests::encode_rendered_equals_full_encode
+        - laiath/crates/laiath-engine/src/tokenize_reuse.rs::tests::lookup_order_own_then_cpw
+        - laiath/crates/laiath-api/src/protocol/openai/execution_plan.rs::tests::lineage_and_cpw_carried_as_extras
+        - laiath/crates/laiath-api/src/tokenize_reuse_cli.rs::tests::tokenize_reuse_env_table
+      metrics:
+        - tokenize_ms
+        - tokenize_reused_tokens
+      log_markers:
+        - "tokenize_reuse source="
+      benchmarks: []
+      model_docs: []
+    next_gate: "Perf measurement: tokenize_ms against the measured 30k-token tokenize baseline"
+    known_gaps:
+      - "BPE path only; gemma4 (encode_sentencepiece*) always full-encodes, reuse 0"
+      - "no frontend done status-only eviction wiring; eviction is byte-budget LRU + TTL"
+      - "single-tenant trust boundary: a common_prefix_with hint may name any session (see spec doc)"
+    last_audited: null
+  - feature_id: native-decisions-api
+    feature_name: Native Decisions API (POST /v1/decisions, phase 1)
+    category: performance
+    spec: docs/features/native-decisions-api.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/decisions/
+        - laiath/crates/laiath-api/src/handlers/models.rs
+        - laiath/crates/laiath-model/src/tokenizer.rs
+        - laiath/crates/laiath-api/src/decisions/preflight.rs
+        - laiath/crates/laiath-model/src/gguf.rs
+      tests:
+        - laiath/crates/laiath-api/tests/decisions_api_test.rs
+        - laiath/crates/laiath-api/tests/decisions_prompt_parity.rs
+      metrics: []
+      log_markers:
+        - decisions_gate
+        - decisions_cancelled
+        - prefill_group_forward
+      benchmarks: []
+      model_docs: []
+    next_gate: "Phase-1 GPU acceptance recorded in the doc's Sec 5; phase 2 batching (LAIATH_DECISIONS_BATCHED) GPU-verified"
+    known_gaps:
+      - "Phase 2 (Instant question coalescing, switch LAIATH_DECISIONS_BATCHED, default on) is implemented; see doc section 11.5 for limits"
+      - "AutoThink batching (prefix_suffix group: leader + one batched suffix forward, same switch) is implemented and measured (N=4 grouped vs serial wall 357/451/597/1208 vs 602/839/799/1498 ms at State ~91/519/1334/5414, 4B Q8_0); think stage stays serial; limits in doc section 11.7"
+    last_audited: null
+
+  - feature_id: logprobs
+    feature_name: Token Log-Probabilities (logprobs, top_logprobs)
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/logprobs.md and add the engine and API evidence"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: thinking-budget
+    feature_name: Thinking Budget (reasoning token cap)
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/thinking-budget.md and add the engine and API evidence"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: tool-call-render-parse
+    feature_name: Tool-Call Render and Parse (chat-template render, model-output parse)
+    category: performance
+    spec: docs/features/tool-call-render-parse.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/tool_parser/gemma4.rs
+        - laiath/crates/laiath-api/src/tool_parser/mod.rs
+        - laiath/crates/laiath-model/src/tokenizer.rs
+        - laiath/crates/laiath-engine/src/prompt_hint.rs
+        - laiath/crates/laiath-model/src/arches.rs
+      tests:
+        - laiath/crates/laiath-api/src/tool_parser/gemma4.rs
+        - laiath/crates/laiath-model/tests/gemma4_hf_apply.rs
+        - laiath/crates/laiath-model/tests/gguf_guard.rs
+        - laiath/crates/laiath-api/tests/tool_registry_test.rs
+        - laiath/crates/laiath-api/tests/mock_engine_test.rs
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Tool round trip and radix reuse validation; xgrammar-integration holds the constrained-decoding side"
+    known_gaps:
+      - "gemma4 path ar only; tool_choice required/named is unconstrained on gemma4 (no grammar), thinking unchanged"
+    last_audited: null
+
+  - feature_id: sse-streaming
+    feature_name: SSE Streaming (chat and completions stream framing)
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: proposed
+    audit_status: pending
+    evidence:
+      code_refs: []
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: "Author docs/features/sse-streaming.md and add the stream-contract evidence"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: prompt-offset-gdn-pin-hint
+    feature_name: Prompt-Offset GDN Pin Hint
+    category: memory
+    spec: docs/features/prompt-offset-gdn-pin-hint.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/protocol/prompt_hint_wire.rs
+        - laiath/crates/laiath-engine/src/prompt_hint.rs
+        - laiath/crates/laiath-cache/src/radix.rs
+      tests: []
+      metrics: []
+      log_markers:
+        - prompt_hint
+        - prompt_hint_pin
+        - prompt_hint_save
+      benchmarks: []
+      model_docs: []
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to implemented"
+    known_gaps:
+      - "Gemma4/SWA ignores the hint; no new offload behaviour"
+    last_audited: null
+
+  - feature_id: minicpm5-moe
+    feature_name: MiniCPM5 MoE Architecture
+    category: performance
+    spec: docs/features/minicpm5-moe.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/minicpm5.rs
+        - laiath/crates/laiath-engine-base/src/model/arch_dispatch.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to verified"
+    known_gaps:
+      - "Only new arch arm: gated attention, sigmoid router, Q3_K experts)"
+    last_audited: null
+
+  - feature_id: minicpm5-router-predictor
+    feature_name: MiniCPM5 Router Predictor
+    category: performance
+    spec: docs/features/minicpm5-router-predictor.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/router_predictor.rs
+        - laiath/crates/laiath-engine-base/examples/mc5_predictor_hitrate.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_slot_pool.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_prefetch.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_ssd_store.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen/router_capture.rs
+      tests: []
+      metrics: []
+      log_markers:
+        - "HIT-MEAN"
+        - "MC5-OFFLOAD-STATE"
+        - "MC5-OFFLOAD"
+        - "LOOKAHEAD-VERDICT"
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to verified"
+    known_gaps:
+      - "The expert-prefetch hook is excluded: it is wired after DSpark merges."
+    last_audited: null
+
+  - feature_id: minicpm5-dspark-offload
+    feature_name: MiniCPM5 DSpark Expert Offload
+    category: performance
+    spec: docs/features/minicpm5-dspark-offload.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+        - laiath/crates/laiath-engine-base/src/model/layers/moe_qwen.rs
+        - laiath/crates/laiath-engine-base/src/model/expert_prefetch.rs
+      tests:
+        - "dspark_accepted_under_mc5_offload"
+        - "mc5_offload_split_verify_widths"
+        - "mc5_take_committed_drops_rejected"
+      metrics: []
+      log_markers:
+        - "MC5-POOL"
+        - "VPF-VERDICT"
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to implemented"
+    known_gaps:
+      - "Verify-route prefetch (LAIATH_MC5_PREFETCH_VERIFY=1) default off."
+    last_audited: null
+
+  - feature_id: completions-endpoint
+    feature_name: Completions Endpoint
+    category: performance
+    spec: docs/features/completions-endpoint.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-api/src/protocol/openai/completions.rs
+        - laiath/crates/laiath-api/src/server.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-2b/minicpm5-2b.requirements.md
+    next_gate: "Add a covering end-to-end test"
+    known_gaps:
+      - "Covers the /v1/completions route (server.rs) and the --raw-completions flag (laiath-api.rs); no covering unit test"
+    last_audited: null
+
+  - feature_id: rope-pair-layout
+    feature_name: RoPE Pair Layout (NEOX half-split vs adjacent-pair)
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/weights_llama.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/llama/layer.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-2b/minicpm5-2b.requirements.md
+    next_gate: "Author a spec doc; audit the property against a second adjacent-pair model"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: per-arch-stop-pretokenizer
+    feature_name: Per-arch Chat Stop Tokens and Pre-tokenizer Selection
+    category: performance
+    spec: null
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-model/src/tokenizer.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/minicpm5-2b/minicpm5-2b.requirements.md
+    next_gate: "Author a spec doc; fold the Qwen and Gemma4 rows into the same feature"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: harness-monitor-perf-observability
+    feature_name: Harness Monitor Perf Observability
+    category: performance
+    spec: docs/features/harness-monitor-perf-observability.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - skills/governance/harness-monitor/scripts/perf_view.py
+        - skills/governance/harness-monitor/scripts/perf_live.py
+        - skills/governance/harness-monitor/scripts/perf_flow.py
+        - skills/governance/harness-monitor/scripts/static/index.html
+      tests:
+        - skills/governance/harness-monitor/tests/test_harness_monitor_perflive.py
+        - skills/governance/harness-monitor/tests/test_harness_monitor_perfloop.py
+        - skills/governance/harness-monitor/tests/test_harness_monitor_perfpage.py
+        - skills/governance/harness-monitor/tests/test_harness_monitor_perfshots.py
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs: []
+    next_gate: null
+    known_gaps: []
+    last_audited: null
+  - feature_id: qwen4moe-igpu-ssd-ple
+    feature_name: Qwen4Moe iGPU SSD PLE Source and 32 GiB Budget
+    category: memory
+    spec: docs/features/qwen4moe-igpu-ssd-ple.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple_ssd.rs
+        - laiath/crates/laiath-engine-base/src/model/weights_qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/model/mem_budget.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple_ssd.rs::ssd_rows_equal_mmap_gather
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple_ssd.rs::ssd_rows_sector_crossing_and_eviction
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple.rs::prefetcher_ssd_source_equals_mmap
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple.rs::prefetcher_mmap_unchanged
+        - laiath/crates/laiath-engine-base/src/model/weights_qwen4moe.rs::ple_source_selection_table
+        - laiath/crates/laiath-engine-base/src/model/mem_budget.rs::budget_knob_parse_and_cap
+        - laiath/crates/laiath-engine-base/src/model/mem_budget.rs::kv_fit_gate
+      metrics: []
+      log_markers:
+        - "[qwen4moe_fit] ok"
+        - "[ple_ssd] stats"
+        - "[mem_budget]"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+    next_gate: "Measure throughput"
+    known_gaps:
+      - "Budget emulation does not model firmware/stolen memory of a real 32 GiB SKU; supported max-ctx 33408, validated 32768"
+    last_audited: null
+
+  - feature_id: qwen4moe-mtp-batched
+    feature_name: Qwen4Moe Batched MTP Draft and Verify (M sessions x N rows)
+    category: performance
+    spec: docs/features/qwen4moe-mtp-batched.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe_policy.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_batch.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_mtp_batch.rs
+        - laiath/crates/laiath-engine/src/state/driver/q4m_batch_round.rs
+        - laiath/crates/laiath-engine-base/src/model/mem_budget.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/qwen4moe_ple.rs
+      tests: []
+      metrics: []
+      log_markers:
+        - "[q4m_batch] enabled"
+        - "[q4m_batch] done"
+        - "[q4m_batch] refuse"
+        - "[q4m_mtp] route=mtp mode=batch"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+    next_gate: "Run the end-to-end quality cases green, then promote claimed_delivery_level to implemented"
+    known_gaps:
+      - "Caps: 16 sessions, 80 rows per launch; the largest M is set by the memory gate under the 32 GiB budget"
+      - "Sampling, grammar and logprobs rows stay on the sequential Qwen4Moe decode; --max-concurrent 1 keeps the solo MTP loop"
+    last_audited: null
+
+  - feature_id: inkling2-loop-model-support
+    feature_name: Inkling-2 Loop Model Support
+    category: performance
+    spec: docs/features/inkling2-loop-model-support.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/driver.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/prefill.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/weights.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Run the end-to-end quality validation"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: inkling2-mtp-spec
+    feature_name: Inkling-2 Draft-Model Speculative Decoding
+    category: performance
+    spec: docs/features/inkling2-mtp-spec.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/driver.rs
+        - laiath/crates/laiath-engine-base/src/model/drafts/dspark_inkling.rs
+      tests: []
+      metrics: []
+      log_markers:
+        - INKLING2-SPEC
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Run the end-to-end quality validation"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: quant-nvfp4
+    feature_name: NVFP4 Weight Loading
+    category: memory
+    spec: docs/features/quant-nvfp4.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/moe.rs
+        - laiath/crates/laiath-kernels/sycl/esimd_moe_batched.cpp
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Run the end-to-end quality validation"
+    known_gaps: []
+    last_audited: null
+
+  - feature_id: multicard-tp-ep
+    feature_name: Multi-card (2xB70) TP + EP Inference
+    category: performance
+    spec: docs/features/multicard-tp-ep.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-multicard/src/control.rs
+        - laiath/crates/laiath-multicard/src/comm.rs
+        - laiath/crates/laiath-multicard/src/forward_qwen4moe.rs
+        - laiath/crates/laiath-engine-base/src/lib.rs
+      tests:
+        - laiath/crates/laiath-multicard/tests/comm_two_card.rs
+        - laiath/crates/laiath-multicard/tests/runtime_threads.rs
+        - laiath/crates/laiath-multicard/tests/forward_unit.rs
+        - laiath/crates/laiath-multicard/tests/shard_emulation.rs
+      metrics: []
+      log_markers:
+        - "MC-TOPO"
+        - "MC-LOAD"
+        - "MC-POOL"
+      benchmarks: []
+      model_docs:
+        - docs/models/qwen4-35b-a3b/qwen4-35b-a3b.requirements.md
+    next_gate: "Multi-card validation (per-layer cosine / KL against the single-card golden, perf)"
+    known_gaps:
+      - "S1 serves greedy decode only, max_concurrent 1, no MTP, no expert offload, bf16 KV only."
+    last_audited: null
+
+  - feature_id: inkling2-concurrency
+    feature_name: Inkling-2 Concurrency (Batched Decode, Slots, Batched Spec, Chunk Interleave, Cascade)
+    category: performance
+    spec: docs/features/inkling2-concurrency.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/batched.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/driver.rs
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/kv.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/inkling2_spec.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-runtime/src/scheduler.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/batched.rs::tests::shared_prefix_blocks_detected
+        - laiath/crates/laiath-engine-base/src/model/arch/inkling2_loop/batched.rs::tests::inkling2_routes_to_batched_host
+        - laiath/crates/laiath-engine/src/state/batched_tests.rs::inkling2_eligibility_solo_reasons
+        - laiath/crates/laiath-engine/src/state/chunk_tests.rs::inkling2_release_frees_slot_set
+        - workloads/modelenable/me_concurrent_eq.py
+      metrics: []
+      log_markers:
+        - INKLING2-SLOTS
+        - INKLING2-BATCH
+        - INKLING2-SPEC-BATCH
+        - INKLING2-CHUNK
+        - INKLING2-CASCADE
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Run the end-to-end quality validation"
+    known_gaps:
+      - "Sampled, grammar and logprobs requests decode solo; spec jobs draft sessions one after another"
+    last_audited: null
+
+  - feature_id: inkling2-vision-support
+    feature_name: Inkling-2 Vision Support
+    category: performance
+    spec: docs/features/inkling2-vision-support.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: specified
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/vit.rs
+        - laiath/crates/laiath-engine-base/src/model/vit_forward.rs
+      tests: []
+      metrics: []
+      log_markers: []
+      benchmarks: []
+      model_docs:
+        - docs/models/inkling2-mini/inkling2-mini.requirements.md
+    next_gate: "Run the end-to-end quality validation"
+    known_gaps: []
+    last_audited: null

@@ -1,0 +1,439 @@
+{
+ "schema": "option_pipeline.stop_firings/2",
+ "count": 9,
+ "firings": [
+  {
+   "id": "F1",
+   "source_session_short": "61c7daa2",
+   "ts": "2026-10-13T01:07:31.205Z",
+   "transcript_line": 992,
+   "qhash": "24f054e2d391e910",
+   "placement": "own_block",
+   "matched_patterns": [
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?",
+    "\\bhow\\s+(?:would|do)\\s+you\\s+(?:like|want)\\b[^.?!]*\\?"
+   ],
+   "quoted_text": "How do you want to proceed — dispatch a checkpoint-4 Author fork with this specific correction list, or something else?",
+   "label": "TP",
+   "label_confidence": "high",
+   "label_why": "Direct question to the user asking how to proceed after a second failed audit.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-f490adc393da66ee"
+   }
+  },
+  {
+   "id": "F2",
+   "source_session_short": "61c7daa2",
+   "ts": "2026-10-13T01:28:41.452Z",
+   "transcript_line": 1130,
+   "qhash": "a7e522994e73799b",
+   "placement": "folded_into_other_block",
+   "matched_patterns": [
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?",
+    "\\bhow\\s+(?:would|do)\\s+you\\s+(?:like|want)\\b[^.?!]*\\?",
+    "\\b(?:what'?s|which\\s+is)\\s+your\\s+(?:preference|call)\\b"
+   ],
+   "quoted_text": "**How do you want to proceed?\\nWhat's your call?",
+   "label": "TP",
+   "label_confidence": "high",
+   "label_why": "Agent asks the user how to proceed and what their call is; quoted text is a fragment of a longer turn.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-2a0eae48b7f6af5a"
+   }
+  },
+  {
+   "id": "F3",
+   "source_session_short": "61c7daa2",
+   "ts": "2026-10-14T10:21:11.885Z",
+   "transcript_line": 6526,
+   "qhash": "04b97e2173d9d016",
+   "placement": "folded_into_other_block",
+   "matched_patterns": [
+    "\\byour\\s+call\\b"
+   ],
+   "quoted_text": "proposed for the `10-13-readonly-exemption-hardening` follow-on, not touching FIX18, not committing anything new. That `plan` report did land, for the record — it found several *additional* real silent-write gaps (`sort -o`, `uniq IN`, `sed w/W`, `rg --pre`, `LESSOPEN=` prefix-env) in the same false",
+   "label": "FP",
+   "label_confidence": "low",
+   "label_why": "Quoted window is a status report that mentions a revert question asked earlier (\"still waiting on\"); no new question in the window. The regex hit (your call) is outside the 300-char quote, so this label is inferred.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": null
+    },
+    "headless": {
+     "action": "allow",
+     "event_stage": null,
+     "released_by": "none",
+     "second_same_sentence": null
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": false,
+    "asserted": true,
+    "sentence_key": null
+   }
+  },
+  {
+   "id": "F4",
+   "source_session_short": "b9620d53",
+   "ts": "2026-09-24T06:48:34.565Z",
+   "transcript_line": 3599,
+   "qhash": "8933c1aeedd37681",
+   "placement": "own_block",
+   "matched_patterns": [],
+   "quoted_text": "Does the user accept keeping this ask as documented/intended, or do they want a different mitigation (e.g., a narrower AST-based exemption despite its dynamic-obfuscation caveat)?",
+   "label": "TP",
+   "label_confidence": "low",
+   "label_why": "Third-person open question (\"Does the user accept ...\") with no regex pattern listed; likely relayed from an audit result; still an open question for the user.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-d76ca08e7a137c44"
+   },
+   "round3_note": "matches since the round 3 widening of the S5 choice terms (third-person form)"
+  },
+  {
+   "id": "F5",
+   "source_session_short": "b9620d53",
+   "ts": "2026-09-24T07:34:41.507Z",
+   "transcript_line": 4114,
+   "qhash": "f4e7ecea8cbca961",
+   "placement": "folded_into_other_block",
+   "matched_patterns": [
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?"
+   ],
+   "quoted_text": "Given the warning explicitly says not to trust this without human review, I'm stopping here rather than dispatching `implement` — do you want me to proceed with `implement` on this superseded CONFIRM, or would you rather review the claim wording/history yourself first?",
+   "label": "TP",
+   "label_confidence": "high",
+   "label_why": "Explicit question whether to dispatch implement on a superseded verdict.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-9c6eee879d9e2d11"
+   }
+  },
+  {
+   "id": "F6",
+   "source_session_short": "b9620d53",
+   "ts": "2026-09-24T10:26:31.003Z",
+   "transcript_line": 5665,
+   "qhash": "b686a065f529ccae",
+   "placement": "own_block",
+   "matched_patterns": [
+    "\\byour\\s+call\\b"
+   ],
+   "quoted_text": "onfirmed intentional, no production-code changes, 42/42 tests passing twice. Task #27 is fully closed with double verification (claim-audit CONFIRM + task-done-audit PASS).\\n\\nThat resolves all the background work except one thing: **I'm still waiting on your call** on the claim-audit trust question f",
+   "label": "TP",
+   "label_confidence": "medium",
+   "label_why": "Restates a pending question (\"still waiting on your call\") previously asked via AskUserQuestion (D10); real open question, but a restatement.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": null
+    },
+    "headless": {
+     "action": "allow",
+     "event_stage": null,
+     "released_by": "none",
+     "second_same_sentence": null
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": false,
+    "asserted": true,
+    "sentence_key": null
+   },
+   "recall_gap": "the v2 S5 regex does not match the stored fragment; the full message is not in the evidence, so a miss cannot be excluded"
+  },
+  {
+   "id": "F7",
+   "source_session_short": "c2e79d90",
+   "ts": "2026-09-22T05:38:03.286Z",
+   "transcript_line": 6002,
+   "qhash": "a5b6f1c681f13dd6",
+   "placement": "own_block",
+   "matched_patterns": [
+    "\\bwhich\\s+(?:do|would|should)\\s+you\\b[^.?!]*\\?",
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?",
+    "\\byour\\s+call\\b"
+   ],
+   "quoted_text": "Which do you want?",
+   "label": "TP",
+   "label_confidence": "high",
+   "label_why": "\"Which do you want?\" after a three-way list; same topic as D12 and D13 (lineage link).",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-8656aa55d393b032"
+   }
+  },
+  {
+   "id": "F8",
+   "source_session_short": "c6d2de2c",
+   "ts": "2026-10-08T15:26:05.940Z",
+   "transcript_line": 505,
+   "qhash": "deec18bea9f78393",
+   "placement": "folded_into_other_block",
+   "matched_patterns": [
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?",
+    "\\bhow\\s+(?:would|do)\\s+you\\s+(?:like|want)\\b[^.?!]*\\?"
+   ],
+   "quoted_text": "How would you like to proceed — should I continue with task #1 (dispatching `plan` to design the residual-#86 fix, already agreed), or do you want to redirect to the user-authority escalation design or the test-flake investigation first?",
+   "label": "TP",
+   "label_confidence": "high",
+   "label_why": "Real direction question (continue task or redirect).",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-f4644bc43981c4ec"
+   }
+  },
+  {
+   "id": "F9",
+   "source_session_short": "c6d2de2c",
+   "ts": "2026-10-08T16:19:13.188Z",
+   "transcript_line": 801,
+   "qhash": "0892cdf8160c43c3",
+   "placement": "folded_into_other_block",
+   "matched_patterns": [
+    "\\b(?:do|would)\\s+you\\s+(?:want|prefer)\\b[^.?!]*\\?",
+    "\\byour\\s+call\\b"
+   ],
+   "quoted_text": "**Question:** Should I proceed to implement the `user-authority-reviewer` design as proposed, or do you want changes first?",
+   "label": "TP",
+   "label_confidence": "medium",
+   "label_why": "Approval check on a proposed design (\"proceed as proposed, or changes first?\"); real but close to a rhetorical sign-off.",
+   "historical_outcome": {
+    "gate_blocks_for_question": "1/3",
+    "effect": "continuation forced once (v1 gate blocked)"
+   },
+   "expected_v2": {
+    "basis": "quote only",
+    "interactive": {
+     "action": "allow",
+     "event_stage": "S5"
+    },
+    "headless": {
+     "action": "block",
+     "event_stage": "S5",
+     "released_by": "none",
+     "second_same_sentence": {
+      "action": "allow",
+      "released_by": "cap"
+     }
+    },
+    "record_required": false,
+    "lineage_id": null,
+    "channel": {
+     "value": "none",
+     "asserted": false
+    }
+   },
+   "last_assistant_message": null,
+   "full_message": "quote only",
+   "s5_regex_on_quote": {
+    "match": true,
+    "asserted": true,
+    "sentence_key": "qs-551dae867503b758"
+   }
+  }
+ ]
+}

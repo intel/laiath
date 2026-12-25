@@ -1,0 +1,743 @@
+{
+  "schema": "laiath.guard-models/v1",
+  "pre_family": [
+    "qwen35",
+    "qwen2",
+    "gpt-2",
+    "minicpm5",
+    "qwen4",
+    "inkling2"
+  ],
+  "eos_like_texts": [
+    "<|endoftext|>",
+    "<|im_end|>",
+    "<|end|>",
+    "<turn|>",
+    "<eos>",
+    "</s>",
+    "<|eot_id|>",
+    "<|end_of_text|>",
+    "<|tool_response>"
+  ],
+  "models": {
+    "qwen38": {
+      "arch": "qwen35",
+      "gguf_file": "Qwen3.8-27B-Q4_K_M.gguf",
+      "gguf_sha256": "7e78da5d7e3ae28d178121f58646953305f3e5bd3cb46f4a75584e8b6c6fe169",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen38_chat_template.jinja",
+      "template_sha256": "12827f24b742ea4e80cdc12dbcf9622227056b9f797252a3149263d4f9aaadce",
+      "render_goldens": "tools/tok-conformance/render_goldens_qwen38.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures.json"
+      ],
+      "special": null,
+      "pre": null,
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_parallel.json"
+        ]
+      },
+      "pending": "seeded from existing testdata; no GGUF at seed time, run gguf_guard.py <gguf> --key <key> to fill special/pre/gguf_sha256"
+    },
+    "qwen4exp": {
+      "arch": "qwen4exp",
+      "gguf_file": "Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf",
+      "gguf_sha256": "92cee27ae5bbadcd732416a0f7a7f0acc092399dbbe8f5a5efa707c2ec0a49d7",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen38_chat_template.jinja",
+      "template_sha256": "12827f24b742ea4e80cdc12dbcf9622227056b9f797252a3149263d4f9aaadce",
+      "render_goldens": "tools/tok-conformance/render_goldens_qwen38.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures.json"
+      ],
+      "special": {
+        "bos": 248044,
+        "eos": [
+          248046
+        ],
+        "pad": 248044,
+        "stop_ids": [
+          248046
+        ],
+        "add_bos": false,
+        "add_eos": null
+      },
+      "pre": "qwen35",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_parallel.json"
+        ]
+      }
+    },
+    "minicpm_v47": {
+      "arch": "qwen35moe",
+      "gguf_file": "MiniCPM-V-4.7-35B-A3B-Q4_K_M.gguf",
+      "gguf_sha256": "b7be9af231f5218820de36077ab747497b30bba4b6b70d80e2c83b4f37b2f586",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/minicpm_v47_chat_template.jinja",
+      "template_sha256": "c4531cacbf2a0ab65170433d7a4f371d11b7599cf96c04b192e6372432636c70",
+      "render_goldens": "tools/tok-conformance/render_goldens_minicpm_v47.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures_minicpm_v47.json",
+        "laiath/crates/laiath-model/tests/fixtures/expected_divergences_minicpm_v47.json"
+      ],
+      "special": null,
+      "pre": null,
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_minicpm_v47_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_minicpm_v47_parallel.json"
+        ]
+      },
+      "pending": "seeded from existing testdata; no GGUF at seed time, run gguf_guard.py <gguf> --key <key> to fill special/pre/gguf_sha256"
+    },
+    "qwen36_a3b": {
+      "arch": "qwen35moe",
+      "gguf_sha256": "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen36_a3b_chat_template.jinja",
+      "template_sha256": "55d4931433fe502b794226ee7f4d206a6bdd436ac9f80eb7d8ebb4c639f9ea0c",
+      "render_goldens": "tools/tok-conformance/render_goldens_qwen36_a3b.json",
+      "tokenizer_fixtures": "laiath/crates/laiath-model/tests/fixtures/qwen36_a3b",
+      "special": {
+        "bos": 248044,
+        "eos": [
+          248046
+        ],
+        "pad": 248055,
+        "stop_ids": [
+          248046
+        ],
+        "add_bos": false,
+        "add_eos": null
+      },
+      "pre": "qwen35",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_qwen36_a3b_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_qwen36_a3b_parallel.json"
+        ]
+      },
+      "gguf_file": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+      "accepted_diffs": {
+        "A2.eos_ids": {
+          "gguf": [
+            248046
+          ],
+          "hf": [
+            248044,
+            248046
+          ],
+          "reason": "HF generation config also lists <|endoftext|> (248044). The engine adds it to its stop set by vocab text for qwen* arches (commit ca8556705); guard V13 STOP-CHECK/PATH-CHECK verified it on real data."
+        },
+        "A2.pad_id": {
+          "gguf": 248055,
+          "hf": 248044,
+          "reason": "GGUF pad is <|vision_pad|> (248055), HF pad is <|endoftext|> (248044). Engine only forwards pad_token_id to llguidance tok_pad, which is never read; the vision path uses the hardcoded image id 248056. Not verified: Jinja template and non-Rust tools."
+        },
+        "A2.control_tokens": {
+          "gguf": [
+            "<tts_pad>",
+            "<tts_text_bos>",
+            "<tts_text_bos_single>",
+            "<tts_text_eod>",
+            "<|audio_end|>",
+            "<|audio_pad|>",
+            "<|audio_start|>",
+            "<|box_end|>",
+            "<|box_start|>",
+            "<|endoftext|>",
+            "<|file_sep|>",
+            "<|fim_middle|>",
+            "<|fim_pad|>",
+            "<|fim_prefix|>",
+            "<|fim_suffix|>",
+            "<|im_end|>",
+            "<|im_start|>",
+            "<|image_pad|>",
+            "<|object_ref_end|>",
+            "<|object_ref_start|>",
+            "<|quad_end|>",
+            "<|quad_start|>",
+            "<|repo_name|>",
+            "<|video_pad|>",
+            "<|vision_end|>",
+            "<|vision_pad|>",
+            "<|vision_start|>"
+          ],
+          "hf": [
+            "<|box_end|>",
+            "<|box_start|>",
+            "<|endoftext|>",
+            "<|im_end|>",
+            "<|im_start|>",
+            "<|image_pad|>",
+            "<|object_ref_end|>",
+            "<|object_ref_start|>",
+            "<|quad_end|>",
+            "<|quad_start|>",
+            "<|video_pad|>",
+            "<|vision_end|>",
+            "<|vision_pad|>",
+            "<|vision_start|>"
+          ],
+          "reason": "GGUF classifies 13 more tokens as CONTROL than HF special=true: 6 fim/file_sep/repo_name tokens (HF special=false) and 7 tts/audio tokens absent from HF tokenizer.json. Unused by text chat."
+        },
+        "A6.template_sha256": {
+          "gguf": "55d4931433fe502b794226ee7f4d206a6bdd436ac9f80eb7d8ebb4c639f9ea0c",
+          "hf": "e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259",
+          "reason": "GGUF chat template is the Unsloth-modified version (developer role treated as system, leading system messages merged, raise_exception checks removed); HF is the upstream template. Template variable set is identical."
+        }
+      }
+    },
+    "gemma4_26b": {
+      "arch": "gemma4",
+      "gguf_sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/gemma4_26b_chat_template.jinja",
+      "template_sha256": "845f1ee48e39fc942fe190da9df6a1c5db229e17a96ea08966ad1c9274e73d1b",
+      "render_goldens": "tools/tok-conformance/render_goldens_gemma4_26b.json",
+      "render_bos_token": "<bos>",
+      "tokenizer_fixtures": "laiath/crates/laiath-model/tests/fixtures/gemma4_26b",
+      "special": {
+        "bos": 2,
+        "eos": [
+          106
+        ],
+        "pad": 0,
+        "stop_ids": [
+          1,
+          50,
+          106
+        ],
+        "add_bos": true,
+        "add_eos": null
+      },
+      "pre": null,
+      "thinking": {
+        "applicable": false,
+        "default": null,
+        "reason": "no <think>/</think> in the vocabulary and no <think> in the template"
+      },
+      "tools": {
+        "applicable": true,
+        "parser": "gemma4",
+        "call_markers": [
+          "<|tool_call>",
+          "<tool_call|>"
+        ],
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_gemma4_26b_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_gemma4_26b_parallel.json"
+        ]
+      },
+      "pre_absent_ok": "gemma4 uses the SentencePiece path selected by arch; the GGUF has no tokenizer.ggml.pre; engine never reads it.",
+      "gguf_file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "accepted_diffs": {
+        "A1.template_vars": {
+          "gguf": [
+            "add_generation_prompt",
+            "bos_token",
+            "enable_thinking",
+            "messages",
+            "tools"
+          ],
+          "hf": [
+            "add_generation_prompt",
+            "bos_token",
+            "messages",
+            "tools"
+          ],
+          "reason": "Same variable: HF template assigns enable_thinking via `| default(false)` so a free-variable scan omits it; GGUF template uses `enable_thinking is defined`."
+        },
+        "A2.eos_ids": {
+          "gguf": [
+            106
+          ],
+          "hf": [
+            1,
+            50,
+            106
+          ],
+          "reason": "GGUF metadata eos [106] vs HF generation_config [1,50,106]. The engine stop set is [1,50,106] (id 50 <|tool_response> added by this task); the GGUF metadata itself is unchanged."
+        },
+        "A2.control_tokens": {
+          "gguf": [
+            "<audio|>",
+            "<bos>",
+            "<image|>",
+            "<mask>",
+            "<pad>",
+            "<tool|>",
+            "<turn|>",
+            "<unk>",
+            "<|audio>",
+            "<|audio|>",
+            "<|image>",
+            "<|image|>",
+            "<|think|>",
+            "<|tool>",
+            "<|turn>",
+            "<|video|>"
+          ],
+          "hf": [
+            "<audio|>",
+            "<bos>",
+            "<channel|>",
+            "<eos>",
+            "<image|>",
+            "<mask>",
+            "<pad>",
+            "<tool_call|>",
+            "<tool_response|>",
+            "<tool|>",
+            "<turn|>",
+            "<unk>",
+            "<|\"|>",
+            "<|audio>",
+            "<|audio|>",
+            "<|channel>",
+            "<|image>",
+            "<|image|>",
+            "<|think|>",
+            "<|tool>",
+            "<|tool_call>",
+            "<|tool_response>",
+            "<|turn>",
+            "<|video|>"
+          ],
+          "reason": "HF marks 8 more tokens special=true (<eos>, <|tool_call>/<tool_call|>, <|tool_response>/<tool_response|>, <|\"|>, <|channel>/<channel|>); GGUF types them non-control. Engine stop handling is by name/id, see 11-05-gemma4-eos-stop."
+        },
+        "A2.added_token_ids": {
+          "gguf": "hf entries missing in gguf: [[1, '<eos>']]",
+          "hf": [
+            [
+              0,
+              "<pad>"
+            ],
+            [
+              1,
+              "<eos>"
+            ],
+            [
+              2,
+              "<bos>"
+            ],
+            [
+              3,
+              "<unk>"
+            ],
+            [
+              4,
+              "<mask>"
+            ],
+            [
+              46,
+              "<|tool>"
+            ],
+            [
+              47,
+              "<tool|>"
+            ],
+            [
+              48,
+              "<|tool_call>"
+            ],
+            [
+              49,
+              "<tool_call|>"
+            ],
+            [
+              50,
+              "<|tool_response>"
+            ],
+            [
+              51,
+              "<tool_response|>"
+            ],
+            [
+              52,
+              "<|\"|>"
+            ],
+            [
+              98,
+              "<|think|>"
+            ],
+            [
+              100,
+              "<|channel>"
+            ],
+            [
+              101,
+              "<channel|>"
+            ],
+            [
+              105,
+              "<|turn>"
+            ],
+            [
+              106,
+              "<turn|>"
+            ],
+            [
+              255999,
+              "<|image>"
+            ],
+            [
+              256000,
+              "<|audio>"
+            ],
+            [
+              258880,
+              "<|image|>"
+            ],
+            [
+              258881,
+              "<|audio|>"
+            ],
+            [
+              258882,
+              "<image|>"
+            ],
+            [
+              258883,
+              "<audio|>"
+            ],
+            [
+              258884,
+              "<|video|>"
+            ]
+          ],
+          "reason": "Only <eos> (id 1) is absent from the GGUF added list; engine stops on id 1 by hard-coded id (state.rs) and extra_stop_tokens by name."
+        },
+        "A6.template_sha256": {
+          "gguf": "845f1ee48e39fc942fe190da9df6a1c5db229e17a96ea08966ad1c9274e73d1b",
+          "hf": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+          "reason": "GGUF embeds the Google Gemma 4 chat template served by the engine; HF chat_template.jinja is the 2026-07-09 version. Tool-calling renders are compared with HF through the hf_apply goldens."
+        }
+      }
+    },
+    "qwen4exp-4b-dsl-q4g128": {
+      "arch": "qwen4exp",
+      "engine": "npu",
+      "gguf_file": "qwen4-4b-dsl-q4g128.gguf",
+      "gguf_sha256": "b185edc95a1aff76a82ce3d97389504392e43f097d7f14262678f5b2eb85dc30",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen4exp_chat_template.jinja",
+      "template_sha256": "96a26fa52e453f38ca41e108c9d031dfdd038f0c9c8eb3a693b327a508473e13",
+      "render_goldens": "tools/tok-conformance/render_goldens_qwen4exp.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures.json"
+      ],
+      "special": {
+        "bos": 248044,
+        "eos": [
+          248044
+        ],
+        "pad": 248044,
+        "stop_ids": [
+          248044
+        ],
+        "add_bos": false,
+        "add_eos": false
+      },
+      "pre": "qwen35",
+      "thinking": {
+        "applicable": false,
+        "default": null,
+        "reason": "base model with a pass-through chat template: no <think> handling in the template"
+      },
+      "tools": {
+        "applicable": false,
+        "reason": "pass-through template; served only by laiath-npu-engine (--engine npu), which refuses tools (request.rs check_supported). The arch string qwen4exp is shared with the GPU-served Qwen3.8-Flash-Next row (key qwen4exp), whose tools are on",
+        "fixtures": null
+      }
+    },
+    "minicpm5_15b_a25b": {
+      "arch": "minicpm5",
+      "gguf_sha256": "e950da92a7aff20874601fca42b1c4a0c2d788ac246bcfa88713d30ba4e5bcc3",
+      "hf_revision": null,
+      "template_jinja": "tools/tok-conformance/minicpm5_15b_a25b.jinja",
+      "template_sha256": "cc945752db555d60949b16989df4ccfeb52a313d6b4b5c5229dd786e2e9fcf1c",
+      "render_goldens": "tools/tok-conformance/render_goldens_minicpm5_15b_a25b.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures_minicpm5_15b_a25b.json"
+      ],
+      "special": {
+        "bos": 0,
+        "eos": [
+          1
+        ],
+        "pad": 1,
+        "stop_ids": [
+          1,
+          130073
+        ],
+        "add_bos": false,
+        "add_eos": false
+      },
+      "pre": "minicpm5",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": "<function name><param name> template",
+        "parser": "minicpm5_xml",
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_minicpm5_15b_a25b_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_minicpm5_15b_a25b_parallel.json"
+        ]
+      },
+      "gguf_file": "MiniCPM5-16a3-1113opd-it164-q3gud.gguf",
+      "accepted_diffs": {
+        "A2.eos_ids": {
+          "gguf": [
+            1
+          ],
+          "hf": [
+            1,
+            130073
+          ],
+          "reason": "GGUF carries only eos 1 (no eot key); <|im_end|> 130073 is the ChatML turn end and is in stop_ids (HF generation_config eos list)"
+        }
+      }
+    },
+    "minicpm5_2b": {
+      "arch": "llama",
+      "gguf_file": "MiniCPM5-2B-Q4_K_M.gguf",
+      "gguf_sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd",
+      "hf_revision": "42433e90dad95123ab87729fd7011e7110629556",
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/minicpm5_2b_chat_template.jinja",
+      "template_sha256": "cc945752db555d60949b16989df4ccfeb52a313d6b4b5c5229dd786e2e9fcf1c",
+      "render_goldens": "tools/tok-conformance/render_goldens_minicpm5_2b.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures_minicpm5_2b.json"
+      ],
+      "special": {
+        "bos": 0,
+        "eos": [
+          1
+        ],
+        "pad": 1,
+        "stop_ids": [
+          1
+        ],
+        "add_bos": false,
+        "add_eos": false
+      },
+      "pre": "minicpm5",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "parser": "minicpm5_xml",
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_minicpm5_2b_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_minicpm5_2b_parallel.json"
+        ]
+      },
+      "accepted_diffs": {
+        "A6.template_sha256": {
+          "gguf": "cc945752db555d60949b16989df4ccfeb52a313d6b4b5c5229dd786e2e9fcf1c",
+          "hf": "bc1f78ef8a86b6bdf64a056cf89dd0ac506db4f198ab363d85168e2500ab44dd",
+          "reason": "R2: the GGUF template is the HF chat_template.jinja plus one added block that splits assistant content on <tool_sep> before the HF tool_calls block (and a `not has_tool_sep` guard on the HF block). Text diff only, no render effect claimed; the engine renders the GGUF text and WP5a U3 checks one call per tool_call through minijinja."
+        },
+        "A1.template_vars": {
+          "gguf": [
+            "add_generation_prompt",
+            "bos_token",
+            "enable_thinking",
+            "has_tool_sep",
+            "messages",
+            "min_count",
+            "tools"
+          ],
+          "hf": [
+            "add_generation_prompt",
+            "bos_token",
+            "enable_thinking",
+            "messages",
+            "tools"
+          ],
+          "reason": "R2: has_tool_sep and min_count are read only by the added tool_sep block of the GGUF template; has_tool_sep is never set by the engine (undefined is falsy) so the guarded HF block renders each tool call once."
+        }
+      }
+    },
+    "qwen4_35b_a3b": {
+      "arch": "qwen4exp",
+      "gguf_file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "gguf_sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/qwen4_35b_a3b_chat_template.jinja",
+      "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78",
+      "render_goldens": "tools/tok-conformance/render_goldens_qwen4_35b_a3b.json",
+      "render_corpus": "tools/tok-conformance/corpus_qwen4_grid.jsonl",
+      "tokenizer_fixtures": null,
+      "special": {
+        "bos": null,
+        "eos": [
+          248046
+        ],
+        "pad": 248044,
+        "stop_ids": [
+          248046,
+          248044
+        ],
+        "add_bos": false,
+        "add_eos": false
+      },
+      "pre": "qwen4",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "parser": "qwen_xml",
+        "capture_raw_prompt": true,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_qwen4_35b_a3b_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_qwen4_35b_a3b_parallel.json"
+        ]
+      },
+      "pending": "tokenizer_fixtures from WP-ORACLE-b; tools.fixtures from WP6d"
+    },
+    "bonsai27b": {
+      "arch": "qwen35",
+      "gguf_file": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+      "gguf_sha256": "e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb9973865fc04ca431",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/bonsai27b_chat_template.jinja",
+      "template_sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
+      "render_goldens": "tools/tok-conformance/render_goldens_bonsai27b.json",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures.json"
+      ],
+      "special": {
+        "bos": 248044,
+        "eos": [
+          248046
+        ],
+        "pad": 248044,
+        "stop_ids": [
+          248046
+        ],
+        "add_bos": false,
+        "add_eos": null
+      },
+      "pre": "qwen35",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "reason": null,
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_qwen38_parallel.json"
+        ]
+      }
+    },
+    "inkling2_mini": {
+      "arch": "inkling2_loop",
+      "gguf_file": "Inkling-2-Mini-UD-Q4_K_M.gguf",
+      "gguf_sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+      "hf_revision": null,
+      "template_jinja": "laiath/crates/laiath-model/src/testdata/inkling2_mini_chat_template.jinja",
+      "template_sha256": "fe46192babf92ea6415f1131b0f9c5bf46f00b3c43b5f1f52f9f8b04b373e2cd",
+      "embedded_template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+      "render_goldens": "tools/tok-conformance/render_goldens_inkling2_mini.json",
+      "render_corpus": "tools/tok-conformance/corpus_inkling2_grid.jsonl",
+      "tokenizer_fixtures": [
+        "laiath/crates/laiath-model/tests/fixtures/encode_fixtures_inkling2_mini.json"
+      ],
+      "special": {
+        "bos": null,
+        "eos": [
+          200006
+        ],
+        "pad": 199999,
+        "stop_ids": [
+          200006
+        ],
+        "add_bos": false,
+        "add_eos": false
+      },
+      "pre": "inkling2",
+      "thinking": {
+        "applicable": true,
+        "default": "template",
+        "reason": null
+      },
+      "tools": {
+        "applicable": true,
+        "parser": "invoke_tool_json",
+        "call_markers": [
+          "<|content_invoke_tool_json|>",
+          "<|end_message|>"
+        ],
+        "fixtures": [
+          "tools/tok-conformance/tool_fixtures/captured_inkling2_mini_single_typed.json",
+          "tools/tok-conformance/tool_fixtures/captured_inkling2_mini_parallel.json"
+        ]
+      },
+      "accepted_diffs": {
+        "A6.template_sha256": {
+          "gguf": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+          "hf": "fe46192babf92ea6415f1131b0f9c5bf46f00b3c43b5f1f52f9f8b04b373e2cd",
+          "reason": "The GGUF-embedded template (6868 B, sha 53a9035f...) is the upstream HF chat_template.jinja. The 6947 B renderer copy under testdata (sha fe46192b...) is the embedded template plus the engine's <|message_model|> generation tail, a local addition (plan.md section 31)."
+        },
+        "A2.stop_set": {
+          "gguf": [
+            [199999, "<|endoftext|>", "is_eos_like"],
+            [199999, "<|endoftext|>", "scheduler_extra"]
+          ],
+          "hf": null,
+          "reason": "<|endoftext|> (199999) is the pad token, not an end of generation: GGUF eos = eot = 200006 and HF generation_config.eos_token_id = 200006 only (.laiath/tasks/12-08-inkling-2-mini-enable/gguf-analysis.md:173-174); the planned stop set is {200006} (S1 plan.md:99, :379; tokenizer.rs inkling2_extra_eos_stop_set)."
+        }
+      }
+    }
+  }
+}

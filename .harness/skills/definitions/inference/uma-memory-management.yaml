@@ -1,0 +1,27 @@
+---
+id: S-014
+name: "laiath-uma-memory-management"
+description: "UMA shared memory management for Intel iGPU: overcommit prevention, budget control, resident layer loading, malloc_shared pitfalls"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/model/weights.rs"
+    - "laiath/crates/laiath-cache/src/*.rs"
+    - "laiath/crates/laiath-kernels/src/gpu.rs"
+  write:
+    - "laiath/crates/laiath-engine-base/src/model/weights.rs"
+    - "laiath/crates/laiath-cache/src/*.rs"
+prerequisites:
+  knowledge:
+    - "K-008 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "cargo build --features sycl --release"
+tags:
+  - uma
+  - memory
+  - igpu
+  - overcommit
+  - budget-control
+status: active
+source: "skills/pipeline/laiath-uma-memory-management.md"
+---

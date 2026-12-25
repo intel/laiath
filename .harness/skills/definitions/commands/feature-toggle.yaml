@@ -1,0 +1,30 @@
+---
+id: S-554
+name: "feature-toggle"
+description: "Canonical enable/disable inventory for every laiath-engine feature, with the THREE knob tiers laid out side-by-side: (1) per-request `extras` (preferred — A/B-able within one server, byte-for-byte same memory layout); (2) engine-wide CLI flags / env vars (whole-server scope; needs restart to flip); (3) `paired_profile` schema for declarative A/B in workload JSONs. Documents which features have which tiers TODAY (Radix / MTP / tier-2-cache: all three tiers; TurboQuant: tiers 2 only; Continuous Batching: tier 2 only — env var `LAIATH_DISABLE_CB` added 2026-05-28 in PR #491; Chunked Prefill: tier 2 only, no hard disable, only chunk-size knob). Also captures the inter-leg tier-2 LRU pollution gotcha that every paired-profile workload JSON has had to flag, and the leg-ordering mitigation. Trigger whenever (a) the user asks how to turn feature X on or off, (b) the user wants to A/B compare a feature, (c) the user wants to add a new toggle and needs the canonical pattern. Companion to per-feature deep-dive skills (`/laiath:advance-features-base`, `/laiath:radix-attention-harness`, `/laiath:spec-decode-harness`, `/laiath:hicache-harness`, `/laiath:start-laiath-api`)."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-engine/src/state.rs"
+    - "laiath/crates/laiath-api/src/protocol/openai/schema.rs"
+    - "laiath/crates/laiath-api/src/protocol/anthropic/schema.rs"
+    - "laiath/crates/laiath-api/src/protocol/responses/schema.rs"
+    - "laiath/crates/laiath-api/src/bin/laiath-api.rs"
+  write: []
+prerequisites:
+  knowledge:
+    []
+  skills:
+    - "start-laiath-api"
+  tools:
+    - "curl"
+tags:
+  - "feature"
+  - "toggle"
+  - "ablation"
+  - "paired-profile"
+  - "extras"
+  - "runbook"
+status: active
+source: ".claude/commands/laiath/feature-toggle.md"
+---

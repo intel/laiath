@@ -1,0 +1,196 @@
+---
+# LAIATH Agent State Machine
+#
+# Enforces "query-before-code" discipline. Every session must gather context
+# from the knowledge base and form an explicit plan (with knowledge references)
+# before any write tool is unlocked.
+#
+# Aligned with .laiath/workflow.md core principle: "Read Before Write"
+
+version: "1.0.0"
+initial_state: INIT
+
+states:
+  INIT:
+    description: >
+      Session start. All write tools are locked. The agent identifies itself,
+      loads developer identity, and reads the task definition.
+    allowed_tools:
+      - read_file
+      - list_files
+      - glob
+      - get_context     # .laiath/scripts/get_context.py
+    on_enter:
+      - "Load developer identity via get_developer.py"
+      - "Read .laiath/workflow.md"
+      - "Read task prd.md if present"
+    transitions:
+      - to: GATHERING_CONTEXT
+        trigger: "task_received"
+        description: "A task has been identified or assigned"
+
+  GATHERING_CONTEXT:
+    description: >
+      Searching skill manifests (.harness/skills/), the codebase, the docs/
+      tree, and existing skill files to build understanding. Write tools remain
+      locked. The agent must reference at least one skill manifest (S-ID)
+      before proceeding.
+    allowed_tools:
+      - read_file
+      - grep
+      - glob
+      - list_files
+      - knowledge_query  # Search skills/ and docs/
+      - web_search       # External reference lookup
+    required_before_exit:
+      - "At least one S-ID must be referenced in session context"
+      - "docs/architecture/authoritative-architecture.md must be read"
+    transitions:
+      - to: PLANNING
+        trigger: "context_sufficient"
+        guard: "session.skill_refs.count >= 1"
+        description: "Enough context gathered to form a plan"
+      - to: INIT
+        trigger: "task_unclear"
+        description: "Task needs clarification, return to start"
+
+  PLANNING:
+    description: >
+      Designing the solution with explicit knowledge references. The agent
+      produces a plan listing affected files, knowledge documents consulted,
+      skills invoked, and expected outcomes. Write tools still locked except
+      for plan output.
+    allowed_tools:
+      - read_file
+      - grep
+      - glob
+      - list_files
+      - write_plan       # Structured plan output only
+    required_before_exit:
+      - "Plan must reference at least one S-ID (skill manifest)"
+      - "Plan must list all affected files"
+      - "Plan must state expected verification method"
+      - "Plan must include the validation test set (S-591) for FE/ME/BF/PO tasks"
+    plan_schema:
+      required_fields:
+        - skill_refs        # List of S-IDs consulted
+        - affected_files    # List of files to create or modify
+        - approach          # Description of implementation approach
+        - verification      # How correctness will be verified → validation-testset.yaml (S-591)
+        - risks             # Known risks or edge cases
+    transitions:
+      - to: CODING
+        trigger: "plan_approved"
+        guard: "plan.skill_refs.count >= 1 AND plan.affected_files.count >= 1"
+        description: "Plan is complete with skill refs and file list"
+      - to: GATHERING_CONTEXT
+        trigger: "needs_more_context"
+        description: "Plan reveals knowledge gaps, go back to research"
+
+  CODING:
+    description: >
+      Executing implementation. All tools are now unlocked. The agent follows
+      the approved plan, writes code, runs builds and tests. May return to
+      GATHERING_CONTEXT if new questions arise during implementation.
+    allowed_tools:
+      - read_file
+      - write_file
+      - edit_file
+      - bash
+      - grep
+      - glob
+      - list_files
+    constraints:
+      - "Only modify files listed in the approved plan (or explicitly justify additions)"
+      - "Run lint/typecheck after each significant change"
+      - "Do NOT execute git commit, git push, or git merge"
+      - "Before the code_complete transition, for plan-designed tasks dispatch check (CHECK-MODE: review) to answer <task>/design-alignment.md (plan's checklist); re-spawn plan only on contract-wrong"
+    transitions:
+      - to: GATHERING_CONTEXT
+        trigger: "needs_more_context"
+        description: "Implementation reveals knowledge gaps"
+      - to: VERIFYING
+        trigger: "code_complete"
+        description: "All planned changes implemented, ready to verify"
+
+  VERIFYING:
+    description: >
+      Running verification: builds, tests, lint, and any task-specific checks.
+      Write tools remain available for fixing issues found during verification.
+    allowed_tools:
+      - read_file
+      - write_file
+      - edit_file
+      - bash
+      - grep
+      - glob
+      - list_files
+    required_checks:
+      - "cargo build compiles without errors"
+      - "cargo test passes (unit + integration)"
+      - "No regressions in existing tests"
+      - "validation-testset.yaml (if the task has one): validation-status.json summary.gate_ready true (S-591)"
+    transitions:
+      - to: CODING
+        trigger: "verification_failed"
+        description: "Tests or build failed, return to fix"
+      - to: DONE
+        trigger: "verification_passed"
+        guard: "build.status == 'success' AND tests.status == 'pass'"
+        description: "All checks pass"
+
+  DONE:
+    description: >
+      Implementation complete and verified. Agent produces a summary report
+      listing files modified, verification results, and any notes for the
+      human reviewer. No further code changes.
+    allowed_tools:
+      - read_file
+      - list_files
+    on_enter:
+      - "Generate implementation summary report"
+      - "List all files modified with descriptions"
+      - "Report verification results (build, test, lint)"
+    transitions:
+      - to: GATHERING_CONTEXT
+        trigger: "new_task"
+        description: "A follow-up task is assigned"
+
+# Shared constraints applied to ALL states
+global_constraints:
+  # Applies to implementer/subagents only; main may commit locally at stage boundaries (CLAUDE.md).
+  forbidden_commands:
+    - "git commit"
+    - "git push"
+    - "git merge"
+    - "git rebase"
+  required_reading:
+    - ".laiath/workflow.md"
+    - "docs/architecture/authoritative-architecture.md"
+  session_tracking:
+    - "All S-IDs referenced must be logged in session context"
+    - "State transitions must be logged with timestamp and trigger reason"
+
+# Agent ingestion policy (H-KMA HLD §5.6) — H-KMA Stage 2.
+# Enforced by .harness/scripts/check_ingestion.py + .claude/hooks/inject-subagent-context.py.
+# CI surface: `python .harness/scripts/check_ingestion.py`.
+ingestion_policy:
+  schema: "schemas/ingestion-policy.v1.json"
+  load_only_lifecycle: ["CANONICAL"]
+  must_not_load:
+    - "**/lifecycle: DRAFT"       # value-match predicate over frontmatter
+    - "**/lifecycle: DEPRECATED"
+    - "**/lifecycle: ARCHIVED"
+  on_unknown_predicate_kind: "REFUSE_AND_REPORT"
+  on_missing_authority_policy: "REFUSE_AND_REPORT"
+  # Anti-pattern #4 (hard-coded binding) EXEMPT list — Stage 2 G-9 default A.
+  # Canonical carve-out spec lives at docs/harness/H-KMA-normative.md §8.x.
+  # Future anti-pattern #4 sweeps MUST consult that list before rewriting prose.
+  antipattern_4_exempt:
+    spec_pointer: "docs/harness/H-KMA-normative.md#8x-anti-pattern-4-exempt-list-stage-2-g-9-decision"
+    paths:
+      - "docs/architecture/authoritative-architecture.md#3"
+      - "docs/architecture/authoritative-architecture.md#8"
+  # Stage 2 scope: load_only_lifecycle binds docs/ retained tree.
+  # Stage 3 extends with per-module .harness_env/ + boundary contracts.
+---

@@ -1,0 +1,221 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "design_result.schema.json",
+  "title": "design_agent output \u2014 `meta` shape",
+  "description": "design_agent proposes exactly one optimization pattern per attempt, drawn from skills/kernel/kernel-developing/ (matching the kernel's op_kind) or, if the matching skill directory is exhausted or none exists, a novel (non-skill) pattern. Pipeline-neutral: never reasons about LAIATH/pytorch internals, only about the kernel in isolation. Picks base_node_id itself from the attempt tree (workflow/.memory/<kernel.name>/nodes/*.json) by its own judgment -- no fixed backtracking rule. May propose node_type='sweep' to hand impl_agent/verify_agent a tunable template instead of one fixed kernel.",
+  "type": "object",
+  "required": [
+    "attempt_number",
+    "base_node_id",
+    "node_id",
+    "node_type",
+    "direction_class",
+    "search_phase",
+    "pattern",
+    "prior_attempts_considered"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "attempt_number": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-indexed position of this attempt within the current run's design<->impl<->verify loop."
+    },
+    "node_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The tree node this attempt created (same id as the node file written to MEMORY_DIR/nodes/). Nodes are created sequentially, so attempt k creates node k when no prior attempt was abandoned pre-creation. REQUIRED so the driver forwards it to impl_agent/verify_agent and generate_report.py can pair trace envelopes into per-node attempts."
+    },
+    "base_node_id": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The tree node (workflow/.memory/<kernel.name>/nodes/<base_node_id>.json) this attempt builds on. 0 is always the original baseline. design_agent's own choice -- normally the current best accepted node, but may backtrack to an ancestor by its own judgment."
+    },
+    "node_type": {
+      "type": "string",
+      "enum": [
+        "fixed",
+        "sweep"
+      ],
+      "description": "'fixed' = one concrete kernel. 'sweep' = a tunable template; verify_agent alone decides the actual value grid over tunable_params. Attempt cost is driven by direction_class, not node_type (see that field)."
+    },
+    "direction_class": {
+      "type": "string",
+      "enum": [
+        "macro",
+        "micro"
+      ],
+      "description": "Whether this attempt is a MACRO structural direction (DPAS on/off, workgroup-level vs thread-level partitioning or a materially different tiling axis, SLM on/off, single-vs-multi-stage kernel decomposition -- general test: would implementing this typically require rewriting most of the kernel body/dispatch shape rather than editing the existing one in place?) or a MICRO tweak (everything else -- tile size, unroll factor, prefetch depth, vectorization width, thread count within an existing partition scheme). See structural-direction-management/SKILL.md for the full rubric. Drives the attempt's budget cost multiplier in the driver (macro=2x, micro=1x, regardless of node_type)."
+    },
+    "search_phase": {
+      "type": "string",
+      "enum": [
+        "early",
+        "mid",
+        "late"
+      ],
+      "description": "design_agent's own self-classification of how far into this run's budget it currently is, from budget_used/max_budget (early <40%, mid 40-75%, late >75%). Orthogonal to kernel_roofline_roi (a static per-kernel headroom fact) -- this is a per-run progress stage. Used by design_agent's own Route step (structural-direction-management/SKILL.md) to decide whether to open new MACRO bets, clear the ledger, or lock in gains via MICRO tuning."
+    },
+    "pattern": {
+      "type": "object",
+      "required": [
+        "source",
+        "name",
+        "rationale"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "skill",
+            "novel"
+          ],
+          "description": "'skill' = drawn from an existing skills/kernel/ doc named in skill_path. 'novel' = design_agent's own idea, only after matching skills are exhausted."
+        },
+        "skill_path": {
+          "type": "string",
+          "description": "Repo-relative path to the skill this pattern is drawn from. Required when source='skill', omitted when source='novel'."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short human-readable pattern name, e.g. 'single-pass fused ESIMD RMSNorm, 256-wide SIMD'."
+        },
+        "rationale": {
+          "type": "string",
+          "description": "Why this pattern (the delta relative to base_node_id's implementation), given the base node's measured perf and any prior sibling attempts under it."
+        }
+      }
+    },
+    "tunable_params": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Required when node_type='sweep': which parameters are worth tuning (e.g. workgroup_size, elements_per_workgroup). Names only -- design_agent never decides the actual value grid, that's verify_agent's call."
+    },
+    "grid_geometry_change": {
+      "type": "boolean",
+      "description": "true when the pattern changes the launch grid / work-group geometry, the SLM size per work-group or the shape dispatch branches. verify then also runs the boundary cases (benchmark_agent.md 'Boundary cases') and the driver gates them like support cases; with no boundary case available the node carries a warning."
+    },
+    "prior_attempts_considered": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Sibling pattern names already tried under base_node_id (or elsewhere in the tree) and rejected, so this proposal is not a repeat."
+    },
+    "impl_skill_recommendations": {
+      "type": "array",
+      "description": "Skills design_agent itself already read this attempt and judges (lightly, one line each) that impl_agent will need for THIS implementation -- the implementer reads these regardless of whether its own role-level triggers would have picked them. Minimum content: the pattern's source skill whenever source='skill' (its worked examples/API details). Add any common/contract skill the implementation depends on (e.g. sdp-xmx-dpas-patterns for a DPAS SDP pattern, dpas-operand-patterns for operand contracts, esimd-lsc-slm for SLM staging). Omit/empty when there is nothing beyond what impl's role already mandates (hygiene/build skills are always implied -- never list those). This is the safety channel: design's lightweight judgment about what the implementer needs, delivered as data.",
+      "items": {
+        "type": "object",
+        "required": [
+          "skill_path",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "skill_path": {
+            "type": "string",
+            "description": "Repo-relative path to the skill file impl_agent should read."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One line: what impl needs from THIS skill for THIS implementation (exact API/template detail, tile-shape contract, staging idiom) -- not a restatement of the pattern."
+          }
+        }
+      }
+    },
+    "ledger_action": {
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "description": "Structured proposal for MEMORY_DIR/ledger.json bookkeeping, applied deterministically by the driver (design_agent never writes ledger.json directly, unlike node files). Required shape on every attempt; most attempts (non-macro, or no regression to reflect on) set action='none' and nothing else. See structural-direction-management/SKILL.md for the full Reflect->Route procedure this drives from.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "none",
+            "create",
+            "follow_up",
+            "park",
+            "graft_comeback"
+          ],
+          "description": "'create' = flag a freshly-regressed macro node as a ledger entry worth protecting. 'follow_up' = spend more budget against an existing entry. 'park' = voluntarily deprioritize an entry without rejecting it. 'graft_comeback' = revive a parked/promising entry using an insight gained on a different branch."
+        },
+        "ledger_node_id": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tree node this ledger entry is about. Required whenever action != 'none'."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "promising_unfinished",
+            "parked",
+            "rejected"
+          ],
+          "description": "design_agent's own qualitative judgment of this entry's standing. Deliberately excludes 'validated' -- that transition is driver-owned (verify.meta.workflow_target_met === true), never design_agent's call."
+        },
+        "direction_summary": {
+          "type": "string",
+          "description": "One or two sentences on what this direction is and why it's structurally promising."
+        },
+        "hardware_signal_diff": {
+          "type": "string",
+          "description": "The Reflect step's hw_profile diagnosis vs the regressed node's base -- what shifted, and whether it's a 'poorly tuned' or 'structurally wrong' signal."
+        },
+        "next_action_hint": {
+          "type": "string",
+          "description": "What a future follow-up or comeback attempt on this entry should try next."
+        },
+        "follow_up_budget_cap": {
+          "type": "number",
+          "description": "design_agent's own proposed budget ceiling for this entry, honestly reflecting how many follow-up variations are worth trying. The driver clamps this to a tier-derived ceiling design_agent never sees -- propose a real number, not a guess at gaming an unknown limit."
+        }
+      }
+    },
+    "profiling_summary": {
+      "type": "object",
+      "required": [
+        "bottleneck_summary",
+        "designed_without_measurement"
+      ],
+      "additionalProperties": false,
+      "description": "design_agent's own distillation of base_node_id's verify.hw_profile (plus phase_profiles when present) -- the measured bottleneck in the vocabulary of hw-profile-and-asm-analysis, and what it implies for THIS implementation. The ONLY channel through which impl_agent learns the base node's measured profile (impl_agent never sees the raw hw_profile fields, and never sees kernel_roofline_roi/roofline_pct -- roofline access for impl is limited to roofline.json's bound/roofline_ms, see impl_agent.md). When base_node_id has no hw_profile (never reached verify), say so explicitly and state the bottleneck assumption the pattern relies on instead.",
+      "properties": {
+        "bottleneck_summary": {
+          "type": "string",
+          "description": "The measured bottleneck read + what it implies for this implementation. Written for impl_agent, not for the report."
+        },
+        "designed_without_measurement": {
+          "type": "boolean",
+          "description": "true when base_node_id has no verify.hw_profile (no profiler on this host -- profiling_available=false -- or the base's collection failed / was skipped): the direction rests on the roofline, timings and the assumption stated in bottleneck_summary, not on a measured bottleneck. report.html shows such nodes as 'designed without measurement'."
+        },
+        "key_signals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional short list of the decisive measured signals (e.g. 'dram_bandwidth_gbs at 98% of peak', 'sbid_pct dominant stall', 'xmx_active_pct 0 with dpas_count 0') that justify the bottleneck read."
+        }
+      }
+    }
+  }
+}

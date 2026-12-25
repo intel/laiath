@@ -1,0 +1,8 @@
+---
+id: S-215
+name: "intel-esimd-qk-gemm-gqa"
+description: "name: intel-esimd-qk-gemm-gqa"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-qk-gemm-gqa/SKILL.md"
+status: active
+---

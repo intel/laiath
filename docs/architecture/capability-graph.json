@@ -1,0 +1,312 @@
+{
+  "schema": "laiath.capability-graph/v1",
+  "nodes": [
+    {
+      "id": "ar_decode",
+      "perf_session": "required",
+      "layer": "core",
+      "depends_on": [],
+      "preconditions": [
+        {
+          "text": "layer-type classification selects the decode path",
+          "anchor": "laiath/crates/laiath-engine-base/src/model/config.rs:637"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "thinking",
+      "perf_session": "skipped",
+      "layer": "api",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "per-arch thinking helper gates the request",
+          "anchor": "laiath/crates/laiath-api/src/protocol/openai/handler.rs:131"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "tool_calling",
+      "perf_session": "skipped",
+      "layer": "api",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "per-arch tools helper gates tools in the request",
+          "anchor": "laiath/crates/laiath-api/src/protocol/openai/handler.rs:113"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "logprobs",
+      "perf_session": "skipped",
+      "layer": "api",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "top_logprobs validation and content build",
+          "anchor": "laiath/crates/laiath-api/src/protocol/openai/handler.rs:159"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "streaming",
+      "perf_session": "skipped",
+      "layer": "api",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "stream flag and stream_options handled in the chat handler",
+          "anchor": "laiath/crates/laiath-api/src/protocol/openai/handler.rs:211"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "completions_api",
+      "perf_session": "skipped",
+      "layer": "api",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "/v1/completions route registered",
+          "anchor": "laiath/crates/laiath-api/src/server.rs:376"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "mtp_spec",
+      "perf_session": "required",
+      "methods": ["mtp", "dflash", "dspark"],
+      "layer": "spec",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "spec_decode enabled only when an MTP gguf path is set",
+          "anchor": "laiath/crates/laiath-engine/src/state.rs:87"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "radix_cache",
+      "perf_session": "required",
+      "layer": "cache",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "prefix reuse needs Mamba snapshot slots (cache capacity > 0)",
+          "anchor": "laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null
+    },
+    {
+      "id": "batched_decode",
+      "perf_session": "required",
+      "layer": "concurrency",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "stage_after": [
+        "mtp_spec"
+      ],
+      "preconditions": [
+        {
+          "text": "arch needs a batched-N host, else rows fall back to solo decode",
+          "anchor": "laiath/crates/laiath-engine/src/state.rs:4709"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "max_concurrency",
+      "perf_session": "required",
+      "layer": "concurrency",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "slot plan sets num_slots from max_concurrent",
+          "anchor": "laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "long_context",
+      "perf_session": "required",
+      "layer": "context",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "session max_context bound and TurboQuant adaptive gate",
+          "anchor": "laiath/crates/laiath-api/src/bin/laiath-api.rs:tq_min_context"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "turboquant_kv",
+      "perf_session": "required",
+      "layer": "kv",
+      "opt_in": true,
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "kv cache dtype option turboquant_k3v4 / turboquant_k8v4",
+          "anchor": "laiath/crates/laiath-api/src/bin/laiath-api.rs:kv_cache_dtype"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "vision",
+      "perf_session": "required",
+      "layer": "vision",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "image urls resolved before request translation",
+          "anchor": "laiath/crates/laiath-api/src/protocol/openai/handler.rs:204"
+        }
+      ],
+      "platform_sensitive": true,
+      "probe_signal": null
+    },
+    {
+      "id": "moe_expert_offload",
+      "perf_session": "required",
+      "layer": "offload",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "expert offload default-on switch (env LAIATH_DECODE_EXPERT_OFFLOAD)",
+          "anchor": "laiath/crates/laiath-engine-base/src/model/weights.rs:1380"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null,
+      "api_gated": false
+    },
+    {
+      "id": "chunk_prefill",
+      "perf_session": "required",
+      "layer": "concurrency",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "scheduler splits long prompts into prefill_chunk_size chunks",
+          "anchor": "laiath/crates/laiath-runtime/src/scheduler.rs:653"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null,
+      "api_gated": false,
+      "registry_feature": "chunked-prefill"
+    },
+    {
+      "id": "cascaded_decode",
+      "perf_session": "required",
+      "layer": "concurrency",
+      "depends_on": [
+        "batched_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "planned location: the decode path (no cascaded-decode code exists yet)",
+          "anchor": "laiath/crates/laiath-engine-base/src/model/forward/qwen/decode.rs"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null,
+      "api_gated": false,
+      "status": "planned"
+    },
+    {
+      "id": "scheduler",
+      "perf_session": "required",
+      "layer": "concurrency",
+      "depends_on": [
+        "ar_decode"
+      ],
+      "preconditions": [
+        {
+          "text": "continuous batching scheduler",
+          "anchor": "laiath/crates/laiath-runtime/src/scheduler.rs:334"
+        }
+      ],
+      "platform_sensitive": false,
+      "probe_signal": null,
+      "api_gated": false
+    }
+  ],
+  "directions": {
+    "ar": [
+      "api",
+      "core",
+      "context"
+    ],
+    "spec": [
+      "spec",
+      "spec_draft"
+    ],
+    "cache": [
+      "cache"
+    ],
+    "concurrency": [
+      "concurrency"
+    ],
+    "kv": [
+      "kv"
+    ],
+    "offload": [
+      "offload"
+    ],
+    "vision": [
+      "vision"
+    ]
+  }
+}

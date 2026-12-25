@@ -1,0 +1,2338 @@
+{
+ "schema": "harness-monitor-flow/v1",
+ "version": 1,
+ "sources": {
+  "CLAUDE.md": "d68f37b5d87f8c76919fe2fb3ead23dc6a43421e62d3801ad31bacc6b868ab36",
+  "AGENTS.md": "d4b13ad8aa1707670797799c301ce51db6ab766d6cd2b5bf61e60eb9129ad815",
+  ".laiath/workflow.md": "cd955758925526efb1da85cd8c4c4389570fa5d7e826ec47d3998148bd6bacaa",
+  ".claude/agents/scope.md": "405ecb4ea1d5576fa5064cbea01677571197ab2aba6ad8b2d5ed75e935d53a9f",
+  ".claude/agents/plan.md": "57b20d25fc4dfce12e53870042229c106f18362966bf3811830c2654863824b4",
+  ".claude/agents/implement.md": "1cc6358672816c290922fa2f48ab7122242923bf07ee652a1f799698d28c1598",
+  ".claude/agents/check.md": "67b4b3090ec18be6f5a11c66405a6785d35d12dacc1602543c05778561b7af87",
+  ".claude/agents/debug.md": "22799c3480386d4df3579fff86e461bc9c9651162993dff019b25259c179a07f",
+  ".claude/agents/red-team.md": "dce767c56172b6fd72c4540dcacb491ae3ec5e6b7dd013702feb1ad1f9ffd5c5",
+  ".claude/agents/research.md": "30273dfce2d4ba3d4060dac5f846cb25dd3a34288f94e086a59321ea4afb8666",
+  ".claude/agents/runner.md": "c459d8737696b7e69743c8238b0ecbe8a7823001e01b88d37394ec859a2b9b1d",
+  ".claude/agents/kernel-perf-optimization.md": "63297ceca9973dab4174fda277cf6e682623bfcc3e2e53d6d754f90c736b6c37",
+  ".laiath/scripts/check_verdict.py": "f9002c0b0bece29ddf2c1844ca91d4b3f003d29dfcedcf28fa7a9e863b4fb87a"
+ },
+ "nodes": [
+  {
+   "id": "precheck",
+   "label": "Pre-check (type · host · platform · model)",
+   "group": "main",
+   "optional": true,
+   "x": 0,
+   "y": 0,
+   "detect": [
+    {
+     "order": 1,
+     "agent": "MAIN",
+     "bash_re": "task\\.py\\s+set-type\\b|host_ready\\.py\\s+check\\b|platform_measure\\.py\\s+declare\\b|platform_profile\\.py\\s+measure\\b|model_intake\\.py\\b"
+    }
+   ],
+   "anchors": [
+    {
+     "file": ".laiath/workflow.md",
+     "quote": "stage `S0b` (host readiness) runs before platform profile S1"
+    }
+   ]
+  },
+  {
+   "id": "gguf",
+   "label": "GGUF analysis",
+   "group": "main",
+   "optional": true,
+   "x": 1,
+   "y": 0,
+   "detect": [
+    {
+     "order": 1,
+     "agent": "plan",
+     "prompt_re": "(?m)^GGUF-ANALYSIS:"
+    }
+   ],
+   "anchors": [
+    {
+     "file": ".claude/agents/plan.md",
+     "quote": "### Step 0: GGUF analysis"
+    }
+   ]
+  },
+  {
+   "id": "scope",
+   "label": "Scope",
+   "group": "main",
+   "optional": false,
+   "x": 2,
+   "y": 0,
+   "detect": [
+    {
+     "order": 1,
+     "agent": "scope"
+    },
+    {
+     "order": 1,
+     "agent": "MAIN",
+     "bash_re": "ref_repos\\.py\\s+sync|scope_validate\\.py"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "SCOPE → `scope` agent (opus)"
+    }
+   ]
+  },
+  {
+   "id": "plan",
+   "label": "Plan (design)",
+   "group": "main",
+   "optional": false,
+   "x": 3,
+   "y": 0,
+   "detect": [
+    {
+     "order": 3,
+     "agent": "plan",
+     "prompt_re": "L2-RT|RT-DISPOSE|[Rr]ed-team disposition|[Ll]evel-2 decision",
+     "after": "plan_review",
+     "window_as": "plan_review"
+    },
+    {
+     "order": 4,
+     "agent": "plan"
+    },
+    {
+     "order": 4,
+     "agent": "plan-lite"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "DESIGN → `plan` agent (opus) (level 1"
+    }
+   ]
+  },
+  {
+   "id": "plan_review",
+   "label": "Plan review (red-team, L2)",
+   "group": "main",
+   "needs_testset": true,
+   "optional": false,
+   "x": 4,
+   "y": 0,
+   "detect": [
+    {
+     "order": 5,
+     "agent": "red-team"
+    },
+    {
+     "order": 5,
+     "agent": "check",
+     "prompt_re": "(?m)^[^\\S\\n]*CHECK-MODE:[^\\S\\n]*plan-review\\b",
+     "after": "plan",
+     "unless_later": [
+      "implement",
+      "fix_implement",
+      "fix_plan",
+      "code_review"
+     ]
+    },
+    {
+     "order": 6,
+     "agent": "research",
+     "prompt_re": "WP-BRIEF:"
+    },
+    {
+     "order": 6,
+     "agent": "runner",
+     "prompt_re": "(?m)base-tests\\.log|--at-base|^(?:(?!stale[- ]probe|no-probe-record)[^\\n])*validation_status\\.py\\s+probe",
+     "exclude_re": "debug-graph(?:-\\d+)?\\.json|--tier\\s+(?:tier[012]|all|smoke|full|prep)\\b|--remaining\\b|--stale\\b|FIX-VERIFY:",
+     "after": "plan"
+    },
+    {
+     "order": 6,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+(?:probe\\b|run\\b[^\\n]*--at-base)",
+     "after": "plan"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**Round-6 quality gates"
+    },
+    {
+     "file": ".claude/agents/plan.md",
+     "quote": "L2-RT. **Red-team disposition spawn"
+    },
+    {
+     "file": ".claude/agents/red-team.md",
+     "quote": "**Scope category.**"
+    },
+    {
+     "file": "CLAUDE.md",
+     "quote": "plus every `scope` id"
+    }
+   ]
+  },
+  {
+   "id": "implement",
+   "label": "Implement",
+   "group": "main",
+   "optional": false,
+   "x": 5,
+   "y": 0,
+   "detect": [
+    {
+     "order": 6,
+     "agent": "implement",
+     "after": "fix_plan",
+     "loop_origin": "implement",
+     "unless_later": [
+      "code_review",
+      "prep",
+      "smoke",
+      "full",
+      "tier2",
+      "result_review",
+      "dbg_debug",
+      "fix_implement",
+      "dbg_fix_verify",
+      "dbg_code_gate",
+      "dbg_rerun_stale",
+      "dbg_promote_commit"
+     ]
+    },
+    {
+     "order": 8,
+     "agent": "implement"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "Each implement dispatch carries exactly one line"
+    }
+   ]
+  },
+  {
+   "id": "build_ult",
+   "label": "Build+ULT",
+   "group": "main",
+   "optional": true,
+   "x": 6,
+   "y": 0,
+   "detect": [
+    {
+     "order": 5,
+     "agent": "implement",
+     "prompt_re": "(?m)^\\s*WP-BRIEF:[^\\n]*WP-BUILD-ULT(?:-\\d+)?\\.md"
+    }
+   ],
+   "fail_re": "NOT-MINE:\\s*(?:FAIL|INCONCLUSIVE)",
+   "anchors": [
+    {
+     "file": ".laiath/workflow.md",
+     "quote": "main dispatches ONE `implement` on `wp/WP-BUILD-ULT.md`"
+    },
+    {
+     "file": ".claude/agents/implement.md",
+     "quote": "**Build+ULT stage.** On `wp/WP-BUILD-ULT.md`"
+    }
+   ]
+  },
+  {
+   "id": "code_review",
+   "label": "Code review",
+   "group": "main",
+   "optional": false,
+   "x": 8,
+   "y": 0,
+   "detect": [
+    {
+     "order": 9,
+     "agent": "check",
+     "prompt_re": "(?m)^\\s*CHECK-MODE:\\s*review\\b",
+     "exclude_re": "CHECK-MODE: review [^\\n]*working-tree|CHECK-MODE:\\s*gate\\b",
+     "after": "build_ult",
+     "unless_later": [
+      "code_review",
+      "prep",
+      "smoke",
+      "full",
+      "tier2",
+      "result_review",
+      "fix_implement",
+      "dbg_fix_verify",
+      "dbg_promote_commit"
+     ]
+    },
+    {
+     "order": 11,
+     "agent": "check",
+     "prompt_re": "CHECK-MODE: review"
+    }
+   ],
+   "pass_re": "verdict",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "`CHECK-MODE: review <sha>`"
+    },
+    {
+     "file": ".laiath/scripts/check_verdict.py",
+     "quote": "VERDICT-RECORDED"
+    }
+   ]
+  },
+  {
+   "id": "prep",
+   "label": "Prep",
+   "group": "main",
+   "needs_testset": true,
+   "committed_tiers": [
+    "prep"
+   ],
+   "optional": true,
+   "x": 7,
+   "y": 0,
+   "detect": [
+    {
+     "order": 17,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier prep\\b"
+    },
+    {
+     "order": 17,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier prep\\b"
+    },
+    {
+     "order": 17,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "span": [
+      "prep"
+     ]
+    },
+    {
+     "order": 17,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "span": [
+      "prep"
+     ]
+    }
+   ],
+   "pass_re": "exit 0",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "a case that proves an earlier implement phase before the tier0 sweep is `tier: prep` with `wp:`"
+    }
+   ]
+  },
+  {
+   "id": "smoke",
+   "label": "Tier 0",
+   "group": "main",
+   "needs_testset": true,
+   "committed_tiers": [
+    "tier0"
+   ],
+   "optional": false,
+   "x": 9,
+   "y": 0,
+   "detect": [
+    {
+     "order": 17,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier (?:tier0|smoke)\\b"
+    },
+    {
+     "order": 17,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier (?:tier0|smoke)\\b"
+    }
+   ],
+   "pass_re": "exit 0",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "VALIDATE: `runner` runs tier0"
+    }
+   ]
+  },
+  {
+   "id": "full",
+   "label": "Tier 1",
+   "group": "main",
+   "needs_testset": true,
+   "committed_tiers": [
+    "tier1"
+   ],
+   "optional": false,
+   "x": 10,
+   "y": 0,
+   "also": [
+    "tier2"
+   ],
+   "detect": [
+    {
+     "order": 16,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier tier1\\b"
+    },
+    {
+     "order": 16,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier tier1\\b"
+    },
+    {
+     "order": 16,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier (?:all|full)\\b|(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--remaining",
+     "span": [
+      "tier2"
+     ],
+     "fail_route": [
+      "smoke",
+      "full",
+      "tier2"
+     ]
+    },
+    {
+     "order": 16,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier (?:all|full)\\b|(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--remaining",
+     "span": [
+      "tier2"
+     ],
+     "fail_route": [
+      "smoke",
+      "full",
+      "tier2"
+     ]
+    }
+   ],
+   "pass_re": "exit 0",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "tier1 then tier2 only after tier0 passes"
+    }
+   ]
+  },
+  {
+   "id": "tier2",
+   "label": "Tier 2",
+   "group": "main",
+   "needs_testset": true,
+   "committed_tiers": [
+    "tier2"
+   ],
+   "optional": false,
+   "x": 11,
+   "y": 0,
+   "detect": [
+    {
+     "order": 16,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier tier2\\b"
+    },
+    {
+     "order": 16,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--tier tier2\\b"
+    }
+   ],
+   "pass_re": "exit 0",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "one `--tier` call each, the next only after the previous exits 0"
+    }
+   ]
+  },
+  {
+   "id": "result_review",
+   "label": "Result review (gate)",
+   "group": "main",
+   "optional": false,
+   "x": 12,
+   "y": 0,
+   "detect": [
+    {
+     "order": 9,
+     "agent": "check",
+     "prompt_re": "CHECK-MODE: gate"
+    }
+   ],
+   "pass_re": "verdict",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "`CHECK-MODE: gate` - the result gate"
+    },
+    {
+     "file": ".laiath/scripts/check_verdict.py",
+     "quote": "VERDICT-RECORDED"
+    }
+   ]
+  },
+  {
+   "id": "finish",
+   "label": "Finish",
+   "group": "main",
+   "optional": false,
+   "x": 13,
+   "y": 0,
+   "detect": [
+    {
+     "order": 18,
+     "agent": "MAIN",
+     "after": "result_review",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*task\\.py\\s+finish\\b|(?:^|[;&|(])\\s*gh\\s+pr\\s+create\\b"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "Finish is mechanical"
+    }
+   ]
+  },
+  {
+   "id": "fix_plan",
+   "label": "Re-plan",
+   "group": "debug",
+   "optional": true,
+   "x": 4,
+   "y": 2,
+   "detect": [
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "contract-wrong|escalat",
+     "after": "code_review"
+    },
+    {
+     "order": 2,
+     "agent": "plan-lite",
+     "prompt_re": "contract-wrong",
+     "after": "code_review"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "(?:TESTSET-WRONG|UNSOURCED-BOUND)\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "dbg_debug"
+    },
+    {
+     "order": 2,
+     "agent": "plan-lite",
+     "prompt_re": "(?:TESTSET-WRONG|UNSOURCED-BOUND)\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "dbg_debug"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "LINT-TESTSET\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "build_ult"
+    },
+    {
+     "order": 2,
+     "agent": "plan-lite",
+     "prompt_re": "LINT-TESTSET\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "build_ult"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "LINT-TESTSET\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "dbg_build_ult"
+    },
+    {
+     "order": 2,
+     "agent": "plan-lite",
+     "prompt_re": "LINT-TESTSET\\s+(?:[\\w./-]*\\d|[\\w./-]+:\\d)",
+     "after": "dbg_build_ult"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "replan": true,
+     "after": "implement",
+     "exclude_re": "L2-RT|RT-DISPOSE|[Rr]ed-team disposition|[Ll]evel-2 decision"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "(?i)(?:append|extend)\\b[^\\n]{0,40}\\bplan\\.md|\\bexisting\\b[^\\n]{0,60}\\bplan\\.md|\\brevise (?:your|the) plan",
+     "after": "implement",
+     "exclude_re": "L2-RT|RT-DISPOSE|[Rr]ed-team disposition|[Ll]evel-2 decision"
+    },
+    {
+     "order": 2,
+     "agent": "plan",
+     "prompt_re": "L2-RT|RT-DISPOSE|[Rr]ed-team disposition|[Ll]evel-2 decision",
+     "after": "fix_plan_review",
+     "window_as": "fix_plan_review",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    }
+   ],
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "main re-spawns `plan` for it"
+    },
+    {
+     "file": ".laiath/scripts/check_verdict.py",
+     "quote": "main then spawns plan"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "fix_plan_review",
+   "label": "Re-plan review",
+   "group": "debug",
+   "needs_testset": true,
+   "optional": true,
+   "x": 5,
+   "y": 2,
+   "detect": [
+    {
+     "order": 2,
+     "agent": "red-team",
+     "after": "fix_plan",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    },
+    {
+     "order": 2,
+     "agent": "check",
+     "prompt_re": "(?m)^[^\\S\\n]*CHECK-MODE:[^\\S\\n]*plan-review\\b",
+     "after": "fix_plan",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    },
+    {
+     "order": 2,
+     "agent": "research",
+     "prompt_re": "WP-BRIEF:",
+     "after": "fix_plan_review",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement",
+      "fix_plan"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    },
+    {
+     "order": 2,
+     "agent": "runner",
+     "prompt_re": "(?m)base-tests\\.log|--at-base|^(?:(?!stale[- ]probe|no-probe-record)[^\\n])*validation_status\\.py\\s+probe",
+     "exclude_re": "debug-graph(?:-\\d+)?\\.json|--tier\\s+(?:tier[012]|all|smoke|full|prep)\\b|--remaining\\b|--stale\\b|FIX-VERIFY:",
+     "after": "fix_plan_review",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement",
+      "fix_plan"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    },
+    {
+     "order": 2,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+(?:probe\\b|run\\b[^\\n]*--at-base)",
+     "after": "fix_plan_review",
+     "unless_later": [
+      "plan",
+      "implement",
+      "fix_implement",
+      "fix_plan"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes through the pre-implement plan review again"
+    },
+    {
+     "file": ".claude/agents/plan.md",
+     "quote": "goes through the pre-implement plan review again"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "fix_implement",
+   "label": "Implement Fix",
+   "group": "debug",
+   "optional": true,
+   "also": [
+    "dbg_fix_verify"
+   ],
+   "also_after": {
+    "tools": [
+     "Edit",
+     "Write",
+     "MultiEdit",
+     "NotebookEdit"
+    ],
+    "exclude_path_re": "(?:^|/)\\.laiath/tasks/"
+   },
+   "x": 6,
+   "y": 2,
+   "detect": [
+    {
+     "order": 7,
+     "agent": "implement",
+     "prompt_re": "wp/FIX\\d+\\.md"
+    },
+    {
+     "order": 7,
+     "agent": "implement",
+     "after": "fix_plan_review",
+     "unless_later": [
+      "plan",
+      "fix_plan",
+      "dbg_promote_commit",
+      "dbg_code_gate"
+     ],
+     "unless_bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])"
+    }
+   ],
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "remediation briefs `<task>/wp/FIX<n>.md`"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "dbg_debug",
+   "label": "Debug",
+   "group": "debug",
+   "optional": true,
+   "also": [
+    "dbg_fix_verify"
+   ],
+   "also_after": {
+    "tools": [
+     "Edit",
+     "Write",
+     "MultiEdit",
+     "NotebookEdit"
+    ],
+    "exclude_path_re": "(?:^|/)\\.laiath/tasks/",
+    "drop_re": "^\\W*NEXT:[^\\n]*\\b(?:TESTSET-WRONG|UNSOURCED-BOUND)\\b|\\bWAITING ON EXPERIMENT\\b|kernel-debug-handoff\\.json",
+    "or_after": [
+     "dbg_build_ult"
+    ]
+   },
+   "x": 3,
+   "y": 2,
+   "detect": [
+    {
+     "order": 12,
+     "agent": "debug"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ],
+   "fail_re": "\\A(?![\\s\\S]*^\\W*NEXT:[^\\n]*\\b(?:TESTSET-WRONG|UNSOURCED-BOUND)\\b)[\\s\\S]*?(?:^(?:BLOCKED|INCOMPLETE):|\\bCANNOT-FIX\\b|Verdict: FAIL)",
+   "fix_loop": {
+    "any": [
+     "dbg_build_ult",
+     "dbg_fix_verify",
+     "dbg_rerun_stale",
+     "dbg_promote_commit"
+    ],
+    "since": [
+     "implement",
+     "fix_implement"
+    ]
+   },
+   "rework": true
+  },
+  {
+   "id": "dbg_build_ult",
+   "label": "Build+ULT",
+   "group": "debug",
+   "optional": true,
+   "x": 7,
+   "y": 2,
+   "detect": [
+    {
+     "order": 4,
+     "agent": "implement",
+     "prompt_re": "(?m)^\\s*WP-BRIEF:[^\\n]*WP-BUILD-ULT(?:-\\d+)?\\.md",
+     "after": "dbg_debug",
+     "loop_origin_not": [
+      "build_ult"
+     ],
+     "unless_later": [
+      "implement",
+      "build_ult",
+      "fix_implement",
+      "dbg_promote_commit",
+      "dbg_fix_verify"
+     ]
+    },
+    {
+     "order": 4,
+     "agent": "implement",
+     "prompt_re": "(?m)^\\s*WP-BRIEF:[^\\n]*WP-BUILD-ULT(?:-\\d+)?\\.md",
+     "after": "fix_implement",
+     "unless_later": [
+      "implement",
+      "build_ult",
+      "dbg_promote_commit"
+     ]
+    }
+   ],
+   "fail_re": "NOT-MINE:\\s*(?:FAIL|INCONCLUSIVE)",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "and before fix-verify, main reopens the task's Build+ULT item"
+    },
+    {
+     "file": ".claude/agents/implement.md",
+     "quote": "On the loop Build+ULT"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "dbg_fix_verify",
+   "label": "Fix-verify",
+   "group": "debug",
+   "needs_testset": true,
+   "optional": true,
+   "also": [
+    "dbg_rerun_stale",
+    "dbg_promote_commit"
+   ],
+   "x": 8,
+   "y": 2,
+   "detect": [
+    {
+     "order": 13,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "dbg_debug"
+    },
+    {
+     "order": 13,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "dbg_debug"
+    },
+    {
+     "order": 13,
+     "agent": "runner",
+     "prompt_re": "debug-graph(?:-\\d+)?\\.json",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--at-base|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--at-base|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "dbg_debug"
+    },
+    {
+     "order": 13,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "fix_implement"
+    },
+    {
+     "order": 13,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "fix_implement"
+    },
+    {
+     "order": 13,
+     "agent": "runner",
+     "prompt_re": "FIX-VERIFY:",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py run \\S+(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s+[A-Za-z][\\w-]*(?:\\s+--(?:machine|timeout)[ =][^\\s;&|<>]+|\\s+--force|\\s+--detach)*\\s*(?:$|[;&|<>]|\\d>)",
+     "after": "fix_plan"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "run the fixed case alone"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "dbg_rerun_stale",
+   "label": "Regression sweep",
+   "group": "debug",
+   "needs_testset": true,
+   "optional": true,
+   "also": [
+    "dbg_promote_commit"
+   ],
+   "pass_re": "exit 0",
+   "x": 10,
+   "y": 2,
+   "detect": [
+    {
+     "order": 14,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--stale"
+    },
+    {
+     "order": 14,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py\\s+run\\b[^\\n]*--stale"
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "one `run <task> --stale --target <ids>` regression sweep"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "dbg_promote_commit",
+   "label": "Promote + commit",
+   "group": "debug",
+   "needs_testset": true,
+   "optional": true,
+   "x": 11,
+   "y": 2,
+   "detect": [
+    {
+     "order": 15,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py promote",
+     "after": "dbg_debug",
+     "unless_later": [
+      "implement",
+      "fix_implement",
+      "build_ult"
+     ]
+    },
+    {
+     "order": 15,
+     "agent": "MAIN",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py promote",
+     "after": "fix_implement",
+     "unless_later": [
+      "implement"
+     ]
+    },
+    {
+     "order": 15,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py promote",
+     "after": "dbg_debug",
+     "unless_later": [
+      "implement",
+      "fix_implement",
+      "build_ult"
+     ]
+    },
+    {
+     "order": 15,
+     "agent": "runner",
+     "bash_re": "(?:^|[;&|(])\\s*(?:(?:[^\\s;&|()'\"#]|'[^']*'|\"[^\"]*\")+\\s+)*?[^\\s;&|()'\"#]*validation_status\\.py promote",
+     "after": "fix_implement",
+     "unless_later": [
+      "implement"
+     ]
+    },
+    {
+     "order": 15,
+     "agent": "MAIN",
+     "bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])",
+     "after": "dbg_debug",
+     "unless_later": [
+      "implement",
+      "fix_implement",
+      "build_ult"
+     ],
+     "evidence": {
+      "any": [
+       "dbg_fix_verify",
+       "dbg_rerun_stale"
+      ],
+      "since": "dbg_promote_commit"
+     }
+    },
+    {
+     "order": 15,
+     "agent": "MAIN",
+     "bash_re": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?commit(?![-\\w])",
+     "after": "fix_implement",
+     "unless_later": [
+      "implement"
+     ],
+     "evidence": {
+      "any": [
+       "dbg_fix_verify",
+       "dbg_rerun_stale"
+      ],
+      "since": "dbg_promote_commit"
+     }
+    }
+   ],
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "then promote"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "dbg_code_gate",
+   "label": "Code gate",
+   "group": "debug",
+   "optional": true,
+   "x": 9,
+   "y": 2,
+   "detect": [
+    {
+     "order": 10,
+     "agent": "check",
+     "prompt_re": "CHECK-MODE: review",
+     "exclude_re": "CHECK-MODE: review [^\\n]*working-tree",
+     "after": "dbg_debug",
+     "unless_later": [
+      "implement",
+      "fix_implement",
+      "smoke",
+      "dbg_promote_commit",
+      "build_ult"
+     ],
+     "evidence": {
+      "any": [
+       "dbg_fix_verify"
+      ],
+      "since": "dbg_debug"
+     }
+    },
+    {
+     "order": 10,
+     "agent": "check",
+     "prompt_re": "CHECK-MODE: review",
+     "exclude_re": "CHECK-MODE: review [^\\n]*working-tree",
+     "after": "fix_implement",
+     "unless_later": [
+      "implement",
+      "smoke",
+      "dbg_promote_commit"
+     ],
+     "evidence": {
+      "any": [
+       "dbg_fix_verify",
+       "dbg_build_ult"
+      ],
+      "since": "fix_implement"
+     }
+    },
+    {
+     "order": 10,
+     "agent": "check",
+     "prompt_re": "CHECK-MODE: review",
+     "exclude_re": "CHECK-MODE: review [^\\n]*working-tree",
+     "pinned": {
+      "bash_re": "(?:^|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*git(?:\\s+-[cC]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\\\.|[^\\s\"'\\\\])+)*\\s+commit-tree\\b",
+      "reset_re": "(?:^|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*git(?:\\s+-[cC]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|\\\\.|[^\\s\"'\\\\])+)*\\s+commit(?![-\\w])"
+     }
+    }
+   ],
+   "pass_re": "verdict",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "then the code gate on the uncommitted fix"
+    },
+    {
+     "file": ".laiath/scripts/check_verdict.py",
+     "quote": "VERDICT-RECORDED"
+    }
+   ],
+   "rework": true
+  },
+  {
+   "id": "end_user",
+   "label": "End user",
+   "group": "external",
+   "external": "user",
+   "x": -1.4,
+   "y": 0,
+   "detect": [],
+   "anchors": []
+  },
+  {
+   "id": "main_agent",
+   "label": "Main (orchestrator)",
+   "group": "external",
+   "external": "main",
+   "x": -1.4,
+   "y": 1,
+   "detect": [],
+   "anchors": [
+    {
+     "file": "AGENTS.md",
+     "quote": "The main agent should only be the rigorous agent orchestrator"
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "precheck",
+   "to": "gguf",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "type the task, declare the platform (`platform_measure.py declare`), then GGUF analysis"
+    }
+   ]
+  },
+  {
+   "from": "gguf",
+   "to": "scope",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "GGUF ANALYSIS → `plan` agent (opus) in GGUF-analysis mode"
+    }
+   ]
+  },
+  {
+   "from": "scope",
+   "to": "plan",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "SCOPE → `scope` agent (opus)"
+    }
+   ]
+  },
+  {
+   "from": "plan",
+   "to": "plan_review",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "DESIGN → `plan` agent (opus) (level 1"
+    }
+   ]
+  },
+  {
+   "from": "plan_review",
+   "to": "plan",
+   "kind": "return",
+   "label": "red-team items / level-2",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**Round-6 quality gates"
+    }
+   ]
+  },
+  {
+   "from": "plan_review",
+   "to": "implement",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**Round-6 quality gates"
+    },
+    {
+     "file": "CLAUDE.md",
+     "quote": "implement waits until `validation_status.py redteam <task> --verify --only plan` is clean"
+    }
+   ]
+  },
+  {
+   "from": "implement",
+   "to": "build_ult",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": ".laiath/workflow.md",
+     "quote": "after the last WP reports, main dispatches ONE `implement`"
+    }
+   ]
+  },
+  {
+   "from": "build_ult",
+   "to": "code_review",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": ".laiath/workflow.md",
+     "quote": "When the stage is green main commits the WP work"
+    }
+   ]
+  },
+  {
+   "from": "build_ult",
+   "to": "prep",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "once that phase's WPs are completed, main dispatches that phase's Build+ULT stage"
+    }
+   ]
+  },
+  {
+   "from": "prep",
+   "to": "implement",
+   "kind": "return",
+   "label": "",
+   "note": "next phase",
+   "phase_open": true,
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "once that phase's WPs are completed, main dispatches that phase's Build+ULT stage"
+    }
+   ]
+  },
+  {
+   "from": "build_ult",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "self-test FAIL (NOT-MINE)",
+   "note": "the Build+ULT stage (a FIX brief: on its own rows) runs the ULT rows; a row it cannot get green (FAIL or INCONCLUSIVE) comes back as NOT-MINE -> debug",
+   "from_re": "NOT-MINE:\\s*(?:FAIL|INCONCLUSIVE)",
+   "anchors": [
+    {
+     "file": ".laiath/workflow.md",
+     "quote": "reports each stuck row as `NOT-MINE: FAIL -> debug <log>`"
+    },
+    {
+     "file": ".claude/agents/implement.md",
+     "quote": "as `NOT-MINE: FAIL -> debug <raw log path>`"
+    }
+   ]
+  },
+  {
+   "from": "code_review",
+   "to": "smoke",
+   "kind": "next",
+   "label": "clear",
+   "parallel_s": 15,
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "`CHECK-MODE: review <sha>`"
+    }
+   ]
+  },
+  {
+   "from": "code_review",
+   "to": "fix_plan",
+   "kind": "fail",
+   "label": "contract-wrong / escalate",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "main re-spawns `plan` for it"
+    }
+   ],
+   "from_verdict": [
+    "escalate"
+   ],
+   "from_re": "FINDING[^\\n]*contract-wrong"
+  },
+  {
+   "from": "code_review",
+   "to": "fix_implement",
+   "kind": "fail",
+   "label": "FIX brief",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "remediation briefs `<task>/wp/FIX<n>.md`"
+    }
+   ],
+   "from_re": "wp/FIX\\d+\\.md",
+   "same_re": "wp/FIX\\d+\\.md"
+  },
+  {
+   "from": "fix_plan",
+   "to": "fix_implement",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "main re-spawns `plan` for it"
+    }
+   ],
+   "from_re": "wp/FIX\\d+\\.md",
+   "same_re": "wp/FIX\\d+\\.md"
+  },
+  {
+   "from": "smoke",
+   "to": "full",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "VALIDATE: `runner` runs tier0"
+    }
+   ]
+  },
+  {
+   "from": "full",
+   "to": "tier2",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "one `--tier` call each, the next only after the previous exits 0"
+    }
+   ]
+  },
+  {
+   "from": "tier2",
+   "to": "result_review",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "tier1 then tier2 only after tier0 passes"
+    }
+   ]
+  },
+  {
+   "from": "result_review",
+   "to": "finish",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "`CHECK-MODE: gate` - the result gate"
+    }
+   ]
+  },
+  {
+   "from": "smoke",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "prep",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "full",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "tier2",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "result_review",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "dbg_debug",
+   "to": "dbg_build_ult",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "and before fix-verify, main reopens the task's Build+ULT item"
+    }
+   ]
+  },
+  {
+   "from": "fix_implement",
+   "to": "dbg_build_ult",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "and before fix-verify, main reopens the task's Build+ULT item"
+    }
+   ]
+  },
+  {
+   "from": "dbg_build_ult",
+   "to": "dbg_fix_verify",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "green -> fix-verify;"
+    }
+   ]
+  },
+  {
+   "from": "dbg_build_ult",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "self-test FAIL (NOT-MINE)",
+   "note": "the loop Build+ULT stage runs U1 and the selected ULT rows (`ULT-ROWS:`) after a fix; a row it cannot get green (FAIL or INCONCLUSIVE) comes back as NOT-MINE -> debug",
+   "from_re": "NOT-MINE:\\s*(?:FAIL|INCONCLUSIVE)",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "comes back from the stage as `NOT-MINE: FAIL -> debug <log>`"
+    },
+    {
+     "file": ".claude/agents/implement.md",
+     "quote": "as `NOT-MINE: FAIL -> debug <raw log path>`"
+    }
+   ]
+  },
+  {
+   "from": "build_ult",
+   "to": "fix_plan",
+   "kind": "return",
+   "label": "LINT-TESTSET",
+   "from_re": "LINT-TESTSET\\s+\\S+",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the Build+ULT stage reports a testset-side finding as `LINT-TESTSET <id> <rule>` for the next `plan` spawn"
+    }
+   ]
+  },
+  {
+   "from": "dbg_build_ult",
+   "to": "fix_plan",
+   "kind": "return",
+   "label": "LINT-TESTSET",
+   "from_re": "LINT-TESTSET\\s+\\S+",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the Build+ULT stage reports a testset-side finding as `LINT-TESTSET <id> <rule>` for the next `plan` spawn"
+    }
+   ]
+  },
+  {
+   "from": "dbg_rerun_stale",
+   "to": "dbg_promote_commit",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "one `run <task> --stale --target <ids>` regression sweep"
+    }
+   ]
+  },
+  {
+   "from": "dbg_fix_verify",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "dbg_rerun_stale",
+   "to": "dbg_debug",
+   "kind": "fail",
+   "label": "FAIL",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "**A validation FAIL goes to `debug` first"
+    }
+   ]
+  },
+  {
+   "from": "dbg_code_gate",
+   "to": "fix_implement",
+   "kind": "fail",
+   "label": "FIX brief",
+   "anchors": [
+    {
+     "file": ".claude/agents/check.md",
+     "quote": "remediation briefs `<task>/wp/FIX<n>.md`"
+    }
+   ],
+   "from_re": "wp/FIX\\d+\\.md",
+   "same_re": "wp/FIX\\d+\\.md"
+  },
+  {
+   "from": "dbg_debug",
+   "to": "fix_plan",
+   "kind": "return",
+   "label": "TESTSET-WRONG",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "It reaches `plan` only through a `debug` `NEXT:` line"
+    },
+    {
+     "file": ".claude/agents/debug.md",
+     "quote": "NEXT: plan <id> — TESTSET-WRONG"
+    },
+    {
+     "file": ".claude/agents/debug.md",
+     "quote": "NEXT: plan <id> — UNSOURCED-BOUND"
+    }
+   ],
+   "from_re": "NEXT:\\s*plan\\b[^\\n]*(?:TESTSET-WRONG|UNSOURCED-BOUND)"
+  },
+  {
+   "from": "end_user",
+   "to": "main_agent",
+   "kind": "talk",
+   "label": ""
+  },
+  {
+   "from": "fix_plan",
+   "to": "fix_plan_review",
+   "kind": "next",
+   "label": "approach / user feedback",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes through the pre-implement plan review again"
+    },
+    {
+     "file": ".claude/agents/plan.md",
+     "quote": "goes through the pre-implement plan review again"
+    }
+   ]
+  },
+  {
+   "from": "fix_plan_review",
+   "to": "fix_plan",
+   "kind": "return",
+   "label": "red-team items / level-2",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes through the pre-implement plan review again"
+    }
+   ]
+  },
+  {
+   "from": "fix_plan_review",
+   "to": "fix_implement",
+   "kind": "next",
+   "label": "approach / user feedback",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes through the pre-implement plan review again"
+    }
+   ],
+   "no_bypass": true
+  },
+  {
+   "from": "dbg_build_ult",
+   "to": "dbg_code_gate",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "when every id is UNSTARTED main dispatches no FIX-VERIFY `runner`"
+    }
+   ],
+   "no_bypass": true
+  },
+  {
+   "from": "dbg_fix_verify",
+   "to": "dbg_code_gate",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "then the code gate on the uncommitted fix"
+    }
+   ]
+  },
+  {
+   "from": "dbg_code_gate",
+   "to": "dbg_rerun_stale",
+   "kind": "next",
+   "label": "",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "then once it is clear one `run <task> --stale --target <ids>` regression sweep"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "implement",
+   "kind": "return",
+   "label": "",
+   "note": "return to Implement",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "build_ult",
+   "kind": "return",
+   "label": "",
+   "note": "return to Build+ULT",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "fix_plan",
+   "to": "implement",
+   "kind": "return",
+   "label": "",
+   "note": "return to Implement (re-plan)",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes straight back to `implement` / the fix loop"
+    }
+   ]
+  },
+  {
+   "from": "fix_plan_review",
+   "to": "implement",
+   "kind": "return",
+   "label": "",
+   "note": "return to Implement (re-plan)",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "goes straight back to `implement` / the fix loop"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "code_review",
+   "kind": "return",
+   "label": "",
+   "note": "return to Code review",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ],
+   "immediate": true
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "prep",
+   "kind": "return",
+   "label": "",
+   "note": "return to Prep",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "smoke",
+   "kind": "return",
+   "label": "",
+   "note": "return to Tier 0",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "full",
+   "kind": "return",
+   "label": "",
+   "note": "return to Tier 1",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "tier2",
+   "kind": "return",
+   "label": "",
+   "note": "return to Tier 2",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  },
+  {
+   "from": "dbg_promote_commit",
+   "to": "result_review",
+   "kind": "return",
+   "label": "",
+   "note": "return to Result review (gate)",
+   "anchors": [
+    {
+     "file": "CLAUDE.md",
+     "quote": "the flow resumes at the step the loop left from"
+    }
+   ]
+  }
+ ],
+ "counters": {
+  "plan_review_fail": {
+   "agent": "red-team",
+   "prompt_re": "testset",
+   "handback_re": "DEMAND\\s+\\S+\\s+(?:BLOCK|HIGH)\\s+RT-\\S+|VERDICT:\\s*(?:[1-9]\\d*\\s+BLOCK|\\d+\\s+BLOCK,\\s*[1-9]\\d*\\s+HIGH)",
+   "respawn": {
+    "after_agent": "check",
+    "after_verdict": "escalate",
+    "agent": "plan"
+   }
+  },
+  "code_review_fail": {
+   "nodes": [
+    "code_review",
+    "dbg_code_gate"
+   ],
+   "not_pass": true
+  },
+  "result_review_fail": {
+   "nodes": [
+    "result_review"
+   ],
+   "not_pass": true
+  }
+ },
+ "flows": {
+  "perf_reuse": {
+   "nodes": [
+    {
+     "id": "perfreuse_revisit",
+     "label": "Re-visit ledger",
+     "group": "perf-reuse",
+     "optional": false,
+     "x": 2,
+     "y": 0,
+     "detect": [],
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "at the start of each epic perf round read `perf-reuse-ledger.md` in the task directory"
+      }
+     ]
+    },
+    {
+     "id": "perfreuse_scan",
+     "label": "Scan kernels",
+     "group": "perf-reuse",
+     "optional": false,
+     "x": 3,
+     "y": 0,
+     "detect": [],
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "**Scan** both trees for the op"
+      }
+     ]
+    },
+    {
+     "id": "perfreuse_level",
+     "label": "Pick reuse level",
+     "group": "perf-reuse",
+     "optional": false,
+     "x": 4,
+     "y": 0,
+     "detect": [],
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "**Pick a level** and record why"
+      }
+     ]
+    },
+    {
+     "id": "perfreuse_kdi",
+     "label": "No KO: kernel-design-impl",
+     "group": "perf-reuse",
+     "optional": false,
+     "x": 5,
+     "y": 0,
+     "detect": [],
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "(G0–G3: `kernel-design-impl`, no KO run)"
+      }
+     ]
+    }
+   ],
+   "edges": [
+    {
+     "from": "perf_optimize",
+     "to": "perfreuse_revisit",
+     "kind": "next",
+     "label": "inside",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "at the start of each epic perf round read `perf-reuse-ledger.md` in the task directory"
+      }
+     ]
+    },
+    {
+     "from": "perfreuse_revisit",
+     "to": "perfreuse_scan",
+     "kind": "next",
+     "label": "re-open an op one level up when it is below target",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "re-open an op one level up when it is below target"
+      }
+     ]
+    },
+    {
+     "from": "perfreuse_scan",
+     "to": "perfreuse_level",
+     "kind": "next",
+     "label": "",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "**Pick a level** and record why"
+      }
+     ]
+    },
+    {
+     "from": "perfreuse_level",
+     "to": "perfreuse_kdi",
+     "kind": "next",
+     "label": "G0-G3 no KO",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "(G0–G3: `kernel-design-impl`, no KO run)"
+      }
+     ]
+    },
+    {
+     "from": "perfreuse_level",
+     "to": "perfwf_accept",
+     "kind": "next",
+     "label": "G4-G7 KO run",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "G4 KO `lite_mode` (no `budget.attempts`)"
+      }
+     ]
+    },
+    {
+     "from": "perfreuse_kdi",
+     "to": "perf_verify",
+     "kind": "next",
+     "label": "built + reviewed",
+     "anchors": [
+      {
+       "file": ".claude/agents/kernel-perf-optimization.md",
+       "quote": "Reuse level: G0-G7 + reason, candidates checked (LAIATH + KO), ledger row"
+      }
+     ]
+    }
+   ]
+  },
+  "research": {
+   "nodes": [
+    {
+     "id": "r_frame",
+     "label": "Scope question",
+     "group": "main",
+     "optional": true,
+     "x": 0,
+     "y": 0,
+     "detect": [
+      {
+       "order": 1,
+       "agent": "MAIN",
+       "bash_re": "task\\.py\\s+create\\b[^\\n]*--workflow[ =]research"
+      },
+      {
+       "order": 1,
+       "agent": "research",
+       "prompt_re": "(?m)^RESEARCH-RECON:"
+      }
+     ],
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R1 Frame main <-> user: clarify the question, one question at a time"
+      },
+      {
+       "file": ".claude/agents/research.md",
+       "quote": "`RESEARCH-RECON:` read the repo, docs and web"
+      }
+     ]
+    },
+    {
+     "id": "r_read",
+     "label": "Gather evidence",
+     "group": "main",
+     "optional": false,
+     "x": 1,
+     "y": 0,
+     "detect": [
+      {
+       "order": 2,
+       "agent": "research",
+       "prompt_re": "(?m)^RESEARCH-READ:"
+      }
+     ],
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R2 Read main dispatches parallel"
+      },
+      {
+       "file": ".claude/agents/research.md",
+       "quote": "`RESEARCH-READ:` answer ONE sub-question"
+      }
+     ]
+    },
+    {
+     "id": "r_synth",
+     "label": "Write report",
+     "group": "main",
+     "optional": false,
+     "x": 2,
+     "y": 0,
+     "detect": [
+      {
+       "order": 3,
+       "agent": "research",
+       "prompt_re": "(?m)^RESEARCH-SYNTH:"
+      }
+     ],
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R3 Synthesize main dispatches one"
+      },
+      {
+       "file": ".claude/agents/research.md",
+       "quote": "`RESEARCH-SYNTH:` read `<task>/research-brief.md`"
+      }
+     ]
+    },
+    {
+     "id": "r_check",
+     "label": "Verify sources",
+     "group": "main",
+     "optional": false,
+     "x": 3,
+     "y": 0,
+     "detect": [
+      {
+       "order": 4,
+       "agent": "task-done-audit"
+      }
+     ],
+     "pass_re": "(?i)(?:\\*\\*)?verdict(?:\\*\\*)?\\s*:\\s*\\*?\\*?\\s*PASS\\b",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R4 Check main dispatches"
+      }
+     ]
+    },
+    {
+     "id": "r_review",
+     "label": "User review",
+     "group": "main",
+     "optional": false,
+     "x": 4,
+     "y": 0,
+     "detect": [
+      {
+       "order": 5,
+       "agent": "MAIN",
+       "write_re": "research-report\\.md$",
+       "after": "r_check",
+       "unless_later": [
+        "r_synth"
+       ]
+      }
+     ],
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R5 Review main logs the R4 verdict"
+      }
+     ]
+    },
+    {
+     "id": "r_promote",
+     "label": "Archive",
+     "group": "main",
+     "optional": true,
+     "x": 5,
+     "y": 0,
+     "detect": [
+      {
+       "order": 6,
+       "agent": "MAIN",
+       "bash_re": "git\\s+(-C\\s+\\S+\\s+)?add\\b[^\\n]*\\bworkloads/reports/"
+      }
+     ],
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R6 Promote only on user request"
+      }
+     ]
+    }
+   ],
+   "edges": [
+    {
+     "from": "r_frame",
+     "to": "r_read",
+     "kind": "next",
+     "label": "user confirms direction",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "the user confirms the direction"
+      }
+     ]
+    },
+    {
+     "from": "r_read",
+     "to": "r_synth",
+     "kind": "next",
+     "label": "",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R3 Synthesize main dispatches one"
+      }
+     ]
+    },
+    {
+     "from": "r_synth",
+     "to": "r_check",
+     "kind": "next",
+     "label": "",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R4 Check main dispatches"
+      }
+     ]
+    },
+    {
+     "from": "r_check",
+     "to": "r_review",
+     "kind": "next",
+     "label": "",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "R5 Review main logs the R4 verdict"
+      }
+     ]
+    },
+    {
+     "from": "r_review",
+     "to": "r_promote",
+     "kind": "next",
+     "label": "on user request",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "only on user request"
+      }
+     ]
+    },
+    {
+     "from": "r_check",
+     "to": "r_synth",
+     "kind": "fail",
+     "label": "CONDITIONAL/FAIL",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "CONDITIONAL/FAIL -> R3"
+      }
+     ]
+    },
+    {
+     "from": "r_review",
+     "to": "r_read",
+     "kind": "return",
+     "label": "more sources",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "more sources -> R2"
+      }
+     ]
+    },
+    {
+     "from": "r_review",
+     "to": "r_synth",
+     "kind": "return",
+     "label": "rework",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "rework -> R3"
+      }
+     ]
+    }
+   ]
+  },
+  "lite": {
+   "keep": [
+    "plan",
+    "implement",
+    "build_ult",
+    "code_review",
+    "smoke",
+    "result_review",
+    "finish",
+    "dbg_debug",
+    "fix_plan",
+    "fix_implement",
+    "dbg_build_ult",
+    "dbg_fix_verify",
+    "dbg_code_gate",
+    "dbg_promote_commit"
+   ],
+   "pos": {
+    "plan": [
+     0,
+     0
+    ],
+    "implement": [
+     1,
+     0
+    ],
+    "build_ult": [
+     2,
+     0
+    ],
+    "code_review": [
+     3,
+     0
+    ],
+    "smoke": [
+     4,
+     0
+    ],
+    "result_review": [
+     5,
+     0
+    ],
+    "finish": [
+     6,
+     0
+    ],
+    "dbg_debug": [
+     1,
+     2
+    ],
+    "fix_plan": [
+     2,
+     2
+    ],
+    "fix_implement": [
+     3,
+     2
+    ],
+    "dbg_build_ult": [
+     4,
+     2
+    ],
+    "dbg_fix_verify": [
+     5,
+     2
+    ],
+    "dbg_code_gate": [
+     6,
+     2
+    ],
+    "dbg_promote_commit": [
+     7,
+     2
+    ]
+   },
+   "relabel": {
+    "plan": "Plan lite"
+   },
+   "edges": [
+    {
+     "from": "plan",
+     "to": "implement",
+     "kind": "next",
+     "label": "plan-lite",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "`plan-lite` (`plan` with a standalone line `PLAN-MODE: lite` is still accepted) -> implement WP(s)"
+      }
+     ]
+    },
+    {
+     "from": "smoke",
+     "to": "result_review",
+     "kind": "next",
+     "label": "clear",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "in parallel with `run <task> --tier tier0` -> fix loop lite -> finish"
+      }
+     ]
+    },
+    {
+     "from": "dbg_code_gate",
+     "to": "dbg_promote_commit",
+     "kind": "next",
+     "label": "no regression sweep",
+     "anchors": [
+      {
+       "file": ".laiath/workflow.md",
+       "quote": "-> `CHECK-MODE: review <S>` -> `promote <task> --target <ids>` -> commit"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "source_blobs": {
+  "CLAUDE.md": "2f7523d6358451538198dbab74d06c06c358b04c",
+  "AGENTS.md": "e51dcf2d9c7bae9da2e6044f82a6f49556c5b90f",
+  ".laiath/workflow.md": "ba98e781f2bb384653184b8b896b425031467c71",
+  ".claude/agents/scope.md": "5845c2e7d2c641751d63f2f5f9d6276092dfbfe3",
+  ".claude/agents/plan.md": "20108f40b83956a3cb731e41b1a4c5a9c4ce1dbd",
+  ".claude/agents/implement.md": "f5eb4af2704ff6e5b4c1003e0f6477945e86ab75",
+  ".claude/agents/check.md": "5db37e0db0e101441f645f89ee248e96c68c2c39",
+  ".claude/agents/debug.md": "5dd752adefa284e5c9a5a8050d3f98d13e00d67c",
+  ".claude/agents/red-team.md": "2fa2b1771f6e55e7a6b828d7f674bf426bce138e",
+  ".claude/agents/research.md": "7ce65ee1e0fdf9faa03f5006d8615889ae951bd7",
+  ".claude/agents/runner.md": "b5e1dc31c0771a53687c39ad1608c260c384952d",
+  ".claude/agents/kernel-perf-optimization.md": "11e51b7bc820f5967b0e8deaa26ed29b92929002",
+  ".laiath/scripts/check_verdict.py": "a6b056880f0baa32cb1d29d064af0cf5c4aafed6"
+ }
+}

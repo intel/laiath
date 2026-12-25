@@ -1,0 +1,34 @@
+---
+id: S-543
+name: "release-notes-wl-run"
+description: "Step 2 of the release-notes pipeline (PRD #390). Iterates <run>/plans/_index.json, normalizes --server-url with the /v1 suffix (R1-17), runs the Anthropic build-flag two-stage health probe (R1-18, plan Section 8 -- 404 with an Anthropic-shaped JSON error body is reclassified as 'route mounted'), dispatches per plan.target_api against the imported streaming clients (openai_client.stream_once / anthropic_client.stream_messages_once with system=plan.get('system') forwarded for Anthropic WLs so the top-level system string lands in the request body rather than the messages[] array), and merges runtime metrics + the laiath_metrics.features sub-object (via the R1-20 shim) into <run>/runs/<wl_id>.json. Computes tps_median/min/max, ttft_median/max, tps_vs_threshold per the R1-11 formula, ttft_cold/warm/ratio for cache-shape WLs, per_session_tps/isolation_check for concurrency-shape WLs. Tolerates per-WL failures (Section H-1) and missing plan.json (Section R1-14, Shape-E). Helper: skills/release-notes/scripts/runner.py."
+domain: commands
+scope:
+  read:
+    - "<run>/plans/_index.json"
+    - "<run>/plans/<wl_id>.plan.json"
+    - "<run>/runs/<wl_id>.json"
+    - "<run>/runs/_session.json"
+    - "workloads/tests_e2e/openai_client.py"
+    - "workloads/tests_e2e/anthropic_client.py"
+  write:
+    - "<run>/runs/<wl_id>.json"
+    - "<run>/runs/_session.json"
+    - "<run>/logs/dispatch.log"
+    - "<run>/logs/<wl_id>-run.log"
+prerequisites:
+  skills:
+    - "release-notes-wl-case-gen"
+  tools:
+    - "Read"
+    - "Write"
+    - "Bash"
+tags:
+  - "commands"
+  - "release"
+  - "release-notes"
+  - "runner"
+  - "pipeline"
+status: active
+source: ".claude/commands/laiath/release-notes-wl-run.md"
+---

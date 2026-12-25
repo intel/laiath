@@ -1,0 +1,9 @@
+PID 4242 - process
+TID 4242:
+#0  0x00007f1c2a5e4d7f __GI___poll
+#1  0x000055d0c1a0b2e4 main_loop
+#2  0x00007f1c2a429d90 __libc_start_call_main
+TID 4243:
+#0  0x00007f1c2a59117a __futex_abstimed_wait_common
+#1  0x000055d0c1a0b5f0 hang_worker
+#2  0x00007f1c2a494ac3 start_thread

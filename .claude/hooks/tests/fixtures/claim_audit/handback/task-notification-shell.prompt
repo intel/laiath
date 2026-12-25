@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bve89d63h</task-id>
+<tool-use-id>toolu_01MNXMZ6T4ZBRER6YXcf9UQU</tool-use-id>
+<output-file>/tmp/claude-1000/-mnt-noah-home-frameworks-ai-laiath/fixture-session/tasks/bve89d63h.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun full hook suite with fewer parallel jobs" completed (exit code 0)</summary>
+</task-notification>

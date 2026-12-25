@@ -1,0 +1,122 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "block",
+  "kind": "notice",
+  "reason": "claim-main-stop: blocked (notice) — a claim of this session needs a decision from the main thread: it failed its audit, stayed unresolved, or rested without anyone to decide it.\nNEXT: end your reply with one fenced claim-decisions block in the format of the file named on the DETAIL line below, choosing among the options listed on the claim's line (the fold refuses the others in its state); this hook holds your stop at most 3 times for a claim, then the claim rests.\nSTOP: a blocked stop is not repeated unchanged; do what NEXT says, or report the blocked work.\nDETAIL: [notice] a claim of this session needs a decision from the main thread: it failed its audit, stayed unresolved, or rested without anyone to decide it. end your reply with one fenced claim-decisions block in the format of the file named on the DETAIL line below, choosing among the options listed on the claim's line (the fold refuses the others in its state); this hook holds your\nDETAIL: stop at most 3 times for a claim, then the claim rests.\nDETAIL: - claim c1 (AWAITING_MAIN, handed-main); block 1 of 3 for this claim; route R6, re-audit owner: main; cause refuted; debt 1 at (s1:main, ''); options: fix-full, fix-staged, contain, defer, refute\nDETAIL: still undecided: c1; a claim not named here needs no decision\nDETAIL: main-stop notices this session: 1\nDETAIL: ```claim-decisions\nDETAIL: {\"claim_followups\": [{\"claim_id\": \"<id>\", \"options\": [{\"option\": \"fix-full | fix-staged | contain | defer | hold-step | re-audit | refute\", \"risk\": \"LOW | MED | HIGH\", \"income\": \"FULL | PARTIAL | NONE\", \"cost\": \"S | M | L\", \"reversible\": true}],\nDETAIL:   \"chosen\": \"<option name>\", \"containment\": \"<text>\", \"revisit\": \"<text>\", \"downstream_type\": \"<agent type, hold-step only, optional: defaults to the claim's downstream>\", \"successor\": \"<id of the fix claim you already registered, fix-full or fix-staged only; it closes this claim>\"}]}\nDETAIL: ```\nDETAIL: The first claim-decisions block of your last reply is read. List every option you weighed. chosen must be the winner of the order: income FULL, PARTIAL, NONE; then risk LOW, MED, HIGH; then cost S, M, L; then option name. An irreversible option of an irreversible claim counts as HIGH; HIGH never wins.",
+  "rows": [
+   [
+    "handed_to_main",
+    "c1",
+    "s1:main",
+    {
+     "cause": "main-stop",
+     "claims": [
+      "c1"
+     ]
+    },
+    null
+   ],
+   [
+    "hold_opened_main",
+    "c1",
+    "s1:main",
+    {
+     "state": "AWAITING_MAIN"
+    },
+    null
+   ],
+   [
+    "ladder_requested",
+    "c1",
+    "s1:main",
+    {},
+    null
+   ],
+   [
+    "main_block",
+    "c1",
+    "s1:main",
+    {
+     "cause": "notice",
+     "headless": false,
+     "n": 1,
+     "target": "main"
+    },
+    null
+   ]
+  ],
+  "skipped": 0,
+  "system": null
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-notice-fail-blocking",
+ "now": 10600.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

@@ -1,0 +1,740 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "verify_result.schema.json",
+  "title": "verify_agent output \u2014 `meta` shape",
+  "description": "verify_agent (real, tree-aware): compiles the candidate into a standalone exe ULT (pure C++ host + SYCL-ESIMD, pipeline-agnostic), checks correctness against meta.tolerance FIRST (hard prerequisite -- a wrong-answer candidate is never 'improved' regardless of speed), then measures perf at warmup=20/iters=500-1000 against BOTH the ORIGINAL baseline latency (benchmark_agent's reproduced_baseline.perf.latency_ms, drives target_speedup/verified) and base_node_id's own optimized_ms (drives speedup_over_base/accepted, purely local tree-growth signal). Timing method: CPU wall-clock (std::chrono) around the back-to-back iteration loop with a single queue.wait() after the last iteration -- entirely verify_agent's own decision, design_agent has no input into it. Gate thresholds (target_speedup/partial_credit_speedup) come from INPUT_CONTRACT.meta.optimization_strategy (default 1.1/1.03). For node_type='sweep', verify_agent alone chooses the value grid, builds+tests every config, and reports the best correctness-passing config's result as the node's own correctness/perf/accepted/workflow_target_met/verified.",
+  "type": "object",
+  "required": [
+    "node_id",
+    "correctness",
+    "perf",
+    "accepted",
+    "attempt_improved",
+    "workflow_target_met",
+    "verified",
+    "loop_back",
+    "hw_profile_status"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "node_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The tree node this verification judged (same id as the node file whose verify section this result fills). REQUIRED so generate_report.py can pair trace envelopes into per-node attempts; comes from the input design/impl envelope's node_id."
+    },
+    "ref_suspected": {
+      "type": "boolean",
+      "description": "Escape hatch ONLY: true on NON-numerical hard evidence the frozen reference is corrupt (file missing / size mismatch / all-constant or all-NaN bytes). Never on numerical disagreement -- that is a candidate defect (e.g. debug writes in the output buffer); the golden ULT's reference is ground truth and its ULT_CORRECTNESS verdict is final. Setting this halts the whole workflow for a human."
+    },
+    "ref_suspicion_reason": {
+      "type": "string",
+      "description": "Concrete non-numerical evidence; required when ref_suspected is true."
+    },
+    "correctness": {
+      "type": "object",
+      "required": [
+        "checked",
+        "passed",
+        "metric",
+        "measured"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "checked": {
+          "type": "boolean",
+          "description": "Must be true before any perf number is trustworthy; false only if the build itself never produced a runnable candidate."
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "metric": {
+          "type": "string",
+          "enum": [
+            "max_rel_err",
+            "max_abs_err",
+            "cosine_sim"
+          ]
+        },
+        "measured": {
+          "type": "number"
+        }
+      }
+    },
+    "perf": {
+      "type": "object",
+      "required": [
+        "baseline_ms",
+        "optimized_ms",
+        "speedup_over_baseline",
+        "speedup_over_base",
+        "warmup",
+        "iters",
+        "grf_mode",
+        "baseline_grf_mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "baseline_ms": {
+          "type": "number",
+          "description": "The ORIGINAL baseline latency from benchmark_agent's reproduced_baseline.perf.latency_ms -- never recomputed or replaced by a prior attempt's number."
+        },
+        "grf_mode": {
+          "type": "string",
+          "enum": ["std", "double"],
+          "description": "The GRF mode this node's candidate was built and measured with (impl's per-candidate choice; verify reproduces it exactly). An optimization dimension (kernel+mode = the deployable artifact), not an error."
+        },
+        "baseline_grf_mode": {
+          "type": "string",
+          "enum": ["std", "double"],
+          "description": "The FROZEN baseline's grf_mode from benchmark_result.perf.grf_mode (its shipped state at run entry). The candidate's mode may differ; speedup_over_baseline is still computed against the frozen baseline, never a re-calibrated one."
+        },
+        "optimized_ms": {
+          "type": "number"
+        },
+        "speedup_over_baseline": {
+          "type": "number",
+          "description": "baseline_ms / optimized_ms -- drives target_speedup/verified and the driver's final best-of-budget pick."
+        },
+        "speedup_over_base": {
+          "type": "number",
+          "description": "base_node's own optimized_ms / this node's optimized_ms -- purely local, drives accepted/tree-growth only. 1.0 if base_node_id is 0 (baseline_ms == base's optimized_ms)."
+        },
+        "speedup_over_chain": {
+          "type": "number",
+          "description": "Start-kernel runs (baseline.start_kernel) only: reproduced_baseline.perf.chain_latency_ms / optimized_ms. speedup_over_baseline is then over the start kernel; this is the second number, over the stage chain. The driver sets it from its own numbers."
+        },
+        "warmup": {
+          "const": 20
+        },
+        "iters": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 1000
+        },
+        "roofline_pct": {
+          "type": "number",
+          "description": "optimized_ms against the MEASURED-clock roofline: roofline_calc.py --rescale <TRACE_DIR>/roofline.json <act_freq_mhz> -> roofline_ms / optimized_ms * 100 (equals the nominal value when roofline.json carries no nominal clock or no clock sample exists; see verify_agent.md rule 4, Clock during the timed loop). Descriptive telemetry only for report.html; does NOT feed accepted/workflow_target_met/verified. design_agent may read it for base-selection strategy only -- never to reduce effort (see design_agent.md's 'Roofline access + the dead-on-best hard guard'); impl_agent never sees it (roofline access is bound/roofline_ms only)."
+        },
+        "dram_bw_pct_of_peak": {
+          "type": "number",
+          "description": "profiler_level full: the timed kernel's measured DRAM bandwidth (hw_profile.memory) / the measured peak (director's hw_numbers bw_gbps) * 100 -- reported next to roofline_pct so 'memory-bound' rests on a counter, not only on time."
+        },
+        "roofline_basis": {
+          "type": "string",
+          "enum": ["dense", "recurrent_state", "sparse", "caller_override"],
+          "description": "Copied from roofline.json inputs_used.roofline_basis when present (op_kind decoder_layer_decode): which mixer traffic the bound prices -- 'dense' (KV read of the whole context), 'recurrent_state', 'sparse' (selected KV + indexer keys) or 'caller_override' (axes.mixer_bytes). Absent for every other op_kind. Descriptive, like roofline_pct."
+        },
+        "roofline_pct_nominal": {
+          "type": "number",
+          "description": "roofline.json.roofline_nominal.roofline_ms / optimized_ms * 100 -- the locked-clock HW-skill denominator, for cross-box / cross-time comparison only. Descriptive telemetry, same as roofline_pct."
+        },
+        "act_freq_mhz": {
+          "type": "number",
+          "description": "Median non-idle GPU clock sampled ONLY during this node's timed loop (tools/freq_sampler/freq_sampler.py; Windows: lock_freq_checker.ps1 -UtcTimestamps)."
+        },
+        "power_state": {
+          "type": "string",
+          "enum": ["PL1", "PL2", "PL4", "thermal", "none", "mixed", "unknown"],
+          "description": "Throttle state over the timed loop (freq_sampler.py summarize rule). 'unknown' when the platform exposes no throttle flags."
+        },
+        "act_freq_mhz": {
+          "type": "number",
+          "description": "Optional. Average GPU clock sampled during the timed run, recorded when the HW skill says the clock drops under load; compute-bound nodes are also judged by roofline_pct * locked_mhz / act_freq_mhz."
+        },
+        "kernel_roofline_roi": {
+          "type": "object",
+          "description": "This node's own ROI tier, derived once here from roofline_pct against roofline.json's static roi.category/low_min_pct/mid_min_pct (tier = 'low' if roofline_pct >= low_min_pct, 'mid' if >= mid_min_pct, else 'high') and persisted so the run's history is self-contained without recomputing from roofline.json + roofline_pct every time. Named kernel_roofline_roi (not just 'roi') to distinguish it from the unrelated per-run 'search_phase' concept (early/mid/late, driven by budget_used/max_budget) design_agent reports on design_result -- this field is a static fact about the kernel's own roofline headroom, not about how far into its budget the run is. Descriptive telemetry only, same as roofline_pct -- does NOT feed accepted/workflow_target_met/verified. design_agent may read tier/low_min_pct/mid_min_pct/roofline_pct for base-selection strategy (the tiered high/mid/low strategy and the dead-on-best cap, see design_agent.md and structural-direction-management/SKILL.md) -- never to reduce effort; impl_agent never reads any of it.",
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "type": "string",
+              "description": "Copied verbatim from roofline.json's roi.category (e.g. 'extreme_mem_bound_100x'). A static bottleneck-type classification design_agent may read for base-selection relevance checks -- see structural-direction-management/SKILL.md."
+            },
+            "low_min_pct": {
+              "type": "number"
+            },
+            "mid_min_pct": {
+              "type": "number"
+            },
+            "tier": {
+              "type": "string",
+              "enum": [
+                "low",
+                "mid",
+                "high"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "noise_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Required when the clock_locked input is false and the node would be accepted or verified (verify_agent.md 'Noise gate'): interleaved A/B runs of the base node's ULT and this candidate. noise_pct = the larger relative half-range of the two series; the driver accepts only when gain_pct > 2 x noise_pct, else the node is noise_bound (not accepted, not verified).",
+      "required": ["pairs", "gain_pct", "noise_pct"],
+      "properties": {
+        "pairs": { "type": "integer", "minimum": 1 },
+        "base_ms": { "type": "array", "items": { "type": "number" } },
+        "cand_ms": { "type": "array", "items": { "type": "number" } },
+        "gain_pct": { "type": "number", "description": "(median base / median candidate - 1) * 100." },
+        "noise_pct": { "type": "number" },
+        "compared_to": { "type": "string", "description": "What the A side was: the base node's ULT, the baseline-wired golden ULT, or (base 0 without a compiled baseline) the recorded baseline latency." }
+      }
+    },
+    "base_recheck": {
+      "type": "object",
+      "description": "Present only when this node regressed >20% vs its base (correctness passed AND speedup_over_base < 0.8): the SAME verify run re-measured base_node_id's own already-compiled ULT (no rebuild, same warmup=20/iters convention) to price environment drift WITHOUT any separate verify_agent recheck round-trip -- the driver's Tier-1 env-drift check reads ONLY this field (a missing/unusable base_recheck reports infinite drift and escalates to the Tier-2 HW recheck; base_node_id==0 routes to benchmark_agent instead).",
+      "required": [
+        "ran",
+        "recorded_optimized_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ran": {
+          "type": "boolean",
+          "description": "false when base_node_id==0 (original baseline is a Python reference, its recheck stays with benchmark_agent) or the base node file/ult_path was missing."
+        },
+        "fresh_optimized_ms": {
+          "type": "number",
+          "description": "The fresh re-measurement of the base node's compiled ULT in this same verify run."
+        },
+        "recorded_optimized_ms": {
+          "type": "number",
+          "description": "The base node's verify.perf.optimized_ms as recorded in MEMORY_DIR/nodes/<base_node_id>.json."
+        },
+        "drift_pct": {
+          "type": "number",
+          "description": "abs(fresh - recorded) / recorded * 100 -- the Tier-1 drift signal."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "ult_path": {
+      "type": "string",
+      "description": "Path to the compiled standalone ULT exe, under this attempt's own SCRATCH_DIR/verify_node<node_id>/ -- never embedded/copied into MEMORY_DIR/nodes/. Optional; omitted if the ULT never compiled."
+    },
+    "fusion_check": {
+      "type": "object",
+      "description": "Required when kernel.fusion_scope is 'mega', 'one_kernel' or 'keep_stages' (kernel.mega / kernel.mono true = 'mega'): the launch count of the candidate, measured, not claimed (workflow/tools/count_launches.py on the profile exe). compliant=false makes the driver set accepted/verified/workflow_target_met to false for this node.",
+      "required": ["fusion_scope", "kernels_per_call", "compliant"],
+      "properties": {
+        "fusion_scope": { "type": "string", "enum": ["free", "mega", "one_kernel", "keep_stages"] },
+        "kernels_per_call": { "type": "number", "description": "Kernel launches per kernel_slot_run call, per rank under TP, summed over all queues of the rank (count_launches.py kernels_per_call_per_rank), max over ranks." },
+        "max_kernels_per_call": { "type": "integer", "description": "The limit checked: 1 for 'one_kernel', the contract's kernel.max_kernels_per_call (default 8) for 'mega'. Absent for 'keep_stages'." },
+        "other_enqueues_per_call": { "type": "number", "description": "memcpy/fill enqueues per call inside the slot (outside the framework's own uploads/downloads)." },
+        "compliant": { "type": "boolean" },
+        "evidence": { "type": "string", "description": "The count_launches.py output line." },
+        "evidence_source": { "type": "string", "enum": ["count_launches", "manual_count"], "description": "'count_launches' = the counts come from a count_launches.py run that exited 0 (its COUNT_LAUNCHES line is the evidence). 'manual_count' = count_launches.py could not count this exe (it exited non-zero; quote its COUNT_LAUNCHES_FAILED line in evidence) and the count was read off the trace by hand. Absent = 'count_launches'." }
+      }
+    },
+    "support_check": {
+      "type": "object",
+      "description": "Required when the contract has support_cases and the focus passes: workflow/tools/run_shape_cases.py on this node's kernel_slot.cpp over ALL support cases (copy <work>/shape_cases.json). The driver re-gates every case: correctness must pass (else the node is not accepted); where benchmark measured a baseline at that shape, latency_ms > 1.5 x baseline un-accepts the node and slower-but-within is recorded as support_warnings; no baseline = correctness only. slot_check_ok=false (the slot reads ULT_IN_SIZES / ULT_OUT_SIZES) un-accepts the node.",
+      "required": ["ok", "slot_sha256", "cases"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "slot_sha256": { "type": "string" },
+        "slot_check_ok": { "type": "boolean" },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "correctness_passed", "latency_ms"],
+            "properties": {
+              "name": { "type": "string" },
+              "build_ok": { "type": "boolean" },
+              "correctness_passed": { "type": ["boolean", "null"] },
+              "latency_ms": { "type": ["number", "null"] },
+              "baseline_ms": { "type": ["number", "null"] },
+              "perf_status": { "type": ["string", "null"], "enum": ["faster", "slower_warn", "too_slow", "no_baseline", null] },
+              "evidence": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "capture_check": {
+      "type": "object",
+      "description": "Required when kernel.capture_safe is true: a read of the slot source for graph-capture safety (verify_agent.md step 3c). compliant=false makes the driver set accepted/verified/workflow_target_met to false for this node.",
+      "required": ["compliant", "findings"],
+      "properties": {
+        "compliant": { "type": "boolean" },
+        "findings": { "type": "array", "items": { "type": "string" }, "description": "Each violation with file:line (a per-call value passed as a host kernel argument, an allocation or upload in kernel_slot_run, a host-side flag the kernel needs every step). Empty when compliant." }
+      }
+    },
+    "start_kernel_port": {
+      "type": "boolean",
+      "description": "Start-kernel runs only: true on the driver-forced port node (it ports baseline.start_kernel to this contract; its verified latency becomes the reference). Such a node is never verified / workflow_target_met."
+    },
+    "accepted": {
+      "type": "boolean",
+      "description": "correctness.passed && speedup_over_base >= 1.0 (any measured non-regression over the base node is branchable). Changed from >=1.01 on 2026-08-16: the same-verify base_recheck shows ~2% measurement noise on this platform, so a 1% bar sat inside the noise band and discarded real sub-noise improvements (decode_6 node8 measured 1.005x but became a leaf). false (a true regression or wrong answer) means nothing may branch from this node going forward."
+    },
+    "sweep_results": {
+      "type": "array",
+      "description": "Only for node_type='sweep': every config verify_agent tried.",
+      "items": {
+        "type": "object",
+        "required": [
+          "config",
+          "build_status",
+          "correctness"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "type": "object",
+            "description": "The actual parameter values tried, e.g. {\"WG_SIZE\": 128}."
+          },
+          "build_status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail_compile",
+              "fail_grf_spill",
+              "fail_other"
+            ]
+          },
+          "correctness": {
+            "type": "object",
+            "required": [
+              "passed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "passed": {
+                "type": "boolean"
+              },
+              "measured": {
+                "type": "number"
+              }
+            }
+          },
+          "perf": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "optimized_ms": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "best_config": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Only for node_type='sweep': whichever sweep_results config passed correctness with the best perf; null if none passed. The node's top-level correctness/perf/accepted/workflow_target_met/verified are always derived from this config alone."
+    },
+    "noise_bound": { "type": "boolean", "description": "Driver-set (clock not locked): the noise gate did not pass (gain_pct <= 2 x noise_pct, or no noise_check); the node is not accepted / verified." },
+    "in_tree_ab": {
+      "type": "object",
+      "description": "Driver-set after a new best node's in-tree A/B (integration_agent with the pipeline's isolated cold bench): ko_speedup, bench_speedup, verdict reproduced | not_reproduced | inconclusive | no_bench. not_reproduced => not accepted / verified, plus a ledger entry (source in_tree_ab)."
+    },
+    "boundary_failures": { "type": "array", "items": { "type": "string" }, "description": "Driver-set: boundary cases a grid-geometry-changing design failed (node not accepted)." },
+    "boundary_warning": { "type": "string", "description": "Driver-set: the design changes the grid geometry but no boundary case exists." },
+    "support_warnings": { "type": "array", "items": { "type": "string" }, "description": "Driver-set: support cases slower than their baseline but within 1.5x." },
+    "driver_corrected": { "type": "boolean", "description": "Driver-set in the node file when the driver changed verify's accepted / verified / workflow_target_met / attempt_improved." },
+    "attempt_improved": {
+      "type": "boolean",
+      "description": "True whenever speedup_over_baseline >= partial_credit_speedup, regardless of whether target_speedup was cleared. Informational for design_agent's next proposal."
+    },
+    "workflow_target_met": {
+      "type": "boolean",
+      "description": "True only when correctness.passed AND speedup_over_baseline >= optimization_strategy.target_speedup."
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "Equal to workflow_target_met -- the field integration_agent gates on, and (in exhaust_budget_pick_best mode) the field the driver filters on before picking the best-of-budget node."
+    },
+    "loop_back": {
+      "type": "object",
+      "required": [
+        "requested"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "design_agent",
+            null
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "hw_profile": {
+      "type": "object",
+      "description": "verify_agent's own independently-collected VTune hardware-counter + disassembled-ISA summary for this node's compiled ULT (see intel-gpu-vtune-profiling for the collection recipe). Optional -- present only when verify_agent managed to compile+run+profile the ULT (does not necessarily track accepted/correctness.passed). Unlike roofline_pct/roi, this field IS meant for design_agent to read and reason about (see hw-profile-and-asm-analysis) -- impl_agent never sees it. The sub-fields below are a curated summary for fast cross-node diffing; `full_profile_path` links to the complete VTune column set (see hw_profile_full.schema.json) for deeper dives the summary can't answer. This is ALWAYS the WHOLE-KERNEL (all phases merged) profile; for a multi-phase candidate the per-phase profiles live in `phase_profiles` below -- `kernel` names what this merged row sampled.",
+      "additionalProperties": false,
+      "required": [
+        "full_profile_path"
+      ],
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["full", "stall_asm"],
+          "description": "The profiler_level this profile was collected at: stall_asm = stall sampling + asm only (no xve / memory counters)."
+        },
+        "kernel": {
+          "type": "string",
+          "description": "Which kernel this matrix sampled -- the exported entry-point symbol for the whole-kernel merged profile (e.g. 'tq_sdp_decode_paged_k3v4_mtp3'); per-phase entries in phase_profiles carry their own phase-specific kernel. Present so a later reader can always tell which kernel a given hw_profile/asm belongs to."
+        },
+        "full_profile_path": {
+          "type": "string",
+          "description": "Path to this node's complete VTune metric set + assembly summary (hw_profile_full.json in the verify scratch dir) -- every collected VTune column, including ones not curated into the inline hw_profile fields below. Read this when the curated summary below isn't enough to diagnose a specific stall/bandwidth/occupancy question."
+        },
+        "xve": {
+          "type": "object",
+          "description": "Xe Vector Engine occupancy/pipeline activity, from VTune's compute-extended characterization pass.",
+          "additionalProperties": false,
+          "properties": {
+            "active_pct": {
+              "type": "number"
+            },
+            "stalled_pct": {
+              "type": "number"
+            },
+            "idle_pct": {
+              "type": "number"
+            },
+            "occupancy_pct": {
+              "type": "number"
+            },
+            "alu0_active_pct": {
+              "type": "number"
+            },
+            "alu1_active_pct": {
+              "type": "number"
+            },
+            "xmx_active_pct": {
+              "type": "number"
+            },
+            "alu_xmx_overlap_pct": {
+              "type": "number",
+              "description": "% cycles ALU and XMX pipes were both active simultaneously (VTune's 'multiple pipes active' metric)."
+            }
+          }
+        },
+        "instructions": {
+          "type": "object",
+          "description": "Per-pipe instruction counts for the whole profiled run, from the compute-extended pass.",
+          "additionalProperties": false,
+          "properties": {
+            "alu0": {
+              "type": "integer"
+            },
+            "alu1": {
+              "type": "integer"
+            },
+            "xmx": {
+              "type": "integer"
+            },
+            "send": {
+              "type": "integer"
+            },
+            "control": {
+              "type": "integer"
+            }
+          }
+        },
+        "stalls": {
+          "type": "object",
+          "description": "Stall-reason percentages, manually normalized from the stall-sampling pass's raw Stall Count:* values (count / sum(all reasons except Active) * 100) -- see intel-gpu-vtune-profiling.",
+          "additionalProperties": false,
+          "properties": {
+            "instruction_fetch_pct": {
+              "type": "number"
+            },
+            "barrier_pct": {
+              "type": "number"
+            },
+            "sbid_pct": {
+              "type": "number"
+            },
+            "dist_or_acc_pct": {
+              "type": "number"
+            },
+            "send_pct": {
+              "type": "number"
+            },
+            "pipe_pct": {
+              "type": "number"
+            },
+            "control_pct": {
+              "type": "number"
+            }
+          }
+        },
+        "stalls_note": {
+          "type": "string",
+          "description": "Present only when the stall-sampling pass could not be collected (known VTune collect-finalize crash after the mandatory longer-run workaround + fresh-dir retries): the reason stalls is omitted. Accepted in place of stalls -- never fabricate stall numbers."
+        },
+        "memory": {
+          "type": "object",
+          "description": "GPU memory-hierarchy metrics (L3/SLM/LSC/DRAM), from the global-memory-accesses characterization pass.",
+          "additionalProperties": false,
+          "properties": {
+            "l3_hit_rate_pct": {
+              "type": "number"
+            },
+            "l3_bandwidth_gbs": {
+              "type": "number"
+            },
+            "slm_bandwidth_gbs": {
+              "type": "number"
+            },
+            "lsc_miss_ratio_pct": {
+              "type": "number"
+            },
+            "dram_bandwidth_gbs": {
+              "type": "number"
+            }
+          }
+        },
+        "asm": {
+          "type": "object",
+          "description": "Disassembled kernel ISA (via ocloc disasm on VTune's dumped zebin) summary.",
+          "additionalProperties": false,
+          "properties": {
+            "asm_path": {
+              "type": "string",
+              "description": "Path to the full disassembled .asm file, for design_agent to read directly if the summary counters aren't enough."
+            },
+            "dpas_count": {
+              "type": "integer"
+            },
+            "mov_count": {
+              "type": "integer"
+            },
+            "send_count": {
+              "type": "integer"
+            },
+            "spill_fill_detected": {
+              "type": "boolean"
+            },
+            "notes": {
+              "type": "string",
+              "description": "Free-text observations, e.g. DPAS density/{Atomic} chaining, that don't fit a counter."
+            }
+          }
+        }
+      }
+    },
+    "hw_profile_status": {
+      "type": "string",
+      "enum": ["collected", "unavailable", "failed", "skipped"],
+      "description": "Required on every verify result: what happened to this node's hardware profile. 'collected' = hw_profile is present. 'unavailable' = no profiler can collect on this run (director_agent's profiler_tools says so, or the probe you ran after sourcing oneAPI found none). 'failed' = a profiler is installed but this node's collection failed (non-zero RUN_RC, empty export, counters refused). 'skipped' = not attempted for a reason that is not a tool problem (correctness failed, the ULT never compiled, a sweep config that is not the reported best). Never omit it: a missing hw_profile with no status is indistinguishable from an agent that did not look."
+    },
+    "hw_profile_reason": {
+      "type": "string",
+      "description": "Required unless hw_profile_status is 'collected': the concrete reason -- the missing tool and how it was looked for (after `source setvars.sh`), the RUN_RC and the error line, or the skip reason. Shown in report.html."
+    },
+    "phase_profiles": {
+      "type": "array",
+      "description": "Only for multi-phase candidates (IMPL_RESULT.ult.phases non-empty): one entry per phase, split out of the SAME whole-kernel profile exe's VTune passes by kernel name (report -group-by=computing-task -- each __phase<i> symbol is its own row; no per-phase profile exe is built or profiled). The top-level hw_profile above stays the whole-kernel merged profile (the -group-by=gpu-stack row); these entries let design_agent tell WHICH phase owns the bottleneck, with each phase's own HW matrix, asm (from the same single zebin), and GPU-side per-instance latency (Computing Task:Average Time). Optional; may contain fewer entries than ult.phases if some phase's row failed to attribute -- never fabricated.",
+      "items": {
+        "type": "object",
+        "required": [
+          "phase",
+          "kernel",
+          "perf",
+          "hw_profile"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "type": "string",
+            "description": "Phase name from IMPL_RESULT.ult.phases[i].name, e.g. 'kv_walk_partials'."
+          },
+          "kernel": {
+            "type": "string",
+            "description": "The SYCL kernel class/symbol this entry's matrix sampled (e.g. 'Phase1TagSLM1V', 'FwhtQTag1V') -- the fact that says which kernel the hw_profile/asm below belongs to. Required for every entry."
+          },
+          "perf": {
+            "type": "object",
+            "required": [
+              "latency_ms",
+              "warmup",
+              "iters"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "latency_ms": {
+                "type": "number",
+                "description": "This phase's GPU-side per-instance latency from VTune's 'Computing Task:Average Time' on its computing-task row (sampled from the whole-kernel profile exe -- all phases ran in order each iteration, the report split them by kernel name; this is NOT the phase's contribution inside the full pipeline, since phases overlap/interleave differently when composed)."
+              },
+              "warmup": {
+                "const": 2
+              },
+              "iters": {
+                "type": "integer",
+                "minimum": 8,
+                "maximum": 1000
+              }
+            }
+          },
+          "hw_profile": {
+            "type": "object",
+            "description": "Curated per-phase VTune summary, SAME curated shape as the top-level hw_profile (xve/instructions/stalls/memory/asm), read from the computing-task row whose kernel == this phase's __phase<i> symbol (one row per phase from the whole-kernel profile exe's passes -- no phase-isolated exe involved).",
+            "additionalProperties": false,
+            "required": [
+              "full_profile_path"
+            ],
+            "properties": {
+              "full_profile_path": {
+                "type": "string",
+                "description": "Path to this phase's complete VTune metric set + assembly summary (per-phase hw_profile_full.json in the verify scratch dir)."
+              },
+              "xve": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "active_pct": {
+                    "type": "number"
+                  },
+                  "stalled_pct": {
+                    "type": "number"
+                  },
+                  "idle_pct": {
+                    "type": "number"
+                  },
+                  "occupancy_pct": {
+                    "type": "number"
+                  },
+                  "alu0_active_pct": {
+                    "type": "number"
+                  },
+                  "alu1_active_pct": {
+                    "type": "number"
+                  },
+                  "xmx_active_pct": {
+                    "type": "number"
+                  },
+                  "alu_xmx_overlap_pct": {
+                    "type": "number"
+                  }
+                }
+              },
+              "instructions": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "alu0": {
+                    "type": "integer"
+                  },
+                  "alu1": {
+                    "type": "integer"
+                  },
+                  "xmx": {
+                    "type": "integer"
+                  },
+                  "send": {
+                    "type": "integer"
+                  },
+                  "control": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "stalls": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "instruction_fetch_pct": {
+                    "type": "number"
+                  },
+                  "barrier_pct": {
+                    "type": "number"
+                  },
+                  "sbid_pct": {
+                    "type": "number"
+                  },
+                  "dist_or_acc_pct": {
+                    "type": "number"
+                  },
+                  "send_pct": {
+                    "type": "number"
+                  },
+                  "pipe_pct": {
+                    "type": "number"
+                  },
+                  "control_pct": {
+                    "type": "number"
+                  }
+                }
+              },
+              "memory": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "l3_hit_rate_pct": {
+                    "type": "number"
+                  },
+                  "l3_bandwidth_gbs": {
+                    "type": "number"
+                  },
+                  "slm_bandwidth_gbs": {
+                    "type": "number"
+                  },
+                  "lsc_miss_ratio_pct": {
+                    "type": "number"
+                  },
+                  "dram_bandwidth_gbs": {
+                    "type": "number"
+                  }
+                }
+              },
+              "asm": {
+                "type": "object",
+                "description": "Disassembled ISA summary for THIS phase's kernel (per-phase zebin dump).",
+                "additionalProperties": false,
+                "properties": {
+                  "asm_path": {
+                    "type": "string"
+                  },
+                  "dpas_count": {
+                    "type": "integer"
+                  },
+                  "mov_count": {
+                    "type": "integer"
+                  },
+                  "send_count": {
+                    "type": "integer"
+                  },
+                  "spill_fill_detected": {
+                    "type": "boolean"
+                  },
+                  "notes": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

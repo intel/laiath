@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP + SSD MoE offload (SMOE, pool=60%, alpha=0.35). Used by WL-14 (SMOE SSD expert offload throughput). per_wl_restart=true: each paired leg gets a fresh server. --ssd-moe-enable turns on the expert SSD pool + SMOE substitution (auto-sets LAIATH_SMOE_ENABLE=1). --ssd-pool-stats enables expert hit/miss counters (exposed in feature trace). clear_kv_cache=false: SSD expert cache persists across runs (only the first run creates it, subsequent runs reuse). --max-ctx 32768 gives WL-14's 5-turn growing-prefix shape enough headroom. Compare against standard Q4_K_M-RADIX-MTP profile (same WL-14 case, SSD offload disabled) for T2-T4 TPS delta. As of the SMOE flag consolidation, --ssd-moe-enable also implies the reusable-arena pipelined prefill (previously env-var-only via LAIATH_SMOE_PREFILL_ARENA=1 (no dedicated CLI flag), which this profile never set) -- server_args is unchanged, but this profile's behavior now changes to run with the prefill-arena pipeline enabled.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 1 --max-ctx 32768 --ssd-moe-enable --ssd-pool-stats",
+  "clear_kv_cache": false,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "SMoE",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

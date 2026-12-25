@@ -1,0 +1,20 @@
+
+*.bat text eol=crlf
+
+# Workflow scripts are invoked directly by the harness's Workflow() tool via
+# scriptPath. On a Windows checkout with the (very common) `core.autocrlf=true`
+# git config, .js files without an explicit eol attribute silently pick up
+# CRLF line endings on checkout even though the committed blob is LF -- and
+# the harness's script-content control-character validator rejects CRLF,
+# failing the call with "script contains control characters that would be
+# hidden in the approval dialog" regardless of permission mode (confirmed:
+# the same script content re-saved with LF-only line endings passes
+# immediately). Force LF unconditionally so this can't recur for any
+# Windows contributor/user, independent of their own autocrlf setting.
+*.js text eol=lf
+
+# Shell scripts are executed on Linux (locally or on a remote SSH target via
+# tools/ko_exec.sh); CRLF line endings break the shebang / cause `bad
+# interpreter` errors. Force LF unconditionally regardless of the
+# contributor's own autocrlf setting, same reasoning as the .js rule above.
+*.sh text eol=lf

@@ -1,0 +1,5 @@
+error: unknown `#[laiath_test]` key `bogus`; allowed keys: api, exe, feature, judgment, model, needs_gpu, platform, quant, status, suite, tier, wl
+ --> tests/ui/unknown_key.rs:6:93
+  |
+6 | #[laiath_test(wl = "WL-04", suite = "CI", tier = "T2", status = "active", needs_gpu = "no", bogus = "x")]
+  |                                                                                             ^^^^^

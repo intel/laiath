@@ -1,0 +1,287 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://laiath.local/schemas/feature-registry.schema.json",
+  "title": "LAIATH Feature Registry",
+  "description": "Schema for docs/features/feature-registry.yaml, the canonical machine-readable feature-status registry One row per (feature, optionally scoped by model+quant+workload). The registry is the declared source of truth for which features exist and what state they are in; `.laiath/scripts/validate_feature_registry.py` validates the registry against this shape (schema shape only; the retired Doctor collector's R1-R5 semantic checks are no longer run).",
+
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "last_reviewed", "features"],
+
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Registry schema version. Increment when a backward-incompatible shape change lands; the Doctor collector pins on this value."
+    },
+    "last_reviewed": {
+      "type": "string",
+      "format": "date",
+      "description": "ISO8601 date the registry was last human-reviewed end-to-end. Audit-self surfaces a meta-finding when this ages past the per-lens max_staleness for the features lens."
+    },
+    "generator_version": {
+      "type": "string",
+      "description": "Optional. Identifier of the tool that produced or last validated this file (e.g. 'laiath-audit-cli@v1'). Forward reference to the Doctor collector; not enforced."
+    },
+    "features": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/feature_row" }
+    }
+  },
+
+  "$defs": {
+    "claimed_delivery_level": {
+      "type": "string",
+      "enum": [
+        "proposed",
+        "specified",
+        "implemented",
+        "verified",
+        "benchmarked",
+        "production-ready",
+        "deprecated"
+      ],
+      "description": "Registry 7-value vocabulary for declared delivery progress. Distinct from feature-doc frontmatter 'status' (6-value) by design; see $defs.status_mapping for the canonical cross-walk the Doctor collector enforces."
+    },
+    "audit_status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "verified",
+        "mismatch",
+        "unverifiable"
+      ],
+      "description": "Audit-derived status. 'pending' until the Doctor collector has run; 'verified' when claimed_delivery_level is corroborated by evidence; 'mismatch' on R1-R5 conflict; 'unverifiable' when evidence is structurally absent (e.g. spec doc missing)."
+    },
+    "category": {
+      "type": "string",
+      "enum": ["performance", "memory"],
+      "description": "Reader-facing grouping of features. 'performance' covers latency/throughput features; 'memory' covers KV-cache, quantization, and capacity features."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["measured", "roofline", "projected"],
+      "description": "'measured' must cite a benchmark run JSON; 'roofline' must cite docs/models/<model>/roofline/<roofline>.md; 'projected' is registry-internal only and must not be presented as evidence."
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "quant", "workload"],
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Model identifier (e.g. 'Qwen3-8B', 'Qwen3.6-35B-A3B'). Use '*' as wildcard for 'all models'."
+        },
+        "quant": {
+          "type": "string",
+          "description": "Quantization label (e.g. 'BF16', 'Q5_K_M', 'Q4_K_M'). Use '*' as wildcard."
+        },
+        "workload": {
+          "type": "string",
+          "description": "Workload identifier (e.g. 'WL-04'). Use '*' as wildcard."
+        }
+      }
+    },
+    "magnitude": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "confidence"],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Magnitude value as a human-readable string (e.g. '~2x', '1.4-1.8x', '29%'). String, not number, because real claims are intervals or qualitative bands."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit the value refers to (e.g. 'decode_tok_per_s', 'ttft_ms', 'kv_memory_pct')."
+        },
+        "confidence": { "$ref": "#/$defs/confidence" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code_refs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative paths to source files implementing this feature."
+        },
+        "tests": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative test paths or 'path::test_name' identifiers."
+        },
+        "metrics": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Prometheus / /v1/stats metric identifiers (e.g. 'laiath_dflash_round_total')."
+        },
+        "log_markers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Test log marker names (e.g. 'dflash-done') matching the feature doc's section 3."
+        },
+        "benchmarks": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative paths to benchmark artifacts or roofline reports (docs/models/*/roofline/*.md, workloads/ci-profiles/*.json)."
+        },
+        "model_docs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative paths to per-model documentation supporting this feature."
+        }
+      }
+    },
+    "status_by_scope_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "claimed_delivery_level", "audit_status"],
+      "properties": {
+        "scope": { "$ref": "#/$defs/scope" },
+        "claimed_delivery_level": { "$ref": "#/$defs/claimed_delivery_level" },
+        "audit_status": { "$ref": "#/$defs/audit_status" }
+      }
+    },
+    "feature_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "feature_name",
+        "category",
+        "spec",
+        "owner",
+        "tracking_issue",
+        "claimed_delivery_level",
+        "audit_status",
+        "evidence",
+        "next_gate",
+        "last_audited"
+      ],
+      "properties": {
+        "feature_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "description": "Stable kebab-case slug. Must be unique within the registry; matches the feature-doc filename stem when a spec exists."
+        },
+        "feature_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable feature name."
+        },
+        "category": { "$ref": "#/$defs/category" },
+        "spec": {
+          "anyOf": [
+            { "type": "string", "pattern": "^docs/features/.+\\.md$" },
+            { "type": "null" }
+          ],
+          "description": "Path-based spec anchor under docs/features/. Null when no spec doc has been authored yet; the Doctor collector emits a row-level finding for null specs."
+        },
+        "owner": {
+          "anyOf": [
+            { "type": "string", "pattern": "^@[A-Za-z0-9_-]+$" },
+            { "type": "null" }
+          ],
+          "description": "GitHub @handle of the declared owner, or null if unassigned. Mirrors the file_ownership shape in project-map.overrides.md."
+        },
+        "tracking_issue": {
+          "anyOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "pattern": "^gh:\\d+$" },
+            { "type": "null" }
+          ],
+          "description": "GitHub issue number (int) for this repo, 'gh:N' string for cross-repo refs, or null if untracked."
+        },
+        "claimed_delivery_level": { "$ref": "#/$defs/claimed_delivery_level" },
+        "audit_status": { "$ref": "#/$defs/audit_status" },
+        "status_by_scope": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/status_by_scope_entry" },
+          "description": "Optional per-(model, quant, workload) status. Use when a feature ships on some scopes but not others (e.g. DFlash for Qwen3-8B but not Qwen3.6-A3B)."
+        },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "magnitude": { "$ref": "#/$defs/magnitude" },
+        "knowledge_refs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Freeform knowledge-article references, given as docs/ paths (the legacy K-NNN numeric-ID scheme is retired). Not validated against any index; useful only as breadcrumbs for human readers."
+        },
+        "next_gate": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ],
+          "description": "Short imperative describing the next gate to advance claimed_delivery_level (e.g. 'Author docs/features/<slug>.md', 'Land benchmark on WL-04')."
+        },
+        "known_gaps": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional list of declared gaps the audit should expect to see."
+        },
+        "last_audited": {
+          "anyOf": [
+            { "type": "string", "format": "date" },
+            { "type": "null" }
+          ],
+          "description": "Date the Doctor collector last validated this row, or null if never run."
+        }
+      }
+    },
+    "status_mapping": {
+      "description": "Canonical cross-walk between feature-doc frontmatter 'status' (6-value, see .laiath/templates/feature-doc-template.md) and registry claimed_delivery_level (7-value). By design, this schema declares the mapping as data; this mapping is declarative data: no collector currently enforces that each row's claimed_delivery_level is in the list keyed by the cited feature doc's status (the retired Doctor collector did). Not used as a JSON-Schema validator constraint here.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "DONE": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["implemented", "verified", "benchmarked", "production-ready"]
+        },
+        "IN_PROGRESS": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["specified", "implemented"]
+        },
+        "PLANNED": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["proposed", "specified"]
+        },
+        "DEFERRED": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["proposed"]
+        },
+        "BLOCKED": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["proposed", "specified", "implemented"]
+        },
+        "DEPRECATED": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/claimed_delivery_level" },
+          "const": ["deprecated"]
+        }
+      }
+    }
+  },
+
+  "allOf": [
+    {
+      "description": "When claimed_delivery_level is 'production-ready', evidence must carry at least one benchmark AND at least one of (metrics, log_markers). Belt-and-suspenders; primary enforcement is the Rust Doctor collector.",
+      "if": {
+        "properties": {
+          "features": {
+            "type": "array",
+            "items": {
+              "properties": { "claimed_delivery_level": { "const": "production-ready" } }
+            }
+          }
+        }
+      },
+      "then": true
+    }
+  ]
+}

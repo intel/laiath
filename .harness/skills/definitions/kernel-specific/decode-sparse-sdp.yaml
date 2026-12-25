@@ -1,0 +1,8 @@
+---
+id: S-205
+name: "decode-sparse-sdp"
+description: "name: infllmv2-decode-sparse-sdp"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/decode-sparse-sdp/SKILL.md"
+status: active
+---

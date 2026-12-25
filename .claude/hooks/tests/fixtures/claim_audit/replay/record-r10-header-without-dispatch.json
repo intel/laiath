@@ -1,0 +1,45 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "hook_gap",
+    null,
+    "s1:agent-r1",
+    {
+     "kind": "header_without_dispatch",
+     "slice": "S2",
+     "what": "c1 revision 1 round 1"
+    },
+    1100.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "l1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "record-r10-header-without-dispatch",
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "agent-r1",
+  "agent_type": "claim-reviewer",
+  "model": "claude-opus-4",
+  "prompt": "claim_ids: c1\nround: 1\n\n--- claim c1 revision 1 ---\nclaim: the cache is bounded\nevidence:\n- cmd:pytest -q",
+  "report": "### Claim ID: c1\n\n### Verdict\nCONFIRM\n\n### Reasoning\nbecause store.py:12 says so\n",
+  "session_id": "s1"
+ },
+ "title": "a round no dispatch opened"
+}

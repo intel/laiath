@@ -1,0 +1,71 @@
+{
+  "key": "gemma4_26b",
+  "scenario": "parallel",
+  "model_sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+  "gguf_file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+  "captured_at": "2026-12-01T02:29:51.587848+00:00",
+  "engine_commit": "e84691106",
+  "url_model_id": "gemma-4-26B-A4B-it-UD-Q4_K_M",
+  "prompt": "<|turn>system\n<|tool>declaration:f_add{description:<|\"|><|\"|>,parameters:{properties:{a:{type:<|\"|>INTEGER<|\"|>},b:{type:<|\"|>INTEGER<|\"|>}},required:[<|\"|>a<|\"|>,<|\"|>b<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><|tool>declaration:f_str{description:<|\"|><|\"|>,parameters:{properties:{p:{type:<|\"|>STRING<|\"|>}},required:[<|\"|>p<|\"|>],type:<|\"|>OBJECT<|\"|>}}<tool|><turn|>\n<|turn>user\nMake both calls now: f_add with a=2, b=40, and f_str with p=\"second\". Reply with the calls only.<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+  "prompt_note": "chat-template render of the request messages and tools; sent as chat messages with tool_choice none, so it is the exact model input",
+  "request_path": "/v1/chat/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_add",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "integer"
+            },
+            "b": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "f_str",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "p": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "p"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "<|tool_call>call:f_add{a:2,b:40}<tool_call|><|tool_call>call:f_str{p:<|\"|>second<|\"|>}<tool_call|>",
+  "raw_full": "<|tool_call>call:f_add{a:2,b:40}<tool_call|><|tool_call>call:f_str{p:<|\"|>second<|\"|>}<tool_call|>",
+  "expected_calls": [
+    {
+      "name": "f_add",
+      "arguments": {
+        "a": 2,
+        "b": 40
+      }
+    },
+    {
+      "name": "f_str",
+      "arguments": {
+        "p": "second"
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python gemma4 parser",
+  "attempts": 1
+}

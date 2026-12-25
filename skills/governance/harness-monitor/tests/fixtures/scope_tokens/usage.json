@@ -1,0 +1,132 @@
+{
+ "schema": "laiath.monitor-scope-tokens-fixture/v1",
+ "note": "billable = input + output + cache_create (cache_read excluded); rework = debug agents + plan/scope agents whose t0 is after the first implement t0 (aplanx1 straddles: starts before, ends after, not rework); MAIN usage and the unattributed telemetry request are listed at top level; WP7/WP12 hra and WP12b monitor tests reuse this file; expected token_efficiency = 1 - 2300/12700 = 0.8189",
+ "agents": [
+  {
+   "aid": "ascopex1",
+   "type": "scope",
+   "t_offset": 60,
+   "usage": [
+    {
+     "in": 1000,
+     "out": 500,
+     "cr": 90000,
+     "cc": 2000
+    }
+   ]
+  },
+  {
+   "aid": "aplanx1",
+   "type": "plan",
+   "t_offset": 100,
+   "dur": 200,
+   "usage": [
+    {
+     "in": 500,
+     "out": 500,
+     "cr": 1000,
+     "cc": 500
+    }
+   ]
+  },
+  {
+   "aid": "aimplx1",
+   "type": "implement",
+   "t_offset": 200,
+   "usage": [
+    {
+     "in": 200,
+     "out": 800,
+     "cr": 50000,
+     "cc": 1000
+    }
+   ]
+  },
+  {
+   "aid": "aplanx2",
+   "type": "plan",
+   "t_offset": 300,
+   "usage": [
+    {
+     "in": 200,
+     "out": 500,
+     "cr": 1000,
+     "cc": 500
+    }
+   ]
+  },
+  {
+   "aid": "aimplx2",
+   "type": "implement",
+   "t_offset": 350,
+   "usage": [
+    {
+     "in": 100,
+     "out": 300,
+     "cr": 1000,
+     "cc": 400
+    }
+   ]
+  },
+  {
+   "aid": "adbgx1",
+   "type": "debug",
+   "t_offset": 400,
+   "usage": [
+    {
+     "in": 100,
+     "out": 400,
+     "cr": 20000,
+     "cc": 500
+    },
+    {
+     "in": 50,
+     "out": 50,
+     "cr": 1,
+     "cc": 0
+    }
+   ]
+  },
+  {
+   "aid": "arunx1",
+   "type": "runner",
+   "t_offset": 450,
+   "usage": [
+    {
+     "in": 100,
+     "out": 200,
+     "cr": 500,
+     "cc": 300
+    }
+   ]
+  }
+ ],
+ "billable": {
+  "MAIN": 2000,
+  "ascopex1": 3500,
+  "aplanx1": 1500,
+  "aimplx1": 2000,
+  "aplanx2": 1200,
+  "aimplx2": 800,
+  "adbgx1": 1100,
+  "arunx1": 600
+ },
+ "token_efficiency": 0.8189,
+ "main": {
+  "usage": [
+   {
+    "in": 300,
+    "out": 700,
+    "cr": 1000,
+    "cc": 1000
+   }
+  ]
+ },
+ "unattributed_request": {
+  "in": 9000,
+  "out": 9000,
+  "cr": 0,
+  "cc": 9000
+ },
+ "rework_billable": 2300
+}

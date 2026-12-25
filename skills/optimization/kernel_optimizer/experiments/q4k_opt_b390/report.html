@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>q4k_opt_b390 (passes v1&ndash;v6 merged) — Design Loop tree + agent flow</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --border: #2a2f3a; --text: #e6e6e6; --muted: #9aa3b2;
+    --green: #3ddc84; --red: #ff5d5d; --orange: #ffb454; --gold: #ffd54a; --blue: #5aa9ff;
+    --stub: #55596b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; color: var(--muted); margin: 40px 0 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; font-size: 12px; color: var(--muted); }
+  .legend span.dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px;
+  }
+  .tree-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 8px; }
+  .tree-scroll svg { display: block; }
+  .node-box { fill: #1d2129; rx: 10; }
+  .node-title { fill: #fff; font-size: 14px; font-weight: 600; }
+  .node-sub { fill: var(--muted); font-size: 11px; }
+  .node-metric { font-size: 12.5px; font-weight: 600; }
+  .node-roi { font-size: 11px; font-weight: 600; }
+  .edge { stroke: #4a5164; stroke-width: 2; fill: none; }
+
+  .flow { display: flex; flex-direction: column; gap: 10px; }
+  .stage {
+    display: flex; align-items: flex-start; gap: 14px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px;
+  }
+  .stage .idx {
+    flex: 0 0 34px; height: 34px; border-radius: 50%; display:flex; align-items:center; justify-content:center;
+    font-weight: 700; font-size: 13px; background: #23283a; color: #fff;
+  }
+  .stage .body { flex: 1; }
+  .stage .agent { font-weight: 600; font-size: 13.5px; }
+  .stage .agent .role { color: var(--muted); font-weight: 400; font-size: 11.5px; margin-left: 6px;}
+  .stage .desc { color: #c9ced9; font-size: 12.5px; margin-top: 4px; line-height: 1.5; }
+  .stage.stub { opacity: 0.65; }
+  .stage.stub .idx { background: var(--stub); }
+  .stage.accept .idx { background: var(--green); color: #06210f; }
+  .stage.reject .idx { background: var(--orange); color: #2b1a00; }
+  .stage.fail .idx { background: var(--red); color: #2b0000; }
+  .stage.integrate .idx { background: var(--gold); color: #2b2000; }
+  .tag { display:inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 8px; vertical-align: middle;}
+  .tag.win { background: var(--gold); color: #2b2000; }
+  .tag.acc { background: var(--green); color: #06210f; }
+  .tag.rej { background: #3a3f4d; color: var(--orange); }
+  .tag.fail { background: #3a1f22; color: var(--red); }
+  .tag.sweep { background: #23324a; color: var(--blue); }
+  .loop-group {
+    border-left: 3px solid #2f3446; margin-left: 17px; padding-left: 20px; display:flex; flex-direction:column; gap:8px;
+  }
+  .loop-header { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin: 18px 0 4px 0; }
+  .mini-steps { display:flex; gap: 8px; margin-top: 6px; }
+  .mini-step { font-size: 10.5px; color: var(--muted); background:#20242f; border:1px solid var(--border); border-radius: 5px; padding: 2px 8px;}
+  footer { color: var(--muted); font-size: 11px; margin-top: 40px; text-align: center; }
+</style>
+</head>
+<body>
+
+<h1>q4k_opt_b390 (passes v1&ndash;v6 merged) — Design Loop tree-search report</h1>
+<div class="sub">16 tree nodes · 15 Design Loop attempts · winner: node 10 at 2.722x over baseline — integrated</div>
+
+
+<div class="card">
+  <div style="font-size:13px; color:var(--muted); margin-bottom:10px;">
+    This run was driven in 6 passes, each with its own <code>run_id</code> under
+    <code>workflow/.runs/</code>, all growing the same search tree. The tree below is the final
+    state (pass 6); the flow in section 2 is the concatenation of every pass, in order.
+  </div>
+  <table style="width:100%; border-collapse: collapse; font-size: 12px;">
+    <thead><tr style="text-align:left; color:var(--muted); border-bottom:1px solid var(--border);">
+      <th style="padding:6px 8px;">pass</th><th style="padding:6px 8px;">run_id</th>
+      <th style="padding:6px 8px;">what happened</th></tr></thead>
+    <tbody><tr><td style="padding:6px 8px; white-space:nowrap;">1</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_20260821</code></td><td style="padding:6px 8px;">Director accepted, benchmark built the Rust kernel ULT fresh, design_agent proposed node 1 (q4k decode-once M-fanout). The pass stopped before impl; nothing was kept.</td></tr><tr><td style="padding:6px 8px; white-space:nowrap;">2</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_v2</code></td><td style="padding:6px 8px;">Restart on the same contract (ULT cache hit). design_agent proposed node 1 again (multi-M decode-once fan-out); the pass stopped before impl.</td></tr><tr><td style="padding:6px 8px; white-space:nowrap;">3</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_v3</code></td><td style="padding:6px 8px;">First nodes built and verified: node 1 (DPAS m=8 rewrite, accepted) and node 2 (rejected). design_agent then proposed a backtrack to node 0 (scalar decode-once), which was not implemented in this pass -- the idea came back as node 9 in pass 5.</td></tr><tr><td style="padding:6px 8px; white-space:nowrap;">4</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_v4</code></td><td style="padding:6px 8px;">Continued the DPAS branch: nodes 3-7, until the attempt budget of 10 was spent (best: node 6, 1.91x).</td></tr><tr><td style="padding:6px 8px; white-space:nowrap;">5</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_v5</code></td><td style="padding:6px 8px;">Budget raised to 20. Node 8 closed the DPAS branch; node 9 backtracked to node 0 with the scalar decode-once kernel; node 10 reached 98.4% of roofline, confirmed by 3 roofline-ceiling rechecks (verify steps 12-14, omitted below).</td></tr><tr><td style="padding:6px 8px; white-space:nowrap;">6</td><td style="padding:6px 8px; white-space:nowrap;"><code>q4k_opt_b390_v6</code></td><td style="padding:6px 8px;">director_agent first refused the contract (meta.pipeline missing), accepted after the fix. exhaust_budget_pick_best: nodes 11-15 all branched off node 10 and none beat it; integration_agent wired node 10 into LAIATH.</td></tr></tbody>
+  </table>
+</div>
+
+<h2>1. Search tree (memory nodes)</h2>
+<div class="legend">
+  <span><span class="dot" style="background:var(--blue)"></span>root / baseline</span>
+  <span><span class="dot" style="background:var(--green)"></span>accepted (tree can branch from here)</span>
+  <span><span class="dot" style="background:var(--orange)"></span>verified but rejected (leaf, no branching)</span>
+  <span><span class="dot" style="background:var(--red)"></span>correctness failed (leaf)</span>
+  <span><span class="dot" style="background:var(--gold)"></span>winning / integrated node</span>
+</div>
+
+
+<div class="card">
+  <div style="font-size:13px; color:var(--muted);">
+    Roofline: <strong style="color:#fff;">memory-bound</strong>
+    · roofline_ms=0.1697
+    · ROI category: <strong style="color:#fff;">mem_bound</strong>
+    (a node's roofline_pct &gt;= 80% is <span style="color:#8b93a3">low ROI</span>,
+    &gt;= 65% is <span style="color:#eab308">mid ROI</span>,
+    below that is <span style="color:#22c55e">high ROI</span> — report-only, never shown to design_agent)
+  </div>
+</div>
+<div class="card">
+<div class="tree-scroll">
+<svg width="2550" height="1110" viewBox="0 0 2550 1110" xmlns="http://www.w3.org/2000/svg">
+  <g class="edge">
+<path class="edge" d="M 1123,202 C 1123,218 431,218 431,235"/>
+<path class="edge" d="M 1123,202 C 1123,218 1815,218 1815,235"/>
+<path class="edge" d="M 1815,377 C 1815,394 1815,394 1815,410"/>
+<path class="edge" d="M 1815,552 C 1815,568 1275,568 1275,585"/>
+<path class="edge" d="M 1815,552 C 1815,568 1545,568 1545,585"/>
+<path class="edge" d="M 1815,552 C 1815,568 1815,568 1815,585"/>
+<path class="edge" d="M 1815,552 C 1815,568 2085,568 2085,585"/>
+<path class="edge" d="M 1815,552 C 1815,568 2355,568 2355,585"/>
+<path class="edge" d="M 431,377 C 431,394 195,394 195,410"/>
+<path class="edge" d="M 431,377 C 431,394 668,394 668,410"/>
+<path class="edge" d="M 668,552 C 668,568 668,568 668,585"/>
+<path class="edge" d="M 668,727 C 668,744 465,744 465,760"/>
+<path class="edge" d="M 668,727 C 668,744 870,744 870,760"/>
+<path class="edge" d="M 870,902 C 870,918 735,918 735,935"/>
+<path class="edge" d="M 870,902 C 870,918 1005,918 1005,935"/>
+  </g>
+
+  <g transform="translate(1008,60)">
+    <rect class="node-box" width="230" height="142" stroke="#5aa9ff" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 0 — Baseline</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">original_baseline</tspan></text>
+    <text class="node-metric" x="14" y="70" fill="#5aa9ff">1.00x baseline</text>
+    
+  </g>
+
+  <g transform="translate(316,235)">
+    <rect class="node-box" width="230" height="142" stroke="#3ddc84" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 1 — accepted<tspan fill="#ff9d5c"> [MACRO]</tspan></text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">DPAS multi-row m=8 rewrite with</tspan><tspan x="14" dy="14">dequant-to-fp16-tile staging</tspan><tspan x="14" dy="14">(Usage-2, N_TILE=8 weight rows…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#3ddc84">1.81x baseline · 1.809x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">65.8% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(80,410)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 2</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">double-buffered</tspan><tspan x="14" dy="14">software-pipelined K-block</tspan><tspan x="14" dy="14">stream (prefetch depth 2) on th…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">1.62x baseline · 0.893x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#22c55e">58.8% of roofline (high ROI)</text>
+  </g>
+
+  <g transform="translate(552,410)">
+    <rect class="node-box" width="230" height="142" stroke="#3ddc84" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 3 — accepted<tspan fill="#ff9d5c"> [MACRO]</tspan></text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">SLM-staged shared input</tspan><tspan x="14" dy="14">activation on the DPAS m=8</tspan><tspan x="14" dy="14">kernel (b_tile sourced from SLM…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#3ddc84">1.81x baseline · 1.003x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">65.8% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(552,585)">
+    <rect class="node-box" width="230" height="142" stroke="#3ddc84" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 4 — accepted</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">publish-time fp16 b_tile staging</tspan><tspan x="14" dy="14">+ quarter-level gather-ahead on</tspan><tspan x="14" dy="14">the DPAS m=8 kernel (drop the…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#3ddc84">1.91x baseline · 1.051x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">69.2% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(350,760)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 5<tspan fill="#ff9d5c"> [MACRO]</tspan></text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">m=8-specialized DPAS tile:</tspan><tspan x="14" dy="14">M_TILE 16-&gt;8 (drop the hi/lo</tspan><tspan x="14" dy="14">lo-half -- one b_tile SLM gathe…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">1.80x baseline · 0.942x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">65.1% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(755,760)">
+    <rect class="node-box" width="230" height="142" stroke="#3ddc84" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 6 — accepted</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">m=8-specialized DPAS M_TILE</tspan><tspan x="14" dy="14">16-&gt;8 only: drop the discarded</tspan><tspan x="14" dy="14">b_tile lanes 8-15 gather + lo…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#3ddc84">1.91x baseline · 1.003x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">69.4% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(620,935)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 7</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">contiguous exec-16</tspan><tspan x="14" dy="14">duplicated-VNNI SLM publish +</tspan><tspan x="14" dy="14">per-quarter wide slm_block_load…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">1.74x baseline · 0.912x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#22c55e">63.3% of roofline (high ROI)</text>
+  </g>
+
+  <g transform="translate(890,935)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 8<tspan fill="#ff9d5c"> [MACRO]</tspan></text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">N_TILE 8-&gt;16 fat-thread retile</tspan><tspan x="14" dy="14">at large-GRF one-wave launch</tspan><tspan x="14" dy="14">(M_TILE=16 + exec-16 duplicated…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">0.82x baseline · 0.428x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#22c55e">29.6% of roofline (high ROI)</text>
+  </g>
+
+  <g transform="translate(1700,235)">
+    <rect class="node-box" width="230" height="142" stroke="#3ddc84" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 9 — accepted<tspan fill="#ff9d5c"> [MACRO]</tspan></text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">scalar decode-once with FMA m=8</tspan><tspan x="14" dy="14">fanout (dequant hoisted out of</tspan><tspan x="14" dy="14">the mi loop; fp32 weight tiles…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#3ddc84">2.05x baseline · 2.047x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#eab308">74.0% of roofline (mid ROI)</text>
+  </g>
+
+  <g transform="translate(1700,410)">
+    <rect class="node-box" width="230" height="142" stroke="#ffd54a" stroke-width="3.5"/>
+    <text class="node-title" x="14" y="24" fill="#ffd54a">Node 10 — WINNER</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">chunk-level load/compute</tspan><tspan x="14" dy="14">separation with one-chunk</tspan><tspan x="14" dy="14">issue-ahead on the scalar…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffd54a">2.72x baseline · 1.329x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">98.4% of roofline (low ROI)</text>
+  </g>
+
+  <g transform="translate(1160,585)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 11</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">barrier-free scalar decode-once</tspan><tspan x="14" dy="14">K-loop: remove the</tspan><tspan x="14" dy="14">kernel-internal barrier + SLM…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">2.71x baseline · 0.996x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">96.1% of roofline (low ROI)</text>
+  </g>
+
+  <g transform="translate(1430,585)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 12</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">metadata-hoist two-stream K-loop</tspan><tspan x="14" dy="14">on the scalar decode-once kernel</tspan><tspan x="14" dy="14">(d/dmin/scales preloaded out of…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">2.70x baseline · 0.990x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">95.6% of roofline (low ROI)</text>
+  </g>
+
+  <g transform="translate(1700,585)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 13</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">L1-cache-policy partition of the</tspan><tspan x="14" dy="14">two load classes on the scalar</tspan><tspan x="14" dy="14">decode-once K-loop (cached hint…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">2.65x baseline · 0.974x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">94.0% of roofline (low ROI)</text>
+  </g>
+
+  <g transform="translate(1970,585)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 14</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">launch-shape / per-thread-work</tspan><tspan x="14" dy="14">retile on the scalar decode-once</tspan><tspan x="14" dy="14">kernel (rows-per-thread 8-&gt;4…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">2.48x baseline · 0.909x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">87.8% of roofline (low ROI)</text>
+  </g>
+
+  <g transform="translate(2240,585)">
+    <rect class="node-box" width="230" height="142" stroke="#ffb454" stroke-width="2.5"/>
+    <text class="node-title" x="14" y="24" fill="#fff">Node 15</text>
+    <text class="node-sub" x="14" y="40"><tspan x="14" dy="0">footprint-neutral chunk-128</tspan><tspan x="14" dy="14">depth-2 issue-ahead on the</tspan><tspan x="14" dy="14">scalar decode-once K-loop (K_BL…</tspan></text>
+    <text class="node-metric" x="14" y="98" fill="#ffb454">2.48x baseline · 0.911x vs base</text>
+    <text class="node-roi" x="14" y="116" fill="#8b93a3">88.0% of roofline (low ROI)</text>
+  </g>
+</svg>
+</div>
+</div>
+
+<h2>2. Agent execution flow (in order run)</h2>
+<div class="flow">
+
+  <div class="stage stub">
+    <div class="idx">1</div>
+    <div class="body">
+      <div class="agent">director_agent <span class="role">Input Contract validation + HW check</span></div>
+      <div class="desc">Accepted. Input contract validated: kernel combination entry laiath_esimd_dequant_matvec_q4_k_soa_bf16in_m is a real kernel (defined at line 2638 of the baseline source esimd_dequant_matvec.cpp); tolerance cosine_sim 0.999 is well-formed and loose enough for a gemv-class op (the step-1.5 screen does not fire: 0.999 &lt; 0.99999, so it is not effectively bit-identical, leaving DPAS/reordered-reduction candidates legal);...</div>
+    </div>
+  </div>
+
+  <div class="stage stub">
+    <div class="idx">2</div>
+    <div class="body">
+      <div class="agent">benchmark_agent <span class="role">Benchmark</span></div>
+      <div class="desc">LAIATH pipeline, baseline kind=existing_kernel. Reproduce-ULT cache HIT: workflow/.ult_cache/dequant_matvec_q4_k_soa_bf16in_m/ existed and its recorded ffi_signature.json (unsafe extern &quot;C&quot; fn(d,dmin,scales,qs: *const u8, input: *const u16, output: *mut f32, nrows, ncols, m: i32) -&gt; i32) matches the source family (dequant.rs:80 extern declaration, ffi.h:378 LAIATH_API int...</div>
+    </div>
+  </div>
+
+  <div class="loop-header">Design Loop</div>
+  <div class="loop-group">
+
+    <div class="loop-header">Pass 3 &middot; q4k_opt_b390_v3</div>
+    <div class="stage accept">
+      <div class="idx">N1</div>
+      <div class="body">
+        <div class="agent">Node 1 <span class="tag acc">accepted</span><span class="role">base = node 0</span></div>
+        <div class="desc"><strong>design:</strong> Design Loop node 1: base_node_id=0 (the only node; baseline accepted at 1.0x, roi_guard null so no dead-on-best cap binds). Attempt tree is just the baseline, so this is a from-baseline structural bet, not a tweak. Decision: DPAS multi-row m=8 rewrite, fixed node, macro class. <strong>verify:</strong> verify_agent node 1 (fixed node; IMPL_RESULT.tunable_interface is empty so no sweep grid). Built impl's kernel_slot.cpp (DPAS multi-row m=8 rewrite of the Q4_K SOA bf16in GEMV) through the frozen golden ULT (device=ptl, grf=std per RUN_DIR/ult/manifest.json, framework/config sha256 match the golden manifest, slot sha256 b2884ecc matches impl's own manifest). Build clean: no spill warnings, ULT_BUILD_OK. Ran ult.exe at the canonical warmup=20/iters=800 (matches timing_convention.json).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (8 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N2</div>
+      <div class="body">
+        <div class="agent">Node 2 <span class="tag rej">rejected</span><span class="role">base = node 1</span></div>
+        <div class="desc"><strong>design:</strong> Node 1's DPAS m=8 rewrite won 1.81x (accepted, 65.9% roofline, tier mid) but its own measured profile shows the new wall is scoreboard latency, not bandwidth: sbid 67.5% of stalls, DRAM at 45% of peak, XMX at 10.7%. <strong>verify:</strong> Node 2 (fixed): double-buffered software-pipelined DPAS m=8 rewrite of node 1, compiled through the frozen golden ULT (build.bat ptl std, manifest hashes match golden run; framework sha 9989e82e... identical). Correctness FIRST: ULT_CORRECTNESS PASS max_rel_err=0.074587399 (matches impl self-check bit-for-bit; golden reference is ground truth).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (9 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="loop-header">Pass 4 &middot; q4k_opt_b390_v4</div>
+    <div class="stage accept">
+      <div class="idx">N3</div>
+      <div class="body">
+        <div class="agent">Node 3 <span class="tag acc">accepted</span><span class="role">base = node 1</span></div>
+        <div class="desc"><strong>design:</strong> Design Loop node 3 (budget 3/10, early phase): base_node_id=1 (best accepted, 1.809x, tier mid; roi_guard streak 0 -- cap does not bind, and tier-mid strategy keeps at least half of picks on the best branch). <strong>verify:</strong> Node 3 (SLM-staged input DPAS m=8, built on accepted node 1): correctness PASS (max_rel_err 0.074587399, tol 0.999 -- matches impl's self-check), optimized_ms 0.263688 at canonical warmup=20/iters=800 (ULT_RESULT verified against timing_convention.json). speedup_over_baseline 1.815 (baseline 0.4785), speedup_over_base 1.003 (node 1: 0.264472).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (6 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage accept">
+      <div class="idx">N4</div>
+      <div class="body">
+        <div class="agent">Node 4 <span class="tag acc">accepted</span><span class="role">base = node 3</span></div>
+        <div class="desc"><strong>design:</strong> Design Loop node 4 (budget 5/10 used, mid phase): base_node_id=3 (accepted, 1.8146x -- marginally the fastest node, tier mid; roi_guard streak 1 < 3, cap not binding; tier-mid strategy keeps at least half of picks on the best branch). <strong>verify:</strong> Node 4 (publish-time fp16 b_tile staging + quarter-level gather-ahead on the node-3 SLM-staged DPAS m=8 kernel): correctness PASS (max_rel_err 0.074587399, tol 0.999, golden ULT against frozen reference output -- matches impl's self-check and is bit-identical numerics to node 3 as designed). optimized_ms 0.250933 (median of 3 canonical runs 0.248165/0.254054/0.250933 at warmup=20/iters=800, ULT_RESULT verified against timing_convention.json; impl's own 0.25714 sits inside this spread).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (1 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N5</div>
+      <div class="body">
+        <div class="agent">Node 5 <span class="tag rej">rejected</span><span class="role">base = node 4</span></div>
+        <div class="desc"><strong>design:</strong> Design Loop node 5 (budget 6/10 used, mid phase 0.60): base_node_id=4 (best accepted, 1.9069x, tier mid; roi_guard best_base_attempts=0 < 3 -- cap not binding; tier-mid strategy keeps picks on the best branch). <strong>verify:</strong> Node 5 verify (M_TILE=8/N_TILE=16 DPAS retile, std GRF per golden manifest): built the frozen golden ULT (device=ptl, grf=std, kernel flavor) in verify_node5 scratch from impl's kernel_slot.cpp (slot_sha256 f1309254... matches impl's manifest exactly; clean build, no spill warnings, framework sha matches golden).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (12 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage accept">
+      <div class="idx">N6</div>
+      <div class="body">
+        <div class="agent">Node 6 <span class="tag acc">accepted</span><span class="role">base = node 4</span></div>
+        <div class="desc"><strong>design:</strong> STEP 12, node 6, budget 8/10 -> search_phase late (0.8): per the late-phase rule, micro lock-in on the best accepted node (node 4, 1.9069x) instead of any new macro. Base selection: node 4 is best; roi_guard.best_base_attempts=0 (below the 3-gate cap), best_tier mid -- keeping the best node as base is the mandated preference, and the round-trip rule has no ledger entry competing (ledger was empty; I create one for node 5's never-built LGRF package as promising_unfinished). <strong>verify:</strong> Node 6 verify (fixed node; tunable_interface empty). Built impl's kernel_slot.cpp (M_TILE=8 DPAS m=8 specialization of node 4) through the frozen golden ULT at ptl/std (manifest device=ptl grf=std), copied from impl_node6; build OK, no spill warnings. Correctness: ULT_CORRECTNESS PASS max_rel_err=0.072824844 tol=0.999 (matches impl's self-check 0.072824844 exactly -- deterministic kernel, independent confirmation).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (7 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N7</div>
+      <div class="body">
+        <div class="agent">Node 7 <span class="tag rej">rejected</span><span class="role">base = node 6</span></div>
+        <div class="desc"><strong>design:</strong> Final attempt (budget 9/10, search_phase=late, so micro lock-in on the best branch per the late-phase rule; a macro would need 2x budget units and only 1 remains). Base: node 6 (nominal best 1.9129x, parity-within-noise of node 4 but fresher profile). <strong>verify:</strong> Verified node 7 (fixed, candidate = impl's SLM publish + wide slm_block_load b_tile window DPAS structure, hash 1bbd161b). Built through the frozen golden ULT (ptl/std, canonical warmup=20/iters=800; printed counts match timing_convention.json). ULT_CORRECTNESS PASS on all 3 runs, max_rel_err=0.072824844 (tol 0.999) -- same value impl self-measured; golden gate is ground truth.</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (6 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="loop-header">Pass 5 &middot; q4k_opt_b390_v5</div>
+    <div class="stage reject">
+      <div class="idx">N8</div>
+      <div class="body">
+        <div class="agent">Node 8 <span class="tag rej">rejected</span><span class="role">base = node 6</span></div>
+        <div class="desc"><strong>design:</strong> Design Loop node 8 (v5, budget 10/20 used -> mid phase): base = node 6 (best accepted, 1.9129x, 0.2501 ms); the dead-on-best guard is non-binding (best_base_attempts=0). Tree read: all five load-path families on the DPAS branch are now measured (pipelining node 2 regressed, SLM sourcing node 3 +0.3%, fp16-publish+gather-ahead node 4 +5%, m-extent node 6 no-op, load-mechanism node 7 regressed), and the branch's hw_profile is uniform across them -- sbid~65% + dist_or_acc~14% over ~38% stalled,... <strong>verify:</strong> Node 8 (N_TILE=16/LGRF/WG=32 DPAS retile off node 6): built impl's kernel_slot.cpp via the frozen golden ULT build.bat at device=ptl grf=double (impl's exact build; manifest grf=double, no spills, slot sha matches impl's eb8f5e55). ULT_CORRECTNESS PASS max_rel_err=0.072824844 (bit-identical to node 6; correctness is NOT the problem).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (5 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage accept">
+      <div class="idx">N9</div>
+      <div class="body">
+        <div class="agent">Node 9 <span class="tag acc">accepted</span><span class="role">base = node 0</span></div>
+        <div class="desc"><strong>design:</strong> STEP 6 / node 9 (budget 12/20, mid phase). BASE NODE 0 -- deliberate structural backtrack: the DPAS branch (nodes 1-8) is measured-exhausted at a plateau far below its roofline. Best accepted node 6 (1.9129x, 69.4% roofline) is stalled 38% with sbid 65% + dist_or_acc 14% across 5+ orthogonal load-path families; the N_TILE=16 x GRF retile family just measured dead at BOTH GRF modes (node 8 verify: 'family-level dead end; design should branch elsewhere'); and the branch's one measured path to the... <strong>verify:</strong> Node 9 (scalar decode-once FMA m=8 fanout, base 0) verified PASS. Built impl's kernel_slot.cpp via the golden ULT (build.bat ptl std, same AOT target and GRF mode as the frozen manifest; canonical counts 20/800 matched timing_convention.json). Correctness: ULT_CORRECTNESS PASS max_rel_err=0.000465116 (contract tolerance cosine_sim 0.999; the framework's bf16-floored max_rel_err gate) -- independent confirmation of impl's self-check 0.000465.</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (8 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage integrate">
+      <div class="idx">N10</div>
+      <div class="body">
+        <div class="agent">Node 10 <span class="tag win">winner → integrated</span><span class="role">base = node 9</span></div>
+        <div class="desc"><strong>design:</strong> STEP 9 / node 10 (budget 14/20, mid phase 0.70). BASE NODE 9 -- the scalar decode-once branch, which is now the best accepted node (2.0473x, 0.2337 ms, 74% roofline, workflow_target_met=true, verified=true) and has exactly ONE attempt on it; the branch-exhaustion evidence bar and the mid-tier preference (best node or its direct children for at least half of picks) both point here. <strong>verify:</strong> Node 10 (chunk-level load/compute separation + one-chunk issue-ahead on the scalar decode-once branch, base 9) verified PASS. FIXED node (node file node_type=fixed; design explicitly deferred a sweep -- 'a sweep can follow if verify confirms the family lands'). Built impl's kernel_slot.cpp via the golden ULT (build.bat ptl std, same AOT target/GRF as the frozen manifest; canonical counts 20/800 matched timing_convention.json; no build spill warning).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (3 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="loop-header">Pass 6 &middot; q4k_opt_b390_v6</div>
+    <div class="stage reject">
+      <div class="idx">N11</div>
+      <div class="body">
+        <div class="agent">Node 11 <span class="tag rej">rejected</span><span class="role">base = node 10</span></div>
+        <div class="desc"><strong>design:</strong> Tree: the DPAS branch (nodes 1-8) plateaued at ~0.25 ms (node 6, 1.91x) behind an sbid/dist_or_acc wall that survived 5 orthogonal families; its only faster structure (single-fp16, 0.2021 ms) is numerically forbidden by this run's gate. <strong>verify:</strong> Sweep over tunable_interface (PREFETCH x VL). VL=256 family all PASS (max_rel_err 0.005908419, finite output): P=0 0.176597, P=1 0.179138, P=2 0.176762 (medians of 6-7 canonical runs) -- parity with node 10 (0.9955x) as impl predicted; the barrier-free delta landed (barrier_pct 0.0 vs node 10's 11.48, SLM 0 GB/s) but did not recover wall-clock (kernel at 96.1% roofline, sbid 65.7% dominates).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (2 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N12</div>
+      <div class="body">
+        <div class="agent">Node 12 <span class="tag rej">rejected</span><span class="role">base = node 10</span></div>
+        <div class="desc"><strong>design:</strong> Tree read: the DPAS branch (nodes 1-8) plateaued at ~0.25 ms (node 6, 1.91x) behind an sbid/dist_or_acc wall that survived 5 orthogonal load-path families and a verified dead-end retile (node 8, N_TILE=16 at BOTH GRF modes, 2.33x regression, ledgered with 'do not retry'); its only faster structure (single-fp16, 0.2021 ms) is forbidden by this run's numeric gate (max_rel_err 5.31). <strong>verify:</strong> SWEEP node 12 (metadata-hoist two-stream K-loop, HOIST grid {10,5,2,1}). Grid chosen by verify over impl's tunable_interface: HOIST = compile-time template parameter of submit_q4_k_soa_bf16in_m_metahoist<4,256,2,8,10,1,HOIST>; legal values at N_CHUNKS=10 are {1,2,5,10} (N_CHUNKS%HOIST==0; design_agent's '5/10/20' mention is not legal at N_CHUNKS=10 -- HOIST=20 fails the static_assert, and N_CHUNKS=20 would read past the 20 blocks/row).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (3 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N13</div>
+      <div class="body">
+        <div class="agent">Node 13 <span class="tag rej">rejected</span><span class="role">base = node 10</span></div>
+        <div class="desc"><strong>design:</strong> Tree read: the DPAS branch (nodes 1-8) plateaued at ~0.25 ms (node 6, 1.91x) behind an sbid/dist_or_acc wall that survived 5 orthogonal load-path families and a verified dead-end retile (node 8, N_TILE=16 at BOTH GRF modes, 2.33x regression, ledgered 'do not retry'); its only faster structure (single-fp16, 0.2021 ms) is forbidden by this run's numeric gate (max_rel_err 5.31). <strong>verify:</strong> Sweep over cache_policy {0,1,2,3} (Q4K_CACHE_MODE compile-time macro on node 13's L1-cache-policy partition of node 10's scalar decode-once K-loop; grid chosen per impl's tunable_interface note). All four configs built clean (golden ULT build.bat ptl/std, manifest device=ptl grf=std flavor=kernel) and ALL PASS correctness, bit-identical max_rel_err 0.000465116 (the run's best, same as nodes 9-12).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (2 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N14</div>
+      <div class="body">
+        <div class="agent">Node 14 <span class="tag rej">rejected</span><span class="role">base = node 10</span></div>
+        <div class="desc"><strong>design:</strong> Tree read: the DPAS branch (nodes 1-8) plateaued at ~0.25 ms (node 6, 1.91x) behind an sbid/dist_or_acc wall that survived 5 orthogonal load-path families and a verified dead-end retile (node 8, N_TILE=16 at BOTH GRF modes, 2.33x regression, ledgered 'do not retry'); its only faster structure (single-fp16, 0.2021 ms) is forbidden by this run's numeric gate (max_rel_err 5.31). <strong>verify:</strong> Sweep over the launch-shape retile (node 14, base node 10): 9-config grid I chose over tunable_interface (rows_per_thread x workgroup_size x chunk_size). ALL cells pass correctness with node 10's exact numeric signature (max_rel_err 0.000465116) EXCEPT WS=128 (kernel launch fails at runtime -- SYCL ESIMD WG cap of 64 work-items, so the kernel never runs and the zeroed output measures max_rel_err 1.0; impl attributed it to cross-core SLM, the real cause is the WG-size cap) and RPT=2 which passes...</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (10 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+    <div class="stage reject">
+      <div class="idx">N15</div>
+      <div class="body">
+        <div class="agent">Node 15 <span class="tag rej">rejected</span><span class="role">base = node 10</span></div>
+        <div class="desc"><strong>design:</strong> Final attempt (19/20 budget, node 15). The run has converged: node 10 (scalar decode-once, 2.7217x, 0.1758 ms) sits at 98.4% of a mem-bound roofline with every load-path family under it measured-closed (node 11 issue-ahead sweep / barrier removal: parity; node 12 metadata hoist: parity; node 13 cache policy: regress; node 14 launch retile: regress) and the DPAS branch (nodes 1-8) ledgered dead-end with a 42%-behind plateau whose only faster structure is forbidden by the numeric gate. <strong>verify:</strong> Sweep grid VL {128,256} x PREFETCH {0,1,2} on node-15 slot. VL=128 cells all PASS (max_rel_err 0.000465116, node-10 signature); best config_2 (VL=128, PREFETCH=2, shipped default) median 0.192949 ms over 8 runs (impl self-measured 0.1917 -- within ~0.6%).</div>
+        <div class="mini-steps"><span class="mini-step">design_agent</span><span class="mini-step">impl_agent (4 builds)</span><span class="mini-step">verify_agent</span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="stage integrate">
+    <div class="idx">I</div>
+    <div class="body">
+      <div class="agent">integration_agent <span class="role">wires + commits the winning candidate</span></div>
+      <div class="desc">Integrated. VERIFY_RESULT.verified=true, speedup_over_baseline=2.7217 (target 2.0): the exhaust_budget_pick_best winner (q4k_opt_b390_v5 node 10, scalar decode-once FMA m=8 fanout with chunk-level load batching + one-chunk qs issue-ahead, 0.175807 ms / 98.39% roofline) was wired into the LAIATH tree named by the contract (LR=<WORK_DIR>/LAIATH_main_8/laiath).</div>
+    </div>
+  </div>
+</div>
+
+<h2>3. Structural-direction ledger</h2>
+
+<div class="card">
+  <div style="font-size:13px; color:var(--muted); margin-bottom:12px;">
+    Structural-direction ledger: regressed-but-structurally-promising MACRO nodes design_agent
+    flagged for protection/revival (see structural-direction-management/SKILL.md). 'validated' is
+    driver-determined (workflow_target_met); all other statuses are design_agent's own judgment.
+  </div>
+  <table style="width:100%; border-collapse: collapse; font-size: 12px;">
+    <thead>
+      <tr style="text-align:left; color:var(--muted); border-bottom:1px solid var(--border);">
+        <th style="padding:6px 8px;">node</th>
+        <th style="padding:6px 8px;">status</th>
+        <th style="padding:6px 8px;">direction</th>
+        <th style="padding:6px 8px;">hw signal diff</th>
+        <th style="padding:6px 8px;">next action hint</th>
+        <th style="padding:6px 8px;">budget granted/cap</th>
+        <th style="padding:6px 8px;">last touched</th>
+      </tr>
+    </thead>
+    <tbody>
+    <tr>
+      <td>8</td>
+      <td><span style="color:#3ddc84; font-weight:600;">validated</span></td>
+      <td>Node 8&#x27;s N_TILE=16 + large-GRF + WG=32 retile off node 6 (the completion of node 5&#x27;s never-as-built package, with the GRF-flag build gate actually verified this time) regressed 2.33x (0.5838 vs 0.2501 ms) and is a MEASURED family-level dead end: node 5 (std GRF 0.575/0.585) + node 8 (double GRF 0.582-0.587) bracket the N_TILE=16 cell at both GRF modes; the retile&#x27;s premises all failed on the profile -- send instructions 263.5M vs node 6&#x27;s 97.8M (2.7x MORE: IGC rematerializes the 15.7 MB qs stream per quarter at 16 weight rows), occupancy collapsed 69-&gt;37.9%, XMX volume unchanged (128.1M vs 128.6M, the retile moved no MAC work), sbid rose to 74.2%.</td>
+      <td>sbid_pct 65.3 (node 6) -&gt; 74.2 (node 8) with dist_or_acc 13.9 -&gt; 22.2 while dram dropped 49.6 -&gt; 31.6 GB/s and xmx_active 11.7 -&gt; 6.4%: the fat-thread retile lengthened the per-thread operand chain (doubled a_tile staging + qs rematerialization) instead of shortening it; send_count doubling with identical XMX proves the volume shift went the wrong way.</td>
+      <td>Do NOT retry the N_TILE=16 retile on this shape at either GRF mode (both measured ~0.58 ms). If the DPAS branch is revisited after the scalar branch measures, the only untried levers are hi/lo independent-accumulator interleaving (breaks dist_or_acc serialization) and K_BLK=128 staging inside an LGRF build; the single-fp16 collapse stays forbidden by this run&#x27;s numeric gate (max_rel_err 5.31).</td>
+      <td>2.0 / 8.0</td>
+      <td>9</td>
+    </tr></tbody>
+  </table>
+</div>
+<footer>Generated by workflow/tools/generate_report.py from a merge of the 6 passes' workflow/.runs/&lt;run_id&gt;/ directories (memory/ from the final pass, trace/ concatenated in pass order)</footer>
+
+</body>
+</html>

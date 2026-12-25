@@ -1,0 +1,8 @@
+---
+id: S-219
+name: "intel-esimd-topk-runtime"
+description: "name: intel-esimd-topk-runtime"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-topk-runtime/SKILL.md"
+status: active
+---

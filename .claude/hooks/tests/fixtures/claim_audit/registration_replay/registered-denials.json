@@ -1,0 +1,106 @@
+{
+ "note": "Shape of the seven recorded registered denials (main-thread callers): the denial text and its id map lines. Labels and ids here are representative of the recorded shape.",
+ "cases": [
+  {
+   "case": "registered-denial-1",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\ncache-bounded -> c1 (REGISTERED)",
+   "id_map": [
+    [
+     "cache-bounded",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-2",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\na -> c1 (REGISTERED)\nb -> c2 (REGISTERED)",
+   "id_map": [
+    [
+     "a",
+     "c1"
+    ],
+    [
+     "b",
+     "c2"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-3",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\nx -> c3 (REGISTERED)\ny -> c4 (REGISTERED)\nz -> c5 (REGISTERED)",
+   "id_map": [
+    [
+     "x",
+     "c3"
+    ],
+    [
+     "y",
+     "c4"
+    ],
+    [
+     "z",
+     "c5"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-4",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\nm -> c1 (REGISTERED)",
+   "id_map": [
+    [
+     "m",
+     "c1"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-5",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\nn -> c2 (REGISTERED)\no -> c3 (REGISTERED)",
+   "id_map": [
+    [
+     "n",
+     "c2"
+    ],
+    [
+     "o",
+     "c3"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-6",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\np -> c6 (REGISTERED)",
+   "id_map": [
+    [
+     "p",
+     "c6"
+    ]
+   ]
+  },
+  {
+   "case": "registered-denial-7",
+   "caller": "main",
+   "deny_text": "the claims are registered, but this call did not dispatch them because the hook could not replace the prompt of the call. dispatch each claim by its id from the id map below: write yourself a fenced json block with the array [{\"claim_id\": \"<id>\"}, ...], then the claim blocks, one empty line apart (id map lines are ignored), as the dispatcher's task prompt.\nq -> c1 (REGISTERED)\nr -> c2 (REGISTERED)\ns -> c3 (REGISTERED)",
+   "id_map": [
+    [
+     "q",
+     "c1"
+    ],
+    [
+     "r",
+     "c2"
+    ],
+    [
+     "s",
+     "c3"
+    ]
+   ]
+  }
+ ]
+}

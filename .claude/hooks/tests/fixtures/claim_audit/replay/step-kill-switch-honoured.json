@@ -1,0 +1,119 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "flag_off",
+    null,
+    null,
+    {
+     "slice": "S4",
+     "source": "env",
+     "value": "S4:99999"
+    },
+    null
+   ]
+  ],
+  "system": null,
+  "text": ""
+ },
+ "kind": "step",
+ "ks": [
+  true,
+  "env",
+  [
+   [
+    "flag_off",
+    {
+     "slice": "S4",
+     "source": "env",
+     "value": "S4:99999"
+    },
+    [
+     "S4",
+     "S4:99999"
+    ]
+   ]
+  ]
+ ],
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  }
+ ],
+ "name": "step-kill-switch-honoured",
+ "now": 1100.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "do the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

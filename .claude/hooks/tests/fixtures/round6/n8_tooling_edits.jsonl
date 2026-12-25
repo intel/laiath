@@ -1,0 +1,4 @@
+{"comment": "# ANONYMIZED from newtest8/x/71b3f693-b279-41eb-97c5-a8ac325afbed/subagents/agent-ae1b9b6a7e4ec57dc.jsonl:61,66,75 (heredoc bodies replaced by <body>)"}
+{"line": 61, "name": "Bash", "agent_type": "implement", "input": {"command": "cd /work/laiath/.laiath/scripts; python3 - <<'EOF'\np='gpu_env_probe.sh'\n<body>\nEOF"}}
+{"line": 66, "name": "Bash", "agent_type": "implement", "input": {"command": "cd /work/laiath/.laiath/scripts; python3 - <<'EOF'\np='tests/_test_validation_status.py'\n<body>\nEOF"}}
+{"line": 75, "name": "Bash", "agent_type": "implement", "input": {"command": "cd /work/laiath/.laiath/scripts; python3 - <<'EOF'\np='tests/_test_validation_status.py'\n<body>\nEOF"}}

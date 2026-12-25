@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "envelope.schema.json",
+  "title": "Inter-agent envelope",
+  "description": "Every JSON file passed between agents in the fixed workflow uses exactly this top-level shape. `meta` is deterministic/structured and is the only field the orchestration script is allowed to branch on. `description` is the producing agent's free-text narrative/analysis and is never used for control flow.",
+  "type": "object",
+  "required": ["envelope_version", "agent", "run_id", "step", "meta", "description"],
+  "additionalProperties": false,
+  "properties": {
+    "envelope_version": { "const": "1.0" },
+    "agent": {
+      "type": "string",
+      "description": "Name of the agent that produced this envelope, e.g. 'director_agent'."
+    },
+    "run_id": {
+      "type": "string",
+      "description": "Identifier shared by every envelope in one workflow run; matches the traces/<run_id>/ directory."
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic sequence number of this agent invocation within the run."
+    },
+    "meta": {
+      "type": "object",
+      "description": "Agent-specific structured payload. See the per-contract schemas (input_contract.schema.json, output_contract.schema.json, director_result.schema.json, benchmark_result.schema.json, design_result.schema.json, verify_result.schema.json) for what this must contain for a given agent."
+    },
+    "description": {
+      "type": "string",
+      "description": "Free-text upstream analysis/narrative. May be empty but must be present."
+    }
+  }
+}

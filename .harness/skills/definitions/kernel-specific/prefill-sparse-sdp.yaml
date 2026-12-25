@@ -1,0 +1,8 @@
+---
+id: S-209
+name: "prefill-sparse-sdp"
+description: "name: infllmv2-prefill-sparse-sdp"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/infllmv2-sparse-attention/prefill-sparse-sdp/SKILL.md"
+status: active
+---

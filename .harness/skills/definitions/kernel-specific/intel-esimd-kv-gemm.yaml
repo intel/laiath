@@ -1,0 +1,8 @@
+---
+id: S-213
+name: "intel-esimd-kv-gemm"
+description: "name: intel-esimd-kv-gemm"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-kv-gemm/SKILL.md"
+status: active
+---

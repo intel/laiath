@@ -1,0 +1,8 @@
+---
+id: S-303
+name: "intel-gpu-vtune-profiling"
+description: "name: intel-gpu-vtune-profiling"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/intel-gpu-vtune-profiling/SKILL.md"
+status: active
+---

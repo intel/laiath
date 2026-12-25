@@ -1,0 +1,25 @@
+---
+id: S-534
+name: "laiath-evidence-standard"
+description: "Evidence quality gate for any LAIATH K-article, SKILL, or PR description citing upstream PRs, research papers, or measured numbers. Requires 10 fields per PR citation, 7 fields per paper, 6 fields per measured number. Rejects generic motivations ('bugfix', 'optimization'), missing code excerpts, and unanchored benchmark numbers."
+domain: meta
+scope:
+  read:
+    - "skills/**/*.md"
+    - "skills/governance/laiath-evidence-standard.md"
+  write:
+    - "skills/**/*.md"
+prerequisites:
+  knowledge:
+    - "docs/architecture/authoritative-architecture.md"
+    - "docs/harness/post-task-enforcement.md"
+  tools: []
+tags:
+  - evidence-quality
+  - citation
+  - pr-review
+  - knowledge-authoring
+  - meta
+status: active
+source: "skills/governance/laiath-evidence-standard.md"
+---

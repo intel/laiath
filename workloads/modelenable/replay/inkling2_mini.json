@@ -1,0 +1,43 @@
+[
+ {
+  "name": "chat",
+  "system_head": "Transcript chat. You answer questions about the reference text below, briefly.",
+  "system_file": "prompts/gate_probe_passage.txt",
+  "max_tokens": 2048,
+  "turns": [
+   {"append": [{"role": "user", "content": "Summarise the reference text in two sentences."}]},
+   {"append": [{"role": "user", "content": "Which trade did the first settlers practice?"}]},
+   {"append": [{"role": "user", "content": "Answer with one word: what did the water ask back?"}]}
+  ]
+ },
+ {
+  "name": "tool",
+  "system_head": "Transcript tool. You may call tools; use a tool result when one is given. The reference text below is background.",
+  "system_file": "prompts/gate_probe_passage.txt",
+  "max_tokens": 2048,
+  "tools": [
+   {"type": "function", "function": {"name": "get_weather", "description": "Current weather of a city",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
+  ],
+  "turns": [
+   {"append": [
+     {"role": "user", "content": "What is the weather in Oslo right now?"},
+     {"role": "assistant", "content": "", "tool_calls": [
+       {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Oslo\"}"}}]},
+     {"role": "tool", "tool_call_id": "call_1", "content": "{\"temp_c\": 4, \"sky\": \"rain\"}"}]},
+   {"append": [{"role": "user", "content": "Should I carry an umbrella? One sentence."}]},
+   {"append": [{"role": "user", "content": "Which city was the weather for?"}]}
+  ]
+ },
+ {
+  "name": "thinking",
+  "system_head": "Transcript thinking. Think before answering questions about the reference text below.",
+  "system_file": "prompts/gate_probe_passage.txt",
+  "enable_thinking": true,
+  "max_tokens": 2048,
+  "turns": [
+   {"append": [{"role": "user", "content": "Why did the first settlers build on stilts? Answer in one sentence."}]},
+   {"append": [{"role": "user", "content": "And what did they trade for salt and iron? Answer in one sentence."}]}
+  ]
+ }
+]

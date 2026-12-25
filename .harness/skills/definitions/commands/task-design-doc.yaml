@@ -1,0 +1,24 @@
+---
+id: S-518
+name: "task-design-doc"
+description: "Generate HLD / LLD / SAS / current-status design doc for a completed task — emits a single workspace file at .laiath/tasks/<task>/design-doc.md (co-located per HLD §2.1)"
+domain: commands
+scope:
+  read:
+    - ".laiath/tasks/**/*.md"
+  write:
+    - ".laiath/tasks/**/design-doc.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python3 .laiath/scripts/task.py design-scaffold <task>"
+tags:
+  - "commands"
+  - "design-doc"
+  - "knowledge-capture"
+  - "hld-lld-sas"
+  - "post-task"
+status: active
+source: ".claude/commands/laiath/task-design-doc.md"
+---

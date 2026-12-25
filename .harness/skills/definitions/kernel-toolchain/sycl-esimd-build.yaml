@@ -1,0 +1,8 @@
+---
+id: S-306
+name: "sycl-esimd-build"
+description: "name: sycl-esimd-build"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/sycl-esimd-build/SKILL.md"
+status: active
+---

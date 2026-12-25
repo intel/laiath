@@ -1,0 +1,24 @@
+---
+id: S-509
+name: "code-review"
+description: "Architecture-compliance code review — cites docs/architecture/authoritative-architecture.md §7 change checklist, flags layering violations"
+domain: commands
+scope:
+  read:
+    - "**/*.rs"
+  write:
+    []
+prerequisites:
+  knowledge:
+    - "docs/architecture/authoritative-architecture.md"
+    - "K-002 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "cargo clippy"
+tags:
+  - "commands"
+  - "code-review"
+  - "architecture"
+  - "compliance"
+status: active
+source: ".claude/commands/laiath/code-review.md"
+---

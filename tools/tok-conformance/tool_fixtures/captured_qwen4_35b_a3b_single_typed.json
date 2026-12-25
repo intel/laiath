@@ -1,0 +1,70 @@
+{
+  "key": "qwen4_35b_a3b",
+  "scenario": "single_typed",
+  "model_sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+  "gguf_file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+  "captured_at": "2026-12-05T09:49:58.219697+00:00",
+  "engine_commit": "engine_src:dadff845d731dcab6a71fbaa6290cad020f8ea24d236ac64a3b3cb373582bf3d",
+  "url_model_id": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002",
+  "prompt": "<|im_start|>system\nReasoning effort is set to off.\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"f_all\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"metric\": {\"type\": \"boolean\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}, \"tags\": {\"type\": \"array\"}}, \"required\": [\"city\", \"days\", \"metric\", \"unit\", \"tags\"]}}}\n</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\nCall f_all with city=Berlin, days=3, metric=true, unit=celsius, tags=[\"a\",\"b\"]. Reply with the call only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+  "prompt_note": "raw_prompt: the prompt field is the exact model input",
+  "request_path": "/v1/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_all",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            },
+            "days": {
+              "type": "integer"
+            },
+            "metric": {
+              "type": "boolean"
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "celsius",
+                "fahrenheit"
+              ]
+            },
+            "tags": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "city",
+            "days",
+            "metric",
+            "unit",
+            "tags"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "I'll make the function call with the specified parameters.<tool_call>\n<function=f_all>\n<parameter=city>\nBerlin\n</parameter>\n<parameter=days>\n3\n</parameter>\n<parameter=metric>\nTrue\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n<parameter=tags>\n[\"a\", \"b\"]\n</parameter>\n</function>\n</tool_call>",
+  "raw_full": "I'll make the function call with the specified parameters.<tool_call>\n<function=f_all>\n<parameter=city>\nBerlin\n</parameter>\n<parameter=days>\n3\n</parameter>\n<parameter=metric>\nTrue\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n<parameter=tags>\n[\"a\", \"b\"]\n</parameter>\n</function>\n</tool_call>",
+  "expected_calls": [
+    {
+      "name": "f_all",
+      "arguments": {
+        "city": "Berlin",
+        "days": 3,
+        "metric": true,
+        "unit": "celsius",
+        "tags": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python native-format parser",
+  "attempts": 1
+}

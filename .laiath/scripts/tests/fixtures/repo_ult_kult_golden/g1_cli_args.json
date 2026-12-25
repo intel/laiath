@@ -1,0 +1,66 @@
+{
+ "calls": [
+  "bash -lc '[ -f /opt/intel/oneapi/setvars.sh ] && . /opt/intel/oneapi/setvars.sh >/dev/null 2>&1; \ncd /r/t || { echo '\"'\"'KULT-STAMP STAMP-MISSING'\"'\"'; exit 0; }\necho \"KULT-STAMP $(cat .synced_commit 2>/dev/null || echo STAMP-MISSING)\"\necho \"KULT-SHIP $(cat .synced_ship 2>/dev/null)\"\necho \"KULT-GPU $(sycl-ls 2>/dev/null | grep -c -E level_zero:gpu)\"\nfor t in icpx cargo; do if command -v \"$t\" >/dev/null 2>&1; then echo \"KULT-TOOL $t ok\"; else echo \"KULT-TOOL $t absent\"; fi; done\nfor f in laiath/crates/laiath-kernels/tests/*_ult.rs laiath/crates/laiath-kernels/tests/*_test.rs; do [ -f \"$f\" ] && basename \"$f\" .rs; done | sort -u | sed '\"'\"'s/^/KULT-TARGET /'\"'\"'\n'",
+  "ROOT=\"${LAIATH_REMOTE_JOB_ROOT:-$HOME/.cache/laiath-jobs}\"\nID=kult-aaaaaaaaaaaa-a_ult\nKEY=65092a921a8b97bf7fe754e047b2eb792d3ebdbe40812c502e0a8c31062c4204\nREQ=auto\nmkdir -p \"$ROOT\" || exit 1\nD=\"$ROOT/$ID\"\nlaiath_pid_is_job() {\n  kill -0 \"$1\" 2>/dev/null || return 1\n  if [ -r \"/proc/$1/cmdline\" ]; then\n    tr '\\0' ' ' < \"/proc/$1/cmdline\" 2>/dev/null | grep -qF -- \"$2/run.sh\" || return 1\n  fi\n  return 0\n}\nlaiath_desc() {\n  ps -ef 2>/dev/null | awk -v r=\"$1\" 'NR>1{pp[$2]=$3} END{f[r]=1; c=1; while(c){c=0; for(p in pp) if(!(p in f) && (pp[p] in f)){f[p]=1; c=1}} for(p in f) if(p!=r) print p}'\n}\nlaiath_kill_job() {\n  _d=\"$1\"; _id=\"$2\"\n  _b=$(cat \"$_d/backend\" 2>/dev/null); _p=$(cat \"$_d/pid\" 2>/dev/null)\n  case \"$_b\" in\n    systemd) systemctl --user stop \"laiath-job-$_id\" >/dev/null 2>&1 ;;\n    tmux) tmux kill-session -t \"laiath-job-$_id\" >/dev/null 2>&1 ;;\n  esac\n  if [ -n \"$_p\" ] && laiath_pid_is_job \"$_p\" \"$_d\"; then\n    _k=$(laiath_desc \"$_p\")\n    kill -TERM -- \"-$_p\" 2>/dev/null || kill -TERM \"$_p\" 2>/dev/null\n    for _c in $_k; do kill -TERM \"$_c\" 2>/dev/null; done\n    _i=0\n    while [ \"$_i\" -lt 50 ]; do\n      _a=0\n      for _c in \"$_p\" $_k; do kill -0 \"$_c\" 2>/dev/null && _a=1; done\n      [ \"$_a\" = 0 ] && break\n      sleep 0.1; _i=$((_i+1))\n    done\n    if kill -0 \"$_p\" 2>/dev/null; then\n      kill -KILL -- \"-$_p\" 2>/dev/null || kill -KILL \"$_p\" 2>/dev/null\n    fi\n    for _c in $_k; do kill -0 \"$_c\" 2>/dev/null && kill -KILL \"$_c\" 2>/dev/null; done\n  fi\n  return 0\n}\nalive() { _p=$(cat \"$1/pid\" 2>/dev/null); [ -n \"$_p\" ] && laiath_pid_is_job \"$_p\" \"$1\"; }\nmove_aside() {\n  _e=$(date +%s); _n=0; _t=\"$ROOT/$ID.prev-$_e\"\n  while [ -e \"$_t\" ]; do _n=$((_n+1)); _t=\"$ROOT/$ID.prev-$_e-$_n\"; done\n  mv \"$D\" \"$_t\" || { echo \"REMOTE-JOB start-failed id=$ID backend=none reason=move-aside\"; exit 1; }\n}\nSTATE=new\nif [ -d \"$D\" ]; then\n  OLDKEY=$(cat \"$D/key\" 2>/dev/null)\n  if [ \"$OLDKEY\" != \"$KEY\" ]; then\n    if alive \"$D\" && [ ! -e \"$D/result\" ]; then laiath_kill_job \"$D\" \"$ID\"; fi\n    OLD12=$(printf %s \"$OLDKEY\" | cut -c1-12)\n    move_aside\n    echo \"REMOTE-JOB superseded id=$ID old_key=${OLD12:-none} new_key=$(printf %s \"$KEY\" | cut -c1-12)\"\n  elif [ -e \"$D/result\" ]; then STATE=finished\n  elif alive \"$D\"; then STATE=attached\n  else move_aside\n  fi\nfi\nif [ \"$STATE\" != new ]; then\n  EL=\n  if [ \"$STATE\" = attached ]; then\n    S0=$(cat \"$D/started\" 2>/dev/null); case \"$S0\" in ''|*[!0-9]*) S0=$(date +%s) ;; esac; S0=$((10#$S0))\n    E=$(( $(date +%s) - S0 )); [ \"$E\" -lt 0 ] && E=0\n    EL=\" elapsed=$E\"\n  fi\n  echo \"REMOTE-JOB $STATE id=$ID backend=$(cat \"$D/backend\" 2>/dev/null)$EL dir=$D\"\n  exit 0\nfi\nmkdir -p \"$D\" || exit 1\nprintf %s \"$KEY\" > \"$D/key\"\nprintf %s WyAtZiAvb3B0L2ludGVsL29uZWFwaS9zZXR2YXJzLnNoIF0gJiYgLiAvb3B0L2ludGVsL29uZWFwaS9zZXR2YXJzLnNoID4vZGV2L251bGwgMj4mMTsgcHl0aG9uMyAuLi8ubGFpYXRoL3NjcmlwdHMvcGVyX3Rlc3RfcnVuLnB5IHJ1biAtLWtpbmQgY2FyZ28gLS0gY2FyZ28gdGVzdCAtLW5vLWZhaWwtZmFzdCAtcCBsYWlhdGgta2VybmVscyAtLWZlYXR1cmVzIHN5Y2wgLS10ZXN0IGFfdWx0IC0tIHQxIC0tZXhhY3QgLS10ZXN0LXRocmVhZHM9MQo= | base64 -d > \"$D/job.sh\"\nprintf %s IyEvYmluL2Jhc2gKRD0iJChjZCAiJChkaXJuYW1lICIkMCIpIiAmJiBwd2QpIgpjZCAiJEQiIHx8IGV4aXQgMQplY2hvICQkID4gcGlkCmRhdGUgKyVzID4gc3RhcnRlZAouIC4vZW52IDI+L2Rldi9udWxsCmlmIGNkIC9yL3QvbGFpYXRoIDI+L2Rldi9udWxsOyB0aGVuCiAgYmFzaCAtbCAiJEQvam9iLnNoIiA+ICIkRC9sb2ciIDI+JjEgPCAvZGV2L251bGwKICByYz0kPwplbHNlCiAgZWNobyAicmVtb3RlX2pvYjogY2QgZmFpbGVkOiAvci90L2xhaWF0aCIgPiAiJEQvbG9nIgogIHJjPTEKZmkKcHJpbnRmICdyYz0lc1xubG9nPSVzXG5lbmQ9JXNcbicgIiRyYyIgIiREL2xvZyIgIiQoZGF0ZSArJXMpIiA+ICIkRC9yZXN1bHQudG1wIiAmJiBtdiAiJEQvcmVzdWx0LnRtcCIgIiREL3Jlc3VsdCIK | base64 -d > \"$D/run.sh\"\nexport -p > \"$D/env\"\n: > \"$D/log\"\nB=\"$REQ\"\nif [ \"$B\" = auto ]; then B=\"${LAIATH_REMOTE_JOB_BACKEND:-auto}\"; fi\nif [ \"$B\" = auto ]; then\n  if systemd-run --user --quiet true >/dev/null 2>&1 && [ \"$(loginctl show-user \"${USER:-$(id -un)}\" -p Linger --value 2>/dev/null)\" = yes ]; then B=systemd\n  elif command -v tmux >/dev/null 2>&1 && tmux -V >/dev/null 2>&1; then B=tmux\n  else B=nohup\n  fi\nfi\nprintf %s \"$B\" > \"$D/backend\"\ncase \"$B\" in\n  systemd)\n    systemd-run --user --collect --quiet --unit=\"laiath-job-$ID\" bash \"$D/run.sh\" </dev/null >/dev/null 2>&1 || { echo \"REMOTE-JOB start-failed id=$ID backend=$B\"; exit 1; } ;;\n  tmux)\n    tmux new-session -d -s \"laiath-job-$ID\" \"bash $(printf %q \"$D/run.sh\")\" </dev/null >/dev/null 2>&1 || { echo \"REMOTE-JOB start-failed id=$ID backend=$B\"; exit 1; } ;;\n  *)\n    B=nohup\n    if command -v setsid >/dev/null 2>&1; then\n      nohup setsid bash \"$D/run.sh\" </dev/null >/dev/null 2>&1 &\n    else\n      nohup bash \"$D/run.sh\" </dev/null >/dev/null 2>&1 &\n    fi ;;\nesac\n_i=0\nwhile [ \"$_i\" -lt 50 ] && [ ! -s \"$D/pid\" ]; do sleep 0.1; _i=$((_i+1)); done\necho \"REMOTE-JOB started id=$ID backend=$B dir=$D\"\n",
+  "D=\"${LAIATH_REMOTE_JOB_ROOT:-$HOME/.cache/laiath-jobs}\"/kult-aaaaaaaaaaaa-a_ult\nlaiath_pid_is_job() {\n  kill -0 \"$1\" 2>/dev/null || return 1\n  if [ -r \"/proc/$1/cmdline\" ]; then\n    tr '\\0' ' ' < \"/proc/$1/cmdline\" 2>/dev/null | grep -qF -- \"$2/run.sh\" || return 1\n  fi\n  return 0\n}\nOFF=0\nif [ ! -d \"$D\" ]; then echo \"@@NODIR\"; exit 0; fi\nP=$(cat \"$D/pid\" 2>/dev/null); ALIVE=0\nif [ -n \"$P\" ] && laiath_pid_is_job \"$P\" \"$D\"; then ALIVE=1; fi\nHAVE=0; RES=\nif [ -f \"$D/result\" ]; then HAVE=1; RES=$(tr '\\n' ' ' < \"$D/result\"); fi\nSIZE=$(wc -c < \"$D/log\" 2>/dev/null | tr -d ' '); SIZE=${SIZE:-0}\nN=0; if [ \"$SIZE\" -gt \"$OFF\" ]; then N=$((SIZE-OFF)); fi\necho \"@@ALIVE $ALIVE\"\necho \"@@HAVE $HAVE\"\nif [ \"$HAVE\" = 1 ]; then echo \"@@RESULT $RES\"; fi\necho \"@@NEXT $((OFF+N))\"\necho \"@@LOG $N\"\nif [ \"$N\" -gt 0 ]; then tail -c +$((OFF+1)) \"$D/log\" | head -c \"$N\"; fi\nif [ \"$HAVE\" = 1 ]; then mv \"$D/result\" \"$D/result.consumed\"; fi\n",
+  "cat '/r/t/.synced_commit' 2>/dev/null || echo STAMP-MISSING; echo \"SHIP-ID $(cat '/r/t/.synced_ship' 2>/dev/null)\""
+ ],
+ "job_cmd": "[ -f /opt/intel/oneapi/setvars.sh ] && . /opt/intel/oneapi/setvars.sh >/dev/null 2>&1; python3 ../.laiath/scripts/per_test_run.py run --kind cargo -- cargo test --no-fail-fast -p laiath-kernels --features sycl --test a_ult -- t1 --exact --test-threads=1\n",
+ "kult_log": "SYNCED aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nEXEC cd '/r/t' && true\nKULT-STAMP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nKULT-SHIP\nKULT-GPU 1\nKULT-TOOL icpx ok\nKULT-TOOL cargo ok\nKULT-TARGET a_ult\nPER-TEST a::b PASS\nPER-TEST-SUMMARY total=3 pass=3 fail=0 skip=0 self_skip=0 verdict=PASS failing=-\n",
+ "log_cb": [
+  "SYNCED aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "EXEC cd '/r/t' && true",
+  "KULT-STAMP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "KULT-SHIP",
+  "KULT-GPU 1",
+  "KULT-TOOL icpx ok",
+  "KULT-TOOL cargo ok",
+  "KULT-TARGET a_ult",
+  "PER-TEST a::b PASS",
+  "PER-TEST-SUMMARY total=3 pass=3 fail=0 skip=0 self_skip=0 verdict=PASS failing=-"
+ ],
+ "result": {
+  "gpu": "yes",
+  "kult": {
+   "counts": {
+    "fail": 0,
+    "pass": 3,
+    "self_skip": 0,
+    "skip": 0,
+    "total": 3
+   },
+   "exit": 0,
+   "failed_tests": [],
+   "log": "<ws>/logs/kult.log",
+   "quarantined_tests": [],
+   "reason": "",
+   "result": "pass",
+   "wall_s": 0
+  }
+ },
+ "sync_seen": [
+  [
+   "sync.sh",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "true"
+  ]
+ ],
+ "timeouts": [
+  [
+   true,
+   180.0
+  ],
+  [
+   false,
+   null
+  ],
+  [
+   false,
+   null
+  ],
+  [
+   false,
+   null
+  ]
+ ]
+}

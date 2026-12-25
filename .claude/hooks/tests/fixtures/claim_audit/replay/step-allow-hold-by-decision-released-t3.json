@@ -1,0 +1,216 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "orphaned",
+    "c1",
+    "s1:a1",
+    {
+     "cause": "fix-unregistered"
+    },
+    2860
+   ],
+   [
+    "hold_expired",
+    "c1",
+    "s1:a1",
+    {
+     "cause": "t3",
+     "type": "implement"
+    },
+    2861
+   ],
+   [
+    "gate_released",
+    "c1",
+    "s1:a1",
+    {
+     "type": "implement"
+    },
+    2861
+   ]
+  ],
+  "system": null,
+  "text": ""
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1,
+   "claim_id": "c900",
+   "data": {
+    "claim_kind": "other",
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c900",
+    "text": "text of c900"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 2,
+   "claim_id": "c900",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 3,
+   "claim_id": "c900",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 4,
+   "claim_id": "c900",
+   "data": {
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "CONFIRM"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1060,
+   "claim_id": "c1",
+   "data": {
+    "accepted_risk": false,
+    "chosen": "hold-step",
+    "containment": "isolated",
+    "downstream_type": "implement",
+    "forced": false,
+    "options": [],
+    "rec_hash": "aaaaaaaaaaaaaaaa",
+    "revisit": "later",
+    "winner": "hold-step"
+   },
+   "kind": "decision",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1061,
+   "claim_id": "c1",
+   "data": {
+    "source": "decision",
+    "type": "implement"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "step-allow-hold-by-decision-released-t3",
+ "now": 2864.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "claim_ids: c900\ndo the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

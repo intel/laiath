@@ -1,0 +1,5 @@
+RUN 0 prefill_tokens=7679 prefill_ms=3364.0 prefill_tok_s=2282.7 t_end=1796025573.945
+RUN 1 prefill_tokens=7679 prefill_ms=2988.0 prefill_tok_s=2569.9 t_end=1796025576.971
+RUN 2 prefill_tokens=7679 prefill_ms=3248.0 prefill_tok_s=2364.2 t_end=1796025580.269
+RUN 3 prefill_tokens=7679 prefill_ms=3355.0 prefill_tok_s=2288.8 t_end=1796025583.699
+RUN 4 prefill_tokens=7679 prefill_ms=3359.0 prefill_tok_s=2286.1 t_end=1796025587.132

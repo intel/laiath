@@ -1,0 +1,142 @@
+{
+ "nemotron_shaped": {
+  "ar_decode": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/config.rs:637"
+  },
+  "batched_decode": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine/src/state.rs:4709"
+  },
+  "cascaded_decode": {
+   "state": "n/a",
+   "evidence": "engine: planned, not implemented"
+  },
+  "chunk_prefill": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-runtime/src/scheduler.rs:653"
+  },
+  "completions_api": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/server.rs:376"
+  },
+  "logprobs": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/protocol/openai/handler.rs:159"
+  },
+  "long_context": {
+   "state": "include",
+   "evidence": "gguf: nemotron_h_moe.context_length=262144"
+  },
+  "max_concurrency": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+  },
+  "moe_expert_offload": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/weights.rs:1380"
+  },
+  "mtp_spec": {
+   "state": "n/a",
+   "evidence": "gguf: no mtp_spec signal"
+  },
+  "radix_cache": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+  },
+  "scheduler": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-runtime/src/scheduler.rs:334"
+  },
+  "streaming": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/protocol/openai/handler.rs:211"
+  },
+  "thinking": {
+   "state": "include",
+   "evidence": "gguf: tokens <think> and </think> in tokenizer.ggml.tokens"
+  },
+  "tool_calling": {
+   "state": "include",
+   "evidence": "gguf: token <tool_call> in tokenizer.ggml.tokens"
+  },
+  "turboquant_kv": {
+   "state": "excluded",
+   "evidence": "opt-in: not requested; engine:laiath/crates/laiath-api/src/bin/laiath-api.rs:kv_cache_dtype"
+  },
+  "vision": {
+   "state": "n/a",
+   "evidence": "gguf: no vision signal"
+  }
+ },
+ "dense_vision_mtp": {
+  "ar_decode": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/config.rs:637"
+  },
+  "batched_decode": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine/src/state.rs:4709"
+  },
+  "cascaded_decode": {
+   "state": "n/a",
+   "evidence": "engine: planned, not implemented"
+  },
+  "chunk_prefill": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-runtime/src/scheduler.rs:653"
+  },
+  "completions_api": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/server.rs:376"
+  },
+  "logprobs": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/protocol/openai/handler.rs:159"
+  },
+  "long_context": {
+   "state": "include",
+   "evidence": "gguf: densevl.context_length=131072"
+  },
+  "max_concurrency": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+  },
+  "moe_expert_offload": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/weights.rs:1380"
+  },
+  "mtp_spec": {
+   "state": "include",
+   "evidence": "gguf: densevl.nextn_predict_layers=1"
+  },
+  "radix_cache": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs:23"
+  },
+  "scheduler": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-runtime/src/scheduler.rs:334"
+  },
+  "streaming": {
+   "state": "include",
+   "evidence": "engine:laiath/crates/laiath-api/src/protocol/openai/handler.rs:211"
+  },
+  "thinking": {
+   "state": "include",
+   "evidence": "gguf: tokens <think> and </think> in tokenizer.ggml.tokens"
+  },
+  "tool_calling": {
+   "state": "include",
+   "evidence": "gguf: tokenizer.chat_template contains tool_call"
+  },
+  "turboquant_kv": {
+   "state": "excluded",
+   "evidence": "opt-in: not requested; engine:laiath/crates/laiath-api/src/bin/laiath-api.rs:kv_cache_dtype"
+  },
+  "vision": {
+   "state": "include",
+   "evidence": "gguf: tensor mm.0.weight"
+  }
+ }
+}

@@ -1,0 +1,8 @@
+---
+id: S-227
+name: "xe2-esimd-gemm"
+description: "description: This skill should be used when writing, optimizing, benchmarking, or debugging high-per"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/esimd-fp16-gemm/SKILL.md"
+status: active
+---

@@ -1,0 +1,12 @@
+{
+  "_comment": "MiniCPM-V-4.7-35B-A3B text-only (GDN/FA hybrid), AR-only 1K/8K/32K perf sweep. --no-mtp is belt-and-braces only: this GGUF ships no NextN tensors, so there is no MTP head to disable (plan.md F3). --max-concurrent 1 is the standing ModelEnable config, not a per-model tuning choice. Weights are 21.17 GB vs the Qwen3.6-35B-A3B incumbent's ~12 GB (plan.md F9), so no reduced-slot/chunk override is added here without a measured reason. per_wl_restart=true for cold-start isolation, matching the other AR-only profiles.",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "MiniCPM-V-4.7",
+  "report_model": "minicpm-v47",
+  "report_group": "AR",
+  "gguf": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "MiniCPM-V-4_7-35B-A3B-Q4_K_M"
+}

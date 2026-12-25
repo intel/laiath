@@ -1,0 +1,129 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "step_hold",
+  "rows": [
+   [
+    "step_denied",
+    "c1",
+    "s1:main",
+    {
+     "blockers": [
+      "c1"
+     ],
+     "caller": "main",
+     "kind": "step_hold",
+     "standing": false,
+     "type": "implement"
+    },
+    1100.0
+   ]
+  ],
+  "system": null,
+  "text": "claim-step-gate: denied (step_hold) — a claim of this session that gates this dispatch is not closed, so a dispatch to this agent type is held.\nNEXT: get the claim closed first: record a decision for it at your next stop, or wait for its audit to end in PASS; a reversible hold also ends by itself, after 3 stop blocks of the main thread or 1800 seconds, whichever comes first.\nSTOP: a denied call is not retried unchanged; correct it as NEXT says, or report the blocked work to your parent or the user.\nDETAIL: dispatch to implement: 1 blocking claim(s) hold it; filter: none (no claim file): every claim of this session\nc1 (FAIL, quorum, reversible)"
+ },
+ "kind": "step",
+ "ledger": [
+  {
+   "at": 1000,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "implement",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1001,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1002,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1003,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:a1"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "blockers": [
+     "c1"
+    ],
+    "caller": "main",
+    "standing": false,
+    "type": "implement"
+   },
+   "kind": "step_denied",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1050,
+   "claim_id": "c1",
+   "data": {
+    "source": "deny",
+    "type": "implement"
+   },
+   "kind": "hold_opened_step",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "step-deny-repeat-hold-exists",
+ "now": 1100.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "session_id": "s1",
+  "tool_input": {
+   "prompt": "do the work",
+   "subagent_type": "implement"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01"
+ },
+ "prove": "main:Agent,subagent:Agent",
+ "tool": "Agent"
+}

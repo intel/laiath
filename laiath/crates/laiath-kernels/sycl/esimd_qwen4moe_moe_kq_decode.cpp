@@ -1,0 +1,570 @@
+// Copyright (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+// qwen4moe decode MoE block of a Q4_K gate/up, Q5_K down, Q8_0 shared-expert layer (layers 8-31) in THREE
+// launches (kernel_optimizer run q4m_s1perf_moe_r1, node 2, tuned on the PTL 12XE iGPU; std GRF; previous
+// body: run q4m_s1p_moe_kq_decode_r1 node 1). Qwen4Moe only.
+// Replaces, at m = 1, the K-quant chain of forward/qwen4moe_moe.rs moe_kquant (f32 -> bf16 copy ->
+// laiath_esimd_matvec_bf16 router -> laiath_top_k_softmax -> laiath_moe_fused_int4 -> bf16 -> f32 copy).
+// m > 1, prefill and the Q5_K gate/up layers keep that chain.
+//   L1 (ESIMD, K-split WGs, fixed-order SLM reduce): group 0: shexp gate_inp dot + sigmoid -> ssc, and
+//                            publishes xr = bf16(x) as f32 | router WGs: bf16 router logits (256 rows, f32 accum)
+//                            | shexp gate+up Q8_0 + swiglu -> sha[512]. The last router WG to arrive (integer
+//                            arrival ticket) runs the exact top-8 + softmax and publishes idx/wgt.
+//   L2 (ESIMD, K-split over the 8 Q4_K blocks, all loads up front, fixed-order SLM reduce): routed Q4_K
+//                            gate/up swiglu for 8 x 512 rows -> act.
+//   L3 (ESIMD, 2048 threads): per output row: Q5_K down for the 8 experts, fixed j-order combine,
+//                            + sigmoid(gsh.x) * Q8_0 shexp down. One writer per element.
+// Top-8 = 8 argmax rounds over the logits, ties -> lowest index (the chain's heap keeps the earlier index);
+// softmax over the 8 selected logits. A round with no logit > -inf (NaN / -inf router input) selects
+// expert 0, never an out-of-range id. Every operand is bf16(x) (RNE), as the chain's x_bf16. f32
+// intermediates: the chain's bf16 rounding of the routed sum is not reproduced (contract allows it).
+// Q5_K down reads the legacy (verbatim) qh layout only: the caller refuses LAIATH_Q5K_SHUFFLE.
+// Fixed-order reductions; the only atomic is an integer ticket counter (no float atomics): deterministic
+// run to run. The ticket counter is a 64 B device allocation per (context, device), reset by launch 2.
+// Weights are read in place:
+// router gate_inp_bf16 (u16 [256 * 2048]), Q4_K SOA planes (weights.rs convert_moe_q4k_to_soa; block
+// (e * 512 + r) * 8 + b: d fp16, dmin fp16, scales 12 B, qs 128 B), Q5_K SOA planes (block (e * 2048 + r) * 2
+// + b: d, dmin, scales 12 B, qh 32 B legacy, qs 128 B), Q8_0 SOA (scales fp16 [rows * cols/32], values int8
+// [rows * cols]).
+//
+// Layouts: x f32 [2048]; shexp_gate_inp f32 [2048]; out f32 [2048].
+// Scratch (caller-owned, device): logits f32 [256], idx i32 [8], wgt f32 [8], act f32 [8 * 512],
+// sha f32 [512], ssc f32 [1], xr f32 [2048]; no zeroing needed (every element is written before it is read).
+// Only hidden 2048, ffn 512, n_experts 256, k 8; any other shape, a null pointer or a misaligned
+// pointer returns -4 without launching. -1/-2/-3 SYCL / std / foreign exception.
+#pragma clang fp contract(off) reassociate(off)
+#include <sycl/sycl.hpp>
+#include <sycl/ext/intel/esimd.hpp>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <mutex>
+#include "ffi.h"
+#include "exec_ctx.h"
+
+extern sycl::queue& get_queue();
+
+namespace q4m_moe_kq {
+
+using namespace sycl::ext::intel::esimd;
+
+constexpr int HIDDEN = 2048, FFN = 512, NEXP = 256, TOPK = 8;
+
+ESIMD_INLINE float esimd_exp1(float v) {
+    simd<float, 8> t(v);
+    simd<float, 8> r = exp(t);
+    return r[0];
+}
+
+// RNE round of f32 to bf16 precision (result kept as f32); NaN stays NaN.
+template <int N>
+ESIMD_INLINE simd<float, N> bf16r(simd<float, N> v) {
+    simd<uint32_t, N> u = v.template bit_cast_view<uint32_t>();
+    simd<uint32_t, N> r = (u + (((u >> 16) & 1u) + 0x7fffu)) & 0xffff0000u;
+    simd_mask<N> isnan = (u & 0x7fffffffu) > 0x7f800000u;
+    r.merge(u, isnan);
+    simd<float, N> o = r.template bit_cast_view<float>();
+    return o;
+}
+
+// ============================ launch 1 (K-split, fixed-order SLM reduce) ============================
+// Tunables (compile-time macros, defaults below):
+//   KSPLIT_ROUTER    threads per bf16 router row (2048 cols split into contiguous K slices)
+//   KSPLIT_SHEXP     threads per Q8_0 shared-expert gate/up row pair (slices aligned to the 32-col block grid)
+//   ROWS_PER_WG      router rows per work-group; WG size = ROWS_PER_WG * KSPLIT_ROUTER threads
+//   GATE_INP_THREADS threads of the single gate_inp WG that take part in the 2048-wide dot (<= WG size)
+// Work-group roles (uniform inside a WG, so the one barrier is reached by every thread):
+//   group 0: gate_inp dot + xr = bf16(x); groups 1..G_R: router rows; then shexp gate/up rows.
+// Each thread issues every weight block_load of its slice before any math, writes its partial(s) to SLM,
+// barrier, then the row leader (slice 0) sums the partials in slice order 0..K-1 (fixed order, no atomics).
+#ifndef KSPLIT_ROUTER
+#define KSPLIT_ROUTER 4
+#endif
+#ifndef KSPLIT_SHEXP
+#define KSPLIT_SHEXP 4
+#endif
+#ifndef ROWS_PER_WG
+#define ROWS_PER_WG 4
+#endif
+#ifndef GATE_INP_THREADS
+#define GATE_INP_THREADS 8
+#endif
+
+template <int KR, int KS, int RPW, int GI>
+sycl::event launch1_t(sycl::queue& q, const float* x, const uint16_t* router_w,
+                      const void* sg_s, const void* sg_v, const void* su_s, const void* su_v,
+                      const float* gate_inp, float* logits, float* sha, float* ssc, float* xr,
+                      uint32_t* ctr, int* idx_out, float* wgt_out) {
+    constexpr int WG_T = RPW * KR;
+    constexpr int RPW_S = WG_T / KS;
+    constexpr int SLR = HIDDEN / KR;   // router slice cols
+    constexpr int SLS = HIDDEN / KS;   // shexp slice cols
+    constexpr int GSL = HIDDEN / GI;   // gate_inp slice cols
+    static_assert(WG_T % KS == 0 && NEXP % RPW == 0 && FFN % RPW_S == 0, "bad row grouping");
+    static_assert(HIDDEN % KR == 0 && SLR % 64 == 0, "router slice must be a multiple of 64 columns");
+    static_assert(HIDDEN % KS == 0 && SLS % 256 == 0, "shexp slice must be a multiple of 256 columns (32-col block grid)");
+    static_assert(GI <= WG_T && HIDDEN % GI == 0 && GSL % 64 == 0, "bad gate_inp split");
+    constexpr int G_R = NEXP / RPW;
+    static_assert((G_R & (G_R - 1)) == 0, "router WG count must be a power of two (free-running ticket counter, wraps at 2^32)");
+    constexpr int G_S = FFN / RPW_S;
+    constexpr int NG = 1 + G_R + G_S;
+    return q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>((size_t)NG * WG_T, (size_t)WG_T), [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+            slm_init<WG_T * 32>();
+            const int grp = (int)it.get_group(0);
+            const int lid = (int)it.get_local_id(0);
+            simd<float, 8> part = 0.0f;
+            if (grp == 0) {
+                if (lid < GI) {
+                    const int c0 = lid * GSL;
+                    simd<float, 64> wv[GSL / 64], xv[GSL / 64];
+#pragma unroll
+                    for (int u = 0; u < GSL / 64; ++u) wv[u] = block_load<float, 64>(gate_inp + c0 + u * 64);
+#pragma unroll
+                    for (int u = 0; u < GSL / 64; ++u) {
+                        xv[u] = bf16r<64>(block_load<float, 64>(x + c0 + u * 64));
+                        block_store<float, 64>(xr + c0 + u * 64, xv[u]);
+                    }
+                    simd<float, 64> acc = 0.0f;
+#pragma unroll
+                    for (int u = 0; u < GSL / 64; ++u) acc += wv[u] * xv[u];
+                    part[0] = detail::sum<float, float, 64>(acc);
+                }
+            } else if (grp <= G_R) {
+                const int row = (grp - 1) * RPW + lid / KR;
+                const int c0 = (lid % KR) * SLR;
+                const uint16_t* w = router_w + (size_t)row * HIDDEN + c0;
+                simd<uint16_t, 64> wu[SLR / 64];
+#pragma unroll
+                for (int u = 0; u < SLR / 64; ++u) wu[u] = block_load<uint16_t, 64>(w + u * 64, properties{alignment<16>});
+                simd<float, 64> acc = 0.0f;
+#pragma unroll
+                for (int u = 0; u < SLR / 64; ++u) {
+                    simd<float, 64> xv = block_load<float, 64>(x + c0 + u * 64);
+                    simd<uint32_t, 64> wi = wu[u];
+                    wi <<= 16;
+                    simd<float, 64> wf = wi.template bit_cast_view<float>();
+                    acc += wf * bf16r<64>(xv);
+                }
+                part[0] = detail::sum<float, float, 64>(acc);
+            } else {
+                const int i = (grp - 1 - G_R) * RPW_S + lid / KS;
+                const int sl = lid % KS;
+                const int c0 = sl * SLS;
+                const int8_t* gv = (const int8_t*)sg_v + (size_t)i * HIDDEN + c0;
+                const int8_t* uv = (const int8_t*)su_v + (size_t)i * HIDDEN + c0;
+                simd<int8_t, 256> gq[SLS / 256], uq[SLS / 256];
+#pragma unroll
+                for (int c = 0; c < SLS / 256; ++c) {
+                    gq[c] = block_load<int8_t, 256>(gv + c * 256, properties{alignment<16>});
+                    uq[c] = block_load<int8_t, 256>(uv + c * 256, properties{alignment<16>});
+                }
+                simd<float, SLS / 32> gsc = convert<float>(block_load<sycl::half, SLS / 32>((const sycl::half*)sg_s + (size_t)i * 64 + sl * (SLS / 32)));
+                simd<float, SLS / 32> usc = convert<float>(block_load<sycl::half, SLS / 32>((const sycl::half*)su_s + (size_t)i * 64 + sl * (SLS / 32)));
+                simd<float, 32> ga = 0.0f, ua = 0.0f;
+#pragma unroll
+                for (int c = 0; c < SLS / 256; ++c) {
+                    simd<float, 256> xv;
+#pragma unroll
+                    for (int u = 0; u < 4; ++u) xv.template select<64, 1>(u * 64) = block_load<float, 64>(x + c0 + c * 256 + u * 64);
+                    xv = bf16r<256>(xv);
+#pragma unroll
+                    for (int b = 0; b < 8; ++b) {
+                        simd<float, 32> xb = xv.template select<32, 1>(b * 32);
+                        simd<float, 32> gf = simd<float, 32>(gq[c].template select<32, 1>(b * 32));
+                        simd<float, 32> uf = simd<float, 32>(uq[c].template select<32, 1>(b * 32));
+                        ga += (gf * xb) * (float)gsc[c * 8 + b];
+                        ua += (uf * xb) * (float)usc[c * 8 + b];
+                    }
+                }
+                part[0] = detail::sum<float, float, 32>(ga);
+                part[1] = detail::sum<float, float, 32>(ua);
+            }
+            slm_block_store<float, 8>((uint32_t)lid * 32u, part);
+            barrier();
+            if (grp == 0) {
+                if (lid == 0) {
+                    float v = 0.0f;
+#pragma unroll 1
+                    for (int k = 0; k < GI; ++k) v += slm_block_load<float, 8>((uint32_t)k * 32u)[0];
+                    ssc[0] = 1.0f / (1.0f + esimd_exp1(-v));
+                }
+            } else if (grp <= G_R) {
+                if (lid % KR == 0) {
+                    float s = 0.0f;
+#pragma unroll
+                    for (int k = 0; k < KR; ++k) s += slm_block_load<float, 8>((uint32_t)(lid + k) * 32u)[0];
+                    logits[(grp - 1) * RPW + lid / KR] = s;
+                    // publish this thread's logit to device scope before the WG's arrival ticket
+                    fence<memory_kind::global, fence_flush_op::evict, fence_scope::gpu>();
+                }
+            } else {
+                if (lid % KS == 0) {
+                    float g = 0.0f, u = 0.0f;
+#pragma unroll
+                    for (int k = 0; k < KS; ++k) {
+                        simd<float, 8> p = slm_block_load<float, 8>((uint32_t)(lid + k) * 32u);
+                        g += p[0];
+                        u += p[1];
+                    }
+                    sha[(grp - 1 - G_R) * RPW_S + lid / KS] = (g / (1.0f + esimd_exp1(-g))) * u;
+                }
+            }
+            // ---- router WGs: integer arrival ticket; the last router WG runs the exact top-8 + softmax ----
+            barrier();   // uniform: every thread of every WG (all logits stores + fences of the WG are done)
+            if (grp >= 1 && grp <= G_R && lid == 0) {
+                simd<uint32_t, 1> tk = atomic_update<atomic_op::inc, uint32_t, 1>(ctr, simd<uint32_t, 1>(0), simd_mask<1>(1));
+                if ((tk[0] & (uint32_t)(G_R - 1)) == (uint32_t)(G_R - 1)) {
+                    fence<memory_kind::global, fence_flush_op::invalidate, fence_scope::gpu>();
+                    simd<float, 256> v;
+#pragma unroll
+                    for (int u = 0; u < 4; ++u)
+                        v.template select<64, 1>(u * 64) = block_load<float, 64>(
+                            logits + u * 64, properties{cache_hint_L1<cache_hint::uncached>, cache_hint_L2<cache_hint::cached>, alignment<16>});
+                    const float ninf = -std::numeric_limits<float>::infinity();
+                    v.merge(simd<float, 256>(ninf), !(v > ninf));   // NaN never wins (baseline: v > best, best = -inf)
+                    simd<uint32_t, 256> iota;
+#pragma unroll
+                    for (int u = 0; u < 256; u += 16) iota.template select<16, 1>(u) = simd<uint32_t, 16>(0, 1) + (uint32_t)u;
+                    simd<float, 8> sv;
+                    simd<int32_t, 8> si;
+#pragma unroll
+                    for (int r = 0; r < TOPK; ++r) {
+                        const float m = hmax<float>(v);
+                        simd<uint32_t, 256> cand = 0x7fffffffu;
+                        cand.merge(iota, v == m);
+                        const uint32_t mi_raw = hmin<uint32_t>(cand);
+                        const uint32_t mi = (m > ninf && mi_raw < (uint32_t)NEXP) ? mi_raw : 0u;   // no finite logit left -> expert 0
+                        sv[r] = m; si[r] = (int32_t)mi;
+                        v.merge(simd<float, 256>(ninf), iota == mi);
+                    }
+                    const float smax = sv[0];
+                    float ex[TOPK];
+                    float sum = 0.0f;
+#pragma unroll
+                    for (int j = 0; j < TOPK; ++j) { ex[j] = esimd_exp1(sv[j] - smax); sum += ex[j]; }
+                    const float inv_sum = 1.0f / sum;
+                    simd<float, 8> wv;
+#pragma unroll
+                    for (int j = 0; j < TOPK; ++j) wv[j] = ex[j] * inv_sum;
+                    block_store<int32_t, 8>(idx_out, si);
+                    block_store<float, 8>(wgt_out, wv);
+                }
+            }
+        });
+    });
+}
+// Counter reset: launch 2 (strictly after every ticket of this call on the in-order queue, strictly before the
+// next call's launch 1) stores 0, so each call's launch 1 starts from 0 whatever an earlier call left (e.g. a
+// launch 1 that died mid-kernel); the mod-G_R test above then still names exactly one WG per call.
+
+sycl::event launch1(sycl::queue& q, const float* x, const uint16_t* router_w,
+                    const void* sg_s, const void* sg_v, const void* su_s, const void* su_v,
+                    const float* gate_inp, float* logits, float* sha, float* ssc, float* xr,
+                    uint32_t* ctr, int* idx_out, float* wgt_out) {
+    return launch1_t<KSPLIT_ROUTER, KSPLIT_SHEXP, ROWS_PER_WG, GATE_INP_THREADS>(q, x, router_w, sg_s, sg_v, su_s, su_v,
+                                                                                gate_inp, logits, sha, ssc, xr, ctr, idx_out, wgt_out);
+}
+
+// ============================ launch 2 (ESIMD K-split, idx/wgt from launch 1) ============================
+// Tunables: KSPLIT_L2 threads per (expert,row) gate+up pair over its 8 Q4_K blocks (divides 8; 1 = flat);
+// ROWS_PER_THREAD_L2 pairs per thread group (all loads up front); ROWS_PER_WG_L2 row groups per WG.
+#ifndef KSPLIT_L2
+#define KSPLIT_L2 4
+#endif
+#ifndef ROWS_PER_THREAD_L2
+#define ROWS_PER_THREAD_L2 2
+#endif
+#ifndef ROWS_PER_WG_L2
+#define ROWS_PER_WG_L2 2
+#endif
+
+// one 256-element Q4_K block (SOA: 128 B qs, 12 B packed scales as 4 words (word 3 unused), d, dmin) into acc[32]
+ESIMD_INLINE void q4k_blk_acc(simd<float, 32>& acc, simd<uint8_t, 128> qs, simd<uint32_t, 4> sw,
+                              float d, float dm, simd<float, 256> xv) {
+    simd<uint8_t, 16> sb = sw.template bit_cast_view<uint8_t>();
+    simd<int32_t, 4> a = sb.template select<4, 1>(0);
+    simd<int32_t, 4> c = sb.template select<4, 1>(4);
+    simd<int32_t, 4> e = sb.template select<4, 1>(8);
+    simd<float, 8> sc, mn;
+    sc.template select<4, 1>(0) = convert<float>(a & 63);
+    mn.template select<4, 1>(0) = convert<float>(c & 63);
+    sc.template select<4, 1>(4) = convert<float>((e & 0x0F) | ((a >> 6) << 4));
+    mn.template select<4, 1>(4) = convert<float>((e >> 4) | ((c >> 6) << 4));
+    simd<float, 8> dsc = sc * d;
+    simd<float, 8> dmn = mn * dm;
+#pragma unroll
+    for (int ch = 0; ch < 4; ++ch) {
+        simd<int32_t, 32> packed = qs.template select<32, 1>(ch * 32);
+        simd<int32_t, 32> lo_q = packed & 0x0F;
+        simd<int32_t, 32> hi_q = (packed >> 4) & 0x0F;
+        simd<float, 32> lo = convert<float>(lo_q) * (float)dsc[2 * ch] - (float)dmn[2 * ch];
+        simd<float, 32> hi = convert<float>(hi_q) * (float)dsc[2 * ch + 1] - (float)dmn[2 * ch + 1];
+        acc += lo * xv.template select<32, 1>(ch * 64);
+        acc += hi * xv.template select<32, 1>(ch * 64 + 32);
+    }
+}
+
+template <int KS, int RPT, int RPW>
+sycl::event launch2_t(sycl::queue& q, const sycl::half* gd, const sycl::half* gdm, const uint8_t* gsc, const uint8_t* gqs,
+                      const sycl::half* ud, const sycl::half* udm, const uint8_t* usc, const uint8_t* uqs,
+                      const float* xr, const int* idx, float* act, uint32_t* ctr) {
+    static_assert(8 % KS == 0 && FFN % RPT == 0 && (TOPK * FFN / RPT) % RPW == 0, "bad L2 grouping");
+    constexpr int BPT = 8 / KS;            // Q4_K blocks per thread
+    constexpr int WG_T = RPW * KS;
+    constexpr int N_WG = TOPK * FFN / RPT / RPW;
+    return q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>((size_t)N_WG * WG_T, (size_t)WG_T), [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+            slm_init<WG_T * RPT * 32>();
+            const int grp = (int)it.get_group(0);
+            const int lid = (int)it.get_local_id(0);
+            if (grp == 0 && lid == 0)
+                atomic_update<atomic_op::store, uint32_t, 1>(ctr, simd<uint32_t, 1>(0), simd<uint32_t, 1>(0), simd_mask<1>(1));
+            const int item = grp * RPW + lid / KS;
+            const int s = lid % KS;
+            const int p0 = item * RPT;
+            const int j = p0 / FFN;
+            const int r0 = p0 % FFN;
+            const int e = idx[j];
+            const int b0 = s * BPT;
+            // ---- every load first ----
+            simd<uint8_t, 128> gq[RPT][BPT], uq[RPT][BPT];
+            simd<uint32_t, 4> gw[RPT][BPT], uw[RPT][BPT];
+            float gdf[RPT][BPT], gmf[RPT][BPT], udf[RPT][BPT], umf[RPT][BPT];
+            const simd_mask<4> m3 = simd<uint32_t, 4>(0, 1) < 3u;
+            const simd<uint32_t, 4> woff(0, 4);
+#pragma unroll
+            for (int t = 0; t < RPT; ++t) {
+#pragma unroll
+                for (int b = 0; b < BPT; ++b) {
+                    const size_t blk = ((size_t)e * FFN + (size_t)(r0 + t)) * 8 + (size_t)(b0 + b);
+                    gq[t][b] = block_load<uint8_t, 128>(gqs + blk * 128, properties{alignment<16>});
+                    uq[t][b] = block_load<uint8_t, 128>(uqs + blk * 128, properties{alignment<16>});
+                    gw[t][b] = gather<uint32_t, 4>((const uint32_t*)(gsc + blk * 12), woff, m3);
+                    uw[t][b] = gather<uint32_t, 4>((const uint32_t*)(usc + blk * 12), woff, m3);
+                    gdf[t][b] = (float)gd[blk]; gmf[t][b] = (float)gdm[blk];
+                    udf[t][b] = (float)ud[blk]; umf[t][b] = (float)udm[blk];
+                }
+            }
+            simd<float, 256> xv[BPT];
+#pragma unroll
+            for (int b = 0; b < BPT; ++b)
+#pragma unroll
+                for (int u = 0; u < 4; ++u)
+                    xv[b].template select<64, 1>(u * 64) = block_load<float, 64>(xr + (size_t)(b0 + b) * 256 + u * 64, properties{alignment<16>});
+            // ---- math ----
+#pragma unroll
+            for (int t = 0; t < RPT; ++t) {
+                simd<float, 32> ag = 0.0f, au = 0.0f;
+#pragma unroll
+                for (int b = 0; b < BPT; ++b) {
+                    q4k_blk_acc(ag, gq[t][b], gw[t][b], gdf[t][b], gmf[t][b], xv[b]);
+                    q4k_blk_acc(au, uq[t][b], uw[t][b], udf[t][b], umf[t][b], xv[b]);
+                }
+                simd<float, 8> part = 0.0f;
+                part[0] = detail::sum<float, float, 32>(ag);
+                part[1] = detail::sum<float, float, 32>(au);
+                slm_block_store<float, 8>((uint32_t)(lid * RPT + t) * 32u, part);
+            }
+            barrier();
+            if (s == 0) {
+#pragma unroll
+                for (int t = 0; t < RPT; ++t) {
+                    float g = 0.0f, u = 0.0f;
+#pragma unroll
+                    for (int k = 0; k < KS; ++k) {
+                        simd<float, 8> p = slm_block_load<float, 8>((uint32_t)((lid + k) * RPT + t) * 32u);
+                        g += p[0];
+                        u += p[1];
+                    }
+                    act[(size_t)j * FFN + r0 + t] = (g / (1.0f + esimd_exp1(-g))) * u;
+                }
+            }
+        });
+    });
+}
+
+sycl::event launch2(sycl::queue& q, const sycl::half* gd, const sycl::half* gdm, const uint8_t* gsc, const uint8_t* gqs,
+                    const sycl::half* ud, const sycl::half* udm, const uint8_t* usc, const uint8_t* uqs,
+                    const float* xr, const int* idx, float* act, uint32_t* ctr) {
+    return launch2_t<KSPLIT_L2, ROWS_PER_THREAD_L2, ROWS_PER_WG_L2>(q, gd, gdm, gsc, gqs, ud, udm, usc, uqs, xr, idx, act, ctr);
+}
+
+// ============================ launch 3 ============================
+ESIMD_INLINE void q5k_scales(const uint8_t* scales /*24 B for 2 blocks*/, simd<float, 8>* sc, simd<float, 8>* mn) {
+    simd<uint8_t, 16> s0 = block_load<uint8_t, 16>(scales, properties{alignment<8>});
+    simd<uint8_t, 8> s1 = block_load<uint8_t, 8>(scales + 16, properties{alignment<8>});
+    // block 0: bytes 0..11 ; block 1: bytes 12..23
+    simd<int32_t, 24> s;
+    s.template select<16, 1>(0) = s0;
+    s.template select<8, 1>(16) = s1;
+#pragma unroll
+    for (int b = 0; b < 2; ++b) {
+        simd<int32_t, 4> a = s.template select<4, 1>(b * 12);       // scales[0..3]
+        simd<int32_t, 4> c = s.template select<4, 1>(b * 12 + 4);   // scales[4..7]
+        simd<int32_t, 4> d = s.template select<4, 1>(b * 12 + 8);   // scales[8..11]
+        simd<int32_t, 4> sc_lo = a & 63;
+        simd<int32_t, 4> mn_lo = c & 63;
+        simd<int32_t, 4> sc_hi = (d & 0x0F) | ((a >> 6) << 4);
+        simd<int32_t, 4> mn_hi = (d >> 4) | ((c >> 6) << 4);
+        sc[b].template select<4, 1>(0) = convert<float>(sc_lo);
+        sc[b].template select<4, 1>(4) = convert<float>(sc_hi);
+        mn[b].template select<4, 1>(0) = convert<float>(mn_lo);
+        mn[b].template select<4, 1>(4) = convert<float>(mn_hi);
+    }
+}
+
+constexpr int BLK_PER_ROW_Q5 = FFN / 256;  // 2
+
+sycl::event launch3(sycl::queue& q, const sycl::half* d_g, const sycl::half* dmin_g, const uint8_t* scales_g,
+                    const uint8_t* qh_g, const uint8_t* qs_g, const void* shd_s, const void* shd_v,
+                    const int* idx, const float* wgt, const float* act, const float* sha, const float* ssc,
+                    float* out) {
+    return q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::range<1>(HIDDEN), [=](sycl::id<1> id) SYCL_ESIMD_KERNEL {
+            const int i0 = (int)id[0];
+            simd<int32_t, 8> eidx = block_load<int32_t, 8>(idx);
+            simd<float, 8> wj = block_load<float, 8>(wgt);
+            float comb = 0.0f;
+#pragma unroll 1
+            for (int j = 0; j < TOPK; ++j) {
+                const int e = eidx[j];
+                const float w = wj[j];
+                const float* actj = act + j * FFN;
+                simd<float, 32> acc = 0.0f;
+                simd<float, 8> sc[2], mn[2], dsc[2], dmn[2];
+                const size_t blk0 = ((size_t)e * HIDDEN + (size_t)i0) * BLK_PER_ROW_Q5;
+                simd<float, 2> dd = convert<float>(block_load<sycl::half, 2>(d_g + blk0, properties{alignment<4>}));
+                simd<float, 2> dm = convert<float>(block_load<sycl::half, 2>(dmin_g + blk0, properties{alignment<4>}));
+                q5k_scales(scales_g + blk0 * 12, sc, mn);
+#pragma unroll
+                for (int b = 0; b < 2; ++b) {
+                    dsc[b] = sc[b] * (float)dd[b];
+                    dmn[b] = mn[b] * (float)dm[b];
+                }
+                simd<uint8_t, 64> qh = block_load<uint8_t, 64>(qh_g + blk0 * 32, properties{alignment<16>});
+#pragma unroll
+                for (int b = 0; b < 2; ++b) {
+                    simd<float, 256> inb;
+#pragma unroll
+                    for (int u = 0; u < 4; ++u)
+                        inb.template select<64, 1>(u * 64) = block_load<float, 64>(actj + b * 256 + u * 64);
+                    simd<uint8_t, 128> qs = block_load<uint8_t, 128>(qs_g + (blk0 + b) * 128, properties{alignment<16>});
+                    simd<int32_t, 32> qhb = qh.template select<32, 1>(b * 32);
+#pragma unroll
+                    for (int c = 0; c < 4; ++c) {
+                        simd<int32_t, 32> packed = qs.template select<32, 1>(c * 32);
+                        simd<int32_t, 32> lo_q = (packed & 0x0F) | (((qhb >> (c * 2)) & 1) << 4);
+                        simd<int32_t, 32> hi_q = ((packed >> 4) & 0x0F) | (((qhb >> (c * 2 + 1)) & 1) << 4);
+                        simd<float, 32> lo = convert<float>(lo_q) * (float)dsc[b][2 * c] - (float)dmn[b][2 * c];
+                        simd<float, 32> hi = convert<float>(hi_q) * (float)dsc[b][2 * c + 1] - (float)dmn[b][2 * c + 1];
+                        acc += lo * inb.template select<32, 1>(c * 64);
+                        acc += hi * inb.template select<32, 1>(c * 64 + 32);
+                    }
+                }
+                comb += w * detail::sum<float, float, 32>(acc);
+            }
+
+            // shared expert down (Q8_0 SOA, 512 cols = 16 blocks)
+            simd<float, 32> sacc = 0.0f;
+            {
+                simd<float, 512> sx;
+#pragma unroll
+                for (int u = 0; u < 8; ++u) sx.template select<64, 1>(u * 64) = block_load<float, 64>(sha + u * 64);
+                simd<float, 16> dsc = convert<float>(block_load<sycl::half, 16>((const sycl::half*)shd_s + (size_t)i0 * 16, properties{alignment<32>}));
+                const int8_t* vp = (const int8_t*)shd_v + (size_t)i0 * FFN;
+                simd<int8_t, 256> q0 = block_load<int8_t, 256>(vp, properties{alignment<16>});
+                simd<int8_t, 256> q1 = block_load<int8_t, 256>(vp + 256, properties{alignment<16>});
+#pragma unroll
+                for (int b = 0; b < 8; ++b) {
+                    sacc += (simd<float, 32>(q0.template select<32, 1>(b * 32)) * sx.template select<32, 1>(b * 32)) * (float)dsc[b];
+                    sacc += (simd<float, 32>(q1.template select<32, 1>(b * 32)) * sx.template select<32, 1>(256 + b * 32)) * (float)dsc[8 + b];
+                }
+            }
+            const float s = ssc[0];
+            out[i0] = comb + s * detail::sum<float, float, 32>(sacc);
+        });
+    });
+}
+
+} // namespace q4m_moe_kq
+
+extern "C" LAIATH_API
+int laiath_qwen4moe_moe_q4k_decode(
+    const float* x, const uint16_t* router_w_bf16,
+    const uint16_t* gate_d, const uint16_t* gate_dmin, const uint8_t* gate_scales, const uint8_t* gate_qs,
+    const uint16_t* up_d, const uint16_t* up_dmin, const uint8_t* up_scales, const uint8_t* up_qs,
+    const uint16_t* down_d, const uint16_t* down_dmin, const uint8_t* down_scales,
+    const uint8_t* down_qh, const uint8_t* down_qs,
+    const uint16_t* sh_gate_sc, const int8_t* sh_gate_va, const uint16_t* sh_up_sc, const int8_t* sh_up_va,
+    const uint16_t* sh_down_sc, const int8_t* sh_down_va, const float* shexp_gate_inp,
+    float* out, float* logits, int32_t* idx, float* wgt, float* act, float* sha, float* ssc, float* xr,
+    int hidden, int ffn, int n_experts, int k)
+{
+    using namespace q4m_moe_kq;
+    if (!x || !router_w_bf16 || !gate_d || !gate_dmin || !gate_scales || !gate_qs || !up_d || !up_dmin
+        || !up_scales || !up_qs || !down_d || !down_dmin || !down_scales || !down_qh || !down_qs
+        || !sh_gate_sc || !sh_gate_va || !sh_up_sc || !sh_up_va || !sh_down_sc || !sh_down_va
+        || !shexp_gate_inp || !out || !logits || !idx || !wgt || !act || !sha || !ssc || !xr) return -4;
+    if (hidden != HIDDEN || ffn != FFN || n_experts != NEXP || k != TOPK) return -4;
+    // 16 B: block loads / stores and the vec4 xr reads; 8 B: qs vec2 reads and Q5_K scales; 4 B: u32 Q4_K
+    // scale reads, Q5_K d / dmin pairs and scalar f32; 2 B: Q4_K d / dmin halves; 32 B: Q8_0 scale planes.
+    const uintptr_t a16 = (uintptr_t)x | (uintptr_t)router_w_bf16 | (uintptr_t)shexp_gate_inp | (uintptr_t)down_qh
+        | (uintptr_t)down_qs | (uintptr_t)sh_gate_va | (uintptr_t)sh_up_va | (uintptr_t)sh_down_va
+        | (uintptr_t)idx | (uintptr_t)wgt | (uintptr_t)act | (uintptr_t)sha | (uintptr_t)xr | (uintptr_t)logits
+        | (uintptr_t)gate_qs | (uintptr_t)up_qs;
+    const uintptr_t a8 = (uintptr_t)down_scales;
+    const uintptr_t a4 = (uintptr_t)gate_scales | (uintptr_t)up_scales | (uintptr_t)down_d | (uintptr_t)down_dmin
+        | (uintptr_t)out | (uintptr_t)ssc;
+    const uintptr_t a2 = (uintptr_t)gate_d | (uintptr_t)gate_dmin | (uintptr_t)up_d | (uintptr_t)up_dmin;
+    const uintptr_t a32 = (uintptr_t)sh_gate_sc | (uintptr_t)sh_up_sc | (uintptr_t)sh_down_sc;
+    if ((a16 & 15) || (a8 & 7) || (a4 & 3) || (a2 & 1) || (a32 & 31)) return -4;
+    try {
+        sycl::queue& q = get_queue();
+        auto H = [](const uint16_t* p) { return reinterpret_cast<const sycl::half*>(p); };
+        // Integer ticket counter (no float atomics anywhere): one 64 B device allocation per (context, device),
+        // zeroed at allocation; launch 2 resets it to 0 every call. Re-made when the queue's context or device
+        // changes (laiath_gpu_reset rebuilds the context: the old pointer is dropped, never freed against it).
+        uint32_t* ctr = nullptr;
+        if (laiath_exec_tls_ctx) {
+            // Multi-card (KD2b, S9 / RT-6): this card's own counter, zeroed at allocation, kept for the context.
+            bool fresh = false;
+            ctr = static_cast<uint32_t*>(laiath_ctx_scratch("qwen4moe.moe_kq_decode.ctr", 16 * sizeof(uint32_t), &fresh));
+            if (!ctr) return -1;
+            if (fresh) q.memset(ctr, 0, 16 * sizeof(uint32_t)).wait();
+        } else {
+            static std::mutex mu;
+            static uint32_t* g_ctr = nullptr;
+            static sycl::context* g_ctx = nullptr;
+            static sycl::device* g_dev = nullptr;
+            std::lock_guard<std::mutex> lk(mu);
+            if (g_ctx && (q.get_context() != *g_ctx || q.get_device() != *g_dev)) {
+                delete g_ctx; delete g_dev;
+                g_ctr = nullptr; g_ctx = nullptr; g_dev = nullptr;
+            }
+            if (!g_ctr) {
+                uint32_t* c = sycl::malloc_device<uint32_t>(16, q);
+                if (!c) return -1;
+                q.memset(c, 0, 16 * sizeof(uint32_t)).wait();
+                g_ctr = c;
+                g_ctx = new sycl::context(q.get_context());
+                g_dev = new sycl::device(q.get_device());
+            }
+            ctr = g_ctr;
+        }
+        launch1(q, x, router_w_bf16, sh_gate_sc, sh_gate_va, sh_up_sc, sh_up_va, shexp_gate_inp, logits, sha, ssc, xr,
+                ctr, idx, wgt);
+        launch2(q, H(gate_d), H(gate_dmin), gate_scales, gate_qs, H(up_d), H(up_dmin), up_scales, up_qs,
+                xr, idx, act, ctr);
+        launch3(q, H(down_d), H(down_dmin), down_scales, down_qh, down_qs, sh_down_sc, sh_down_va,
+                idx, wgt, act, sha, ssc, out);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] qwen4moe moe q4k decode error: %s\n", e.what()); return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] qwen4moe moe q4k decode error: %s\n", e.what()); return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] qwen4moe moe q4k decode unknown foreign exception\n"); return -3;
+    }
+}

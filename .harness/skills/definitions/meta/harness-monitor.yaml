@@ -1,0 +1,24 @@
+---
+id: S-594
+name: "harness-monitor"
+description: "Launch the local harness monitor web server (scripts/local_monitor.py, which lives in this skill with collect/flow_state/flow_verify/problems/server/render_static/flow.json/static index.html; tests: python -m pytest skills/governance/harness-monitor/tests -q; an external caller may consume it as a sparse checkout) for the current Claude Code session with a selectable or auto-picked free port, and give the user the MONITOR_URL link."
+domain: meta
+scope:
+  read:
+    - "skills/governance/harness-monitor/"
+    - ".laiath/.sessions/"
+    - ".laiath/.current-task"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python skills/governance/harness-monitor/launch.py"
+tags:
+  - "harness"
+  - "monitor"
+  - "launch"
+status: active
+source: "skills/governance/harness-monitor/SKILL.md"
+---

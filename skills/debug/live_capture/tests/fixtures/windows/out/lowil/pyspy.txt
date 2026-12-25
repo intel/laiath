@@ -1,0 +1,27 @@
+Process 14208: "C:\Users\user\AppData\Local\Programs\Python\Python314\python.exe" C:\Users\user\dbgskill-exp\pyhang.py 
+Python v3.14.4 (C:\Users\user\AppData\Local\Programs\Python\Python314\python.exe)
+
+Thread 5512 (idle): "MainThread"
+    wait (threading.py:369)
+    wait (threading.py:670)
+    <module> (pyhang.py:19)
+Thread 21516 (idle): "dead_a"
+    dead_a (pyhang.py:6)
+    run (threading.py:1024)
+    _bootstrap_inner (threading.py:1082)
+    _bootstrap (threading.py:1044)
+Thread 6196 (idle): "dead_b"
+    dead_b (pyhang.py:10)
+    run (threading.py:1024)
+    _bootstrap_inner (threading.py:1082)
+    _bootstrap (threading.py:1044)
+Thread 11504 (active+gil): "spinner"
+    spinner (pyhang.py:12)
+    run (threading.py:1024)
+    _bootstrap_inner (threading.py:1082)
+    _bootstrap (threading.py:1044)
+Thread 19600 (idle): "sleeper"
+    sleeper (pyhang.py:15)
+    run (threading.py:1024)
+    _bootstrap_inner (threading.py:1082)
+    _bootstrap (threading.py:1044)

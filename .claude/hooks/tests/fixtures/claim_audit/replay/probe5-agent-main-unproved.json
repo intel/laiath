@@ -1,0 +1,40 @@
+{
+ "caller": "subagent",
+ "expect": {
+  "decision": "allow",
+  "kind": null,
+  "rows": [
+   [
+    "hook_gap",
+    null,
+    null,
+    {
+     "combo": "subagent:Agent",
+     "kind": "combo_unproved",
+     "slice": "S1"
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "probe5-agent-main-unproved",
+ "payload": {
+  "agent_id": "a1",
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "description": "Audit",
+   "prompt": "Audit these.\n```json\n[{\"label\": \"p5\", \"claim\": \"probe five claim\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:true\"]}]\n```",
+   "subagent_type": "claim-audit-dispatcher"
+  },
+  "tool_name": "Agent",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "tool": "Agent",
+ "unprove": "subagent:Agent"
+}

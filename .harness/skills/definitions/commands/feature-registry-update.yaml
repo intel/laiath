@@ -1,0 +1,33 @@
+---
+id: S-530
+name: "feature-registry-update"
+description: "Edit docs/features/feature-registry.yaml. Two modes: (1) interactive single-row dialog for adding a new feature or amending an existing row, walking the user through schema-validated fields; (2) autonomous --autofill mode that scans the codebase to propose evidence.* updates (code_refs, tests, metrics, log_markers, benchmarks, model_docs) for every row with missing fields, surfaces per-row diffs, and applies on accept. Always re-runs validator + render-features after edits. Does NOT mutate claimed_delivery_level / audit_status / owner / spec — human-judgment fields."
+domain: commands
+scope:
+  read:
+    - "docs/features/feature-registry.yaml"
+    - "docs/features/feature-registry.schema.json"
+    - "docs/features/*.md"
+    - ".laiath/templates/feature-doc-template.md"
+    - "laiath/crates/laiath-*/src/*.rs"
+    - "laiath/crates/laiath-*/tests/*.rs"
+    - "laiath/crates/laiath-api/src/metrics.rs"
+    - "docs/models/*/*.md"
+    - "laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md"
+  write:
+    - "docs/features/feature-registry.yaml"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python .laiath/scripts/validate_feature_registry.py --check"
+tags:
+  - "commands"
+  - "features"
+  - "registry"
+  - "edit"
+  - "autofill"
+  - "evidence-mining"
+status: active
+source: ".claude/commands/laiath/feature-registry-update.md"
+---

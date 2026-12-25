@@ -1,0 +1,20 @@
+---
+id: S-580
+name: laiath-env-flag-reference
+description: "Reference lookup for which LAIATH_*/RUST_* debug env var to flip for a given symptom (numerical divergence, perf regression, VRAM/OOM, GPU hang/TDR, KV/radix, MTP/verify, scheduler/chunking). Load ON DEMAND once a direction is already known — this is a lookup table, not a routing decision. Split out of debug-decision-tree (S-577) so the tree stays a pure routing skill and this stays a pure lookup skill, loaded independently."
+domain: inference
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools: []
+tags:
+  - debug
+  - env-flags
+  - reference
+  - quality
+  - perf
+status: active
+source: "skills/debug/laiath_env_flag_reference/SKILL.md"
+---

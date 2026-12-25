@@ -1,0 +1,13 @@
+{
+  "shape": {
+    "m": 48,
+    "n": 14336,
+    "k": 4096
+  },
+  "output_dtype": "bfloat16",
+  "latency_ms": 9.75605384,
+  "tflops": 0.5778099084373237,
+  "roofline_pct_vs_156_4": 0.3694436754714346,
+  "warmup": 20,
+  "iters": 200
+}

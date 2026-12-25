@@ -1,0 +1,46 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "The V09 SIGSEGV was caused by `gather_blocks_into` shadowing `dst` (`let dst = unsafe { dst.add(k_off) }`), so the V copy wrote at dst+k_off+v_off past the buffer end. T",
+     "evidence": [
+      "cmd:rg -n SIGSEGV laiath/crates"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "seven-claim-guard-6",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "seven-claim-guard-6-registration",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"seven-claim-guard-6\", \"claim\": \"The V09 SIGSEGV was caused by `gather_blocks_into` shadowing `dst` (`let dst = unsafe { dst.add(k_off) }`), so the V copy wrote at dst+k_off+v_off past the buffer end. T\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:rg -n SIGSEGV laiath/crates\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "source_claim_id": "debug-20261014T111334Z-28c9c38d",
+ "tool": "Skill"
+}

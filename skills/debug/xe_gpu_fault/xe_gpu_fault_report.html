@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>xe GPU page-fault 归因 skill:怎么做的</title>
+<style>
+  :root { --fg:#1d2433; --mut:#5b6577; --line:#d9dee8; --bg:#f6f8fb; --acc:#0b66d0; --ok:#157f4a; --warn:#b45309; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; color:var(--fg); background:#fff; }
+  main { max-width:1040px; margin:0 auto; padding:32px 24px 80px; }
+  h1 { font-size:28px; margin:0 0 6px; }
+  h2 { font-size:20px; margin:42px 0 10px; padding-bottom:6px; border-bottom:2px solid var(--line); }
+  h3 { font-size:16px; margin:22px 0 6px; }
+  .sub { color:var(--mut); margin:0 0 20px; }
+  code, pre { font:13px/1.5 Consolas,"SFMono-Regular",monospace; }
+  code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:12px 14px; overflow:auto; }
+  table { border-collapse:collapse; width:100%; margin:10px 0 6px; font-size:14px; }
+  th, td { border:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--bg); }
+  .flow { display:flex; flex-wrap:wrap; gap:10px; align-items:stretch; margin:14px 0; }
+  .box { flex:1 1 150px; border:1.5px solid var(--acc); border-radius:8px; padding:10px 12px; background:#f2f7fe; }
+  .box b { display:block; color:var(--acc); margin-bottom:3px; }
+  .box small { color:var(--mut); display:block; }
+  .arrow { align-self:center; color:var(--mut); font-size:20px; }
+  .note { border-left:4px solid var(--warn); background:#fff8ec; padding:9px 14px; margin:14px 0; border-radius:0 6px 6px 0; }
+  .good { border-left-color:var(--ok); background:#eefaf3; }
+  .tag { display:inline-block; font-size:12px; padding:0 7px; border-radius:10px; color:#fff; }
+  .t-ok { background:var(--ok); } .t-warn { background:var(--warn); } .t-bad { background:var(--bad); }
+  .score td:first-child { font-weight:700; text-align:center; width:56px; }
+  .bar { display:flex; height:26px; margin:10px 0; border-radius:6px; overflow:hidden; font-size:12px; color:#fff; }
+  .bar div { display:flex; align-items:center; justify-content:center; }
+  footer { margin-top:50px; color:var(--mut); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Linux xe GPU page-fault 归因 skill:怎么做的</h1>
+<p class="sub">issue 270 · PR #288 · 分支 <code>feat/linux-xe-gpu-fault-skill-i270</code> · 实验机 LNL(xe 驱动,无 root)</p>
+
+<h2>1. 要解决的问题</h2>
+<p>Windows 上 <code>gather_tdr_info</code> 读 GPU 崩溃转储,可以直接看到出错的 kernel 和地址。Linux 的 xe 驱动只在 <code>journalctl -k</code> 里留几行:<code>Faulted Address</code>(GPU 虚拟地址)、访问类型、fault 类型/级别、<code>Timedout job … in &lt;comm&gt; [pid]</code>。devcoredump 很少生成,内容还要 root 才能读。</p>
+<p>所以日志只给出一个 <b>VA</b>,没有"是哪块 buffer、哪个 kernel、哪一层"。这个 skill 把这三件事补上。</p>
+
+<h2>2. 总体思路</h2>
+<p>关键事实:<b>USM 指针本身就是 GPU VA</b>。只要运行时记下每一次分配和每一次 kernel 启动(参数里就有指针),fault 发生后就能反查。</p>
+<div class="flow">
+  <div class="box"><b>① 运行时追踪</b>L0 tracing shim <code>ze_fault_trace</code><small>记录 alloc / free / launch(含直接参数),写 JSONL</small></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>② 读 journal</b><code>xe_fault.py</code><small>解析 fault 块,按时间戳 + pid 归属到这次运行</small></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>③ 定位 buffer</b><small>VA 与分配表比对:越界 / 释放后 / 区间内 / 野指针</small></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>④ 排 kernel</b><small>用启动参数给候选 kernel 打分 0–4</small></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑤ 补 layer</b><small>host trace 的 <code>layer</code> span 按时间落点</small></div>
+  <div class="arrow">→</div>
+  <div class="box"><b>⑥ 猜原 buffer</b><small>从同 kernel 的历史启动推断被破坏参数原本指向谁</small></div>
+</div>
+
+<h3>2.1 追踪层(<code>ze_fault_trace</code>)</h3>
+<p>用 <code>ZE_ENABLE_TRACING_LAYER=1</code> 加 <code>LD_PRELOAD</code> 挂在 Level Zero 上,时间戳用 CLOCK_REALTIME,这样才能和 journal 的 epoch 对齐。<code>run_with_trace.sh</code> 封装了这些环境变量。文件按 <code>ZE_FAULT_TRACE_MAX_MB</code>(默认 256)轮转,轮转时保留完整的分配表。</p>
+
+<h3>2.2 解析与归属</h3>
+<ul>
+  <li>journal 地址是真实 VA 的<b>低 48 位</b>,分配指针带符号扩展,两边都要掩码 <code>(1&lt;&lt;48)-1</code>。</li>
+  <li>journald 可能重放旧块("Time jumped backwards"),所以 <code>--since</code> 作用在条目时间戳上,不传给 journalctl;另一个 pid 的 fault 或比 <code>--since</code> 旧的,只列出、不归属。</li>
+</ul>
+
+<h3>2.3 Buffer 判定</h3>
+<table>
+<tr><th>结论</th><th>含义</th></tr>
+<tr><td><code>OUT-OF-BOUNDS</code></td><td>落在某块分配之前/之后,给出差距和最近的那块</td></tr>
+<tr><td><code>USE-AFTER-FREE</code></td><td>落在已释放的分配内(xe 上释放后的 VA 仍映射,通常不 fault,出现才报)</td></tr>
+<tr><td><code>INSIDE</code></td><td>落在有效分配内,多半是权限/迁移问题</td></tr>
+<tr><td><code>WILD pointer</code></td><td>1 GiB 内没有任何分配</td></tr>
+</table>
+<p>FaultLevel 也一并读出:PML4/PML5 表示周围什么都没映射,PTE/PDE 表示靠近已映射内存。</p>
+
+<h3>2.4 给 kernel 打分</h3>
+<table class="score">
+<tr><th>分</th><th>条件</th></tr>
+<tr><td>4</td><td>某个启动参数落在 fault VA 的 1 MiB 内(<code>FAULT_ARG_BYTES</code>)——基址指针本身被破坏</td></tr>
+<tr><td>3</td><td>参数指向被判定的 buffer 内部</td></tr>
+<tr><td>2</td><td>参数指向最近的那块分配</td></tr>
+<tr><td>1</td><td>参数在 1 GiB 之内</td></tr>
+<tr><td>0</td><td>其他</td></tr>
+</table>
+<p>kernel 启动是异步的,所以结果是"候选排序",要确认同步点还得看 host 栈。</p>
+
+<h3>2.5 模型层(layer)</h3>
+<p>引擎侧开 <code>LAIATH_TRACE_KERNELS=1</code> 时,host trace 第一行是 <code>trace_origin{epoch_ns,pid}</code>,之后每层有一对 <code>layer</code> span(<code>il=N kind=gdn|fa</code>)。<code>xe_fault.py --host-trace</code> 按启动时间落进哪个 span 来标注 <code>layer N (kind) round R</code>;崩溃时没关的 span 延伸到最后一个事件。</p>
+<div class="note good"><b>本次新增:prefill 也有 layer span。</b> 之前只有 decode(<code>qwen/decode.rs</code>)发 span,prefill 里的 fault 拿不到 layer。现在 <code>qwen/debug.rs::layer_span</code> 在 5 个 prefill 层循环里发同样的 span,多一个 <code>phase=prefill</code> 字段。<code>xe_fault.py</code> 用 <code>(\w+)=(\S+)</code> 解析参数,多出来的字段不影响。</div>
+
+<h3>2.6 "原本指向哪块 buffer"(intended buffer)</h3>
+<p>被破坏的指针没有自己的 buffer,verdict 只能说"离哪块最近"。但同一个 kernel 之前的启动里,同一个参数槽位拿到过正常的值,这个历史就是线索:</p>
+<ol>
+  <li>取 score 4 的启动,找同 kernel、同槽位的更早启动,聚合出候选 buffer;</li>
+  <li>排序键:<b>与本次启动共享的"其他指针参数"越多越靠前</b>(每个相同的指针字按 1/出现频率加权,稀有指针权重大),其次同 layer,再其次启动次数;</li>
+  <li>输出前 3 个候选(带启动次数),并给出被破坏值相对每个指针的字节差;harness monitor 面板也把这 3 个都显示出来,不只第 1 个(监控的单条 verdict 截断从 320 放宽到 480 字符)。</li>
+</ol>
+
+<h2>3. 真实引擎验证</h2>
+<p>模型 Qwen3.6-35B-A3B Q4_K_M,LNL。用一个<b>仅测试用</b>的 LD_PRELOAD 注入器把某个 kernel 启动里的一个指针参数改成未映射地址,制造 fault,再看工具能否还原。</p>
+<table>
+<tr><th>案例</th><th>kernel</th><th>阶段</th><th>kernel 排名</th><th>layer</th><th>原 buffer 排名</th></tr>
+<tr><td>inj3</td><td><code>laiath_moe_fused_int4</code></td><td>decode</td><td>1(score 4)</td><td>7 (fa)</td><td><span class="tag t-ok">1</span></td></tr>
+<tr><td>q6</td><td><code>…q6_k_soa_batched_perbatch</code></td><td>decode</td><td>1(score 4)</td><td>22 (gdn)</td><td><span class="tag t-ok">1</span></td></tr>
+<tr><td>q8</td><td><code>…q8_0_soa_aosparity_esimd</code></td><td>prefill(旧二进制,无 span)</td><td>1(score 4)</td><td>—</td><td><span class="tag t-ok">1</span></td></tr>
+<tr><td>q8t</td><td><code>…q8_0_soa_aosparity_esimd</code></td><td>prefill(新 span)</td><td>1(score 4)</td><td><b>36 (gdn)</b></td><td><span class="tag t-warn">2</span></td></tr>
+</table>
+<p>4 次都是 kernel 排第一;prefill 的 layer 现在能拿到。原 buffer 在前三个案例排第 1,q8t 排第 2。</p>
+<div class="note"><b>q8t 为什么没排第一:</b>那个槽位的两个候选各被启动了约 92–93 次,是两块被反复交替使用的 scratch buffer,同层信息和共享参数都分不开它们。这是方法的上限,所以输出的是前 3 个而不是单一答案。<br>
+排序键从"同层优先"改成"共享参数优先、同层其次"后,q8t 从第 3 升到第 2,其余三个不变。这个改动是看着这 4 个案例调的,样本很小,不应当当作已泛化的结论。</div>
+
+<h2>4. 为什么只启动过一次的 kernel 拿不到 intended buffer</h2>
+<p>追踪器只能看到<b>已经写进启动参数的那个值</b>。被破坏之后,这个值就是唯一被记录下来的东西,它是什么"原来的值"没有任何独立来源。线索只能来自同一个 kernel、同一个参数槽位的<b>其他</b>启动,把那里的正常值当作候选。</p>
+<ul>
+  <li>kernel 只启动过一次 → 没有其他启动,候选集为空。</li>
+  <li>更早的启动被轮转出了 trace(<code>ZE_FAULT_TRACE_MAX_MB</code>)→ 同样没有历史。</li>
+  <li>这个槽位每次都是新分配的 buffer(历史里的值各不相同)→ 有历史但不说明哪个是对的,只能靠共享参数这类弱信号。</li>
+</ul>
+<p>想补上这一块,需要引擎在启动前自己登记"这个 kernel 的第 N 个参数是哪个命名 buffer",这超出 L0 追踪层能做的范围,没有做。</p>
+
+<h2>5. 对正常执行有影响吗</h2>
+<p>引擎侧的改动只有 <code>layer_span</code> 这个 helper 和 5 处调用(<code>prefill.rs</code> 3 处、<code>prefill_multi.rs</code>、<code>streaming.rs</code>)。<code>decode.rs</code>、<code>batched_decode.rs</code>、<code>verify.rs</code> 没动。</p>
+<table>
+<tr><th>情形</th><th>开销</th></tr>
+<tr><td>默认构建(不带 <code>diagnostics</code> feature)</td><td><code>LAIATH_TRACE_KERNELS</code> 经 <code>diag_env!</code> 读取,该 feature 关闭时读不到,<code>enabled()</code> 恒为 false。每层多一次缓存过的布尔判断,返回 <code>None</code>,没有 <code>format!</code>、没有分配。</td></tr>
+<tr><td>带 <code>diagnostics</code>,不设环境变量</td><td>同上。</td></tr>
+<tr><td>开 <code>LAIATH_TRACE_KERNELS=1</code></td><td>每层多写一对 B/E JSONL 行,和 decode 已有的 span 一样;只写 host 日志,不改计算,不改输出。</td></tr>
+</table>
+<p><b>实测</b>(同一个带 <code>diagnostics</code> 的构建,Qwen3.6-35B-A3B,temperature 0,4 个相同请求,每个 16 个 token):</p>
+<table>
+<tr><th>配置</th><th>输出</th><th>单请求耗时</th></tr>
+<tr><td>trace 关</td><td>4 次完全相同</td><td>1.80 – 1.94 s</td></tr>
+<tr><td>trace 开(带 prefill span)</td><td>与关时逐字相同</td><td>1.76 – 1.89 s</td></tr>
+</table>
+<p>差异在噪声内。局限:只测了短 prompt(32 token)、单并发;没有拿"改动之前的二进制"做对照(旧的 <code>.so</code> 已被覆盖),所以这里比较的是开/关 trace,不是改动前后。长 prefill 的开销没有测。</p>
+<div class="note">另有一处已存在的小问题:<code>trace_span!</code> 宏在 <code>Span::enter</code> 之前就 <code>format!</code>,所以 decode 里原有的 span 即使关闭 trace 也会分配。我的 helper 绕开了这一点,但没有去改 decode,以免超出范围。</div>
+
+<h2>6. Harness monitor</h2>
+<p><code>gpu_dump.collect_xe_journal</code> 调 <code>xe_fault.summary()</code>,每条 verdict 在 <code>live_evidence.py</code> 里截到 320 字符,显示在 "Live debug usage" 面板的 <code>xe fault: N in journal, M attributed</code> 行。layer 文本走同一个函数,所以 prefill 的 layer 会自动出现,monitor 代码没有改。用真实 verdict(含 "likely intended …")渲染面板截图确认过没有被截断。</p>
+
+<h2>7. 怎么用</h2>
+<pre>
+# 1. 在追踪下跑出问题的程序(wrapper 设好 ZE_ENABLE_TRACING_LAYER=1)
+skills/debug/xe_gpu_fault/run_with_trace.sh -o run.trace.jsonl -- &lt;cmd&gt;
+
+# 想要 layer:引擎侧同时开 host trace(引擎需用 --features sycl,diagnostics 构建 liblaiath_engine.so)
+LAIATH_TRACE_KERNELS=1 LAIATH_TRACE_FILE=run.host.jsonl ...
+
+# 2. fault 之后(journal 需要 adm 组,不用 root)
+python skills/debug/xe_gpu_fault/xe_fault.py --trace run.trace.jsonl --host-trace run.host.jsonl \
+    --since &lt;启动时刻 epoch&gt; [--pid &lt;host pid&gt;] [--host user@box] --json out.json --md out.md
+</pre>
+<div class="note"><b>注意:</b>fault 之后让引擎正常退出(SIGINT 并等待),不要 SIGKILL——host trace 有 1 MB 写缓冲,被杀会丢掉尾部,包括 layer span。</div>
+
+<h2>8. 已知局限</h2>
+<ul>
+  <li>没有解析 devcoredump(无 root);也不做 EU/指令级分析。</li>
+  <li>buffer 没有语义名,只有地址、大小、类型。</li>
+  <li>只有会发 <code>layer</code> span 的路径能拿到 layer:Qwen 的 decode 和 prefill;其他模型显示 <code>-</code>。</li>
+  <li>intended buffer 是历史推测,不是证明;单次启动的 kernel 没有。</li>
+  <li>小幅越界通常不 fault(USM 紧挨着分配),只有跳出堆或进入未映射区才会。</li>
+  <li>硬件验证只在 LNL 上做过,B70/PTL 没跑。</li>
+  <li>单元测试 13 个(真实 fixtures);注入器是测试用的外部工具,不在仓库里。</li>
+</ul>
+
+<footer>由 Claude Code 生成 · 数据来自 LNL 实验机上的真实运行</footer>
+</main>
+</body>
+</html>

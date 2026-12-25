@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M with MTP speculative decode + N=4 concurrent sessions, scoped ONLY to WL-04[prefix-sharing]. Forked from Q4_K_M-RADIX-MTP-CONCURRENT.json (which WL-04[prefix-sharing], WL-06[concurrent-pressure], and WL-07's 5 cases all shared) so the #931 pool-cushion fix below cannot regress WL-06/WL-07: WL-07's fixture runs 4 concurrent sessions at ~8K input tokens each with NO shared prefix (distinct domains, no radix dedup), needing ~564 of the parent profile's 636 cushion=1 blocks just for baseline residency -- unacceptably thin margin for its batching-focused cases (mtp-batch4-system, sustained-batch4-mtp). WL-04[prefix-sharing]'s own fixture is verified tiny by comparison: 4 sessions, ~750-800 token shared system prompt (deduplicated once via radix cache) + max_tokens=128/session, so peak usage is on the order of ~1000 tokens/session -- far below cushion=1's 636-block (40,704 token-slot) pool. --pool-cushion 1 (engine default is 3) added per #931: the default-cushion FA-KV pool (1900 blocks @ m=4/max_ctx=10000) plus the resident GDN snapshot slab plus the #819-parity per-session GDN pertok verify state (bf16+f32) overcommits the device's ~26 GB ceiling during concurrent decode/verify; cushion=1 (636 blocks) frees ~1.7 GB of KV-pool headroom without touching GDN_SNAPSHOT_SLOTS (left at engine default -- trimming it risks reopening the GDN-pool-thrashing failure radix-midflight-share was added to avoid) and without any precision loss or alloc/free churn in the GDN state code path. --prefill-chunk-size 256 and --radix-midflight-share carried over unchanged from the parent profile (see its _comment for their own rationale). clear_kv_cache=true ensures cross-WL isolation; per_wl_restart=false mirrors the parent profile.",
+  "server_args": "--mtp-gguf {mtp_gguf} --max-concurrent 4 --max-ctx 10000 --prefill-chunk-size 256 --radix-midflight-share --pool-cushion 1",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "Concurrent-PrefixSharing",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": "qwen3.6-35b-Q4_0-pure-MTP.gguf",
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

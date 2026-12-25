@@ -1,0 +1,8 @@
+---
+id: S-108
+name: "xe2-dpas-patterns"
+description: "name: xe2-dpas-patterns"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/dpas-operand-patterns/SKILL.md"
+status: active
+---

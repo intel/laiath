@@ -1,0 +1,54 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "unknown_id",
+  "rows": [
+   [
+    "reg_denied",
+    null,
+    "replay-session:main",
+    {
+     "kind": "unknown_id",
+     "call": "toolu_01",
+     "detail": "unknown_id: plan-20261014T093334Z-ffffffff names no claim of this session"
+    },
+    null
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [
+  {
+   "claim_id": "plan-20261014T093334Z-1bd200b0",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:true"
+    ],
+    "irrev": false,
+    "label": "ff",
+    "text": "free form id claim"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  }
+ ],
+ "name": "free-id-unknown",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"claim_id\": \"plan-20261014T093334Z-ffffffff\"}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "tool": "Skill"
+}

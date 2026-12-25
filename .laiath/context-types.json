@@ -1,0 +1,46 @@
+{
+  "schema": "laiath.context-types/v1",
+  "files_note": "Each type's files: list (a path string for any agent, or {\"path\", \"agent\": [...]} for only those agents) is a hint and the fallback when the doc resolver fails or returns nothing; the resolver (doc_resolve.py) serves the doc list.",
+  "types": {
+    "model-enable": {
+      "headings": ["### Dependencies and access", "### Rule 1", "### Code Quality Checklist"],
+      "files": [".claude/commands/laiath/validation-testset.md", "docs/architecture/authoritative-architecture.md"]
+    },
+    "feature-enable": {
+      "headings": ["### Dependencies and access", "### Rule 1", "### Code Quality Checklist"],
+      "files": [".claude/commands/laiath/feature-registry-update.md", ".claude/commands/laiath/validation-testset.md", "docs/architecture/authoritative-architecture.md"]
+    },
+    "feature-lite": {
+      "headings": ["### Lite Tasks", "### Rule 1", "### Code Quality Checklist"],
+      "files": [{"path": ".claude/agents/plan.md", "agent": ["plan", "plan-lite"]}, ".claude/commands/laiath/validation-testset.md"]
+    },
+    "debug": {
+      "headings": ["### Lite Tasks", "### Rule 4", "### Code Quality Checklist"],
+      "files": [".claude/agents/debug.md", "docs/architecture/authoritative-architecture.md"]
+    },
+    "doc": {
+      "headings": ["## Workflow Overview", "### Rule 1", "## Quick Reference"],
+      "files": ["docs/architecture/authoritative-architecture.md"]
+    },
+    "general": {
+      "headings": ["## Workflow Overview", "### Rule 1", "## Quick Reference"],
+      "files": [{"path": ".claude/agents/plan.md", "agent": ["plan", "plan-lite"]}, "docs/architecture/authoritative-architecture.md"]
+    },
+    "pr-review": {
+      "headings": ["## Workflow Overview", "### Rule 1", "## Quick Reference"],
+      "files": [".claude/commands/laiath/pr-review.md", "docs/architecture/authoritative-architecture.md"]
+    },
+    "experiment": {
+      "headings": ["### Step 1: Understand Current Context", "## Workflow Overview", "### Rule 3"],
+      "files": [".claude/agents/runner.md", ".claude/agents/executor.md", ".claude/agents/debug.md"]
+    },
+    "startup": {
+      "headings": ["## Workflow Overview", "### Rule 1", "## Quick Reference"],
+      "files": [".claude/commands/laiath/rules-reminder.md", "docs/architecture/authoritative-architecture.md"]
+    }
+  },
+  "topics": {
+    "architecture": "docs/architecture/authoritative-architecture.md",
+    "harness-index": ".harness/INDEX.md"
+  }
+}

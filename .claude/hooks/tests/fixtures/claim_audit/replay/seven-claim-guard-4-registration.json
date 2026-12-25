@@ -1,0 +1,46 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "The four `laiath_gpu_memcpy_h2d` calls at session_cache.rs lines 2426, 2437, 2470 and 2481 copy between two KV-slab pointers. `laiath_gpu_memcpy_h2d` host-`memcpy`s its",
+     "evidence": [
+      "cmd:rg -n laiath_gpu_memcpy_h laiath/crates"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "seven-claim-guard-4",
+     "task": ""
+    },
+    1001.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [],
+ "name": "seven-claim-guard-4-registration",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"seven-claim-guard-4\", \"claim\": \"The four `laiath_gpu_memcpy_h2d` calls at session_cache.rs lines 2426, 2437, 2470 and 2481 copy between two KV-slab pointers. `laiath_gpu_memcpy_h2d` host-`memcpy`s its\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:rg -n laiath_gpu_memcpy_h laiath/crates\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "source_claim_id": "plan-20261014T100315Z-c30b29ff",
+ "tool": "Skill"
+}

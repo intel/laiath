@@ -1,0 +1,240 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 864" width="1160" height="864" role="img" aria-labelledby="t d">
+<title id="t">LAIATH Harness Workflows by Task Type</title>
+<desc id="d">Four workflow tracks corresponding to LAIATH task types: Heavy pipeline for model-enable and feature-enable with Epic or Path decomposition and a conditional debug fix loop; Lite pipeline for feature-lite and debug with a conditional fix loop; External PR Review pipeline R0 through R7; and Direct, Research (R1-R6), and Perf Optimization flows.</desc>
+<style>
+  text { font-family: Arial, 'Liberation Sans', sans-serif; fill: #173b65; }
+  .white { fill: #ffffff; }
+  .body { fill: #375976; }
+  .tag { fill: #28679c; }
+  .mono { font-family: Consolas, 'Liberation Mono', monospace; }
+  .warn { fill: #8a4b08; }
+  .ok { fill: #156235; }
+  .purple { fill: #4a2e7a; }
+</style>
+
+<rect width="1160" height="864" fill="#ffffff"/>
+
+<!-- Header -->
+<text x="28" y="34" font-size="22" font-weight="700">LAIATH Harness Workflows by Task Type</text>
+<text x="28" y="56" class="body" font-size="14">The harness picks the lightest gated pipeline that fits your goal. Stages match the live Harness Monitor flow graph.</text>
+
+<!-- ================= LANE 1: HEAVY ================= -->
+<rect x="24" y="74" width="1112" height="240" rx="10" fill="#f7fbff" stroke="#bed5e9" stroke-width="1.4"/>
+<rect x="24" y="74" width="1112" height="34" rx="10" fill="#153861"/>
+<rect x="24" y="96" width="1112" height="12" fill="#153861"/>
+<text x="42" y="96" class="white" font-size="14" font-weight="700">1. Heavy Pipeline  ·  model-enable &amp; feature-enable  (new model, major feature, API/contract change, or perf target)</text>
+
+<!-- Main row of 7 stages -->
+<rect x="42" y="122" width="134" height="58" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="109" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Pre-check</text>
+<text x="109" y="159" class="body" font-size="10" text-anchor="middle">Type · Host · Profile</text>
+<text x="109" y="173" class="tag mono" font-size="10" text-anchor="middle">S0 / S0b / S1</text>
+
+<path d="M177 151h15m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="194" y="122" width="144" height="58" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="266" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Analysis &amp; Scope</text>
+<text x="266" y="159" class="body" font-size="10.5" text-anchor="middle">GGUF* -&gt; scope.json</text>
+<text x="266" y="173" class="tag mono" font-size="10" text-anchor="middle">S2 / S3 / S4</text>
+
+<path d="M339 151h15m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="356" y="122" width="142" height="58" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="427" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Plan &amp; Red-Team</text>
+<text x="427" y="159" class="body" font-size="10.5" text-anchor="middle">plan + testset + L2</text>
+<text x="427" y="173" class="tag mono" font-size="10" text-anchor="middle">S5* / S7 (gated)</text>
+
+<path d="M499 151h15m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="516" y="122" width="142" height="58" rx="7" fill="#dcecff" stroke="#398fd5" stroke-width="1.5"/>
+<text x="587" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Implement WPs</text>
+<text x="587" y="159" class="body" font-size="10.5" text-anchor="middle">Code + Build+ULT</text>
+<text x="587" y="173" class="tag mono" font-size="10" text-anchor="middle">S8 · commit cluster</text>
+
+<path d="M659 151h15m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="676" y="122" width="138" height="58" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="745" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Review + Tier 0</text>
+<text x="745" y="159" class="body" font-size="10.5" text-anchor="middle">check || short smoke</text>
+<text x="745" y="173" class="tag mono" font-size="10" text-anchor="middle">parallel</text>
+
+<path d="M815 151h15m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="832" y="122" width="142" height="58" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="903" y="143" font-size="12.5" font-weight="700" text-anchor="middle">Tier 1 -&gt; Tier 2</text>
+<text x="903" y="159" class="body" font-size="10.5" text-anchor="middle">Standard -&gt; Perf</text>
+<text x="903" y="173" class="tag mono" font-size="10" text-anchor="middle">S9 · stop on fail</text>
+
+<path d="M975 151h15m-5 -5 5 5 -5 5" stroke="#1a8a4a" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="992" y="122" width="126" height="58" rx="7" fill="#eafaf0" stroke="#52b77a" stroke-width="1.6"/>
+<text x="1055" y="144" class="ok" font-size="12.5" font-weight="700" text-anchor="middle">Finish / PR</text>
+<text x="1055" y="160" class="body" font-size="10.5" text-anchor="middle">gate_clear + audit</text>
+<text x="1055" y="173" class="ok mono" font-size="10" text-anchor="middle">S10 / S10p</text>
+
+<!-- Sub-strip inside Lane 1: Epic/Path note + Debug Fix Loop -->
+<rect x="42" y="198" width="456" height="100" rx="7" fill="#ffffff" stroke="#bed5e9" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="58" y="218" class="tag" font-size="12" font-weight="700">* Multi-stage Split (after S4 analysis-summary.md):</text>
+<text x="58" y="238" class="body" font-size="11.5">• <tspan font-weight="700" fill="#173b65">Epic mode (S5):</tspan> default for multi-stage model-enable; splits</text>
+<text x="68" y="254" class="body" font-size="11.5">into Quality -&gt; Perf sessions via <tspan class="mono">session-prompts.md</tspan>.</text>
+<text x="58" y="272" class="body" font-size="11.5">• <tspan font-weight="700" fill="#173b65">Path mode (S5p):</tspan> default for multi-part feature-enable.</text>
+<text x="58" y="288" class="body" font-size="11.5">• <tspan font-weight="700" fill="#173b65">GGUF analysis (S2):</tspan> model-enable / own-weights tasks only.</text>
+
+<!-- Debug fix loop box -->
+<rect x="516" y="198" width="602" height="100" rx="7" fill="#fff6e8" stroke="#d99b43" stroke-width="1.4"/>
+<text x="534" y="219" class="warn" font-size="12.5" font-weight="700">Fix Loop (conditional: runs on Build+ULT, Review, or Tier 0/1/2 FAIL)</text>
+
+<rect x="534" y="232" width="98" height="46" rx="6" fill="#ffffff" stroke="#d99b43" stroke-width="1.2"/>
+<text x="583" y="251" class="warn" font-size="11.5" font-weight="700" text-anchor="middle">Debug</text>
+<text x="583" y="267" class="body" font-size="9.2" text-anchor="middle">root cause + fix</text>
+
+<path d="M633 255h13m-4 -4 4 4 -4 4" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+
+<rect x="648" y="232" width="100" height="46" rx="6" fill="#ffffff" stroke="#d99b43" stroke-width="1.2"/>
+<text x="698" y="251" class="warn" font-size="11.5" font-weight="700" text-anchor="middle">Build+ULT</text>
+<text x="698" y="267" class="body" font-size="9.5" text-anchor="middle">compile + unit</text>
+
+<path d="M749 255h13m-4 -4 4 4 -4 4" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+
+<rect x="764" y="232" width="102" height="46" rx="6" fill="#ffffff" stroke="#d99b43" stroke-width="1.2"/>
+<text x="815" y="251" class="warn" font-size="11.5" font-weight="700" text-anchor="middle">Fix-Verify</text>
+<text x="815" y="267" class="body" font-size="9.5" text-anchor="middle">prove repro case</text>
+
+<path d="M867 255h13m-4 -4 4 4 -4 4" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+
+<rect x="882" y="232" width="98" height="46" rx="6" fill="#ffffff" stroke="#d99b43" stroke-width="1.2"/>
+<text x="931" y="251" class="warn" font-size="11.5" font-weight="700" text-anchor="middle">Code Gate</text>
+<text x="931" y="267" class="body" font-size="9.2" text-anchor="middle">check review pin</text>
+
+<path d="M981 255h13m-4 -4 4 4 -4 4" stroke="#1a8a4a" stroke-width="1.8" fill="none"/>
+
+<rect x="996" y="232" width="106" height="46" rx="6" fill="#eafaf0" stroke="#52b77a" stroke-width="1.2"/>
+<text x="1049" y="251" class="ok" font-size="11.5" font-weight="700" text-anchor="middle">Promote</text>
+<text x="1049" y="267" class="body" font-size="9.5" text-anchor="middle">commit &amp; resume</text>
+
+<!-- Connectors from Implement/Build+ULT, Review+Tier0, Tier1-2 down into Fix Loop + return arrow -->
+<path d="M587 181v16m-5 -5 5 5 5 -5" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+<path d="M745 181v16m-5 -5 5 5 5 -5" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+<path d="M903 181v16m-5 -5 5 5 5 -5" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+<path d="M1049 231v-37h-104v-13m-5 5 5 -5 5 5" stroke="#1a8a4a" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<!-- ================= LANE 2: LITE (conditional fix loop underneath) ================= -->
+<rect x="24" y="330" width="1112" height="202" rx="10" fill="#f7fbff" stroke="#bed5e9" stroke-width="1.4"/>
+<rect x="24" y="330" width="1112" height="32" rx="10" fill="#28679c"/>
+<rect x="24" y="350" width="1112" height="12" fill="#28679c"/>
+<text x="42" y="351" class="white" font-size="14" font-weight="700">2. Lite Pipeline  ·  feature-lite (&lt;= 2 WPs, &lt;= ~8 files, no contract/perf) &amp; debug (1-10 failing cases)</text>
+
+<!-- Top happy path (5 stages -> direct PASS to Finish) -->
+<rect x="42" y="376" width="166" height="54" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="125" y="398" font-size="12.5" font-weight="700" text-anchor="middle">plan-lite</text>
+<text x="125" y="415" class="body" font-size="10.5" text-anchor="middle">plan-lite.md + tier0</text>
+
+<path d="M209 403h28m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="239" y="376" width="176" height="54" rx="7" fill="#dcecff" stroke="#398fd5" stroke-width="1.5"/>
+<text x="327" y="398" font-size="12.5" font-weight="700" text-anchor="middle">Implement WPs</text>
+<text x="327" y="415" class="body" font-size="10.5" text-anchor="middle">Code per brief (&lt;= 2)</text>
+
+<path d="M416 403h28m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="446" y="376" width="184" height="54" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="538" y="398" font-size="12.5" font-weight="700" text-anchor="middle">Build+ULT + Commit</text>
+<text x="538" y="415" class="body" font-size="10.5" text-anchor="middle">Touched crates only</text>
+
+<path d="M631 403h28m-5 -5 5 5 -5 5" stroke="#398fd5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+<rect x="661" y="376" width="194" height="54" rx="7" fill="#e7f2ff" stroke="#81b3df" stroke-width="1.4"/>
+<text x="758" y="398" font-size="12.5" font-weight="700" text-anchor="middle">check || Tier 0</text>
+<text x="758" y="415" class="body" font-size="10.5" text-anchor="middle">&lt;= 10 cases · &lt;= 30 min</text>
+
+<path d="M856 403h60m-5 -5 5 5 -5 5" stroke="#1a8a4a" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="886" y="394" class="ok" font-size="10.5" font-weight="700" text-anchor="middle">PASS</text>
+
+<rect x="918" y="376" width="200" height="54" rx="7" fill="#eafaf0" stroke="#52b77a" stroke-width="1.6"/>
+<text x="1018" y="398" class="ok" font-size="12.5" font-weight="700" text-anchor="middle">Finish (gate_clear)</text>
+<text x="1018" y="415" class="body" font-size="10.5" text-anchor="middle">No scope, red-team, tier1/2</text>
+
+<!-- Conditional Fix Loop Lite bar underneath -->
+<path d="M726 431v18m-5 -5 5 5 5 -5" stroke="#c9781a" stroke-width="1.8" fill="none"/>
+<text x="704" y="444" class="warn" font-size="10" font-weight="700" text-anchor="end">on FAIL</text>
+<path d="M792 450v-19m-5 5 5 -5 5 5" stroke="#1a8a4a" stroke-width="1.8" fill="none"/>
+<text x="802" y="444" class="ok" font-size="10" font-weight="700">re-check</text>
+
+<rect x="239" y="451" width="879" height="42" rx="7" fill="#fff6e8" stroke="#d99b43" stroke-width="1.3"/>
+<text x="255" y="476" class="warn" font-size="11"><tspan font-weight="700">Fix Loop Lite (if needed):</tspan>  debug (or FIX brief) -&gt; Build+ULT -&gt; fix-verify -&gt; check code gate -&gt; promote &amp; commit</text>
+
+<text x="42" y="516" class="body" font-size="11.5">• <tspan font-weight="700" fill="#173b65">debug</tspan> reproduces first if no command is given, then enters Fix Loop Lite directly.  • SYCL kernel bugs: <tspan class="mono">debug</tspan> diagnoses -&gt; <tspan class="mono">kernel-design-impl</tspan> writes fix.</text>
+
+<!-- ================= LANE 3: PR REVIEW ================= -->
+<rect x="24" y="548" width="1112" height="142" rx="10" fill="#f9f7ff" stroke="#c9bce8" stroke-width="1.4"/>
+<rect x="24" y="548" width="1112" height="32" rx="10" fill="#4a2e7a"/>
+<rect x="24" y="568" width="1112" height="12" fill="#4a2e7a"/>
+<text x="42" y="569" class="white" font-size="14" font-weight="700">3. External PR Review Pipeline  ·  pr-review  (stages R0..R7: independent audit, test, score, optional fix round)</text>
+
+<rect x="42" y="594" width="134" height="54" rx="7" fill="#f2edff" stroke="#a690d8" stroke-width="1.4"/>
+<text x="109" y="615" class="purple" font-size="12" font-weight="700" text-anchor="middle">R0 / R0b Intake</text>
+<text x="109" y="632" class="body" font-size="10" text-anchor="middle">PR diff + preflight</text>
+
+<path d="M177 621h14m-4 -4 4 4 -4 4" stroke="#6f52ad" stroke-width="2" fill="none"/>
+
+<rect x="193" y="594" width="142" height="54" rx="7" fill="#f2edff" stroke="#a690d8" stroke-width="1.4"/>
+<text x="264" y="615" class="purple" font-size="12" font-weight="700" text-anchor="middle">R1 / R1b Impact</text>
+<text x="264" y="632" class="body" font-size="10" text-anchor="middle">Claims + reach list</text>
+
+<path d="M336 621h14m-4 -4 4 4 -4 4" stroke="#6f52ad" stroke-width="2" fill="none"/>
+
+<rect x="352" y="594" width="148" height="54" rx="7" fill="#f2edff" stroke="#a690d8" stroke-width="1.4"/>
+<text x="426" y="615" class="purple" font-size="10.5" font-weight="700" text-anchor="middle">R2 Test || R3 Static</text>
+<text x="426" y="632" class="body" font-size="10" text-anchor="middle">Testset + RV scan</text>
+
+<path d="M501 621h14m-4 -4 4 4 -4 4" stroke="#6f52ad" stroke-width="2" fill="none"/>
+
+<rect x="517" y="594" width="138" height="54" rx="7" fill="#f2edff" stroke="#a690d8" stroke-width="1.4"/>
+<text x="586" y="615" class="purple" font-size="12" font-weight="700" text-anchor="middle">R4 Run &amp; Parity</text>
+<text x="586" y="632" class="body" font-size="10" text-anchor="middle">Head vs base runs</text>
+
+<path d="M656 621h14m-4 -4 4 4 -4 4" stroke="#6f52ad" stroke-width="2" fill="none"/>
+
+<rect x="672" y="594" width="132" height="54" rx="7" fill="#f2edff" stroke="#a690d8" stroke-width="1.4"/>
+<text x="738" y="615" class="purple" font-size="12" font-weight="700" text-anchor="middle">R5 Red-Team</text>
+<text x="738" y="632" class="body" font-size="10" text-anchor="middle">Audit score &amp; reach</text>
+
+<path d="M805 621h14m-4 -4 4 4 -4 4" stroke="#6f52ad" stroke-width="2" fill="none"/>
+
+<rect x="821" y="594" width="132" height="54" rx="7" fill="#eafaf0" stroke="#52b77a" stroke-width="1.5"/>
+<text x="887" y="615" class="ok" font-size="12" font-weight="700" text-anchor="middle">R6 Score</text>
+<text x="887" y="632" class="body" font-size="9.5" text-anchor="middle">PASS done · else FAIL</text>
+
+<path d="M954 621h28m-4 -4 4 4 -4 4" stroke="#c9781a" stroke-width="2" fill="none"/>
+<text x="968" y="613" class="warn" font-size="9.5" font-weight="700" text-anchor="middle">FAIL</text>
+
+<rect x="984" y="594" width="134" height="54" rx="7" fill="#fff6e8" stroke="#d99b43" stroke-width="1.4"/>
+<text x="1051" y="615" class="warn" font-size="12" font-weight="700" text-anchor="middle">R7 Fix (&lt;= 2x)</text>
+<text x="1051" y="632" class="body" font-size="10" text-anchor="middle">fix &amp; re-score</text>
+
+<text x="42" y="676" class="body" font-size="11.5">• R1-R6 never edit PR code (read-only detached worktree).  • R7 fixes defects in a separate worktree and publishes only with your <tspan class="mono">fix-publish</tspan> authorization.</text>
+
+<!-- ================= LANE 4: DIRECT, RESEARCH & PERF ================= -->
+<rect x="24" y="706" width="1112" height="138" rx="10" fill="#f7fafd" stroke="#c5d7e8" stroke-width="1.4"/>
+<rect x="24" y="706" width="1112" height="30" rx="10" fill="#375976"/>
+<rect x="24" y="724" width="1112" height="12" fill="#375976"/>
+<text x="42" y="726" class="white" font-size="14" font-weight="700">4. Specialized &amp; Direct Flows  ·  doc · experiment · general · research · perf optimization session</text>
+
+<rect x="42" y="748" width="346" height="80" rx="7" fill="#ffffff" stroke="#bed5e9" stroke-width="1.3"/>
+<text x="58" y="770" font-size="13" font-weight="700">Direct Light Types</text>
+<text x="58" y="789" class="body" font-size="11.5">• <tspan class="mono" fill="#173b65">doc</tspan>: implement -&gt; check review</text>
+<text x="58" y="806" class="body" font-size="11.5">• <tspan class="mono" fill="#173b65">experiment</tspan>: runner/executor -&gt; raw log</text>
+<text x="58" y="823" class="body" font-size="11.5">• <tspan class="mono" fill="#173b65">general</tspan>: main composes shortest flow</text>
+
+<rect x="406" y="748" width="350" height="80" rx="7" fill="#ffffff" stroke="#bed5e9" stroke-width="1.3"/>
+<text x="422" y="770" font-size="13" font-weight="700">Research Flow (--workflow research)</text>
+<text x="422" y="789" class="body" font-size="11.5">Interactive only · zero code edits:</text>
+<text x="422" y="807" class="tag mono" font-size="11">R1 Frame -&gt; R2 Read -&gt; R3 Synthesize</text>
+<text x="422" y="823" class="tag mono" font-size="11">-&gt; R4 Check -&gt; R5 Review -&gt; R6 Promote</text>
+
+<rect x="774" y="748" width="344" height="80" rx="7" fill="#eafaf0" stroke="#7bc89a" stroke-width="1.3"/>
+<text x="790" y="770" class="ok" font-size="13" font-weight="700">Perf Optimization Loop (Quality-Ready)</text>
+<text x="790" y="789" class="body" font-size="11.5">Basis -&gt; Baseline -&gt; <tspan class="mono" fill="#173b65">profiling</tspan> hotspots -&gt;</text>
+<text x="790" y="806" class="body" font-size="11.5"><tspan class="mono" fill="#173b65">kernel-perf-optimization</tspan> -&gt; Verify + R2R</text>
+<text x="790" y="823" class="body" font-size="11">Up to 5 prefill + 5 decode rounds (or plateau)</text>
+</svg>

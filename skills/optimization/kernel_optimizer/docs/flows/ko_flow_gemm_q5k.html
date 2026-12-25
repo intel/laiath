@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kernel Optimizer — compute-bound Q5_K × BF16 GEMM in SYCL-TLA</title>
+<style>
+  :root{ --bg:#0b1020; --grid:#26314f; --ink:#e8ecf8; --muted:#8a96b8; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:radial-gradient(ellipse at 40% 0%,#18224a 0%,var(--bg) 62%);color:var(--ink);
+    font-family:"Inter","Segoe UI","Noto Sans",sans-serif;overflow:hidden}
+  header{display:flex;align-items:baseline;gap:16px;padding:12px 28px 0}
+  h1{font-size:21px;margin:0;font-weight:700}
+  h1 small{color:var(--muted);font-weight:500;font-size:13.5px;margin-left:10px}
+  #tag{margin-left:auto;font-size:12px;color:#ffb703;border:1px solid #6b5220;border-radius:999px;padding:3px 12px;background:#2a2140}
+  #stage{display:block;width:100%;height:calc(100% - 168px)}
+  footer{position:absolute;left:0;right:0;bottom:0;height:126px;padding:4px 28px 10px;display:grid;grid-template-columns:1fr 420px;gap:22px}
+  #caption{background:rgba(18,26,51,.88);border:1px solid var(--grid);border-radius:14px;padding:10px 16px;font-size:14.5px;line-height:1.6;overflow:hidden}
+  #caption b{color:#fff}
+  .ctrl{display:flex;flex-direction:column;gap:8px;justify-content:center}
+  .row{display:flex;gap:8px;align-items:center}
+  button.b{background:#1b2547;color:var(--ink);border:1px solid #33427a;border-radius:10px;padding:7px 12px;cursor:pointer;font-size:14px}
+  button.b:hover{border-color:#6d7fd0}
+  #bLoop{white-space:nowrap;padding:7px 10px;flex:none}
+  button.b.on{background:#2c3f86;border-color:#9fb0ff;color:#fff;box-shadow:0 0 10px #6d7fd088}
+  input[type=range]{width:100%;accent-color:#7b8cff}
+  .lbl{font-size:12px;color:var(--muted)}
+  #chapters{display:flex;gap:4px}
+  #chapters span{flex:1;font-size:10.5px;color:#8a96b8;text-align:center;border-top:3px solid #2a3566;padding-top:3px;cursor:pointer}
+  #chapters span.on{border-color:#7ee787;color:#e8ecf8}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kernel Optimizer <small>compute-bound Q5_K × BF16 prefill GEMM in SYCL-TLA · roofline sets the goal, HW counters, stalls and assembly pick each move</small></h1>
+</header>
+<svg id="stage" viewBox="0 0 1600 860" preserveAspectRatio="xMidYMid meet"></svg>
+<footer>
+  <div id="caption"></div>
+  <div class="ctrl">
+    <div class="row">
+      <button class="b" id="bPrev" title="previous step (←)">⏮</button>
+      <button class="b" id="bPlay" title="play / pause (space)">⏸</button>
+      <button class="b" id="bNext" title="next step (→)">⏭</button>
+      <button class="b" id="bReset" title="restart (R)">↺</button>
+      <button class="b" id="bLoop" title="loop playback (L)">⟳ loop</button>
+      <span class="lbl" style="margin-left:auto">speed</span>
+      <input type="range" id="speed" min="0.25" max="3" step="0.25" value="1" style="width:90px">
+    </div>
+    <input type="range" id="scrub" min="0" max="1000" value="0">
+    <div id="chapters"></div>
+  </div>
+</footer>
+<script>
+(() => {
+const NS="http://www.w3.org/2000/svg", svg=document.getElementById("stage");
+const C={blue:"#4cc9f0",violet:"#9d8cff",amber:"#ffb703",teal:"#2ec4b6",pink:"#ff7ab6",green:"#7ee787",red:"#ff6b6b",
+         ink:"#e8ecf8",muted:"#8a96b8",dim:"#5c6a90",card:"#141c38",card2:"#1b2547",edge:"#34436e"};
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2, clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)), lerp=(a,b,p)=>a+(b-a)*p;
+function el(tag,a={},p=svg){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e;}
+function tx(p,x,y,s,a={}){const t=el("text",Object.assign({x,y,"dominant-baseline":"central"},a),p);t.textContent=s;return t;}
+const set=(e,a)=>{for(const k in a)e.setAttribute(k,a[k]);};
+
+// ------------------------------------------------------------------ model (illustrative numbers; B70 peaks at the locked clock)
+const PEAK=154.9, GFLOP=2*4096*14336*4096/1e9;      // XMX bf16 TFLOP/s @2600 MHz; 481 GFLOP per call
+// dispatch-pattern fields; each node changes some of them
+const D0={kernels:"2 (dequant pass + GEMM)", tile:"256×256×32", sg:"8×4", stages:"2", grf:"128", dequant:"separate kernel → bf16 in HBM",
+          sched:"data-parallel, row-major", prefetch:"1 stage", epi:"scalar store"};
+const FIELDS=[["kernels","kernels"],["tile","WG tile M×N×K"],["sg","subgroup layout"],["stages","pipeline stages"],["grf","GRF mode"],
+              ["dequant","Q5_K dequant"],["sched","scheduler / raster"],["prefetch","prefetch distance"],["epi","epilogue"]];
+// hw: xmx%, euActive%, l3hit%, spillKB, occ%, ghz; st: stall mix [sbid(data), pipe/ALU, send queue, barrier, ifetch/other]
+const NODES=[
+ {id:0, parent:null, acc:true, cls:"—", idea:"baseline: dequant pass + GEMM", tf:40.0, pipe:"split",
+   hw:[24,60,55,0,75,2.60], st:[45,10,20,5,20]},
+ {id:1, parent:0, acc:true, cls:"macro", idea:"fuse dequant into the mainloop", tf:58.0, pipe:"serial",
+   set:{kernels:"1", dequant:"in registers after 2D block load"}, hw:[36,66,58,1.2,75,2.60], st:[40,24,18,5,13],
+   guide:"roofline", why:"the bf16 copy of the weights cost a full HBM round trip; the roofline is compute-bound, so that traffic is pure loss"},
+ {id:2, parent:1, acc:true, cls:"micro", sweep:true, idea:"sweep: tile × stages", tf:72.0, pipe:"prefetch1",
+   set:{tile:"256×128×32", stages:"3"}, hw:[45,70,62,2.1,70,2.59], st:[38,26,17,6,13], guide:"sweep",
+   why:"Verify picks the grid itself and runs it: 256×128×32 with 3 stages wins"},
+ {id:3, parent:2, acc:true, cls:"micro", idea:"kill GRF spill: 256-GRF + shorter live ranges", tf:81.0, pipe:"prefetch1",
+   set:{grf:"256 (large GRF)"}, hw:[51,74,63,0,62,2.58], st:[42,28,12,6,12], guide:"asm", asm:"spill",
+   why:"the assembly showed scratch stores / loads (spill) inside the dequant: 2.1 KB per thread"},
+ {id:4, parent:3, acc:true, cls:"micro", idea:"hoist Q5_K scales / mins per super-block", tf:83.5, pipe:"prefetch1",
+   set:{dequant:"in registers, scales hoisted per 256"}, hw:[52,75,64,0,62,2.58], st:[41,27,12,6,14], guide:"hw"},
+ {id:5, parent:4, acc:false, cls:"macro", idea:"stage dequantized B in SLM", tf:77.0, pipe:"prefetch1",
+   hw:[47,72,64,0,60,2.58], st:[30,20,10,28,12], guide:"stall", why:"barrier stalls jump to 28%: SLM round trip + barriers cost more than they save"},
+ {id:6, parent:4, acc:true, cls:"micro", idea:"interleave dequant(k+1) with DPAS(k)", tf:100.0, pipe:"interleave",
+   set:{dequant:"in registers, interleaved with DPAS"}, hw:[63,82,64,0,62,2.55], st:[44,12,14,6,24], guide:"stall", asm:"alu",
+   why:"stall analysis: 'pipe / ALU' — integer unpack ops queued in front of each DPAS group"},
+ {id:7, parent:6, acc:true, cls:"macro", idea:"persistent WGs + L3 swizzle (group 8)", tf:110.0, pipe:"interleave",
+   set:{sched:"persistent, swizzle group 8"}, hw:[68,84,81,0,62,2.54], st:[36,14,16,6,28], guide:"hw",
+   why:"L3 hit 64% → 81%: each wave now reuses the same A rows and B columns"},
+ {id:8, parent:7, acc:false, cls:"macro", idea:"split-K = 2", tf:103.0, pipe:"interleave",
+   hw:[64,80,80,0,62,2.54], st:[34,14,18,12,22], guide:"roofline", why:"enough tiles to fill 32 Xe-cores already; the extra reduction only adds work"},
+ {id:9, parent:7, acc:true, cls:"micro", idea:"prefetch 2 stages ahead", tf:120.0, pipe:"prefetch2",
+   set:{prefetch:"2 stages"}, hw:[77,88,82,0,62,2.52], st:[20,18,18,6,38], guide:"asm", asm:"sbid",
+   why:"assembly: a sync.nop waits on the 2D block load's SBID right before each DPAS"},
+ {id:10,parent:9, acc:false, cls:"micro", idea:"unroll K-loop ×2", tf:121.4, pipe:"prefetch2", noise:true,
+   hw:[78,88,82,0,62,2.52], st:[20,18,18,6,38], guide:"measure", why:"gain 1.2% < 2 × noise (0.9%): noise-bound, not accepted"},
+ {id:11,parent:9, acc:true, cls:"micro", idea:"epilogue: 2D block store", tf:124.0, pipe:"prefetch2",
+   set:{epi:"2D block store"}, hw:[80,89,82,0,62,2.52], st:[19,18,17,6,40], guide:"hw"},
+ {id:12,parent:11,acc:false, cls:"micro", idea:"4 pipeline stages", tf:119.0, pipe:"prefetch2",
+   hw:[76,86,82,0.8,55,2.52], st:[22,17,16,6,39], guide:"hw", why:"a 4th stage pushes the 256×128 tile past 256 GRF: 0.8 KB spill, occupancy drops"},
+ {id:13,parent:3, acc:true, c:1, cls:"macro", revisit:true, idea:"revisit #3: 256×256 tile, 256 GRF", tf:92.0, pipe:"prefetch1",
+   set:{tile:"256×256×32"}, hw:[58,77,71,0,50,2.57], st:[38,26,10,6,20], guide:"tree",
+   why:"plateau: #10 and #12 add nothing on the 256×128 line. Memory shows the #2 sweep tried 256×256 under 128 GRF, where it spilled; #3 has 256 GRF now. Re-run that tile from #3: half the B loads per FLOP. 92 TF beats #4 (83.5), its sibling at the same depth"},
+ {id:14,parent:13,acc:true, c:1, cls:"macro", graft:[4,6,7,9,11], idea:"graft #4 #6 #7 #9 #11 onto #13", tf:128.5, pipe:"prefetch2",
+   set:{dequant:"in registers, interleaved with DPAS", sched:"persistent, swizzle group 8", prefetch:"2 stages", epi:"2D block store"},
+   hw:[82,91,87,0,50,2.51], st:[16,16,12,6,50], guide:"tree",
+   why:"the wins of the old line (scale hoist, interleave, swizzle, prefetch 2, 2D store) are copied onto the new tile, one by one, each checked"},
+ {id:15,parent:14,acc:true, c:1, cls:"micro", sweep:true, idea:"sweep: subgroup layout × WGs/core", tf:131.7, pipe:"prefetch2",
+   set:{sg:"4×8"}, hw:[85,92,88,0,50,2.51], st:[15,15,12,6,52], guide:"sweep", why:"4×8 subgroups load fewer A rows per DPAS group"},
+];
+NODES.forEach(n=>n.ms=GFLOP/n.tf);
+const COST=n=>n.id===0?0:(n.cls==="macro"?2:1), BUDGET=22;
+// state per node from its parent
+const STATE={}; for(const n of NODES){ const pr=n.parent===null?{...D0}:{...STATE[n.parent]}; STATE[n.id]= n.acc? {...pr,...(n.set||{})} : pr; }
+{ let best=null; for(const n of NODES){ if(n.acc && (!best||n.tf>best.tf)){ n.newBest=true; n.prevBest=best?best.id:n.id; best=n; } n.bestAfter=best.id; } }
+const BASE=NODES[0];
+
+// asm snippets
+const ASM={
+ base:[["// inner K-loop (simplified Xe2 ISA)",0],["lsc_load_block2d.ugm.d16 r100:16x32  [A tile]",0],["lsc_load_block2d.ugm.d8  r120:32x32  [Q5_K packed]",0],
+       ["shr / and / or  r70..r73   // unpack 4+1 bit",0],["mad  r74:f  r72  scale  -min",0],["mov  r76:bf r74:f",0],["dpas.8x8 r10:f r10:f r76:bf r100:bf",0],["dpas.8x8 r18:f r18:f r84:bf r108:bf",0]],
+ spill:[["// dequant block, before",0],["mad  r74:f  r72  scale  -min",0],["send.ugm (16) null  r112  // SCRATCH STORE (spill)",2],["send.ugm (16) r40   a0.2  // SCRATCH LOAD  (fill)",2],
+        ["mov  r76:bf r74:f",0],["dpas.8x8 r10:f r10:f r76:bf r100:bf",0],["→ fix: 256-GRF mode, scales kept in 4 regs",1],["→ 0 scratch sends in the loop",1]],
+ alu:[["// before: unpack serialized in front of DPAS",0],["shr  (16) r70:uw r50:uw 0x4",2],["and  (16) r71:uw r50:uw 0xF",2],["or   (16) r72:uw r71 r60  // qh bit",2],
+      ["mad  (16) r74:f  r72 r5.0 -r5.1",2],["dpas.8x8 r10 ... {stall: pipe}",2],["→ fix: unpack k+1 between DPAS of k",1],["dpas.8x8 r10 ...   shr/and r70.. (k+1)",1]],
+ sbid:[["// before",0],["lsc_load_block2d.ugm.d8 r120:32x32 {$3}",0],["sync.nop  null  {$3.dst}   // waits ~380 cycles",2],["dpas.8x8 r10:f r10:f r76:bf r100:bf",0],
+       ["→ fix: issue the load 2 stages ahead",1],["lsc_load_block2d ... r120 (k+2) {$3}",1],["dpas.8x8 ... (k)       // no wait",1],["",0]],
+};
+
+// ------------------------------------------------------------------ timing
+const T={dir:4.5, ben:8.5, gap:11.5, loop:15, step:4.2};
+{ let t=T.loop; NODES.forEach((n,k)=>{ if(k===0){ n.t0=T.ben; n.dd=0; n.tShow=10.6; n.tApply=10.6; n.dur=0; return; }
+  n.dd=1.2; n.di=1.6; n.dur=T.step+(n.asm?0.8:0)+(n.sweep?0.6:0); n.t0=t; n.tv=t+n.dd+n.di+(n.asm?0.8:0); n.tShow=n.t0+n.dur-0.6; n.tApply=n.tShow; t+=n.dur; }); T.sup=t+0.2; }
+T.int=T.sup+3.4; T.end=T.int+5;
+const CHAPTERS=[["Input",0],["Director",T.dir],["Benchmark",T.ben],["Profile",T.gap],["Fuse",NODES[1].t0],["Sweep + asm",NODES[2].t0],
+                ["Stalls",NODES[5].t0],["Raster",NODES[7].t0],["Noise gate",NODES[10].t0],["Revisit",NODES[13].t0],["Ship",T.sup]];
+
+// ------------------------------------------------------------------ scene
+function defs(){
+  const d=el("defs");
+  const f=el("filter",{id:"glow",x:"-50%",y:"-50%",width:"200%",height:"200%"},d);
+  el("feGaussianBlur",{stdDeviation:"5",result:"b"},f); const m=el("feMerge",{},f); el("feMergeNode",{in:"b"},m); el("feMergeNode",{in:"SourceGraphic"},m);
+  for(const [id,c] of [["arr","#4a5a8c"],["arrA",C.amber]]){
+    const mk=el("marker",{id,viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"6",markerHeight:"6",orient:"auto-start-reverse"},d);
+    el("path",{d:"M0,0 L10,5 L0,10 z",fill:c},mk); }
+}
+const V={};
+function panel(x,y,w,h,title,color){
+  el("rect",{x,y,width:w,height:h,rx:16,fill:"rgba(14,21,48,.85)",stroke:C.edge,"stroke-width":1.2});
+  if(title) tx(svg,x+16,y+18,title,{fill:color||C.muted,"font-size":12.5,"font-weight":700});
+}
+// icon helpers (simple glyphs)
+function icon(p,kind,x,y,c){ const g=el("g",{transform:`translate(${x},${y})`},p);
+  if(kind==="roofline"){ el("path",{d:"M-9 7 L-2 -2 L9 -2",fill:"none",stroke:c,"stroke-width":2.2},g); el("circle",{cx:-5,cy:3,r:1.8,fill:c},g); }
+  if(kind==="hw"){ for(let i=0;i<4;i++) el("rect",{x:-9+i*5,y:7-[6,11,8,14][i],width:3.5,height:[6,11,8,14][i],fill:c},g); }
+  if(kind==="stall"){ el("circle",{cx:0,cy:0,r:8,fill:"none",stroke:c,"stroke-width":2},g); el("path",{d:"M0 -4 L0 1 L3 3",fill:"none",stroke:c,"stroke-width":2},g); }
+  if(kind==="asm"){ el("rect",{x:-9,y:-8,width:18,height:16,rx:3,fill:"none",stroke:c,"stroke-width":1.8},g); tx(g,0,0.5,"</>",{fill:c,"font-size":8,"text-anchor":"middle","font-weight":800}); }
+  if(kind==="sweep"){ for(let i=0;i<3;i++) for(let j=0;j<3;j++) el("rect",{x:-8+i*6,y:-8+j*6,width:4.5,height:4.5,fill:(i===2&&j===1)?c:"#3a4770"},g); }
+  if(kind==="tree"){ el("path",{d:"M-6 -7 L-6 7 M-6 -1 L5 -1 L5 6",fill:"none",stroke:c,"stroke-width":2},g); el("circle",{cx:-6,cy:-7,r:2.4,fill:c},g); el("circle",{cx:5,cy:6,r:2.4,fill:c},g); el("path",{d:"M2 -5 A5 5 0 1 1 1 3",fill:"none",stroke:c,"stroke-width":1.4,"stroke-dasharray":"2 2"},g); }
+  if(kind==="measure"){ el("path",{d:"M-8 5 A9 9 0 0 1 8 5",fill:"none",stroke:c,"stroke-width":2},g); el("path",{d:"M0 5 L5 -3",stroke:c,"stroke-width":2},g); }
+  return g; }
+
+function build(){
+  svg.innerHTML=""; defs();
+  // ---- dispatch panel
+  panel(40,92,1000,262,"KERNEL · Q5_K × BF16 GEMM  M=4096 N=14336 K=4096 · SYCL-TLA (XMX DPAS) · DISPATCH PATTERN",C.blue);
+  // C tile grid
+  V.gx=64; V.gy=136; V.cols=16; V.rows=8; V.cw=17; V.ch=17;
+  tx(svg,V.gx,V.gy-10,"output C: WG tiles · current wave on 32 Xe-cores",{fill:C.muted,"font-size":10.5});
+  V.cells=[]; for(let r=0;r<V.rows;r++) for(let c=0;c<V.cols;c++) V.cells.push(el("rect",{x:V.gx+c*V.cw,y:V.gy+r*V.ch,width:V.cw-3,height:V.ch-3,rx:2.5,fill:"#1d2850"}));
+  V.waveT=tx(svg,V.gx,V.gy+V.rows*V.ch+12,"",{fill:C.muted,"font-size":10.5});
+  V.l3T=tx(svg,V.gx,V.gy+V.rows*V.ch+28,"",{fill:C.teal,"font-size":10.5,"font-weight":700});
+  // pipeline gantt
+  V.px=370; V.py=136;
+  tx(svg,V.px,V.py-10,"inside one WG: K-loop pipeline (4 iterations)",{fill:C.muted,"font-size":10.5});
+  V.pipeL=el("g");
+  [["2D load",C.blue],["dequant Q5_K",C.violet],["DPAS",C.green]].forEach(([n,c],i)=>{ el("rect",{x:V.px+i*92,y:V.py+150,width:10,height:10,rx:2,fill:c}); tx(svg,V.px+14+i*92,V.py+155,n,{fill:C.muted,"font-size":10}); });
+  V.pipeNote=tx(svg,V.px,V.py+176,"",{fill:C.amber,"font-size":10.5,"font-weight":700});
+  // dispatch card
+  V.dx=700; el("rect",{x:V.dx,y:122,width:324,height:220,rx:12,fill:C.card,stroke:C.edge});
+  V.dRows={}; FIELDS.forEach(([k,lab],i)=>{ const y=140+i*22.5;
+    tx(svg,V.dx+12,y,lab,{fill:C.muted,"font-size":10.5});
+    const hl=el("rect",{x:V.dx+112,y:y-9,width:204,height:18,rx:5,fill:C.amber,opacity:0});
+    V.dRows[k]={v:tx(svg,V.dx+118,y,"",{fill:C.ink,"font-size":10.5,"font-weight":700}),hl}; });
+  // sweep heatmap overlay (inside the pipeline area)
+  V.sweep=el("g",{opacity:0});
+  el("rect",{x:V.px-6,y:V.py-4,width:316,height:190,rx:10,fill:"#0f1730",stroke:C.amber,"stroke-width":1.5},V.sweep);
+  V.sweepT=tx(V.sweep,V.px+6,V.py+12,"",{fill:C.amber,"font-size":11,"font-weight":800});
+  V.sweepCells=[]; for(let r=0;r<4;r++) for(let c=0;c<5;c++){ const e=el("rect",{x:V.px+60+c*44,y:V.py+30+r*30,width:40,height:26,rx:4,fill:"#26314f"},V.sweep);
+    const t=tx(V.sweep,V.px+80+c*44,V.py+43+r*30,"",{fill:"#0b1020","font-size":9.5,"font-weight":800,"text-anchor":"middle"}); V.sweepCells.push({e,t,r,c}); }
+  V.sweepRl=[],V.sweepCl=[]; for(let r=0;r<4;r++) V.sweepRl.push(tx(V.sweep,V.px+54,V.py+43+r*30,"",{fill:C.muted,"font-size":9.5,"text-anchor":"end"}));
+  for(let c=0;c<5;c++) V.sweepCl.push(tx(V.sweep,V.px+80+c*44,V.py+158,"",{fill:C.muted,"font-size":9.5,"text-anchor":"middle"}));
+  // contract overlay
+  V.contract=el("g",{opacity:0});
+  el("rect",{x:300,y:118,width:440,height:214,rx:16,fill:"#101a3a",stroke:C.blue,"stroke-width":1.8,filter:"url(#glow)"},V.contract);
+  tx(V.contract,322,142,"INPUT CONTRACT",{fill:C.blue,"font-size":13,"font-weight":800});
+  [["kernel","Q5_K weights × BF16 activations → BF16"],["focus","prefill M=4096, N=14336, K=4096"],["support","M = 512 · 1024 (other chunk sizes)"],
+   ["platform","B70 · backend sycl-tla (no oneDNN)"],["tolerance","default 0.05"],["budget",`${BUDGET} attempts`]].forEach(([k,v],i)=>{
+    tx(V.contract,322,170+i*24,k,{fill:i===1||i===2?C.amber:C.ink,"font-size":12,"font-weight":700}); tx(V.contract,420,170+i*24,v,{fill:C.muted,"font-size":12}); });
+
+  // ---- agents strip
+  panel(40,364,1000,108,"",null);
+  const AG=[["director","Director",C.violet],["benchmark","Benchmark",C.violet],["design","Design",C.amber],["impl","Impl",C.blue],["verify","Verify",C.green],["integration","Integration",C.pink]];
+  V.ag={};
+  AG.forEach(([k,n,c],i)=>{ const x=56+i*163, g=el("g");
+    const halo=el("rect",{x:x-4,y:370,width:153,height:46,rx:14,fill:"none",stroke:c,"stroke-width":3,opacity:0,filter:"url(#glow)"},g);
+    const r=el("rect",{x,y:374,width:145,height:38,rx:11,fill:C.card2,stroke:c,"stroke-width":1.4,"stroke-opacity":.55},g);
+    const t=tx(g,x+72,393,n,{fill:c,"font-size":14,"font-weight":800,"text-anchor":"middle",opacity:.6});
+    if(i<5) el("line",{x1:x+145,y1:393,x2:x+163,y2:393,stroke:"#3a4770","stroke-width":2,"marker-end":"url(#arr)"});
+    V.ag[k]={halo,r,t,x,c}; });
+  V.bubble=el("g",{opacity:0}); V.bubR=el("rect",{x:0,y:424,width:300,height:28,rx:14,fill:"#0f1730",stroke:C.amber,"stroke-width":1.4},V.bubble);
+  V.bubT=tx(V.bubble,0,438,"",{fill:C.ink,"font-size":12,"text-anchor":"middle"});
+  // guide icons (what drove this move)
+  V.guides={}; tx(svg,690,462,"",{});
+  const GL=[["roofline","roofline"],["hw","HW matrix"],["stall","stall reasons"],["asm","assembly"],["sweep","sweep"],["measure","measurement"],["tree","memory tree"]];
+  tx(svg,56,462,"guided by:",{fill:C.dim,"font-size":10.5});
+  GL.forEach(([k,n],i)=>{ const x=134+i*124, g=el("g",{opacity:.35});
+    const ring=el("rect",{x:x-14,y:451,width:116,height:22,rx:11,fill:"none",stroke:C.amber,"stroke-width":1.6,opacity:0},g);
+    icon(g,k,x,462,C.amber); tx(g,x+16,462,n,{fill:C.ink,"font-size":10.5}); V.guides[k]={g,ring}; });
+  // inner-try counter
+  V.inner=el("g",{opacity:0}); V.innerT=tx(V.inner,1030,438,"",{fill:C.blue,"font-size":10.5,"font-weight":700,"text-anchor":"end"});
+
+  // ---- HW matrix
+  panel(40,482,340,268,"HW MATRIX (VTune / unitrace, per node)",C.teal);
+  V.hwRows=[]; [["XMX utilization","%",100],["EU active","%",100],["L3 hit rate","%",100],["GRF spill","KB",3],["occupancy","%",100],["clock (locked 2.60)","GHz",2.6]].forEach(([n,u,mx],i)=>{
+    const y=516+i*36; tx(svg,56,y,n,{fill:C.muted,"font-size":11});
+    el("rect",{x:56,y:y+9,width:230,height:9,rx:4.5,fill:"#26314f"});
+    const b=el("rect",{x:56,y:y+9,width:0,height:9,rx:4.5,fill:C.teal}); const v=tx(svg,366,y+6,"",{fill:C.ink,"font-size":12,"font-weight":800,"text-anchor":"end"});
+    V.hwRows.push({b,v,u,mx,i}); });
+  // ---- stall reasons
+  panel(392,482,300,268,"STALL REASONS (share of stalled cycles)",C.red);
+  V.stRows=[]; ["SBID (wait on load)","pipe / ALU","send queue","barrier","ifetch / other"].forEach((n,i)=>{
+    const y=520+i*40; tx(svg,408,y,n,{fill:C.muted,"font-size":11});
+    el("rect",{x:408,y:y+9,width:220,height:11,rx:5.5,fill:"#26314f"});
+    const b=el("rect",{x:408,y:y+9,width:0,height:11,rx:5.5,fill:C.red}); const v=tx(svg,676,y+14,"",{fill:C.ink,"font-size":12,"font-weight":800,"text-anchor":"end"});
+    V.stRows.push({b,v}); });
+  V.stNote=tx(svg,408,734,"",{fill:C.amber,"font-size":10.5,"font-weight":700});
+  // ---- assembly
+  panel(704,482,336,268,"ASSEMBLY (hot loop)",C.violet);
+  V.asm=[]; for(let i=0;i<8;i++){ const y=514+i*27;
+    const hl=el("rect",{x:714,y:y-11,width:316,height:22,rx:5,fill:"none",opacity:0});
+    V.asm.push({hl,t:tx(svg,722,y,"",{fill:C.ink,"font-size":10.5,"font-family":"Consolas,Menlo,monospace"})}); }
+  V.asmScan=el("rect",{x:710,y:500,width:324,height:3,fill:C.violet,opacity:0,filter:"url(#glow)"});
+
+  // ---- memory tree
+  panel(1060,92,500,390,"MEMORY · tree of attempt nodes",C.amber);
+  buildTree();
+  // ---- right tiles
+  const tile=(x,y,w,h,t,c)=>{ el("rect",{x,y,width:w,height:h,rx:14,fill:C.card,stroke:C.edge}); tx(svg,x+14,y+18,t,{fill:c,"font-size":11.5,"font-weight":800}); };
+  tile(1060,494,160,256,"THROUGHPUT",C.blue); tile(1230,494,160,256,"ROOFLINE-GUIDED",C.amber); tile(1400,494,160,256,"MEASUREMENT",C.green);
+  V.tf=tx(svg,1140,570,"—",{fill:C.ink,"font-size":36,"font-weight":800,"text-anchor":"middle"}); tx(svg,1140,600,"TFLOP/s",{fill:C.dim,"font-size":11,"text-anchor":"middle"});
+  V.ms=tx(svg,1140,632,"",{fill:C.muted,"font-size":12,"text-anchor":"middle"}); V.spd=tx(svg,1140,664,"",{fill:C.green,"font-size":22,"font-weight":800,"text-anchor":"middle"});
+  tx(svg,1140,688,"vs node 0",{fill:C.dim,"font-size":10.5,"text-anchor":"middle"});
+  V.bud=tx(svg,1140,724,"",{fill:C.violet,"font-size":11.5,"font-weight":700,"text-anchor":"middle"});
+  const RC=[1310,590], RR=44, CIRC=2*Math.PI*RR;
+  el("circle",{cx:RC[0],cy:RC[1],r:RR,fill:"none",stroke:"#26314f","stroke-width":11});
+  V.ring=el("circle",{cx:RC[0],cy:RC[1],r:RR,fill:"none",stroke:C.amber,"stroke-width":11,"stroke-linecap":"round","stroke-dasharray":`0 ${CIRC}`,transform:`rotate(-90 ${RC[0]} ${RC[1]})`,filter:"url(#glow)"});
+  V.CIRC=CIRC; V.ringT=tx(svg,RC[0],RC[1],"—",{fill:C.ink,"font-size":20,"font-weight":800,"text-anchor":"middle"});
+  V.boundT=tx(svg,1310,656,"",{fill:C.amber,"font-size":12,"font-weight":800,"text-anchor":"middle"});
+  tx(svg,1310,676,"floor = FLOPs ÷ XMX peak",{fill:C.muted,"font-size":10.5,"text-anchor":"middle"});
+  tx(svg,1310,694,`peak ${PEAK} TF @ 2.6 GHz`,{fill:C.dim,"font-size":10.5,"text-anchor":"middle"});
+  tx(svg,1310,712,"AI ≈ 2400 FLOP/B ≫ ridge 270",{fill:C.dim,"font-size":10.5,"text-anchor":"middle"});
+  V.meas=[]; [["clock lock","2600 MHz"],["cold buffers","6 weight copies ≥ 4×L3"],["warm-up / iters","10 / 50, median"],["A/B","5 interleaved pairs"],["noise","0.9 %"]].forEach(([k,v],i)=>{
+    const y=528+i*42; const g=el("g",{opacity:.45}); icon(g,"measure",1418,y+6,C.green);
+    tx(g,1432,y,k,{fill:C.muted,"font-size":10.5}); const vt=tx(g,1432,y+15,v,{fill:C.ink,"font-size":10.5,"font-weight":700}); V.meas.push({g,vt}); });
+  V.noise=tx(svg,1480,736,"",{fill:C.red,"font-size":10.5,"font-weight":800,"text-anchor":"middle"});
+  // output overlay
+  V.out=el("g",{opacity:0});
+  el("rect",{x:300,y:118,width:440,height:150,rx:16,fill:"#101a3a",stroke:C.pink,"stroke-width":1.8,filter:"url(#glow)"},V.out);
+  tx(V.out,322,142,"OUTPUT CONTRACT",{fill:C.pink,"font-size":13,"font-weight":800});
+  V.outL=[]; for(let i=0;i<4;i++) V.outL.push(tx(V.out,322,170+i*24,"",{fill:C.ink,"font-size":12.5}));
+}
+
+// ---- tree (one row per attempt, rejected leaves to the right)
+const COLX=[1078,1240], TW=150, TH=19, rowY=r=>123+r*22;
+function buildTree(){
+  V.tree={}; V.edges={}; const TL=el("g");
+  NODES.forEach((n,k)=>{ n.col=n.c!==undefined?n.c:(n.acc?0:1); n.pos={x:COLX[n.col],y:rowY(k)}; });
+  tx(TL,1300,106,"■ accepted  ■ rejected",{fill:C.dim,"font-size":10}); tx(TL,1432,106,"- - revisit / graft",{fill:C.amber,"font-size":10});
+  for(const n of NODES){ if(n.parent===null) continue; const p=NODES[n.parent].pos,q=n.pos;
+    const d = q.x===p.x ? `M ${p.x+12} ${p.y+TH} L ${q.x+12} ${q.y}` : `M ${p.x+12} ${p.y+TH} L ${p.x+12} ${q.y+TH/2} L ${q.x} ${q.y+TH/2}`;
+    if(n.revisit){ const y0=p.y+TH/2, y1=q.y+TH/2, X=1452;
+      V.edges[n.id]=el("path",{d:`M ${p.x+TW+26} ${y0} L ${X} ${y0} L ${X} ${y1} L ${q.x+TW+28} ${y1}`,fill:"none",stroke:C.amber,"stroke-width":1.8,"stroke-dasharray":"5 4","marker-end":"url(#arrA)",opacity:0},TL);
+      V.revT=tx(TL,X+11,(y0+y1)/2,"revisit",{fill:C.amber,"font-size":10,"font-weight":800,opacity:0,transform:`rotate(90 ${X+11} ${(y0+y1)/2})`,"text-anchor":"middle"}); continue; }
+    V.edges[n.id]=el("path",{d,fill:"none",stroke:"#4a5a8c","stroke-width":1.4,"marker-end":"url(#arr)",opacity:0},TL); }
+  { const g=NODES.find(n=>n.graft), src=NODES[g.graft[g.graft.length-1]].pos, q=g.pos, y0=src.y+TH/2, y1=q.y+TH/2;
+    V.graftE=el("path",{d:`M ${src.x+TW} ${y0} L 1234 ${y0} L 1234 ${y1} L ${q.x-1} ${y1}`,fill:"none",stroke:C.amber,"stroke-width":1.8,"stroke-dasharray":"5 4","marker-end":"url(#arrA)",opacity:0},TL);
+    V.graftT=tx(TL,1228,y1,"graft from #11 line",{fill:C.amber,"font-size":9.5,"font-weight":800,"text-anchor":"end",opacity:0}); }
+  for(const n of NODES){ const g=el("g",{opacity:0},TL);
+    const col=n.id===0?C.violet:(n.acc?C.green:C.red), fill=n.id===0?"#221b48":(n.acc?"#123326":"#3a1a24");
+    const halo=el("rect",{x:-4,y:-4,width:TW+8,height:TH+8,rx:10,fill:"none",stroke:C.green,"stroke-width":2.4,filter:"url(#glow)",opacity:0},g);
+    el("rect",{width:TW,height:TH,rx:7,fill,stroke:col,"stroke-width":1.3},g);
+    tx(g,5,TH/2,`#${n.id}`,{fill:col,"font-size":10,"font-weight":800});
+    tx(g,28,TH/2,n.idea.length>20?n.idea.slice(0,19)+"…":n.idea,{fill:C.ink,"font-size":9});
+    tx(g,TW-5,TH/2,`${n.tf.toFixed(0)}`,{fill:n.acc?C.green:C.red,"font-size":10,"font-weight":700,"text-anchor":"end"});
+    if(n.guide) icon(g,n.guide,TW+14,TH/2,C.amber);
+    V.tree[n.id]={g,halo}; }
+  tx(TL,1300,120,"number = TFLOP/s · icon = what guided it",{fill:C.dim,"font-size":10});
+}
+
+// ------------------------------------------------------------------ helpers for render
+function curNode(t){ return NODES.filter(n=>n.id>0 && t>=n.t0 && t<n.t0+n.dur).pop()||null; }
+function bestAt(t){ let cur=NODES[0],prev=NODES[0]; for(const n of NODES) if(n.newBest && t>=n.tApply){ prev=NODES[n.prevBest]; cur=n; } return {cur,prev,p:cur.id===0?1:ease(clamp((t-cur.tApply)/0.8))}; }
+function pipeGeom(mode){ // returns list of [row, kind, start, len] in units, 4 iterations
+  const L=[]; const ld=3, dq=2.2, dp=4;
+  if(mode==="split"){ for(let k=0;k<4;k++){ L.push([k,"ld",k*(ld+dp),ld]); L.push([k,"dp",k*(ld+dp)+ld,dp]); } L.push([-1,"dq",0,0]); return L; }
+  if(mode==="serial"){ for(let k=0;k<4;k++){ const s=k*(ld+dq+dp); L.push([k,"ld",s,ld],[k,"dq",s+ld,dq],[k,"dp",s+ld+dq,dp]); } return L; }
+  if(mode==="prefetch1"){ for(let k=0;k<4;k++){ const s=k*(dq+dp+0.8); L.push([k,"ld",s-ld+0.8>0?s-ld+0.8:0,ld],[k,"dq",s+0.8,dq],[k,"dp",s+0.8+dq,dp]); } return L; }
+  if(mode==="interleave"){ for(let k=0;k<4;k++){ const s=k*(dp+0.7); L.push([k,"ld",Math.max(0,s-ld),ld],[k,"dq",Math.max(0,s-dq),dq],[k,"dp",s+dq,dp]); } return L; }
+  /*prefetch2*/ for(let k=0;k<4;k++){ const s=k*dp; L.push([k,"ld",Math.max(0,s-2*ld+1),ld],[k,"dq",s+0.2,dq*0.8],[k,"dp",s+2.4,dp]); } return L;
+}
+const PCOL={ld:C.blue,dq:C.violet,dp:C.green};
+const PNOTE={split:"dequant runs as its own kernel: bf16 weights go through HBM",serial:"load → dequant → DPAS in series: XMX idles 60%",
+  prefetch1:"loads overlap; dequant still blocks DPAS",interleave:"dequant(k+1) hides under DPAS(k)",prefetch2:"DPAS back-to-back: loads 2 stages ahead"};
+
+// ------------------------------------------------------------------ render
+function render(t){
+  const {cur:B,prev:A,p}=bestAt(t), n=curNode(t);
+  const shown=t>=10.6;
+  // contract overlay
+  set(V.contract,{opacity:Math.min(clamp(t/0.8),clamp((T.dir+1.2-t)/0.6))});
+  // dispatch card: show best (or candidate during impl/verify)
+  const show = n && t>=n.t0+n.dd ? STATE[n.id] : STATE[B.id];
+  const cand = n && t>=n.t0+n.dd && !n.acc ? (n.set||{}) : (n? n.set||{} : {});
+  FIELDS.forEach(([k])=>{ const r=V.dRows[k]; let v=show[k];
+    if(n && !n.acc && t>=n.t0+n.dd && n.idea){ if(k==="dequant" && n.id===5) v="SLM-staged bf16 (candidate)"; if(k==="sched" && n.id===8) v="split-K 2 (candidate)"; if(k==="tile" && n.id===10) v=show.tile+", K unroll ×2"; if(k==="stages" && n.id===12) v="4 (candidate)"; }
+    r.v.textContent = t<T.ben? "—" : v;
+    const changed = n && t>=n.t0+n.dd && ((n.set&&k in n.set) || (n.id===5&&k==="dequant")||(n.id===8&&k==="sched")||(n.id===10&&k==="tile")||(n.id===12&&k==="stages"));
+    set(r.hl,{opacity: changed ? 0.18+0.12*Math.sin(t*6) : 0, fill: n&&!n.acc?C.red:C.amber}); });
+  // tile grid + waves
+  const st=STATE[B.id], swz=st.sched.startsWith("persistent"), nt=V.rows*V.cols, wave=32;
+  const wi=Math.floor(t*1.6)%Math.ceil(nt/wave);
+  V.cells.forEach((e,i)=>{ const r=Math.floor(i/V.cols), c=i%V.cols; let order;
+    if(swz){ const G=4; const gr=Math.floor(r/G); const inG=(c*G)+(r%G); order=gr*(G*V.cols)+inG; } else order=i;
+    const w=Math.floor(order/wave); const on = t>=T.ben && w===wi;
+    set(e,{fill: on ? (swz?C.teal:C.blue) : (t>=T.ben && w<wi ? "#2a3a6e":"#1d2850")}); });
+  V.waveT.textContent = t>=T.ben ? `wave ${wi+1}/${Math.ceil(nt/wave)} · ${swz?"swizzled 4-row groups":"row-major"} raster` : "";
+  V.l3T.textContent = t>=T.ben ? `L3 reuse per wave: ${swz?"4 A-row tiles × 8 B-col tiles":"2 A-row tiles × 16 B-col tiles"}` : "";
+  // pipeline gantt
+  V.pipeL.innerHTML=""; if(t>=T.ben){
+    const mode = n && t>=n.t0+n.dd && n.acc ? n.pipe : B.pipe;
+    const G=pipeGeom(mode), sc=8;
+    if(mode==="split"){ el("rect",{x:V.px,y:V.py+6,width:290,height:16,rx:4,fill:C.violet,opacity:.85},V.pipeL); tx(V.pipeL,V.px+6,V.py+14,"kernel 1: dequant all of W → bf16 (HBM write + read)",{fill:"#0b1020","font-size":9.5,"font-weight":800}); }
+    G.forEach(([row,k,s,len])=>{ if(row<0) return; const y=V.py+(mode==="split"?32:10)+row*26;
+      el("rect",{x:V.px+s*sc,y,width:Math.max(2,len*sc-2),height:18,rx:4,fill:PCOL[k],opacity:.9},V.pipeL); });
+    V.pipeNote.textContent = PNOTE[mode];
+  } else V.pipeNote.textContent="";
+  // sweep overlay during verify of sweep nodes
+  let sw=0; if(n && n.sweep && t>=n.tv-0.2 && t<n.tShow+0.3){ sw=clamp(Math.min((t-n.tv+0.2)/0.3,(n.tShow+0.3-t)/0.3));
+    const isTile=n.id===2, rows=isTile?["2 st","3 st","4 st",""]:["1/core","2/core","",""], cols=isTile?["128²","256×128","256²","128×256","512×64"]:["8×4","4×8","2×16","16×2",""];
+    V.sweepT.textContent = isTile ? "Verify sweeps tile × stages (TFLOP/s)" : "Verify sweeps subgroup layout × WGs per core";
+    const vals = isTile ? [[52,63,58,55,41],[60,72,66,61,44],[57,69,61,59,40],[0,0,0,0,0]] : [[126,132,121,113,0],[124,129,118,110,0],[0,0,0,0,0],[0,0,0,0,0]];
+    const reveal = clamp((t-n.tv)/1.2);
+    V.sweepCells.forEach((s,i)=>{ const v=vals[s.r][s.c], k=i/20; const on=v>0 && k<=reveal;
+      const best = isTile ? (s.r===1&&s.c===1) : (s.r===0&&s.c===1);
+      const lo=isTile?40:105, hi=isTile?72:132; const f=clamp((v-lo)/(hi-lo));
+      set(s.e,{fill: on ? `rgb(${Math.round(40+f*86)},${Math.round(60+f*171)},${Math.round(90+f*45)})` : "#26314f", stroke: best&&reveal>=1?C.amber:"none","stroke-width":3});
+      s.t.textContent = on? v : ""; });
+    V.sweepRl.forEach((e,i)=>e.textContent=rows[i]); V.sweepCl.forEach((e,i)=>e.textContent=cols[i]); }
+  set(V.sweep,{opacity:sw});
+
+  // agents + bubble + guides + inner tries
+  let act=null,bub="";
+  if(t>=T.dir && t<T.ben){ act="director"; bub="lock 2600 MHz · probe XMX 154.9 TF and bandwidth · roofline → COMPUTE-BOUND"; }
+  else if(t>=T.ben && t<T.gap){ act="benchmark"; bub="reproduce baseline · golden ULT · cold weight copies · node 0 = 40 TF"; }
+  else if(t>=T.gap && t<T.loop){ act="design"; bub="profile node 0: XMX only 24% busy, a whole extra pass for dequant"; }
+  else if(t>=T.sup && t<T.int){ act="verify"; bub="support shapes M = 512 / 1024: correct ✓  within 1.5x ✓"; }
+  else if(t>=T.int){ act="integration"; bub="wire into the pipeline · E2E check · commit"; }
+  else if(n){ const u=t-n.t0;
+    if(u<n.dd){ act="design"; bub = n.revisit ? `plateau on best #11 → memory: back to #3, try the tile the #2 sweep lost to spill` : n.graft ? `graft the old line's wins (#${n.graft.join(" #")}) onto #${n.parent}` : `base #${n.parent} · ${n.cls}${n.sweep?" sweep":""} · “${n.idea}”`; }
+    else if(u<n.dd+n.di+(n.asm?0.8:0)){ act="impl"; bub = n.asm && u<n.dd+0.8 ? "read the ISA of the hot loop → find the culprit" : `write kernel_slot.cpp · build · self-test`; }
+    else { act="verify"; bub = n.noise ? "A/B 5 pairs: +1.2% vs noise 0.9% → noise-bound, rejected" : n.acc ? `correct ✓ · ${n.tf.toFixed(1)} TF · ${n.newBest?"new best":(n.revisit?"below best, but beats its sibling #4 → keep as new branch":"accepted")} · counters recorded` : `correct ✓ · ${n.tf.toFixed(1)} TF slower → rejected, kept as a leaf`; } }
+  for(const k in V.ag){ const a=V.ag[k], on=k===act; set(a.halo,{opacity:on?0.55+0.45*Math.sin(t*6):0}); set(a.r,{"stroke-opacity":on?1:.55,fill:on?"#24306a":C.card2}); set(a.t,{opacity:on?1:.6}); }
+  if(act){ const a=V.ag[act]; const w=Math.min(640,Math.max(240,bub.length*7)); const cx=clamp(a.x+72,40+w/2+10,1040-w/2-10);
+    set(V.bubble,{opacity:1}); set(V.bubR,{x:cx-w/2,width:w,stroke:a.c}); set(V.bubT,{x:cx}); V.bubT.textContent=bub; } else set(V.bubble,{opacity:0});
+  const g0 = (t>=T.dir&&t<T.ben)?"roofline":(t>=T.gap&&t<T.loop)?"hw":(n&&t<n.t0+n.dd+0.4? n.guide:null);
+  for(const k in V.guides){ const on=g0===k; set(V.guides[k].g,{opacity:on?1:.35}); set(V.guides[k].ring,{opacity:on?0.6+0.4*Math.sin(t*6):0}); }
+  if(n && act==="impl"){ const u=t-(n.t0+n.dd+(n.asm?0.8:0)), tries=n.cls==="macro"?14:6, k=Math.min(tries,1+Math.floor(u/(n.di/tries)));
+    set(V.inner,{opacity:1}); V.innerT.textContent=`impl inner tries: ${k} / 40   ${"✓".repeat(Math.max(0,k-2)).slice(0,10)}${k>2?"":"✗ build"}`; } else set(V.inner,{opacity:0});
+
+  // HW matrix + stalls: values of the node being verified, else best
+  const src = n && t>=n.tv ? n : B; const from = n && t>=n.tv ? STATE && NODES[n.parent] : A;
+  const q = n && t>=n.tv ? clamp((t-n.tv)/0.8) : p;
+  const hwOn = t>=T.gap;
+  V.hwRows.forEach((r,i)=>{ const v = lerp(from.hw[i],src.hw[i],ease(q)); const f=clamp(v/r.mx);
+    set(r.b,{width: hwOn?230*f:0, fill: i===3 ? (v>0.05?C.red:C.teal) : (i===5 && v<2.55 ? C.amber : C.teal)});
+    r.v.textContent = hwOn ? (i===5? v.toFixed(2): i===3? v.toFixed(1): Math.round(v))+" "+r.u : ""; });
+  V.stRows.forEach((r,i)=>{ const v=lerp(from.st[i],src.st[i],ease(q)); set(r.b,{width:hwOn?220*v/50:0}); r.v.textContent=hwOn?Math.round(v)+"%":""; });
+  const stHot = n && (n.id===5||n.id===6) && t>=n.t0 ? (n.id===6?1:3) : (n&&n.id===9&&t>=n.t0?0:-1);
+  V.stRows.forEach((r,i)=>set(r.b,{fill: i===stHot ? C.amber : C.red}));
+  V.stNote.textContent = n && n.guide==="stall" && t>=n.t0 ? (n.id===6?"pipe / ALU: unpack ops block DPAS issue":"barrier stalls appear with SLM staging") : (n&&n.id===9&&t>=n.t0? "SBID: DPAS waits for its B tile":"");
+  // assembly
+  let key="base", phase=0; if(n && n.asm && t>=n.t0+n.dd-0.2){ key=n.asm; phase=clamp((t-(n.t0+n.dd))/0.8); }
+  const lines=ASM[key];
+  V.asm.forEach((r,i)=>{ const [s,kind]=lines[i]||["",0]; r.t.textContent=t>=T.gap? s:"";
+    const showFix = kind===1 ? (n&&t>=n.t0+n.dd+0.8?1:0) : 1;
+    set(r.t,{fill: kind===2?C.red: kind===1?C.green : (s.startsWith("//")?C.dim:C.ink), opacity: showFix});
+    set(r.hl,{opacity: kind===2 && phase>=(i/8) ? 0.25+0.15*Math.sin(t*7) : (kind===1&&showFix?0.18:0), fill: kind===2?C.red:C.green}); });
+  set(V.asmScan,{opacity: n&&n.asm&&phase>0&&phase<1?0.9:0, y:500+phase*216});
+
+  // tree
+  for(const m of NODES){ const o=clamp((t-m.tShow)/0.45), tv=V.tree[m.id];
+    set(tv.g,{opacity:o,transform:`translate(${m.pos.x+(1-ease(o))*30},${m.pos.y})`});
+    set(tv.halo,{opacity: m.id===B.id&&t>=m.tShow ? 0.6+0.4*Math.sin(t*5):0, stroke:C.green});
+    if(V.edges[m.id]) set(V.edges[m.id],{opacity:o});
+    if(m.revisit) set(V.revT,{opacity:o});
+    if(m.graft){ set(V.graftE,{opacity:o}); set(V.graftT,{opacity:o}); m.graft.forEach(id=>{ if(t>=m.t0 && t<m.tShow+1.5) set(V.tree[id].halo,{opacity:0.5+0.4*Math.sin(t*7),stroke:C.amber}); else set(V.tree[id].halo,{stroke:C.green}); }); }
+    if(m.revisit && t>=m.t0 && t<m.t0+m.dd+0.6) set(V.tree[m.parent].halo,{opacity:0.5+0.4*Math.sin(t*7),stroke:C.amber}); }
+  // right tiles
+  const tf = lerp(A.tf,B.tf,p);
+  V.tf.textContent = shown? tf.toFixed(1):"—"; V.ms.textContent = shown? (GFLOP/tf).toFixed(2)+" ms / call":"";
+  V.spd.textContent = shown? (tf/BASE.tf).toFixed(2)+"x":"";
+  let used=0; for(const m of NODES) if(t>=m.tShow) used+=COST(m); V.bud.textContent = shown? `budget ${used} / ${BUDGET}`:"";
+  const pct = shown ? tf/PEAK : (t>=T.dir+1.5? BASE.tf/PEAK*clamp((t-T.dir-1.5)/1):0);
+  set(V.ring,{"stroke-dasharray":`${pct*V.CIRC} ${V.CIRC}`,opacity:pct>0?1:0}); V.ringT.textContent = pct>0? Math.round(pct*100)+"%":"—";
+  V.boundT.textContent = t>=T.dir+1.2 ? "COMPUTE-BOUND (XMX)" : "";
+  const measOn = act==="verify"||act==="benchmark";
+  V.meas.forEach((m,i)=>set(m.g,{opacity: measOn ? 1 : .45}));
+  V.meas[0].vt.textContent = `2600 MHz · measured ${src.hw[5].toFixed(2)} GHz`;
+  V.noise.textContent = n && n.noise && t>=n.tv ? "1.2% < 2×noise → reject" : "";
+  set(V.out,{opacity:clamp((t-T.int-1.2)/0.6)});
+  const L=[`status: integrated (commit)`,`1 kernel, SYCL-TLA, ${STATE[15].tile}, ${STATE[15].stages} stages, 256 GRF`,`${NODES[15].tf} TF = ${Math.round(NODES[15].tf/PEAK*100)}% of XMX peak`,`memory: ${NODES.length} nodes, report.html + counters per node`];
+  V.outL.forEach((e,i)=>e.textContent=L[i]);
+  caption(t,n);
+  document.querySelectorAll("#chapters span").forEach((s,i)=>s.classList.toggle("on", t>=CHAPTERS[i][1] && (i===CHAPTERS.length-1 || t<CHAPTERS[i+1][1])));
+  document.getElementById("scrub").value=Math.round(1000*t/T.end);
+}
+
+function caption(t,n){
+  const c=document.getElementById("caption"); let h="";
+  if(t<T.dir) h=`<b>Input.</b> A prefill GEMM with <b>Q5_K</b> weights (5-bit: 4 low bits + 1 high bit, per-block scales and mins) and BF16 activations, M=4096, N=14336, K=4096. Backend <b>sycl-tla</b>: KO writes the kernel itself instead of calling oneDNN. Focus M=4096; support M=512 and 1024.`;
+  else if(t<T.ben) h=`<b>Director.</b> Locks the clock at 2600 MHz and measures the XMX peak (${PEAK} TF/s) and bandwidth. 481 GFLOP against ~190 MB of traffic is far right of the ridge: the kernel is <b>compute-bound</b>, so the goal is <b>XMX utilization</b>, not bytes.`;
+  else if(t<T.gap) h=`<b>Benchmark.</b> Reproduces the baseline: a separate dequant pass that writes BF16 weights to memory, then a default SYCL-TLA BF16 GEMM. Weights are rotated over cold copies (≥ 4× L3) so the timing is not L3-warm. node 0 = 40 TF/s.`;
+  else if(t<T.loop) h=`<b>Profile.</b> HW counters: XMX busy only 24% of the time, SBID stalls (waiting on loads) dominate, and the extra dequant pass is pure overhead for a compute-bound kernel. The roofline says where the ceiling is; the counters say what to fix first.`;
+  else if(t<T.sup && n){ const done=t>=n.tShow-0.6;
+    h=`<b>#${n.id}</b> (${n.cls}${n.sweep?", sweep":""}) · guided by <b>${({roofline:"the roofline",hw:"the HW matrix",stall:"stall reasons",asm:"the assembly",sweep:"a parameter sweep",measure:"the measurement rules",tree:"the memory tree"})[n.guide]}</b> · “${n.idea}”.`;
+    if(n.why) h+=` <span style="color:#8a96b8">${n.why}.</span>`;
+    if(done) h+= n.noise ? ` <b>Rejected as noise-bound</b>: the clock is locked, but a gain must beat twice the measured noise.` : n.acc ? ` → <b>${n.tf.toFixed(1)} TF/s</b>${n.newBest?", new best":(n.revisit?": below the best (124), but a better start for the rest":"")}.` : ` → slower, <b>rejected</b>, kept as a leaf.`;
+    if(n.asm && !done) h+=`<br><span style="color:#b9a8ff">Impl reads the ISA of the hot loop, marks the bad instructions, changes the source, and checks the new ISA again.</span>`;
+  }
+  else if(t<T.int) h=`<b>Support shapes.</b> M = 512 and 1024 (fewer tiles than Xe-cores × waves) must be correct and within 1.5x of their baseline. Passed.`;
+  else h=`<b>Integrate and report.</b> One SYCL-TLA kernel: dequant fused and interleaved with DPAS, 256×256×32 tiles (found by revisiting #3), 3 stages, 256 GRF, persistent swizzled raster, loads 2 stages ahead. Every node kept its counters, stalls and ISA notes in memory. ~${Math.round(NODES[15].tf/PEAK*100)}% of XMX peak.`;
+  c.innerHTML=h;
+}
+
+// ------------------------------------------------------------------ controls
+let S={t:0,playing:true,speed:1,target:null}, last=null;
+const STOPS=[0,T.dir,T.ben,T.gap,...NODES.slice(1).map(n=>n.t0),T.sup,T.int,T.end];
+function frame(ts){ if(last===null) last=ts; const dt=(ts-last)/1000; last=ts;
+  if(S.target!==null){ const d=S.target-S.t, st=dt*8; if(Math.abs(d)<=st){S.t=S.target;S.target=null;} else S.t+=Math.sign(d)*st; }
+  else if(S.playing){ S.t+=dt*S.speed; if(S.t>=T.end){ S.t=T.end; if(LOOP.on){ LOOP.hold+=dt; if(LOOP.hold>=2.5){ S.t=0; LOOP.hold=0; } } else { S.playing=false; setPlay(); } } }
+  render(S.t); requestAnimationFrame(frame); }
+function setPlay(){ document.getElementById("bPlay").textContent=S.playing?"⏸":"▶"; }
+const toggle=()=>{ if(!S.playing&&S.t>=T.end) S.t=0; S.playing=!S.playing; setPlay(); };
+const step=d=>{ S.playing=false; setPlay(); const tg=d>0?STOPS.find(s=>s>S.t+0.05):[...STOPS].reverse().find(s=>s<S.t-0.05); S.target=tg===undefined?(d>0?T.end:0):tg; };
+document.getElementById("bPlay").onclick=toggle;
+document.getElementById("bNext").onclick=()=>step(1);
+document.getElementById("bPrev").onclick=()=>step(-1);
+document.getElementById("bReset").onclick=()=>{S.t=0;S.playing=true;S.target=null;setPlay();};
+document.getElementById("speed").oninput=e=>S.speed=+e.target.value;
+document.getElementById("scrub").oninput=e=>{S.playing=false;setPlay();S.target=null;S.t=(+e.target.value/1000)*T.end;};
+window.addEventListener("keydown",e=>{ if(e.code==="Space"){e.preventDefault();toggle();} else if(e.code==="ArrowRight")step(1); else if(e.code==="ArrowLeft")step(-1); else if(e.key==="r"||e.key==="R"){S.t=0;S.playing=true;setPlay();} });
+const chap=document.getElementById("chapters");
+CHAPTERS.forEach(([nm,t0])=>{ const s=document.createElement("span"); s.textContent=nm; s.onclick=()=>{S.playing=false;setPlay();S.target=null;S.t=t0+0.01;}; chap.appendChild(s); });
+build();
+const LOOP={on:false,hold:0};
+function setLoop(v){ LOOP.on=v; LOOP.hold=0; document.getElementById("bLoop").classList.toggle("on",v); if(v&&!S.playing){ if(S.t>=T.end) S.t=0; S.playing=true; setPlay(); } }
+document.getElementById("bLoop").onclick=()=>setLoop(!LOOP.on);
+window.addEventListener("keydown",e=>{ if(e.key==="l"||e.key==="L") setLoop(!LOOP.on); });
+const qp=new URLSearchParams(location.search); if(qp.get("loop")==="1") setLoop(true); if(qp.has("t")){S.t=+qp.get("t");S.playing=false;setPlay();}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

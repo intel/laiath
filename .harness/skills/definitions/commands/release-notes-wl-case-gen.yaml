@@ -1,0 +1,29 @@
+---
+id: S-542
+name: "release-notes-wl-case-gen"
+description: "Step 1 of the release-notes pipeline (PRD #390). Discovers WL definition markdowns under workloads/def/wl-*.md (MD is the sole source of truth -- sibling .json files are NOT consulted), parses MD-derivable cells per plan.md Section 6 (canonical_quant, input/output tokens, turns/concurrency, cache_profile, tps_threshold, AR-baseline roofline_ceiling_peak_tps, feature_gates roles), parses the '## N. Test Cases' section into a per-TC plan list (each TC carries tc_id, tc_title, purpose, synthesized messages, max_tokens, temperature), strips role='system' messages into a top-level 'system' field for Anthropic-routed WLs (WL-04), applies the 105/135 GB/s roofline scaling, derives target_api per the wl_name 'coding' regex, and emits a single timestamped run directory containing per-WL plan.json (with test_cases[] + optional system), per-WL JSON skeleton (full plan.md Section 4 schema with runtime cells null/0/false/[]), the declarative _index.json, and _session.json (omitting baseline.wl_thresholds and baseline.feature_gates percentages). Helper: skills/release-notes/scripts/case_gen.py."
+domain: commands
+scope:
+  read:
+    - "workloads/def/wl-*.md"
+  write:
+    - "<run>/plans/_index.json"
+    - "<run>/plans/<wl_id>.plan.json"
+    - "<run>/runs/<wl_id>.json"
+    - "<run>/runs/_session.json"
+    - "<run>/logs/case-gen.log"
+prerequisites:
+  skills: []
+  tools:
+    - "Read"
+    - "Write"
+    - "Bash"
+tags:
+  - "commands"
+  - "release"
+  - "release-notes"
+  - "case-gen"
+  - "pipeline"
+status: active
+source: ".claude/commands/laiath/release-notes-wl-case-gen.md"
+---

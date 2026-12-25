@@ -1,0 +1,34 @@
+---
+id: S-533
+name: "laiath-prod-incident-triage"
+description: "Replay-first debug loop for laiath-api production incidents (crash, hang, wrong output, perf regression, SSE disconnect, 5xx). 6-step flow: (0) live-signal check via incident_bundle.py (runner-owned, mechanical), (1) baseline bundle capture, (2) save failing request, (3) clean-target replay, (4) deep tools escalation (RUST_LOG → LAIATH_DUMP_HIDDEN → vtune), (5) known-bad shape ruling. Forbids profiling before reproduction."
+domain: testing
+scope:
+  read:
+    - "~/.laiath/logs/**"
+    - "~/.laiath/kv_cache/**"
+    - "laiath/Cargo.lock"
+    - "skills/governance/laiath-prod-incident-triage.md"
+    - "skills/governance/scripts/incident_bundle.py"
+  write:
+    - "laiath-incident-*/**"
+prerequisites:
+  knowledge:
+    - "K-037 -- deleted, no replacement, see issue #1192"
+    - "K-051 -- deleted, no replacement, see issue #1177"
+    - "K-052 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "xpu-smi"
+    - "sycl-ls"
+    - "curl"
+    - "dmesg"
+    - "python3"
+tags:
+  - debugging
+  - incident-triage
+  - production
+  - replay
+  - crash-analysis
+status: active
+source: "skills/governance/laiath-prod-incident-triage.md"
+---

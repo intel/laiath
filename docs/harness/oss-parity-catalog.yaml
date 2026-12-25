@@ -1,0 +1,221 @@
+# Open-source parity catalog, public shape rules (schema oss-parity-catalog/v1).
+#
+# Generic shapes that must not appear as a concrete value in a public tree: credentials, private
+# address ranges, personal e-mail addresses, personal home paths, pointers to the internal-only
+# extension tree, and the word that names the internal repository. No concrete internal value is
+# listed here: those live in the internal-only overlay named in docs/harness/open-source-parity-playbook.md.
+# Loader and scanner: .laiath/scripts/oss_catalog.py, .laiath/scripts/scan_refs.py.
+# Add an entry in one step: python3 .laiath/scripts/scan_refs.py add --help
+# Every entry needs a positive and a negative fixture; the loader runs them, so a fixture that does not
+# behave as declared makes the whole catalog invalid (the scanner then exits 2, never silently open).
+# Optional entry field `enforce: true`: the entry blocks on every surface where its action is block, redact or
+# rewrite-neutral, whatever the rollout (warn or block). Entries without it follow the rollout.
+# Fixture text that would itself look like a credential or the internal word is written with YAML
+# \x escapes so that this file never contains it literally.
+schema: oss-parity-catalog/v1
+# Files the scan cannot read (too large or not UTF-8) that the export gate accepts by path and sha256; a changed file
+# re-enters the gate. Each row needs a reason. Entries below are untouched by this list.
+scan_skip_allow:
+  - path: laiath/crates/laiath-model/tests/fixtures/inkling2_mini/hf/tokenizer.json
+    sha256: [7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6, 724edf7f254e905c4d8af0fba00bbac564a05ff8fcf3fe4b9864b2edc60c7d55]
+    reason: "26 MB verbatim public HF tokenizer vocabulary, over the scan size cap; vocabulary words only (a whole-file scan reports vocab tokens as lab users). Two hashes: the source blob and the export after the internal-ref redactor ran"
+  - path: skills/debug/live_capture/tests/fixtures/windows/out/e2/D_procdump.txt
+    sha256: [d662711cfdbadc6bd1a0a1982286e26f65ac0ebce5b58c4a124b066fae0b243c]
+    reason: "Windows tool capture in UTF-16 (double wrapped), not UTF-8; decoded offline with the catalog scan: 0 findings"
+  - path: skills/debug/live_capture/tests/fixtures/windows/out/e2/E_dump.txt
+    sha256: [57876997a6ddb916dc8bde8bee2a9df66910b7b363b10bdb757b1bc4ec3f04ac]
+    reason: "Windows tool capture in UTF-16LE, not UTF-8; decoded offline with the catalog scan: 0 findings"
+  - path: skills/debug/live_capture/tests/fixtures/windows/out/e3/nt_none.txt
+    sha256: [443ec872bed5495c7e8bc8d7cc6388fa1148b2d7523b23461301638510a28ab0]
+    reason: "Windows tool capture in a legacy code page, not UTF-8; decoded offline with the catalog scan: 0 findings"
+  - path: skills/debug/live_capture/tests/fixtures/windows/out/lowil/cross_pd.txt
+    sha256: [65aca175f7f6ecbf0f69bcd362d38cfb589294be9a210821bc644f94b2324128]
+    reason: "Windows tool capture, partly UTF-16, not UTF-8; decoded offline with the catalog scan: 0 findings"
+  - path: skills/debug/live_capture/tests/fixtures/windows/out/lowil/pd.txt
+    sha256: [2829982fb62c80a9576ee0350fa03b3a3066fc847f98884115d544a970b5cf7b]
+    reason: "Windows tool capture, partly UTF-16, not UTF-8; decoded offline with the catalog scan: 0 findings"
+entries:
+  - id: secret-private-key-header
+    class: secret-shape
+    kind: regex
+    pattern: '-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----'
+    severity: high
+    action: {precommit: block, prepush: block, export: block}
+    rationale: A private key header means a key file body follows.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["\x2D\x2D\x2D\x2D\x2DBEGIN RSA PRIVATE KEY\x2D\x2D\x2D\x2D\x2D"]
+      negative: ["BEGIN PRIVATE KEY is a header name", "-----BEGIN CERTIFICATE-----"]
+  - id: secret-github-token
+    class: secret-shape
+    kind: regex
+    pattern: '\b(?:gh[posur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})'
+    severity: high
+    action: {precommit: block, prepush: block, export: block}
+    rationale: A GitHub token shape (same shape as the secret-literal hook).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["auth gh\x70_0123456789abcdefghij0123456789"]
+      negative: ["the gh cli", "ghp_short"]
+  - id: secret-aws-key-id
+    class: secret-shape
+    kind: regex
+    pattern: '\bAKIA[0-9A-Z]{16}\b'
+    severity: high
+    action: {precommit: block, prepush: block, export: block}
+    rationale: An AWS access key id shape (same shape as the secret-literal hook).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["key AK\x49A0123456789ABCDEF"]
+      negative: ["AKIA123", "AKIAlowercase0123456789"]
+  - id: secret-labelled-value
+    class: secret-shape
+    kind: regex
+    pattern: '(?i)(?<![\w-])(?:sudo[ \t]+password|password|passwd|pwd|secret|token)[ \t]*(?:\bis\b|=|:)[ \t]*["'']?(?=[A-Za-z0-9!@#$%^&*_+.~-]*\d)(?=[A-Za-z0-9!@#$%^&*_+.~-]*[A-Za-z])[A-Za-z0-9!@#$%^&*_+.~-]{8,}'
+    severity: medium
+    action: {precommit: warn, prepush: warn, export: warn}
+    rationale: A credential word followed by a value that mixes letters and digits (label rule of the secret-literal hook, shortened).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["\x70assword = Abcd1234xyz"]
+      negative: ["password = <your-password>", "password = changeme", "max_tokens = 4096"]
+  - id: private-ip-range
+    class: ip-net
+    kind: cidr
+    pattern: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    severity: low
+    action: {precommit: warn, prepush: warn, export: warn}
+    rationale: A private address is a lab or home network value; documentation uses the RFC 5737 ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["connect to 10.1.2.3 now", "gateway 192.168.1.1:80"]
+      negative: ["documentation 203.0.113.5", "version 110.1.2.3", "10.1.2.3.4"]
+  - id: email-address
+    class: email
+    kind: regex
+    pattern: '(?<![\w.%+-])[A-Za-z0-9._%+-]+@(?!(?:[\w-]+\.)*(?:example\.(?:com|org|net|invalid)|github\.com|localhost)\b)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}'
+    severity: medium
+    action: {precommit: warn, prepush: warn, export: warn}
+    rationale: A personal or corporate e-mail address (example domains and the git remote user are exempt).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["contact jane.doe@corp-mail.test"]
+      negative: ["git@github.com:org/repo.git", "noreply@example.com", "a decorator @property"]
+  - id: home-user-nongeneric
+    class: path
+    kind: regex
+    pattern: '/home/(?!(?i:user|user-a|user-b|user-c|u|ubuntu|ci|models|runner|ccr|me|name|username|foo)(?![\w-]))[A-Za-z][\w.-]*/'
+    severity: medium
+    action: {precommit: warn, prepush: warn, export: block}
+    rationale: A /home/<name>/ path with a name that is not a generic placeholder is a real account.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["cd \x2Fhome/jsmith/work"]
+      negative: ["cd /home/user/work", "/home/<name>/x", "/home/ubuntu/x"]
+  - id: embargo-pointer-bare-code
+    class: embargo-pointer
+    kind: regex
+    pattern: '(?<![\w<-])embargo/'
+    scope:
+      include: ["**/*.py", "**/*.rs", "**/*.js", "**/*.sh", "**/*.bat", "**/*.ps1", "**/*.cpp", "**/*.h"]
+    severity: high
+    action: {precommit: warn, prepush: warn, export: block}
+    allow: &embargo_allow
+      - {path: "embargo/**", reason: "the tree itself"}
+      - {path: ".gitignore", reason: "ignore rule"}
+      - {path: ".laiath/scripts/repo_ult.py", reason: "exclude glob"}
+      - {path: ".laiath/scripts/validation_status.py", reason: "exclude glob"}
+      - {path: ".laiath/scripts/scan_refs.py", reason: "the scanner names the tree"}
+      - {path: ".laiath/scripts/oss_catalog.py", reason: "the loader names the tree"}
+      - {path: ".laiath/scripts/tests/test_scan_refs.py", reason: "scanner tests name the tree"}
+      - {path: ".harness/scripts/check_index.py", reason: "index pooling guarded by an is_dir check"}
+      - {path: ".claude/hooks/pre-push-harness-check.py", reason: "index pooling guarded by an is_dir check"}
+      - {path: ".claude/hooks/inject-subagent-context.py", reason: "the index note is emitted only when the tree exists"}
+      - {path: ".claude/hooks/tests/test_pre_push_harness_check.py", reason: "fixtures of the index pooling and binary guard paths"}
+      - {path: ".laiath/scripts/binary_guard.py", reason: "path-prefix exemption of the tree; inert when it is absent"}
+      - {path: ".laiath/scripts/tests/test_binary_guard.py", reason: "fixture paths of the binary guard"}
+      - {path: ".laiath/scripts/tests/test_license_headers.py", reason: "path-prefix exclusion of the tree; inert when it is absent"}
+      - {path: "tools/add_license_headers.py", reason: "path-prefix exclusion of the tree; inert when it is absent"}
+      - {path: "skills/debug/live_capture/tests/test_capture_docs.py", reason: "doc check skips rows whose file is in the absent tree"}
+      - {path: "skills/optimization/kernel_optimizer/**", reason: "own checker for the pointer convention"}
+      - {path: "docs/harness/oss-parity-catalog.yaml", reason: "this file"}
+      - {path: "**/open-source-parity-playbook.md", reason: "the playbook documents the pointer convention and must show the marker form; the glob also matches when a scan is rooted at docs/harness"}
+    rationale: Code naming a path inside the internal-only extension tree breaks where that tree is absent; use laiath_resolve.embargo_path.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["p = 'embargo/tools/x.py'"]
+      negative: ["p = 'my-embargo/x'", "p = '<embargo>/x'", "no pointer here"]
+  - id: embargo-pointer-bare-md
+    class: embargo-pointer
+    kind: regex
+    pattern: '(?<![\w<-])embargo/'
+    scope:
+      include: ["**/*.md"]
+    severity: medium
+    action: {precommit: warn, prepush: warn, export: warn}
+    allow: *embargo_allow
+    skip_line: '\(internal(?: only)?\)'
+    rationale: A bare embargo path in public prose dangles; write <embargo>/<path> followed by (internal only).
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["see embargo/README.md for the rules"]
+      negative: ["see embargo/README.md (internal only)", "see <embargo>/README.md"]
+  - id: embargo-pointer-marker
+    class: embargo-pointer
+    kind: regex
+    pattern: '<embargo>/(?:[\w./*-]*[\w*/-])?'
+    scope:
+      include: ["**/*.md"]
+    severity: low
+    action: {precommit: warn, prepush: warn, export: rewrite-neutral}
+    replacement: "an internal-only file"
+    allow: *embargo_allow
+    rationale: The marker form is correct in the internal tree; the export rewrites the pointer to a neutral phrase.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["see <embargo>/docs/x.md (internal only)", "the <embargo>/ tree"]
+      negative: ["see embargo/docs/x.md", "<embargo-x>/y"]
+  - id: embargo-pointer-marker-other
+    class: embargo-pointer
+    kind: regex
+    pattern: '<embargo>/'
+    scope:
+      include: ["**"]
+      exclude: ["**/*.md"]
+    severity: low
+    action: {precommit: warn, prepush: warn, export: warn}
+    allow: *embargo_allow
+    rationale: A marker pointer in a non-markdown file is not rewritten by the export; review it.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["# see <embargo>/skills/x"]
+      negative: ["# see embargo/skills/x"]
+  - id: flavour-word
+    class: codename
+    kind: regex
+    pattern: 'inner[s]ource'
+    ignorecase: true
+    severity: high
+    action: {precommit: block, prepush: block, export: block}
+    enforce: true
+    allow:
+      - {path: "embargo/**", reason: "internal-only tree"}
+      - {path: "docs/harness/oss-parity-catalog.yaml", reason: "this file"}
+      - {path: ".laiath/worktree.yaml", reason: "canonical slug list names the internal repository for base detection; the export rewrites it to the public slug only"}
+    rationale: The public vocabulary is public and full; the word naming the internal repository appears only inside the internal-only tree. The character class keeps this file from matching itself.
+    owner: harness
+    added: "2026-12-24"
+    fixtures:
+      positive: ["flavour: inner\x73ource", "an Inner\x53ource remote"]
+      negative: ["flavour: public", "inner source (two words)"]

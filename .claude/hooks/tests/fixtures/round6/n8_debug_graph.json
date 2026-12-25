@@ -1,0 +1,17 @@
+{
+ "_comment": "ANONYMIZED from agent-a985b3165f9f27eb5.jsonl:66, agent-a6afb1c3d671a2e6c.jsonl:440, agent-a6afb1c3d671a2e6c.jsonl:579",
+ "experiments": [
+  {
+   "id": "t26-exp-1",
+   "command": "cd /work/laiath/laiath && cargo check -p crate-b > /tmp/t26-check.log 2>&1; echo CHECK_EXIT=$? >> /tmp/t26-check.log; cd /work/laiath && python3 -m pytest .laiath/tasks/t1/scenarios/test_driver_a.py -q > /tmp/t26-v10.log 2>&1; echo V10_EXIT=$? >> /tmp/t26-v10.log; cd /work/laiath/laiath && cargo test -p crate-a > /tmp/t26-cache.log 2>&1; echo CACHE_EXIT=$? >> /tmp/t26-cache.log"
+  },
+  {
+   "id": "t37-exp-1",
+   "command": "cd /work/laiath/laiath && cargo test -p crate-a --test test_a > /tmp/t37-repro.log 2>&1; echo EXIT=$? >> /tmp/t37-repro.log"
+  },
+  {
+   "id": "t38-exp-1",
+   "command": "AD-HOC-SWEEP: diagnostic A/B of a knob for t38 (not a testset case run; do not record into validation status). On the GPU box via $LAIATH_GPU_SYNC/$LAIATH_GPU_EXEC as validation_status does: cd /work/repo && LAIATH_KNOB_A=512 bash .laiath/tasks/t1/scenarios/run_live.sh scaled1 > /work/repo/.laiath/tasks/t1/runs/t38-knob.log 2>&1; echo EXIT=$? >> that log; copy the log back to .laiath/tasks/t1/runs/t38-knob.log"
+  }
+ ]
+}

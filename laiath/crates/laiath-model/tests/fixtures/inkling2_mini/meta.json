@@ -1,0 +1,6 @@
+{
+  "hf_model": "laiath/crates/laiath-model/tests/fixtures/inkling2_mini/hf",
+  "model_key": "inkling2_mini",
+  "transformers_version": "5.27.0",
+  "generated_note": "deterministic; no timestamp"
+}

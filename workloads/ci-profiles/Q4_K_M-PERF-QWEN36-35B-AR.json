@@ -1,0 +1,12 @@
+{
+  "_comment": "Perf profile for task 10-23-dropkv-qwen36-35b-a3b (AR path, flag-off twin of Q4_K_M-PERF-QWEN36-35B-AR-DROPKV): --no-mtp, bf16 KV, max-ctx 37888. Radix prefix cache always on.",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 37888 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "AR",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

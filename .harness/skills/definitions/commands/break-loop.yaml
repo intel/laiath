@@ -1,0 +1,25 @@
+---
+id: S-505
+name: "break-loop"
+description: "Deep bug analysis after a symptomatic fix — re-examines root cause, prevents regression recurrence"
+domain: commands
+scope:
+  read:
+    - ".laiath/workspace/**/*.md"
+    - ".laiath/tasks/**/*.md"
+  write:
+    - ".laiath/workspace/**/*.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "git log"
+    - "git blame"
+tags:
+  - "commands"
+  - "debug"
+  - "root-cause"
+  - "regression"
+status: active
+source: ".claude/commands/laiath/break-loop.md"
+---

@@ -1,0 +1,3 @@
+[submodule "skills/profiling/vtune-lite"]
+	path = skills/profiling/vtune-lite
+	url = https://github.com/intel/vtune-lite.git

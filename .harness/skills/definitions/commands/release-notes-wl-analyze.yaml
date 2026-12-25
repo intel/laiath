@@ -1,0 +1,29 @@
+---
+id: S-544
+name: "release-notes-wl-analyze"
+description: "Step 3 of the release-notes pipeline (PRD #390). Inlines the Steps 1-6 analysis logic that originally lived in the now-removed .claude/commands/laiath/wl-report.md (the historical parity anchor) -- reads the dynamic glob <run>/runs/WL-*.json plus the pipeline's own <run>/runs/_session.json, builds Capability Matrix rows + Feature Trace rows + Failure Analysis sections, then substitutes into the UNCHANGED wl-report-template.md to produce <run>/workload_validation_report.md. Tolerates Shape-E skeletons (step-2 never reached) by rendering '-' cells. Reads tps_threshold from each WL's analysis.tps_threshold (step-1 MD-derived) -- NOT from _session.json.baseline.wl_thresholds, which we explicitly omit per plan Section F-1 / A-5."
+domain: commands
+scope:
+  read:
+    - "<run>/runs/_session.json"
+    - "<run>/runs/WL-*.json"
+    - "<run>/plans/_index.json"
+    - ".claude/commands/laiath/wl-report-template.md"
+  write:
+    - "<run>/workload_validation_report.md"
+prerequisites:
+  skills:
+    - "release-notes-wl-run"
+  tools:
+    - "Read"
+    - "Write"
+tags:
+  - "commands"
+  - "release"
+  - "release-notes"
+  - "analyze"
+  - "wvr"
+  - "pipeline"
+status: active
+source: ".claude/commands/laiath/release-notes-wl-analyze.md"
+---

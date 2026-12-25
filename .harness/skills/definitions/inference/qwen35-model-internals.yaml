@@ -1,0 +1,30 @@
+---
+id: S-013
+name: "laiath-qwen35-model-internals"
+description: "Qwen3.5/3.6-35B-A3B architecture internals (shared qwen35moe family per docs/architecture/authoritative-architecture.md): GDN/FA layer types, MoE 256 experts, GQA head dims, RoPE config, verified against PyTorch"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/model/*.rs"
+    - "laiath/crates/laiath-model/src/reference/*.rs"
+    - "skills/pipeline/scripts/export_*.py"
+  write:
+    - "laiath/crates/laiath-engine-base/src/model/*.rs"
+    - "laiath/crates/laiath-model/src/reference/*.rs"
+prerequisites:
+  knowledge:
+    - "K-001 -- deleted, no replacement, see issue #1177"
+    - "K-010 -- deleted, no replacement, see issue #1177"
+  tools:
+    - "cargo test --workspace"
+    - "PyTorch hook export (see skills/kernel/laiath-pytorch-validation.md)"
+tags:
+  - qwen
+  - model-architecture
+  - gdn
+  - moe
+  - gqa
+  - rope
+status: active
+source: "skills/pipeline/laiath-qwen35-model-internals.md"
+---

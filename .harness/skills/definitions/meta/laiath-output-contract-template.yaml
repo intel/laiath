@@ -1,0 +1,24 @@
+---
+id: S-535
+name: "laiath-output-contract-template"
+description: "Meta-SKILL defining the fixed 7-field output-contract stanza (problem class, what was checked, strongest signal, current best hypothesis, ruled out, next step, production risk) that every LAIATH diagnosis/triage/review SKILL must use as its final block. Enforces uniform scannable output across all triage reports."
+domain: meta
+scope:
+  read:
+    - "skills/**/*.md"
+    - "skills/governance/laiath-output-contract-template.md"
+  write:
+    - "skills/**/*.md"
+prerequisites:
+  knowledge:
+    - "docs/harness/post-task-enforcement.md"
+  tools: []
+tags:
+  - meta
+  - output-format
+  - skill-authoring
+  - triage-contract
+  - uniformity
+status: active
+source: "skills/governance/laiath-output-contract-template.md"
+---

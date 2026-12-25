@@ -1,0 +1,43 @@
+[package]
+name = "laiath-kernels"
+version.workspace = true
+edition.workspace = true
+# Exposes the build script's `cargo:root` / `cargo:implib` / `cargo:include`
+# (sycl builds only) to direct dependents' build scripts as
+# `DEP_LAIATH_KERNELS_{ROOT,IMPLIB,INCLUDE}` (laiath-multicard-kernels links
+# its own DLL against this one).
+links = "laiath_kernels"
+
+[features]
+# #579 item 10 — `sycl` forwards to the `laiath-core` dev-dependency so that
+# `cargo test -p laiath-kernels --features sycl` builds the core dev-dep (and
+# its re-exported laiath-engine-base) WITH sycl too. Without this, the dev-dep
+# compiled default (no sycl), so engine-base's `#[cfg(feature="sycl")]` symbols
+# (KQuantSoa, soa_convert_*, …) vanished → 42 cfg/resolve errors, forcing the
+# manual `--features "sycl,laiath-core/sycl"` ritual on every GPU-test run.
+# Dev-dep feature refs only activate for test/bench builds, so a normal
+# `--features sycl` library build is unaffected.
+sycl = ["laiath-core/sycl"]  # Enable SYCL kernel FFI (requires Intel oneAPI)
+mock-kernels = ["sycl"]  # Empty kernel stubs for SW latency measurement
+# off by default; turns on the debug-only environment reads (dumps, traces, fault injection)
+# listed as debug classes in `laiath/crates/laiath-diag/env-registry.md`; tests get it through the dev-dependency.
+diagnostics = ["laiath-diag/diagnostics"]
+
+[dependencies]
+laiath-diag = { workspace = true }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+laiath-diag = { workspace = true, features = ["diagnostics"] }
+laiath-core = { path = "../laiath-core" }
+half = "2"
+laiath-model = { path = "../laiath-model" }
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "vram_tracker_bench"
+harness = false

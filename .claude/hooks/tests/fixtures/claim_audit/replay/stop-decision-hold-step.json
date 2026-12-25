@@ -1,0 +1,176 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "notes": "[exec] your decision was recorded. carry it out now: for fix-full or fix-staged amend the claim under its own id, or register the fix as a new entry with the same evidence and downstream agent (it becomes the claim's successor and closes it as CORRECTED, superseded), and say so, for contain or defer carry out the containment you named, for hold-step the step stays held until the claim closes, for re-audit the claim is REGISTERED again: dispatch it by id.\n- claim c1: hold-step",
+  "rows": [
+   [
+    "decision",
+    "c1",
+    "s1:main",
+    {
+     "accepted_risk": false,
+     "chosen": "hold-step",
+     "containment": "",
+     "downstream_type": "dstream-a",
+     "forced": false,
+     "options": [
+      {
+       "cost": "S",
+       "income": "FULL",
+       "option": "hold-step",
+       "reversible": true,
+       "risk": "LOW"
+      }
+     ],
+     "rec_hash": "6a8a58ee63cee3db",
+     "revisit": "",
+     "winner": "hold-step"
+    },
+    null
+   ],
+   [
+    "hold_opened_step",
+    "c1",
+    "s1:main",
+    {
+     "source": "decision",
+     "type": "dstream-a"
+    },
+    null
+   ],
+   [
+    "research_row",
+    "c1",
+    "s1:main",
+    {
+     "reason": "hold-step decision: dispatch of dstream-a held until the claim closes",
+     "type": "dstream-a"
+    },
+    null
+   ],
+   [
+    "exec_block",
+    "c1",
+    "s1:main",
+    {
+     "chosen": "hold-step"
+    },
+    null
+   ]
+  ],
+  "skipped": 0
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "critical": true,
+    "downstream": "dstream-a",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {},
+   "kind": "ladder_requested",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "notice",
+    "headless": false,
+    "n": 1,
+    "target": "main"
+   },
+   "kind": "main_block",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-decision-hold-step",
+ "now": 10601.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done\n```claim-decisions\n{\"claim_followups\": [{\"claim_id\": \"c1\", \"options\": [{\"option\": \"hold-step\", \"risk\": \"LOW\", \"income\": \"FULL\", \"cost\": \"S\", \"reversible\": true}], \"chosen\": \"hold-step\", \"downstream_type\": \"dstream-a\"}]}\n```\n",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

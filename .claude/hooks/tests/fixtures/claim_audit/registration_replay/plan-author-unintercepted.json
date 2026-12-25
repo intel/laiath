@@ -1,0 +1,39 @@
+{
+ "note": "Facts of a recorded plan-author session (a subagent whose dispatcher call was allowed unenforced). The three entries use the labels c1 to c3, as the card example then did. The recorded outcome is the failure this corpus guards against.",
+ "session": "sreplay",
+ "owner": "sreplay:plan1",
+ "ledger_prefix": [
+  {
+   "kind": "hook_gap",
+   "claim_id": null,
+   "owner": null,
+   "data": {
+    "kind": "combo_unproved",
+    "combo": "subagent:Agent",
+    "slice": "S1"
+   }
+  },
+  {
+   "kind": "child_launched",
+   "claim_id": null,
+   "owner": "sreplay:plan1",
+   "data": {
+    "child_type": "claim-audit-dispatcher",
+    "tool": "Agent"
+   }
+  }
+ ],
+ "claims_yaml": "claims:\n  - claim: \"The plan assumes the cache is bounded by the size cap\"\n    label: c1\n    claim_kind: design_premise\n    criticality: critical\n    irreversible_downstream: false\n    downstream_agent: \"implement\"\n    evidence:\n      - \"src/a.py:1\"\n  - claim: \"Eviction order is oldest first\"\n    label: c2\n    claim_kind: design_premise\n    criticality: routine\n    irreversible_downstream: false\n    downstream_agent: \"implement\"\n    evidence:\n      - \"src/a.py:1\"\n  - claim: \"The loader reads the file once per start\"\n    label: c3\n    claim_kind: design_premise\n    criticality: routine\n    irreversible_downstream: false\n    downstream_agent: \"implement\"\n    evidence:\n      - \"src/a.py:1\"\n",
+ "recorded_outcome": {
+  "declared_rows": 0,
+  "hold_block_rows": 5,
+  "hold_block_claims": [],
+  "release_cause": "ceiling",
+  "ceiling": 5,
+  "return_block_claims": [
+   "c1",
+   "c2",
+   "c3"
+  ]
+ }
+}

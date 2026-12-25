@@ -1,0 +1,34 @@
+---
+id: S-568
+name: "run-case-local"
+description: "Reproduce ONE catalog quality test (or every test of one profile) locally with its exact configuration. The server CLI (--mtp-gguf/--max-concurrent/--max-ctx/--kv-cache-dtype) comes from workloads/ci-profiles/<profile>.json via resolve_ci_profile.py; the pytest node comes from workloads/tests_catalog.csv. Helper workloads/ci-profiles/resolve_run_case.py merges both and prints the server start, pytest and stop commands; the skill prints a self-contained Run Configuration block then reuses build-laiath-api + start-laiath-api + stop-laiath-api, splitting per_wl_restart profiles server-per-subcase. Read-only resolution; the single-case counterpart of run-ci-local."
+domain: commands
+scope:
+  read:
+    - "workloads/ci-profiles/resolve_run_case.py"
+    - "workloads/ci-profiles/resolve_ci_profile.py"
+    - "workloads/ci-profiles/*.json"
+    - "workloads/tests_catalog.csv"
+    - "workloads/tests_e2e/**"
+    - "tools/server/lib_laiath_server.sh"
+  write:
+    - ".laiath/tmp/run/quality-reports/*"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "python workloads/ci-profiles/resolve_run_case.py <TARGET> --json"
+    - "/laiath:build-laiath-api"
+    - "/laiath:start-laiath-api"
+    - "/laiath:stop-laiath-api"
+    - "python -m pytest <nodes> -q --junitxml <file>"
+tags:
+  - "commands"
+  - "perf-sweep"
+  - "quality-test"
+  - "reproduce"
+  - "server-lifecycle"
+  - "config-resolution"
+status: active
+source: ".claude/commands/laiath/run-case-local.md"
+---

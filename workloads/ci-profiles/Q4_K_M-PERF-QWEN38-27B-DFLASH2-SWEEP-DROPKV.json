@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.8-27B-Q4_K_M DFlash2 32K perf sweep with DropKV 0.25: the Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP profile plus --dropkv-budget 0.25 (task 10-22-dropkv-dflash2-27b, case V14: decode_tps vs the same-path DropKV-off rows of V08, acceptance L hard term, KV, F-9 structural check). NOT enrolled in the perf pipeline until the DFlash2 DropKV verdict (V04, dropkv_dflash2_verdict.py) is GO; the V14 todo tracks the enrollment. Every other key is the SWEEP profile's: Qwen3.8-27B-Q4_K_M DFlash2 1K-32K perf sweep (ADR-009 + ADR-016). Separate from Q4_K_M-PERF-QWEN38-27B-DFLASH2 (the cheap ADR-013 accept guard, --max-ctx 8192) so that guard's decode_tps floor stays calibrated against its own memory config. --max-ctx 40960 covers the 32K bucket: ADR-016's memory work (Changes 0/1/2/4) made 32K fit for the first time -- 2 runs, peak byte-identical 24044.9 MB / 26031 MB budget (92.4%) on the 26GB LNL box, plus a second PTL 'AI BOX' confirmation. 40960 (not the sibling profiles' 37888) is the literal value verified on hardware. All six buckets share this one --max-ctx: the surviving max_ctx-scaled terms (DFlash2's private GpuSessionCache; the 198MB residual DFlashScratch ctx term) are identical across buckets while every request-scaled term shrinks, so peak(1K) < peak(32K) = 24044.9 MB by construction. --max-concurrent 1 is mandatory: DFlashScratch's incremental context-K/V cache is engine-global and not concurrency-safe (ADR-009 §4.2/§4.7), enforced as a hard refusal at engine init. per_wl_restart=true for cold-start isolation, matching every other perf-sweep profile.",
+  "server_args": "--max-concurrent 1 --max-ctx 40960 --kv-cache-dtype bf16 --no-mtp --dflash2-draft {mtp_gguf} --dropkv-budget 0.25",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Qwen3.8-27B-GGUF",
+  "report_model": "qwen38",
+  "report_group": "DFlash2",
+  "gguf": "Qwen3.8-27B-Q4_K_M.gguf",
+  "mtp_gguf": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+  "model_id": "Qwen3.8-27B-Q4_K_M-DFlash2"
+}

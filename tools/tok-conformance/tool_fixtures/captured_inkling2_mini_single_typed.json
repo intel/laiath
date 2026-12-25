@@ -1,0 +1,70 @@
+{
+  "key": "inkling2_mini",
+  "scenario": "single_typed",
+  "model_sha256": "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae",
+  "gguf_file": "Inkling-2-Mini-UD-Q4_K_M.gguf",
+  "captured_at": "2026-12-09T03:55:39.178950+00:00",
+  "engine_commit": "a8a72e8d5ed89a62918d55d949a33882329e1d0a",
+  "url_model_id": "Inkling-2-Mini-UD-Q4_K_M",
+  "prompt": "<|message_system|>tool_declare<|content_xml|>[{\"description\":\"\",\"name\":\"f_all\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"},\"days\":{\"type\":\"integer\"},\"metric\":{\"type\":\"boolean\"},\"tags\":{\"type\":\"array\"},\"unit\":{\"enum\":[\"celsius\",\"fahrenheit\"],\"type\":\"string\"}},\"required\":[\"city\",\"days\",\"metric\",\"unit\",\"tags\"],\"type\":\"object\"},\"type\":\"function\"}]<|end_message|><|message_system|><|content_text|>Thinking effort level: 0<|end_message|><|message_user|><|content_text|>Call f_all with city=Berlin, days=3, metric=true, unit=celsius, tags=[\"a\",\"b\"]. Reply with the call only.<|end_message|><|message_model|>",
+  "prompt_note": "raw_prompt: the prompt field is the exact model input",
+  "request_path": "/v1/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_all",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            },
+            "days": {
+              "type": "integer"
+            },
+            "metric": {
+              "type": "boolean"
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "celsius",
+                "fahrenheit"
+              ]
+            },
+            "tags": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "city",
+            "days",
+            "metric",
+            "unit",
+            "tags"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "<|message_model|>f_all<|content_invoke_tool_json|>{\"name\":\"f_all\",\"args\":{\"city\":\"Berlin\",\"days\":3,\"metric\":true,\"tags\":[\"a\",\"b\"],\"unit\":\"celsius\"}}<|end_message|>",
+  "raw_full": "<|message_model|>f_all<|content_invoke_tool_json|>{\"name\":\"f_all\",\"args\":{\"city\":\"Berlin\",\"days\":3,\"metric\":true,\"tags\":[\"a\",\"b\"],\"unit\":\"celsius\"}}<|end_message|>",
+  "expected_calls": [
+    {
+      "name": "f_all",
+      "arguments": {
+        "city": "Berlin",
+        "days": 3,
+        "metric": true,
+        "unit": "celsius",
+        "tags": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python invoke_tool_json parser",
+  "attempts": 2
+}

@@ -1,0 +1,74 @@
+{
+  "meta": {
+    "contract_version": "1.0",
+    "kernel": {
+      "name": "sdp_decode_paged_2phase",
+      "op_kind": "sdp_decode",
+      "combination": ["sdp_decode_paged_2phase"],
+      "axes": {
+        "batch": 1,
+        "seq_q": 1,
+        "n_q_heads": 16,
+        "n_kv_heads": 2,
+        "head_dim": 256,
+        "context_len": 65536
+      }
+    },
+    "platform": {
+      "device": "Xe3-PTL 12XE",
+      "backend": "sycl-esimd",
+      "gpu_ids": "0"
+    },
+    "precision": {
+      "dtype": "bf16",
+      "accum_dtype": "fp32"
+    },
+    "baseline": {
+      "kind": "reference_impl",
+      "source_path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/baseline_sdp_decode.py",
+      "callable": "baseline_sdp_decode:run"
+    },
+    "tolerance": {
+      "metric": "max_rel_err",
+      "value": 0.05
+    },
+    "io_buffers": {
+      "format": "bin",
+      "input_bins": [
+        { "name": "q", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/q.bin", "shape": [1, 1, 16, 256], "dtype": "bfloat16" },
+        { "name": "k_cache", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/k_cache.bin", "shape": [1024, 64, 2, 256], "dtype": "bfloat16" },
+        { "name": "v_cache", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/v_cache.bin", "shape": [1024, 64, 2, 256], "dtype": "bfloat16" },
+        { "name": "block_table", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/block_table.bin", "shape": [1, 1024], "dtype": "int32" },
+        { "name": "seq_lens", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/seq_lens.bin", "shape": [1], "dtype": "int32" }
+      ],
+      "output_bins": [
+        { "name": "output", "path": "<KO_ROOT>/workflow/pilot_cases/sdp_decode_2phase/buffers/output.bin", "shape": [1, 1, 16, 256], "dtype": "bfloat16" }
+      ]
+    },
+    "pipeline": {
+      "type": "pytorch",
+      "integration_point": "flashinfer_bench.apply:sdp_decode_paged_2phase",
+      "paths": {
+        "harness_repo": "<WORK_DIR>/flashinfer-bench",
+        "kernel_package": "<WORK_DIR>/kernel_package",
+        "laiath_root": "<WORK_DIR>/LAIATH_main/laiath"
+      }
+    },
+    "budget": {
+      "attempts": 2
+    },
+    "optimization_strategy": {
+      "mode": "exhaust_budget_pick_best",
+      "target_speedup": 1.1,
+      "partial_credit_speedup": 1.03
+    },
+    "hints": [
+      "The KV-cache is paged via a block_table indirection (page_size=64, 1024 physical pages) -- re-deriving the physical page id on every single token access (rather than only at page-boundary crossings) is a known, measurable stall source on this class of kernel.",
+      "Each cached K/V row is shared by 8 query heads (16 query heads : 2 KV heads GQA) -- re-reading the same physical K/V element once per query head instead of once per KV head multiplies the memory traffic by the group size and throws away the point of the sharing.",
+      "This kernel's roofline is memory-bound: the per-call working set is the full 134MB bf16 K/V cache, so the entire optimization question is whether the K/V stream is read exactly once per KV head at close to peak bandwidth, and whether the per-page indirection stays off the critical path.",
+      "The 2-phase decomposition (phase0: QK^T scores + softmax over the 64K context; phase1: PV merge) has a natural phase boundary -- an optimized implementation may stage a partial-reduction intermediate between the phases; such an intermediate is the kernel's own business (kernel_slot_alloc_intermediates hooks), never the golden ULT's."
+    ],
+    "task": "Optimize this plain-bf16 paged decode-attention kernel (seq_q=1, GQA 16:2, head_dim=256, 64K cached context, page_size=64) for this box's hardware. The baseline is an eager PyTorch reference; a candidate that streams K/V once per KV head at near-peak bandwidth with page-boundary-only indirection is the target shape. 2-phase decomposition is natural and the golden ULT is phase-transparent."
+  },
+  "description": "Plain-bf16 paged decode-attention pilot: PyTorch 2-phase reference (phase0 scores+softmax, phase1 PV merge), GQA 16:2, head_dim=256, seq_q=1, 64K cached context, page_size=64, paged block_table indirection, random input data (functional correctness only). The 2-phase structure mirrors the golden ULT's multiphase conventions (phase symbols + intermediate-buffer hooks) so a candidate can express the decomposition without fighting the harness. budget.attempts=3 for the gap-verification run; raise it for real optimization runs."
+}

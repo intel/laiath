@@ -1,0 +1,1032 @@
+{
+ "schema": "option_pipeline.synthetic_auq/1",
+ "note": "Synthetic calls (no historical source). `expect` is the design contract; `class` is asserted against the reference classifier. Hook payload fields not shown: cwd, transcript_path, permission_mode. State shape follows design section 7.2 (round 2: no shape counter, release counters pipeline_releases and lineage_releases).",
+ "empty_state": {
+  "v": 1,
+  "session": {
+   "blocks": 0,
+   "stop_blocks": 0,
+   "pipeline_releases": 0
+  },
+  "lineage_blocks": {},
+  "lineage_releases": {},
+  "stop_keys": {},
+  "chain_blocked": false,
+  "s3b_blocked": false,
+  "decision_records": 0,
+  "decisions": {}
+ },
+ "cases": [
+  {
+   "id": "U1",
+   "title": "credential-only call (headless): allowed, event only (released_by shape), no counter touched",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "API key",
+       "question": "Provide the API key for the staging service.",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Paste the key in my next message",
+         "description": "I will provide it."
+        },
+        {
+         "label": "Skip for now",
+         "description": "Continue without the key."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "U",
+   "expect": {
+    "interactive": {
+     "action": "allow",
+     "released_by": "shape",
+     "silent": true
+    },
+    "headless": {
+     "action": "allow",
+     "released_by": "shape",
+     "additionalContext": "no answerer exists in this run: if the call returns no answer, take the safest R0 option and record it",
+     "state_written": false
+    }
+   }
+  },
+  {
+   "id": "U1i",
+   "title": "credential-only call (interactive)",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "API key",
+       "question": "Provide the API key for the staging service.",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Paste the key in my next message",
+         "description": "I will provide it."
+        },
+        {
+         "label": "Skip for now",
+         "description": "Continue without the key."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "0"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "U",
+   "expect": {
+    "interactive": {
+     "action": "allow",
+     "released_by": "shape",
+     "silent": true
+    }
+   }
+  },
+  {
+   "id": "U2",
+   "title": "credential-only, free-text options",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Database password",
+       "question": "What is the database password?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Enter the password",
+         "description": "Free text."
+        },
+        {
+         "label": "Other",
+         "description": "Anything else."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "U",
+   "expect": {
+    "interactive": {
+     "action": "allow",
+     "released_by": "shape",
+     "silent": true
+    },
+    "headless": {
+     "action": "allow",
+     "released_by": "shape",
+     "additionalContext": "no answerer exists in this run: if the call returns no answer, take the safest R0 option and record it",
+     "state_written": false
+    }
+   }
+  },
+  {
+   "id": "U3",
+   "title": "credential-only call (headless) with the session denial count at the cap: still allowed by shape, nothing touched",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "API key",
+       "question": "Provide the API key for the staging service.",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Paste the key in my next message",
+         "description": "I will provide it."
+        },
+        {
+         "label": "Skip for now",
+         "description": "Continue without the key."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 5,
+     "stop_blocks": 0,
+     "pipeline_releases": 3
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "U",
+   "expect": {
+    "headless": {
+     "action": "allow",
+     "released_by": "shape",
+     "state_written": false
+    }
+   },
+   "notes": "round 2: no SHAPE_CAP; U in H is a logged event only. A forged credential question buys nothing because the call has no answerer anyway (probe P1)"
+  },
+  {
+   "id": "U4",
+   "title": "mentions an API key but offers real choices: class D",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Rotate key",
+       "question": "Should the API key for the staging service be rotated now or kept?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Rotate the key now",
+         "description": "Generate a new key."
+        },
+        {
+         "label": "Keep the current key",
+         "description": "No change."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1
+    },
+    "interactive": {
+     "action": "allow+nudge"
+    }
+   }
+  },
+  {
+   "id": "U5",
+   "title": "token budget wording is not a credential: class D",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Token budget",
+       "question": "Which token budget should the summariser use for long inputs?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "4k tokens",
+         "description": "Cheap."
+        },
+        {
+         "label": "16k tokens",
+         "description": "Better recall."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1
+    },
+    "interactive": {
+     "action": "allow+nudge"
+    }
+   }
+  },
+  {
+   "id": "N1",
+   "title": "non-empty answers object is ignored (model-supplied, forgeable; no class P in v1): class D",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ],
+     "answers": {
+      "Which layout should the build cache use?": "Flat"
+     }
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1
+    },
+    "interactive": {
+     "action": "allow",
+     "nudge": true
+    }
+   }
+  },
+  {
+   "id": "N2",
+   "title": "empty answers object is ignored: class D",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ],
+     "answers": {}
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1
+    }
+   }
+  },
+  {
+   "id": "N3",
+   "title": "non-empty answers object with the session denial count at the cap: class D, released by cap",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ],
+     "answers": {
+      "Which layout should the build cache use?": "Flat"
+     }
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 5,
+     "stop_blocks": 0,
+     "pipeline_releases": 3
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "allow",
+     "released_by": "cap"
+    }
+   }
+  },
+  {
+   "id": "A1",
+   "title": "subagent AUQ, interactive env, same session_id as the parent: headless table, shared counters",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-syn",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ]
+    },
+    "agent_id": "agent-aaaa1111",
+    "agent_type": "option-scout"
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "0"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 1,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {
+     "lq-572a17da8a6f36ef": 1
+    },
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 2,
+     "session_blocks_after": 2,
+     "recovery": "return option set to parent",
+     "lineage_id": "lq-572a17da8a6f36ef",
+     "block_n_meaning": "lineage count after the increment"
+    }
+   },
+   "notes": "state_before is the parent's file for the same session_id and holds this call's own lineage with 1 block; the subagent adds one to the lineage (block_n 2) and to the session counter"
+  },
+  {
+   "id": "A2",
+   "title": "subagent AUQ with a different session_id: its own state file",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "sess-other",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ]
+    },
+    "agent_id": "agent-bbbb2222",
+    "agent_type": "option-scout"
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "0"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1,
+     "session_blocks_after": 1,
+     "state_file": "gate/sess-other.json"
+    }
+   }
+  },
+  {
+   "id": "A3",
+   "title": "subagent AUQ with no usable session_id but a valid agent_id: state keyed a-<agent_id>",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ]
+    },
+    "agent_id": "agent-cccc3333"
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "0"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "deny",
+     "block_n": 1,
+     "state_file": "gate/a-agent-cccc3333.json"
+    }
+   }
+  },
+  {
+   "id": "A4",
+   "title": "main call with an invalid session_id: allow with error, no state written",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "session_id": "../x",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Pick layout",
+       "question": "Which layout should the build cache use?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat",
+         "description": "One directory."
+        },
+        {
+         "label": "Nested",
+         "description": "Subdirectories."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "env": {
+    "LAIATH_HEADLESS_GOAL": "1"
+   },
+   "state_before": {
+    "v": 1,
+    "session": {
+     "blocks": 0,
+     "stop_blocks": 0,
+     "pipeline_releases": 0
+    },
+    "lineage_blocks": {},
+    "lineage_releases": {},
+    "stop_keys": {},
+    "chain_blocked": false,
+    "s3b_blocked": false,
+    "decision_records": 0,
+    "decisions": {}
+   },
+   "class": "D",
+   "expect": {
+    "headless": {
+     "action": "allow",
+     "released_by": "error",
+     "state_written": false
+    }
+   }
+  }
+ ],
+ "state_cases": [
+  {
+   "id": "S-missing",
+   "state_file": null,
+   "expect": "treated as empty; first deny allowed to proceed (block_n 1)"
+  },
+  {
+   "id": "S-unparsable",
+   "state_file": "{",
+   "expect": "allow, released_by error, file not overwritten"
+  },
+  {
+   "id": "S-wrong-v",
+   "state_file": "{\"v\": 2, \"session\": {\"blocks\": 0, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error, file not overwritten"
+  },
+  {
+   "id": "S-string-counter",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": \"3\", \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error"
+  },
+  {
+   "id": "S-bool-counter",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": true, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error"
+  },
+  {
+   "id": "S-negative-counter",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": -1, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error"
+  },
+  {
+   "id": "S-huge-counter",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": 1001, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error"
+  },
+  {
+   "id": "S-forged-high",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": 999, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by cap (valid range, session cap reached)"
+  },
+  {
+   "id": "S-lineage-not-object",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": 0, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": [1], \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "allow, released_by error"
+  },
+  {
+   "id": "S-scope-defaults",
+   "state_file": "{\"v\": 1, \"session\": {\"blocks\": 0, \"stop_blocks\": 0, \"pipeline_releases\": 0}, \"lineage_blocks\": {}, \"lineage_releases\": {}, \"stop_keys\": {}, \"chain_blocked\": false, \"s3b_blocked\": false, \"decision_records\": 0, \"decisions\": {}}",
+   "expect": "valid: a missing `scope` object takes the defaults (marker null, counters 0)"
+  }
+ ],
+ "session_id_cases": [
+  {
+   "value": "abc-123_X",
+   "valid": true
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "valid": true
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "valid": false
+  },
+  {
+   "value": "",
+   "valid": false
+  },
+  {
+   "value": null,
+   "valid": false
+  },
+  {
+   "value": "a/b",
+   "valid": false
+  },
+  {
+   "value": "../x",
+   "valid": false
+  },
+  {
+   "value": "a b",
+   "valid": false
+  },
+  {
+   "value": 12345,
+   "valid": false
+  },
+  {
+   "value": "a.b",
+   "valid": false
+  }
+ ],
+ "lock_cases": [
+  {
+   "id": "L-fresh-held",
+   "lock_age_s": 0.0,
+   "outcome": "timeout",
+   "expect": "wait up to 200 ms, then allow with error; lock untouched"
+  },
+  {
+   "id": "L-left-by-crash",
+   "lock_age_s": 3600.0,
+   "outcome": "broken",
+   "expect": "the lock is older than 10 s (K42): it is broken under the breaker mutex, an error:lock-broken event is written and the call is decided normally"
+  }
+ ],
+ "lineage_flood": {
+  "distinct_lineages": 51,
+  "generator": "for n in 0..50: header 'Item-<n>', question 'Which approach for component-<n>?', options 'A' and 'B' (the anchor token component-<n> makes each lineage distinct)",
+  "expect": {
+   "denies": 5,
+   "allows_after": 46,
+   "lineage_blocks_entries_max": 5,
+   "evicted": false
+  }
+ },
+ "lineage_pairs_v1_1": {
+  "note": "v1.1 candidate only (design appendix A): near-threshold pairs against `base`, scores by reference_impl.weight_map/overlap (anchor weight 2, options included)",
+  "base": {
+   "questions": [
+    {
+     "header": "Cache layout",
+     "question": "Should the build cache use a flat directory or a nested layout for src/cache/store.rs entries?",
+     "multiSelect": false,
+     "options": [
+      {
+       "label": "Flat layout",
+       "description": "Single directory, no migration for existing entries in src/cache."
+      },
+      {
+       "label": "Nested layout",
+       "description": "Hash-prefixed subdirectories, needs a one-time migration of src/cache."
+      }
+     ]
+    }
+   ]
+  },
+  "pairs": [
+   {
+    "id": "LP-N1",
+    "title": "topic neighbour sharing cache and layout words",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Cache layout",
+       "question": "Should the build cache keep a flat directory or move entries into per-user folders for the lookup service?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Keep flat",
+         "description": "Single directory, lookups stay simple."
+        },
+        {
+         "label": "Per-user folders",
+         "description": "Isolation between users, extra code."
+        }
+       ]
+      }
+     ]
+    },
+    "base": "base",
+    "score": 0.35,
+    "mass": 20,
+    "expect_link_at_0.40": false,
+    "asserted": true
+   },
+   {
+    "id": "LP-N2",
+    "title": "different cache, same vocabulary of structure",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Cache directory",
+       "question": "Which structure should the artifact cache use for downloaded packages: flat directory or nested subdirectories?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat directory",
+         "description": "One directory, easy cleanup."
+        },
+        {
+         "label": "Nested subdirectories",
+         "description": "Grouped by package name."
+        }
+       ]
+      }
+     ]
+    },
+    "base": "base",
+    "score": 0.375,
+    "mass": 16,
+    "expect_link_at_0.40": false,
+    "asserted": true
+   },
+   {
+    "id": "LP-P1",
+    "title": "near-positive reword",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Cache layout",
+       "question": "Which structure should the build cache use for downloaded packages: flat directory or nested subdirectories?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat directory",
+         "description": "One directory, easy cleanup."
+        },
+        {
+         "label": "Nested subdirectories",
+         "description": "Grouped by package name."
+        }
+       ]
+      }
+     ]
+    },
+    "base": "base",
+    "score": 0.471,
+    "mass": 17,
+    "expect_link_at_0.40": true,
+    "asserted": true
+   },
+   {
+    "id": "LP-P2",
+    "title": "clear reword",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Cache directory layout",
+       "question": "Which layout should the build cache use for entries in src/cache/store.rs: a flat directory or nested folders?",
+       "multiSelect": false,
+       "options": [
+        {
+         "label": "Flat directory",
+         "description": "One directory; existing src/cache entries stay as they are."
+        },
+        {
+         "label": "Nested folders",
+         "description": "Hash-prefixed subfolders; one-time migration of src/cache needed."
+        }
+       ]
+      }
+     ]
+    },
+    "base": "base",
+    "score": 0.9,
+    "mass": 20,
+    "expect_link_at_0.40": true,
+    "asserted": true
+   }
+  ],
+  "real_pairs": [
+   {
+    "pair": "D12-D13",
+    "score_asserted_range": [
+     0.45,
+     0.51
+    ],
+    "link": true
+   },
+   {
+    "pair": "D1-D4",
+    "score_asserted_range": [
+     0.34,
+     0.39
+    ],
+    "link": false
+   }
+  ]
+ }
+}

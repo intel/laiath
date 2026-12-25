@@ -1,0 +1,22 @@
+#!/bin/sh
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pre-commit hook: scan the staged added lines for references that differ between the internal and the
+# open-source checkout. Enabled only by `python3 .laiath/scripts/install_git_hooks.py install` (a user action).
+# Rollout: env LAIATH_OSS_SCAN_ROLLOUT=warn|block (default warn on this surface).
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+script="$root/.laiath/scripts/scan_refs.py"
+[ -f "$script" ] || exit 0
+
+py=python3
+command -v python3 >/dev/null 2>&1 || py=python
+
+"$py" "$script" --staged --surface precommit
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "pre-commit: reference scan exit $rc. Fix the ref: lines above (docs/harness/open-source-parity-playbook.md)."
+    echo "pre-commit: skipping the hook (git commit --no-verify) is the user's call, never an agent's."
+fi
+exit "$rc"

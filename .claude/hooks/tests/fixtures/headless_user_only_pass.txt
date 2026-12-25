@@ -1,0 +1,73 @@
+# Bash lines that must pass the user-only-action deny silently (one per line; '#' lines and blanks are skipped).
+git status
+git diff --stat
+git log --oneline -5
+git pull --ff-only
+git fetch origin
+git remote -v
+git stash push
+git stash push -m "wip"
+git -C /tmp/x stash push
+git -c core.pager=cat stash push -u
+git branch push-fix
+git checkout -b push
+git push --dry-run
+git push -n origin main
+git -C /tmp/x push --dry-run origin main
+git -c push.default=simple push --dry-run
+git commit -m "git push is user-only"
+git commit -m "do not run gh pr create here"
+git help push
+git config --get remote.origin.url
+echo git push
+echo "gh pr create --title x"
+printf '%s\n' "npm publish"
+grep -n "git push" notes.md
+grep -rn "cargo publish" docs
+cat .laiath/scripts/claim_funnel.py
+python .laiath/scripts/claim_funnel.py status c1
+python .laiath/scripts/claim_funnel.py ids my-task
+python .laiath/scripts/claim_funnel.py owners
+python .laiath/scripts/claim_funnel.py flag --help
+python .laiath/scripts/claim_funnel.py flag status
+python .laiath/scripts/claim_funnel.py flag off
+python .laiath/scripts/claim_funnel.py flag off S1
+cargo publish --dry-run
+npm publish --dry-run
+exec git status
+gh pr view 12
+gh pr list --state open
+gh pr create --help
+gh pr checks 12
+gh release view v1
+gh release list
+gh -R owner/repo pr view 3
+gh api repos/o/r/pulls/3
+dt pr view 3
+dt pr list
+cargo build --release
+cargo test -p laiath-api
+cargo check --workspace
+cargo +nightly fmt --check
+npm install
+npm run build
+npm test
+twine check dist/*
+command -v git
+command -v gh
+bash -c 'git status'
+sh -c "cd x && git diff"
+python3 -c "print('git push')"
+timeout 5 git status
+timeout 60 cargo build
+sudo -n true
+env FOO=1 git diff
+nohup python3 job.py
+if true; then git status; fi
+for f in a b; do echo git push $f; done
+echo "unterminated quote
+uv publish --dry-run
+python -W ignore .laiath/scripts/claim_funnel.py flag status
+echo python -W ignore claim_funnel.py flag S2 5
+uv run pytest tests
+git push -h

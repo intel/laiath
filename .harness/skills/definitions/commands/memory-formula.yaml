@@ -1,0 +1,36 @@
+---
+id: S-578
+name: "memory-formula"
+description: "VRAM allocation calculator, interactive by default: Prefill_peak = Weights + KV_pool + GDN_slab + MTP_arena + Scratch(chunk_size) + Baseline_other; Decode_peak = Prefill_peak + gdn_transient(m) + session_overhead(m) + long-ctx verify-scratch surcharge. KV_pool and GDN_slab are computed closed-form from engine source (max_concurrent, max_ctx, cushion/pool_blocks, gdn_snapshot_slots, gdn_reserved_live, mtp_on, model/arch layer config). Weights/MTP_arena are measured (fixed per model+quant, device-independent). Scratch/Baseline_other/gdn_transient(m)/session_overhead(m) are measured per-device tables sourced from GH LAIATH#791 (open, authoritative PTL 32GB capacity model) and #792 (closed duplicate draft) -- the two scratch(chunk_size) tables DISAGREE above chunk=1024, must present both not pick one. Hard VRAM ceiling is device-specific (Arc B390=28262 MB vs PTL 32GB=26032 MB; device rows are keyed by the sysfs PCI id, not by marketing name) and must be asked, never defaulted. GDN slot-depth (m+1 single-turn / m*2+1 multi-turn / m*2+3 deep-multi-turn) is workload guidance, not an engine invariant (engine only enforces cache_region=slots-reserved_live>=1). Interactive mode (default, human in the loop): any required parameter (model/arch/quant, max_concurrent, max_ctx, cushion or pool_blocks, NVMe offload on/off, mtp_on, gdn_snapshot_slots, gdn_reserved_live, prefill_chunk_size, device/GPU for ceiling) not already stated by the user MUST be asked explicitly via AskUserQuestion (default shown as a selectable option, never silently assumed) before computing. Non-interactive mode (headless/subagent/all-params-supplied -- triggers: LAIATH_HEADLESS_GOAL=1, caller has no AskUserQuestion tool e.g. plan/debug, or every parameter already resolvable): never asks; resolves each parameter from testset server.argv/env -> CI profile resolve_run_case.py server_args -> engine-code default tagged [default@file:line], in that order; a parameter resolvable by none of those is reported as an explicit missing-parameter error, never silently defaulted; emits a validation-testset server.formula block (page_size, max_ctx, pool_blocks, max_concurrent, live_reserve_blocks, block_bytes, kv_pool_bytes, gdn_snapshot_slots, gdn_reserved_live, pin_budgets) plus the live-reserve/pin-budget derivation, ready to paste into a case's server: block. Use when: 'why did VRAM grow when I raised max-concurrent', 'derive pool_blocks/GDN bytes from my config', 'is this OOM caused by cushion or GDN slots', 'predict decode-peak not just prefill-peak', 'produce a server.formula block for a validation-testset case (non-interactive)'. Not for: the calibrated single-config prediction for Qwen3.6-35B-A3B Q4_K_M on Arc B390 (-> run workloads/ci-profiles/wl_capacity_model.py directly) or live per-tag runtime accounting (-> S-547)."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/lib.rs"
+    - "laiath/crates/laiath-engine-base/src/model/gdn_state_pool.rs"
+    - "laiath/crates/laiath-engine-base/src/model/gdn_reserve.rs"
+    - "laiath/crates/laiath-engine-base/src/model/mtp_qwen.rs"
+    - "laiath/crates/laiath-engine-base/src/model/mtp_gemma4.rs"
+    - "laiath/crates/laiath-engine-base/src/model/scratch.rs"
+    - "laiath/crates/laiath-kernels/src/vram_tracker.rs"
+    - "workloads/ci-profiles/wl_capacity_model.py"
+  write:
+    []
+prerequisites:
+  knowledge:
+    - "docs/architecture/authoritative-architecture.md"
+  tools:
+    []
+tags:
+  - "commands"
+  - "vram"
+  - "memory"
+  - "capacity-planning"
+  - "kv-pool"
+  - "gdn"
+  - "mtp"
+  - "formula"
+  - "interactive"
+  - "non-interactive"
+status: active
+source: ".claude/commands/laiath/memory-formula.md"
+---

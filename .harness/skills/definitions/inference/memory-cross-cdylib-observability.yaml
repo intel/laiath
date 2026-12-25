@@ -1,0 +1,39 @@
+---
+id: S-550
+name: "laiath-memory-cross-cdylib-observability"
+description: "Use when: 'added a new metric to /v1/metrics but it always returns 0' / 'want to expose an engine-internal counter to api or operators' / 'how to add a new ABI verb without breaking older binaries'. Not for: consuming existing gauges (→ S-549) — this skill is only for ADDING new engine→api channels. Also: metric is always 0 / engine data does not reach the api / adding a new ABI interface. Triggers: cross-cdylib / new ABI verb / engine→api channel / 'metric returns 0' / file sink / SummarySink / static duplication."
+domain: observability
+scope:
+  read:
+    - "laiath/crates/laiath-engine-abi/src/lib.rs"
+    - "laiath/crates/laiath-engine-abi/src/root.rs"
+    - "laiath/crates/laiath-engine-base/src/memtrace.rs"
+    - "laiath/crates/laiath-engine/src/lib.rs"
+    - "laiath/crates/laiath-kernels/src/vram_tracker.rs"
+    - "laiath/crates/laiath-api/src/handlers/metrics.rs"
+    - "docs/architecture/authoritative-architecture.md"
+  write:
+    - "laiath/crates/laiath-engine-abi/src/lib.rs"
+    - "laiath/crates/laiath-engine-abi/src/root.rs"
+    - "laiath/crates/laiath-engine/src/lib.rs"
+    - "laiath/crates/laiath-api/src/handlers/metrics.rs"
+prerequisites:
+  knowledge:
+    - "docs/architecture/authoritative-architecture.md"
+  skills:
+    - "S-547"  # laiath-memory-per-tag-tracking
+  tools:
+    - "cargo check -p laiath-engine-abi"
+    - "cargo check -p laiath-engine --features sycl"
+    - "cargo check -p laiath-api --features sycl,http"
+tags:
+  - cdylib
+  - cross-binary
+  - observability
+  - abi
+  - file-sink
+  - callback
+  - architecture
+status: active
+source: "skills/pipeline/laiath-memory-cross-cdylib-observability.md"
+---

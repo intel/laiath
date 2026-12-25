@@ -1,0 +1,5 @@
+[engines.npu]
+path = "laiath_npu_engine.dll"
+description = "Intel NPU path (embargoed laiath_npu_device.dll); select with --engine npu"
+supported_quants = []
+min_abi_version = "0.2"

@@ -1,0 +1,118 @@
+{
+ "contract_version": "1.0",
+ "kernel": {
+  "name": "gemm_q4k_bf16_soa",
+  "op_kind": "gemv",
+  "combination": [
+   "esimd_gemm_q4k_soa_bf16"
+  ]
+ },
+ "platform": {
+  "device": "Xe3-PTL 12XE",
+  "backend": "sycl-esimd",
+  "gpu_ids": "0"
+ },
+ "precision": {
+  "dtype": "bf16",
+  "accum_dtype": "fp32"
+ },
+ "baseline": {
+  "kind": "reference_impl",
+  "source_path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/baseline_gemm_q4k.py",
+  "callable": "baseline_gemm_q4k:run"
+ },
+ "tolerance": {
+  "metric": "max_rel_err",
+  "value": 0.01
+ },
+ "io_buffers": {
+  "format": "bin",
+  "input_bins": [
+   {
+    "name": "input",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/input.bin",
+    "shape": [
+     4096,
+     5120
+    ],
+    "dtype": "bfloat16"
+   },
+   {
+    "name": "qs",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/qs.bin",
+    "shape": [
+     17408,
+     20,
+     128
+    ],
+    "dtype": "uint8"
+   },
+   {
+    "name": "scales",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/scales.bin",
+    "shape": [
+     17408,
+     20,
+     12
+    ],
+    "dtype": "uint8"
+   },
+   {
+    "name": "d",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/d.bin",
+    "shape": [
+     17408,
+     20
+    ],
+    "dtype": "float16"
+   },
+   {
+    "name": "dmin",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/dmin.bin",
+    "shape": [
+     17408,
+     20
+    ],
+    "dtype": "float16"
+   }
+  ],
+  "output_bins": [
+   {
+    "name": "output",
+    "path": "<KO_ROOT>/workflow/pilot_cases/gemm_q4k_bf16_ptl/buffers/output.bin",
+    "shape": [
+     4096,
+     17408
+    ],
+    "dtype": "bfloat16"
+   }
+  ]
+ },
+ "pipeline": {
+  "type": "pytorch",
+  "integration_point": "flashinfer_bench.apply:gemm_q4k_bf16_soa",
+  "paths": {
+   "harness_repo": "<WORK_DIR>/flashinfer-bench",
+   "python_env": "<MINIFORGE_ROOT>/envs/pytorch-xpu",
+   "kernel_package": "<WORK_DIR>/kernel_pkg_gemm_q4k"
+  }
+ },
+ "budget": {
+  "attempts": 40
+ },
+ "optimization_strategy": {
+  "mode": "exhaust_budget_pick_best",
+  "target_speedup": 1.1,
+  "partial_credit_speedup": 1.03
+ },
+ "hints": [
+  "COMPUTE-BOUND Q4K GEMM, not a bandwidth kernel: M=4096, N=17408, K=5120 (Qwen3-32B-style MLP up-projection, hidden 5120 -> intermediate 17408, 4096 batched tokens). FLOPs = 2*M*N*K = 7.30e11. XMX (DPAS) BF16 peak on this box ~50.4 TFLOPS at the 2100 MHz lock => ideal 14.5 ms; 80% roofline = 18.1 ms; baseline (torch per-call dequant+matmul) measures ~77 ms (~18.8% roofline) => >=4x headroom.",
+  "The M=4096 rows SHARE one Q4K weight tile: dequant ALU is amortized across M and is negligible (XVE dequant ~0.04 ms vs 14.5 ms XMX MAC term). The kernel is DPAS-bound: apply the esimd-fp16-gemm skill's compute-bound rules (payload CSE, index-increment, no prefetch for compute-bound, 32-thread doubleGRF WGs, no if/? inside K-loop, cache hints cached/cached) and the gemv-gguf-quant skill's Q4K dequant + DPAS multi-row staging patterns (decode q4 -> bf16 tile in GRF, then dpas<8,8> across the M block; weight tiles are reused across all M tiles).",
+  "Weight layout (SOA buffers, per-row K-contiguous): W[n, 0:K] contiguous, K=5120 = 20 super-blocks of 256. Per block: qs[n,b,0:128] uint8 nibbles (4 chunks of 32 bytes: chunk c low nibbles -> weights [64c,64c+32), high nibbles -> [64c+32,64c+64)), scales[n,b,0:12] uint8 (8 group scales + 8 group mins 6-bit packed: sc[0:4]=s[0:4]&63; mn[0:4]=s[4:8]&63; sc[4:8]=(s[8:12]&0x0F)|((s[0:4]>>6)<<4); mn[4:8]=(s[8:12]>>4)|((s[4:8]>>6)<<4)), d[n,b] fp16 block scale, dmin[n,b] fp16 block min. Dequant: w = q * (d * sc[g]) - dmin * mn[g], g = weight_idx//32. This exact convention is validated bit-exact against the q4k campaign's verified numpy formula (workflow/pilot_cases/laiath_dspark_matvec_q4k/verify_q4k_errors.py).",
+  "Input is [M=4096, K=5120] bf16, K-contiguous (row-major). Output is [M, N] bf16 (fp32 accumulate inside, round to bf16 on store; reference output.bin is the torch run() result rounded to bf16, tolerance max_rel_err 0.01 covers ULP-level bf16 rounding differences).",
+  "Candidates must be pure hand-written SYCL ESIMD compiled to a standalone exe via the golden ULT build.bat; do NOT link or call oneDNN/oneMKL/torch.matmul inside the candidate -- the whole point is a hand-written DPAS kernel beating the torch reference.",
+  "No oneDNN anywhere in the candidate path; the baseline reference uses torch ops (oneDNN internally) as the honest full-op baseline (dequant + matmul, both per call, GGUF-engine semantics).",
+  "Peak compute for the roofline: resolved platform skill's XMX BF16 peak (measured ~50.4 TFLOPS on this box, tools/xmx_probe/xmx_probe.exe). Roofline model is roofline_calc's gemv_hybrid (op_kind=gemv): MAC term priced against XMX (m=4096 >= DPAS gate), dequant term priced against XVE (negligible)."
+ ],
+ "task": "Optimize the Q4K-SOA BF16 GEMM (M=4096, N=17408, K=5120, Q4_K super-block quantized weight in separated SOA buffers, both weight and input K-contiguous, BF16 output) via the pytorch pipeline (flashinfer-bench harness). Baseline = per-call torch dequant+matmul at ~77 ms (~18.8% roofline); the search target is a hand-written ESIMD DPAS kernel reaching >= 80% of the XMX roofline (<= 18.1 ms, ~4.3x speedup). PRIMARY direction: decode-once-to-bf16-tile staging + DPAS multi-row GEMM over (M_TILE x N_TILE) output tiles with K-loop over 256-weight super-blocks (see gemv-gguf-quant skill's DPAS multi-row section and esimd-fp16-gemm skill's tile/double-buffer patterns); dequant must be hoisted/reused across M tiles, never re-decoded per M row. Correctness gated by tolerance max_rel_err 0.01 (user-selected; BF16 output, fp32 accumulation, ULP-level diffs). No bit-identical requirement."
+}

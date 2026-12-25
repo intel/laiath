@@ -1,0 +1,40 @@
+---
+id: S-584
+name: "wl-catalog-add"
+description: "Add a new quality-test workload/perf case end-to-end: a workloads/tests_catalog.csv row, a workloads/ci-profiles/*.json profile, and (if the measurement is structurally new, not just a server-config variant) a new pytest test function in workloads/tests_e2e/*.py. Covers the 20-column catalog schema, the model column's fixed enum (model-agnostic, server-bound, qwen3.5-moe, qwen3-8b, qwen3-8b-dflash, qwen3.6 -- server-bound is the common case, model identity is carried by the quant column instead), the quant column matching a ci-profiles/*.json filename (and needing to be added to test_markers.yaml's quant enum), the suite=none-first-then-promote-to-Perf convention (recommendation not a hard rule), and the report_model/report_group labels of the report group (reports land in .laiath/tmp/run/quality-reports/) -- when to reuse an existing report_group (sibling measurement) vs create a new one (structurally different measurement, e.g. aggregate multi-session vs single-session throughput), plus the report_variant / hand-rolled-filename disambiguation needed when sharing a report_group. Cites the DFlash2 CB4+Radix case (Q4_K_M-PERF-QWEN38-27B-DFLASH2-CB4-RADIX.json, report_group=DFlash2-CB, test_perf_sweep_qwen38_dflash2_cb4_radix) as a worked example. Points to run-case-local/run-ci-local for verifying the new case before committing. Launch line and pytest nodes come from workloads/ci-profiles/resolve_run_case.py (which imports resolve_ci_profile.py) -- this skill only authors the catalog row + profile + test function that run-case-local / run-ci-local later resolve and run."
+domain: commands
+scope:
+  read:
+    - "workloads/tests_catalog.csv"
+    - "workloads/ci-profiles/*.json"
+    - "workloads/ci-profiles/SERVER_CLI_FLAGS.md"
+    - "workloads/ci-profiles/resolve_ci_profile.py"
+    - "workloads/test_markers.yaml"
+    - "workloads/tests_e2e/*.py"
+  write:
+    - "workloads/tests_catalog.csv"
+    - "workloads/ci-profiles/*.json"
+    - "workloads/tests_e2e/*.py"
+prerequisites:
+  knowledge:
+    - "laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md"
+  skills:
+    - "wl-test-add"
+    - "run-case-local"
+    - "run-ci-local"
+  tools:
+    - "python workloads/ci-profiles/resolve_ci_profile.py <profile> --model-dir <path> --field report_model"
+    - "grep -h '\"report_model\"\\|\"report_group\"' workloads/ci-profiles/*.json"
+tags:
+  - "commands"
+  - "workload"
+  - "ci-profiles"
+  - "tests-catalog"
+  - "report-model"
+  - "report-group"
+  - "report-groups"
+  - "quality-test"
+  - "authoring"
+status: active
+source: ".claude/commands/laiath/wl-catalog-add.md"
+---

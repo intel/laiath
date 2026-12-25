@@ -1,0 +1,8 @@
+---
+id: S-105
+name: "intel-esimd-fuse"
+description: "name: intel-esimd-fuse"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/intel-esimd-fuse/SKILL.md"
+status: active
+---

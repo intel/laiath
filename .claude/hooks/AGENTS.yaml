@@ -1,0 +1,123 @@
+# AGENTS.yaml — governance file for `.claude/hooks/AGENTS.md`
+#
+# Same-basename companion. Runtime readers never load this file; editors and
+# auditors load it before modifying or auditing the markdown.
+
+target:
+  path: .claude/hooks/AGENTS.md
+  naming_convention: same-basename
+  role: >-
+    Directory gateway for the Claude Code hook scripts: conventions, registration flags and the scope-to-command table for running hook tests in parallel.
+  reader: >-
+    Agents and engineers adding, editing or registering hooks.
+  version: "1.5"
+  version_date: "2026-11-10"
+  changelog:
+    - version: "1.4"
+      date: "2026-11-09"
+      changes: >-
+        Conventions item states that a pass prints nothing and why: a printed JSON object is stored as a transcript attachment on every call and a decision key on a PreToolUse pass changes permissions; names the structural guard test_silent_pass.py.
+    - version: "1.5"
+      date: "2026-11-10"
+      changes: >-
+        S branch entry 1.1 of 2026-11-06, renumbered 1.5 at the merge of the S series (claim audit, option pipeline) into the O series, which had already used 1.1 to 1.3. Added § 2 item 7 (protection gates, zero false positive): lowest remediation priority, Bash deny only for an explicit write form naming the protected path or removal of its ancestor, everything else observed, replay-plus-battery proof before landing, a live false deny is narrowed never allow-listed. Item 7.2 names the accepted extra write forms (touch, mkdir, install, rsync, ln, find -delete) next to the base list (review round R1, row R1-R1-4; the 1.2 entry is extended in place because 1.2 is not landed). Item 7.7 (review round R2) names the residual forms as allowed and recorded: command substitution inside double quotes, the part of a command beyond the parse-size window, a JSON-escaped bypass name written by a Bash command, a recursive delete of the home directory or project directory in the claim-integrity gate (the option-pipeline gate denies removal of the project directory as an ancestor of its owned state, item 7.2), and the dropped directory tracking inside subshells and groups. Review round R3 (rows R3-R3-1, R3-R3-2, R3-R3-9) extends 7.7 in place: the six deferred write spellings (copier target directory forms, find -delete with -path or -wholename, find ~/.claude -delete, install -d with one operand, wrapper verbs with a value, doubled backslash Windows spelling in the option-pipeline gate) are allowed and recorded, a protected name in another tree is no protected state, and the rule no longer says a project directory delete is never denied by both gates. Index row of § 2 names it; digest line number in cluster_manifest moved to 95.
+    - version: "1.3"
+      date: "2026-11-06"
+      changes: >-
+        Registration rule states the args rule that hook_launcher_rewrite.py --check enforces: args equal -I -S (or -I) followed by exactly one hook path starting with ${CLAUDE_PROJECT_DIR}; a relative path, empty args or -c code exits 1.
+    - version: "1.2"
+      date: "2026-11-06"
+      changes: >-
+        Registration rule requires a command that starts on Windows and Linux: exec form with command python and args -I -S (or -I) plus the hook path, no shell syntax; states the python-on-PATH host prerequisite and the hook_launcher_rewrite.py --check and --host steps (--check exits 0 only when every registration is exec form with command python). Replaces the sh -c python/python3 fallback launcher.
+    - version: "1.1"
+      date: "2026-11-05"
+      changes: >-
+        Registration rule states the launcher form (sh -c python/python3 fallback, -I -S unchanged) and the hook_launcher_rewrite.py --check step.
+    - version: "1.0"
+      date: "2026-10-19"
+      changes: >-
+        Initial brief with the scope-to-command table for running hook tests in parallel.
+  consumption:
+    readers: >-
+      Hot path: gate Triad, § 0 index, § 1..§ 4 bodies, §Z digest. The markdown terminates at §Z.
+    editors: >-
+      Load this YAML and the markdown fresh before editing; bump target.version and record the change in target.changelog.
+    auditors: >-
+      Run every audit below without sampling and emit [AUDIT: R-0N PASS/FAIL] per rule.
+  change_control:
+    requirement:
+      - reliable_reason
+      - user_permission
+    forbidden_reasons:
+      - cosmetic restyle or formatting churn
+      - unbudgeted gate bloat
+    changelog_policy: >-
+      Version and release notes live in target.version and target.changelog only; zero changelog rows in the markdown.
+
+rules_of_a_rule:
+  - id: R-01
+    statement: >-
+      Keep the four-layer layout (gate Triad, index, bodies, closing digest at EOF) with no changelog section in the markdown.
+    audit: >-
+      python3 -c "import re,sys; c=open('.claude/hooks/AGENTS.md',encoding='utf-8').read(); sys.exit(0 if c.startswith('---') and not re.search(r'^#+\s*§V\b',c,re.M) and re.search(r'^## §Z — Closing Gate Digest',c,re.M) else 1)"
+  - id: R-02
+    statement: >-
+      Exactly one opening Critical-Gate Core and one verbatim restatement in §Z.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/AGENTS.md',encoding='utf-8') if x.startswith('> **CRITICAL-GATE')]; sys.exit(0 if len(l)==2 and l[0]==l[1] else 1)"
+  - id: R-03
+    statement: >-
+      The Core is at most 40 words.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/AGENTS.md',encoding='utf-8') if x.startswith('> **CRITICAL-GATE')]; sys.exit(0 if len(l[0].split())<=40 else 1)"
+  - id: R-04
+    statement: >-
+      The Verification Annex is at most 80 words and appears only at Layer 1.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/AGENTS.md',encoding='utf-8') if x.startswith('> **Verification Annex')]; sys.exit(0 if len(l)==1 and len(l[0].split())<=80 else 1)"
+  - id: R-05
+    statement: >-
+      Every command in the scope table is run from the repository root and names a real runner flag; no file paths into other repositories.
+    audit: >-
+      python3 .claude/hooks/tests/run_tests.py --list
+  - id: R-06
+    statement: >-
+      Combined gate lines (opening Triad and §Z digest) stay at or under 15% of the file.
+    audit: >-
+      python3 -c "import sys; L=open('.claude/hooks/AGENTS.md',encoding='utf-8').readlines(); g=sum(1 for x in L if x.startswith(('> [!IMPORTANT]','> [!NOTE]','> **'))); sys.exit(0 if g/len(L)<=0.15 else 1)"
+  - id: R-07
+    statement: >-
+      No HTML comments; frontmatter starts on line 1.
+    audit: >-
+      grep -c '<!--' .claude/hooks/AGENTS.md must print 0, and line 1 must be ---.
+  - id: R-08
+    statement: >-
+      No file URIs and no absolute filesystem paths; internal links are relative.
+    audit: >-
+      grep -nE 'file:///|/home/' .claude/hooks/AGENTS.md must match nothing.
+
+checklists:
+  pre_edit:
+    - R-01: Load this YAML and .claude/hooks/AGENTS.md fresh.
+    - R-03: Keep Core <= 40 words and Annex <= 80 words.
+    - R-02: Keep the §Z digest identical to the opening Core.
+    - R-05: When the runner flags change, update the scope table.
+    - change_control: Obtain user permission before changing normative rules.
+  post_edit:
+    - R-01..R-04: Run the audits above.
+    - R-05: Execute each command in the scope table once (use --list for a dry check).
+    - R-06: Verify gate ratio <= 15%.
+    - R-07: Verify no HTML comments and frontmatter on line 1.
+    - R-08: Verify no file URIs or absolute paths.
+    - change_control: Bump target.version and add a target.changelog entry.
+
+cluster_manifest:
+  - id: CLUSTER-01
+    name: Hook Test Selection Invariant (P0)
+    layer_1_line: 9
+    layer_4_digest_line: 95
+    core_text: >-
+      CRITICAL-GATE — Hook Test Selection Invariant (P0). When adding, editing or registering a hook in `.claude/hooks/`, run its covering tests in parallel before finishing: `python3 .claude/hooks/tests/run_tests.py --hook <hook>.py`; run the full suite when helpers or `settings.json` change.
+    annex_line: 12
+    annex_text: >-
+      Verification Annex — Hook Test Selection Invariant. Satisfied state: covering tests exit 0 on the final tree, every new or changed hook has a MANIFEST entry or an UNTESTED_HOOKS line, and its `settings.json` registration uses the right interpreter flags. Scope: edits under `.claude/hooks/` and hook entries in `.claude/settings.json`. Exceptions: README-only edits.

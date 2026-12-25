@@ -1,0 +1,35 @@
+---
+id: S-546
+name: "release-notes-pipeline"
+description: "Orchestrator for the release-notes pipeline (PRD #390). Dispatches the four sub-skills in sequence with --from-step {1,2,3,4}: 1=full live run (1->2->3->4), 2=reuse plans (2->3->4), 3=reuse WL-NN.json (3->4), 4=re-render from existing WVR (4 only). Enforces idempotency (--from-step 1 creates a new <out-root>/<YYYYMMDD-HHMMSS>/ dir; --from-step >=2 requires --run-dir against an existing dir with step-(N-1) artifacts). Per-WL failures inside step 2 are tolerated (Section H-1); the orchestrator always runs steps 3 and 4 after step 2 completes. Hard preconditions (missing --server-url for from-step <=2, missing --run-dir for from-step >=2, connectivity_failure on health probe) abort with nonzero exit."
+domain: commands
+scope:
+  read:
+    - "workloads/def/wl-*.md"
+    - "<run>/**"
+    - "<laiath-source-dir>/README.md"
+    - ".claude/commands/laiath/release-notes-template.md"
+    - ".claude/commands/laiath/wl-report-template.md"
+  write:
+    - "<run>/**"
+prerequisites:
+  skills:
+    - "release-notes-wl-case-gen"
+    - "release-notes-wl-run"
+    - "release-notes-wl-analyze"
+    - "release-notes-render"
+  tools:
+    - "Read"
+    - "Write"
+    - "Bash"
+    - "TaskCreate"
+    - "TaskStop"
+tags:
+  - "commands"
+  - "release"
+  - "release-notes"
+  - "orchestrator"
+  - "pipeline"
+status: active
+source: ".claude/commands/laiath/release-notes-pipeline.md"
+---

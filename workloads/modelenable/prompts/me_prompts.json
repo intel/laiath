@@ -1,0 +1,247 @@
+[
+ {
+  "id": "copy-word",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat exactly this word and nothing else: pineapple"
+   }
+  ],
+  "expected": "pineapple",
+  "match": "exact"
+ },
+ {
+  "id": "add",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "What is 17 + 26? Answer with the number only."
+   }
+  ],
+  "expected": "43",
+  "match": "exact"
+ },
+ {
+  "id": "multiply",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Compute 12 * 12. Answer with the number only."
+   }
+  ],
+  "expected": "144",
+  "match": "exact"
+ },
+ {
+  "id": "fact-in-prompt",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Maria's cat is named Biscuit and her dog is named Pepper. What is the cat's name? Answer with one word."
+   }
+  ],
+  "expected": "Biscuit",
+  "match": "exact"
+ },
+ {
+  "id": "copy-chinese",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "请原样重复这个词，不要添加其他内容：星河"
+   }
+  ],
+  "expected": "星河",
+  "match": "exact"
+ },
+ {
+  "id": "code-name",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Write a Python function named add_numbers that returns the sum of its two arguments."
+   }
+  ],
+  "expected": "add_numbers"
+ },
+ {
+  "id": "word-problem",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Tom has 5 apples and buys 7 more. How many apples does Tom have now? Answer with the number only."
+   }
+  ],
+  "expected": "12",
+  "match": "exact"
+ },
+ {
+  "id": "ordered-words",
+  "tags": [
+   "2a",
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Reply with the three words red green blue, separated by single spaces, in this order, and nothing else."
+   }
+  ],
+  "expected": "red green blue",
+  "match": "exact"
+ },
+ {
+  "id": "chat-tips",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Give me three practical tips for sleeping better."
+   }
+  ]
+ },
+ {
+  "id": "code-palindrome",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Write a short Python function that checks whether a string is a palindrome, then explain it in one sentence."
+   }
+  ]
+ },
+ {
+  "id": "math-speed",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "A train travels 60 km in 45 minutes. What is its average speed in km/h? Show the steps."
+   }
+  ]
+ },
+ {
+  "id": "chinese-wall",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "用三句话介绍一下长城。"
+   }
+  ]
+ },
+ {
+  "id": "english-sky",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Explain in two short paragraphs why the sky is blue."
+   }
+  ]
+ },
+ {
+  "id": "long-instruction",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Write a four-line poem about the sea. Each line must start with the letter S, the second line must contain the word 'salt', the poem must have a title in square brackets on its own first line, and it must end with the word 'home'."
+   }
+  ]
+ },
+ {
+  "id": "tool-weather",
+  "tags": [
+   "2b",
+   "2c"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "What is the weather in Paris right now?"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Get the current weather of a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "description": "City name"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "multi-turn",
+  "tags": [
+   "2b"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "I am planning a trip to Kyoto in spring."
+   },
+   {
+    "role": "assistant",
+    "content": "Spring is a lovely time for Kyoto: the cherry blossoms usually peak in early April."
+   },
+   {
+    "role": "user",
+    "content": "Which two places should I visit first, and why?"
+   }
+  ]
+ }
+]

@@ -1,0 +1,71 @@
+{
+  "key": "minicpm_v47",
+  "scenario": "parallel",
+  "model_sha256": "b7be9af231f5218820de36077ab747497b30bba4b6b70d80e2c83b4f37b2f586",
+  "gguf_file": "MiniCPM-V-4.7-35B-A3B-Q4_K_M.gguf",
+  "captured_at": "2026-11-06T01:19:35.030225+00:00",
+  "engine_commit": "055ca3e36",
+  "url_model_id": "MiniCPM-V-4.7-35B-A3B-Q4_K_M",
+  "prompt": "<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"f_add\", \"parameters\": {\"type\": \"object\", \"properties\": {\"a\": {\"type\": \"integer\"}, \"b\": {\"type\": \"integer\"}}, \"required\": [\"a\", \"b\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"f_str\", \"parameters\": {\"type\": \"object\", \"properties\": {\"p\": {\"type\": \"string\"}}, \"required\": [\"p\"]}}}\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT><|im_end|>\n<|im_start|>user\nMake both calls now: f_add with a=2, b=40, and f_str with p=\"second\". Reply with the calls only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "prompt_note": "pre-template string sent as the completions prompt; the server re-applied the chat template (user message), so this is not the exact model input",
+  "request_path": "/v1/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_add",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "integer"
+            },
+            "b": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "f_str",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "p": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "p"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "\n\n<tool_call>\n<function=f_add>\n<parameter=a>\n2\n</parameter>\n<parameter=b>\n40\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=f_str>\n<parameter=p>\nsecond\n</parameter>\n</function>\n</tool_call>",
+  "raw_full": "\n\n<tool_call>\n<function=f_add>\n<parameter=a>\n2\n</parameter>\n<parameter=b>\n40\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=f_str>\n<parameter=p>\nsecond\n</parameter>\n</function>\n</tool_call>",
+  "expected_calls": [
+    {
+      "name": "f_add",
+      "arguments": {
+        "a": 2,
+        "b": 40
+      }
+    },
+    {
+      "name": "f_str",
+      "arguments": {
+        "p": "second"
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python native-format parser",
+  "attempts": 1
+}

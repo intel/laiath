@@ -1,0 +1,169 @@
+[
+ {
+  "id": "stop-copy-pineapple",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat exactly this word and nothing else: pineapple"
+   }
+  ]
+ },
+ {
+  "id": "stop-copy-lighthouse",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat exactly this word and nothing else: lighthouse"
+   }
+  ]
+ },
+ {
+  "id": "stop-copy-marmalade",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat exactly this word and nothing else: marmalade"
+   }
+  ]
+ },
+ {
+  "id": "stop-copy-telescope",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Repeat exactly this word and nothing else: telescope"
+   }
+  ]
+ },
+ {
+  "id": "stop-short-0",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "What is 17 + 26? Answer with the number only."
+   }
+  ]
+ },
+ {
+  "id": "stop-short-1",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Name the capital of Australia. Answer with one word."
+   }
+  ]
+ },
+ {
+  "id": "stop-short-2",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Reply with the three words red green blue, separated by single spaces, and nothing else."
+   }
+  ]
+ },
+ {
+  "id": "stop-short-3",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Maria's cat is named Biscuit and her dog is named Pepper. What is the cat's name? Answer with the name only."
+   }
+  ]
+ },
+ {
+  "id": "stop-short-4",
+  "tags": [
+   "stop",
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Spell the word 'banana' backwards. Answer with the letters only."
+   }
+  ]
+ },
+ {
+  "id": "stream-count",
+  "tags": [
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Count from 1 to 20 separated by commas and nothing else."
+   }
+  ]
+ },
+ {
+  "id": "stream-sky",
+  "tags": [
+   "stream"
+  ],
+  "messages": [
+   {
+    "role": "user",
+    "content": "Explain in two short sentences why the sky is blue."
+   }
+  ]
+ },
+ {
+  "id": "radix-a",
+  "tags": [
+   "radix"
+  ],
+  "role": "first",
+  "messages": [
+   {
+    "role": "user",
+    "content": "The harbor town of Veldmoor owes its shape to the river that never quite decided where to end. For centuries the water wandered across a wide, flat delta, leaving behind channels that filled with silt, dried into meadows, and then reopened after a wet spring. The first settlers were not sailors at all but reed cutters, who built low houses on stilts and traded bundles of thatch for salt and iron. They learned early that the land was a loan from the water, and that every field and every path would eventually be asked back. This habit of mind, a mixture of patience and quiet suspicion, still colors the way people in Veldmoor talk about nearly everything, from the price of grain to the reliability of the tide tables printed each autumn.\n\nWhen the merchants arrived, they did not try to tame the delta. They were practical people and had seen enough failed embankments elsewhere to distrust grand plans. Instead they built a ring of small docks, each one tied to a single family or guild, and connected them with wooden walkways that could be lifted or replaced in a day. A visitor walking through the old quarter today still crosses dozens of these bridges, many of them rebuilt so many times that no plank is older than a decade, though the pattern of the whole has hardly changed. Local historians like to say that the town is a very old thing made entirely of new parts, which is a fair description of a ship, a language, and most families as well.\n\nThe economy of the place rested for a long time on three trades that rarely agreed with one another. The fishers wanted the channels deep and busy with the movement of the tide. The weavers, who processed the reeds into mats, baskets, and later into coarse cloth, wanted still water where their raw material could soak without being scattered. The boatwrights wanted both, depending on the season and on whichever customer had paid last. Their disputes were settled not by a mayor but by a standing committee that met in a drafty hall above the fish market, where each trade held two seats and an old brass scale held the deciding vote. The scale was a kind of joke that everyone took seriously: a disagreement was weighed, quite literally, in sacks of grain contributed by each side, and the lighter party had to concede the point or add more grain until the matter was settled.\n\nOver the generations this odd procedure produced a surprising amount of civic trust. Because the scale could not be argued with, people spent less energy on persuasion and more on preparing their cases honestly. A fisher who claimed that the eastern channel needed dredging would first walk its length with a measuring pole, write down the depths, and share the numbers with the weavers before the meeting began. The weavers, in turn, kept careful records of how many days the soaking pools needed to stay undisturbed. By the time the committee met, most disagreements had already shrunk to a question of small trade-offs, and the scale served mostly as a formality that reminded everyone what was at stake.\n\nChange came slowly, and then all at once. A railway reached the edge of the delta in the span of a single generation, and with it came cheap cloth, canned fish, and young people who had read about other places. The reed trade collapsed within twenty years. Many of the stilt houses were abandoned, and for a while it seemed that Veldmoor would become one of those pleasant, empty places that tourists photograph and residents leave. What saved it, oddly, was the very quality that had once made it difficult to live in: its refusal to hold still. Engineers who came to study the shifting channels realized that the delta was an excellent natural laboratory for understanding how sediment moves, how marshes recover after floods, and how small structures can guide a river without ever confining it.\n\nToday the old hall above the fish market houses a research station, and the brass scale sits in a glass case near the entrance, polished by the sleeves of schoolchildren who are allowed to touch it on the first day of each term. The scientists who work there still consult the fishers and the surviving weavers, partly out of courtesy and partly because their knowledge of the water is more detailed than any instrument. A young researcher once remarked that the town taught her more about measurement than her university had, because here a number only mattered if somebody was willing to stake a sack of grain on it. The remark was repeated at dinner parties for a season, and then quietly became part of the local folklore, which is how most useful ideas survive in a place like this.\n\nIf there is a lesson in the story of Veldmoor, it is probably a modest one. Durable arrangements are rarely the product of a single clever design. They grow from small agreements that are cheap to change, honest about their costs, and anchored to something physical that cannot be talked away. The town never conquered its river, and the river never quite conquered the town, and between those two stubborn facts a long and reasonably comfortable life has been possible for anyone willing to learn the tides.\n\nQuestion: in one sentence, what is the town named in this document?"
+   }
+  ]
+ },
+ {
+  "id": "radix-b",
+  "tags": [
+   "radix"
+  ],
+  "role": "second",
+  "messages": [
+   {
+    "role": "user",
+    "content": "The harbor town of Veldmoor owes its shape to the river that never quite decided where to end. For centuries the water wandered across a wide, flat delta, leaving behind channels that filled with silt, dried into meadows, and then reopened after a wet spring. The first settlers were not sailors at all but reed cutters, who built low houses on stilts and traded bundles of thatch for salt and iron. They learned early that the land was a loan from the water, and that every field and every path would eventually be asked back. This habit of mind, a mixture of patience and quiet suspicion, still colors the way people in Veldmoor talk about nearly everything, from the price of grain to the reliability of the tide tables printed each autumn.\n\nWhen the merchants arrived, they did not try to tame the delta. They were practical people and had seen enough failed embankments elsewhere to distrust grand plans. Instead they built a ring of small docks, each one tied to a single family or guild, and connected them with wooden walkways that could be lifted or replaced in a day. A visitor walking through the old quarter today still crosses dozens of these bridges, many of them rebuilt so many times that no plank is older than a decade, though the pattern of the whole has hardly changed. Local historians like to say that the town is a very old thing made entirely of new parts, which is a fair description of a ship, a language, and most families as well.\n\nThe economy of the place rested for a long time on three trades that rarely agreed with one another. The fishers wanted the channels deep and busy with the movement of the tide. The weavers, who processed the reeds into mats, baskets, and later into coarse cloth, wanted still water where their raw material could soak without being scattered. The boatwrights wanted both, depending on the season and on whichever customer had paid last. Their disputes were settled not by a mayor but by a standing committee that met in a drafty hall above the fish market, where each trade held two seats and an old brass scale held the deciding vote. The scale was a kind of joke that everyone took seriously: a disagreement was weighed, quite literally, in sacks of grain contributed by each side, and the lighter party had to concede the point or add more grain until the matter was settled.\n\nOver the generations this odd procedure produced a surprising amount of civic trust. Because the scale could not be argued with, people spent less energy on persuasion and more on preparing their cases honestly. A fisher who claimed that the eastern channel needed dredging would first walk its length with a measuring pole, write down the depths, and share the numbers with the weavers before the meeting began. The weavers, in turn, kept careful records of how many days the soaking pools needed to stay undisturbed. By the time the committee met, most disagreements had already shrunk to a question of small trade-offs, and the scale served mostly as a formality that reminded everyone what was at stake.\n\nChange came slowly, and then all at once. A railway reached the edge of the delta in the span of a single generation, and with it came cheap cloth, canned fish, and young people who had read about other places. The reed trade collapsed within twenty years. Many of the stilt houses were abandoned, and for a while it seemed that Veldmoor would become one of those pleasant, empty places that tourists photograph and residents leave. What saved it, oddly, was the very quality that had once made it difficult to live in: its refusal to hold still. Engineers who came to study the shifting channels realized that the delta was an excellent natural laboratory for understanding how sediment moves, how marshes recover after floods, and how small structures can guide a river without ever confining it.\n\nToday the old hall above the fish market houses a research station, and the brass scale sits in a glass case near the entrance, polished by the sleeves of schoolchildren who are allowed to touch it on the first day of each term. The scientists who work there still consult the fishers and the surviving weavers, partly out of courtesy and partly because their knowledge of the water is more detailed than any instrument. A young researcher once remarked that the town taught her more about measurement than her university had, because here a number only mattered if somebody was willing to stake a sack of grain on it. The remark was repeated at dinner parties for a season, and then quietly became part of the local folklore, which is how most useful ideas survive in a place like this.\n\nIf there is a lesson in the story of Veldmoor, it is probably a modest one. Durable arrangements are rarely the product of a single clever design. They grow from small agreements that are cheap to change, honest about their costs, and anchored to something physical that cannot be talked away. The town never conquered its river, and the river never quite conquered the town, and between those two stubborn facts a long and reasonably comfortable life has been possible for anyone willing to learn the tides.\n\nQuestion: in one sentence, what is the river mentioned in this document, if any?"
+   }
+  ]
+ }
+]

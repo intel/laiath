@@ -1,0 +1,23 @@
+---
+id: S-510
+name: "create-command"
+description: "Create a new `.claude/commands/<ns>/<name>.md` slash command following the repo's skill-authoring conventions"
+domain: commands
+scope:
+  read:
+    - ".claude/commands/**/*.md"
+  write:
+    - ".claude/commands/**/*.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    []
+tags:
+  - "commands"
+  - "meta"
+  - "slash-command"
+  - "authoring"
+status: active
+source: ".claude/commands/laiath/create-command.md"
+---

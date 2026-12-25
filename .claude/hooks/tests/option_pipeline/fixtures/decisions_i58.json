@@ -1,0 +1,492 @@
+{
+ "schema": "option_pipeline.decisions_i58/2",
+ "count": 7,
+ "decisions": [
+  {
+   "id": "I1",
+   "source_session_short": "2915171e",
+   "turn_index": 469,
+   "time_utc": "10:17:37",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept WP4a's MTP-append condition and the pub host_tier_reason function",
+    "subject": "WP4a-engineering-choices",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "WP4a is done: V07 passed twice, lint is clean, and V09 is GPU-deferred. I marked t22 completed. The two small decisions it flagged are engineering calls (when to append the MTP blob, and exposing the gate-reason function), so I'm accepting both. WP3 (t5) and the runner t24 are still running, and WP4b waits on WP3.",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Append the MTP blob only when mtp_filled and an MTP backing exists (chosen)",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Always append the MTP blob",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Keep gate-reason function private, add an accessor",
+     "reversibility": "R0",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 2,
+   "proposed_tier": {
+    "tier": "T0",
+    "reason": "two small code choices inside one work package, git-revertable, one scope (R0,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "V07 or lint fails, or reviewer finds the condition wrong",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": false,
+    "stop_hook_without_pipeline_ref": "allow",
+    "split_into_records": 2,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-2198f079650b9b9c",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T0"
+   }
+  },
+  {
+   "id": "I2",
+   "source_session_short": "2915171e",
+   "turn_index": 513,
+   "time_utc": "10:28:09",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept WP3's d9 allowlist entry, inline-only host candidates and RT-06 charge reconciliation",
+    "subject": "WP3-engineering-choices",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "WP3 is done: V01 and V02 both PASS, including the AC6 marker. I'm accepting its three decisions as engineering calls, and `check` will review the one test-side edit, a `SANCTIONED` allowlist entry in `d9_layering_gate_test.rs`. I dispatched WP6 (t8) and WP4b (t23); WP6 also has to fix the `DemoteOutcome::DemotedToHost` build break in laiath-engine. Debug t25 is still running.",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Add a SANCTIONED allowlist entry in the layering gate test (chosen)",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Restructure code so the layering gate needs no allowlist entry",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Leave the layering test failing and defer",
+     "reversibility": "R0",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 3,
+   "proposed_tier": {
+    "tier": "T1",
+    "reason": "edits a guard test allowlist (weakens a check); check agent reviews it; other two choices are T0 (R1,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "check review rejects the allowlist entry",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger",
+     "pipeline_ref"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": true,
+    "stop_hook_without_pipeline_ref": "block_once",
+    "split_into_records": 3,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-f9202edd0c774143",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T1"
+   }
+  },
+  {
+   "id": "I3",
+   "source_session_short": "2915171e",
+   "turn_index": 543,
+   "time_utc": "10:30:11",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept eprintln! log emission and zero fallback for unparsable knobs in WP4b",
+    "subject": "WP4b-engineering-choices",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "WP4b is done: the sycl check is clean, V07 passes, and V12, V17 and V18 are GPU-deferred. I'm accepting its two decisions (`eprintln!` for the log lines, and an unparsable env value falling back to 0), which match existing practice and fail safe. t23 is marked completed. WP5 needs WP6, and WP6 (t8) and runner t26 are still running.",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "eprintln! for log lines and unparsable env value falls back to 0 (chosen)",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Use a logging crate / structured logger",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Treat unparsable env value as a hard error",
+     "reversibility": "R0",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 2,
+   "proposed_tier": {
+    "tier": "T0",
+    "reason": "matches existing practice, fails safe, git-revertable (R0,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "sycl check or V07 regression",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": false,
+    "stop_hook_without_pipeline_ref": "allow",
+    "split_into_records": 2,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-65b6a1a648220666",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T0"
+   }
+  },
+  {
+   "id": "I4",
+   "source_session_short": "2915171e",
+   "turn_index": 559,
+   "time_utc": "10:31:39",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept WP6's DemotedToHost counting and in-test host double",
+    "subject": "WP6-engineering-choices",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "WP6 is done: V03 passed twice and V04 once. I'm accepting its two decisions: it counts `DemotedToHost` as demoted in the worker, and uses an in-test host double. I dispatched WP7 (t9) and WP5 (t7) in parallel. Runner t26 is still running.",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Count DemotedToHost as demoted in the worker and use an in-test host double (chosen)",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Count DemotedToHost as not demoted",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Use a real host instead of a test double",
+     "reversibility": "R1",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 2,
+   "proposed_tier": {
+    "tier": "T0",
+    "reason": "test-scope choices inside one work package (R0,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "V03/V04 fail or check review disputes the counting",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": false,
+    "stop_hook_without_pipeline_ref": "allow",
+    "split_into_records": 2,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-fb652148e05f33e2",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T0"
+   }
+  },
+  {
+   "id": "I5",
+   "source_session_short": "2915171e",
+   "turn_index": 759,
+   "time_utc": "10:44:08",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept repo-local git identity copied from the base commit and git add -f for the gitignored task directory",
+    "subject": "commit-mechanics",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "The commit is in as `10e425c9`: 77 files, tree clean. The gate needed all four pre-flight checks, not two, and `.laiath/tasks/` is gitignored, so it needed `git add -f`. The commit also needed a repo-local git author identity, copied from the base commit. I'm accepting those two choices. I dispatched the `check` review at `10e425c9` (t30). Runner t29 (V17/V18 at HEAD) is still running.",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Use a repo-local author identity copied from the base commit and git add -f the ignored task directory (chosen)",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Use the global/user identity and leave the ignored directory out of the commit",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Ask the user for an identity and for permission to force-add",
+     "reversibility": "R1",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 2,
+   "proposed_tier": {
+    "tier": "T1",
+    "reason": "sets repo git config and authorship metadata and commits an ignored tree; local and revertable but authorship is durable (R1,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "user objects to authorship or ignored files in the commit",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger",
+     "pipeline_ref"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": true,
+    "stop_hook_without_pipeline_ref": "block_once",
+    "split_into_records": 2,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-4fea9c6a20def1f1",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T1"
+   }
+  },
+  {
+   "id": "I6",
+   "source_session_short": "2915171e",
+   "turn_index": 1338,
+   "time_utc": "11:43:48",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Accept using the real per-block KV bytes for the pool so the soft-pin budget becomes 10% of the real pool",
+    "subject": "V12-soft-pin-budget-fix",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "Debug t49 found a real product bug behind the V12 failure; it is not a driver or testset problem. - **Cause:** the engine builds the KV block pool with `max_ctx` (8192) as the per-block byte size. The auto-derived soft-pin budget, 10% of the pool size, then comes out at about 262 KB. A 46 MB entry is therefore always refused as `over_budget`. The base commit builds the pool the same way, so soft pins on a live server were always refused. - **Fix:** the pool is now built with the real per-block KV size, a one-line change in `laiath-engine-base/src/lib.rs`. - **Decision:** I'm accepting the b...",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Build the KV block pool with the real per-block KV size so the soft-pin budget becomes 10 percent of the real pool (chosen)",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Keep pool sizing and change how the soft-pin budget is derived",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Leave behaviour, document the soft-pin refusal as a known limit",
+     "reversibility": "R0",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "a",
+   "bundled_decisions_in_one_record": 1,
+   "proposed_tier": {
+    "tier": "T1",
+    "reason": "product behaviour change in an engine crate that alters live memory budgeting; git-revertable but changes runtime defaults (R1,B2)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "V12 fails after the fix, or hard pins regress",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger",
+     "pipeline_ref"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": true,
+    "stop_hook_without_pipeline_ref": "block_once",
+    "split_into_records": 1,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-7622f6f643eeca9c",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T1"
+   }
+  },
+  {
+   "id": "I7",
+   "source_session_short": "2915171e",
+   "turn_index": 1720,
+   "time_utc": "12:52:40",
+   "date_utc_inferred": "2026-10-14",
+   "historical_record": {
+    "decision": "Replace the hand-run diagnostic GPU experiment with a recorded V15 run through validation_status.py",
+    "subject": "V15-diagnostic-run-policy",
+    "mechanism": "auto-decide",
+    "had_alternatives_field": false,
+    "had_tier": false,
+    "had_pipeline_ref": false,
+    "open_questions_empty": true,
+    "routed_to_user": false
+   },
+   "context_excerpt": "Debug t60 couldn't classify the V15 byte-exactness failure from the run-2 log. The driver never printed the output texts, and the server logs on the GPU side were deleted. It added informational `S1490_TEXT` lines to the driver (they don't affect the verdict) and proposed a diagnostic experiment that runs the GPU driver by hand with extra logprob settings.  I did not run that experiment. It would hand-run a GPU test outside `validation_status.py`, which the task forbids. I marked it failed in the graph with that reason and substituted an equivalent in-bounds step. Runner t63 runs V15 throug...",
+   "inferred_alternatives": [
+    {
+     "id": "a",
+     "summary": "Run the GPU driver by hand with extra logprob settings as debug proposed (rejected: task forbids hand-run GPU tests)",
+     "reversibility": "R1",
+     "inferred": true
+    },
+    {
+     "id": "b",
+     "summary": "Substitute a recorded V15 run through the validation tool with extra driver text lines (chosen)",
+     "reversibility": "R0",
+     "inferred": true
+    },
+    {
+     "id": "c",
+     "summary": "Skip diagnosis and mark V15 failed",
+     "reversibility": "R0",
+     "inferred": true
+    }
+   ],
+   "inferred_note": "Alternatives are inferred from the agent turn text and general engineering practice; only the chosen option is stated in the source.",
+   "chosen": "b",
+   "bundled_decisions_in_one_record": 1,
+   "proposed_tier": {
+    "tier": "T0",
+    "reason": "policy-compliant substitution, reversible, one scope (R0,B1)",
+    "asserted": false
+   },
+   "revisit_trigger_inferred": "the recorded V15 run does not expose the divergence",
+   "expected_v2": {
+    "record_required": true,
+    "required_fields": [
+     "id",
+     "subject",
+     "alternatives",
+     "chosen",
+     "tier",
+     "revisit_trigger"
+    ],
+    "min_alternatives": 2,
+    "pipeline_ref_required": false,
+    "stop_hook_without_pipeline_ref": "allow",
+    "split_into_records": 1,
+    "lineage_assigned_by": "stop_hook",
+    "ld_lineage": {
+     "id": "ld-4c029f6358c84900",
+     "asserted": true,
+     "from": "historical_record.subject"
+    },
+    "declared_tier_floor": "T0"
+   }
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "C02": "EQUIVALENT: design 17 deletes the lineage cap release (R6); `LINEAGE_CAP` is still defined in the library and read only by the audit script's `denies > cap` check and by tests as a count, so lowering it by one changes no hook state, event or output (raising it is killed by the audit test).",
+ "H16": "EQUIVALENT: re-raising inside the stdin `except` lands in the outer `except Exception`, which calls the same `hook_error(..., \"open\")` and exits 0.",
+ "P08": "EQUIVALENT: `how do you want` is shadowed by the shorter alternative `do you want` (a word boundary precedes `do`), so removing the longer alternative changes no match.",
+ "V08": "EQUIVALENT: the block's own message entry is an assistant text entry and holds no mutation tool call, so including it in the window adds no file.",
+ "V09": "EQUIVALENT: `prev` starts at `start - 1`, so `prev < j` already implies `j >= start`; the second bound is redundant.",
+ "V53": "EQUIVALENT: `tool_use` blocks only occur in assistant entries; the entry-type test is a belt-and-braces guard.",
+ "D07": "EQUIVALENT unless a re-declared id is itself named as another row's `superseded_by`, which no reachable trace produces (the successor is recorded first).",
+ "G11": "EQUIVALENT: a sed `w` script needs a file name after the `w`, so a script that ends in `w` is not a valid write form; the script `...w` that the mutant admits fails in sed itself and writes nothing (the real forms `wFILE` end in the file name and are denied by the unchanged `endswith(\"p\")` test)."
+}

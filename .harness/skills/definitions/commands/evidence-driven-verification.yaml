@@ -1,0 +1,34 @@
+---
+id: S-556
+name: "evidence-driven-verification"
+description: "Generalizes the API-evidence mechanism (a test that asserts the contract and records a trimmed evidence dump via a shared recorder) into a surface-agnostic acceptance discipline, triaged so it is NOT a per-commit ritual: a one-question gate routes each change to Tier A (full evidence flow), Tier B (plain assertion test, no dump), or Tier C (skip). For Tier-A changes — those that can silently alter an externally observable output (HTTP wire shape, engine numerics/sampling, grammar-constrained output, finish/stop-reason mapping, on-disk format) — add a new test or extend an existing one that BOTH asserts the contract (failing assertion fails CI) AND emits a reviewable, trimmed, secret-free evidence artifact (input + response_excerpt + {check, ok} assertions + derived PASS/FAIL/PARTIAL status). Enumerates the contract (nominal/edge/negative/documented-gap), prefers extending a sibling test over duplicating, records deferred behavior as PARTIAL rather than skipping, wires the test into tests_catalog.csv + the laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md marker system so CI selects it and archives the dump as a Build Artifact, and gates acceptance on evidence (non-vacuous assertions, complete behavior coverage) instead of a bare green check."
+domain: commands
+scope:
+  read:
+    - "workloads/tests_e2e/test_*.py"
+    - "workloads/tests_catalog.csv"
+    - "workloads/test_markers.yaml"
+    - "laiath/crates/*/tests/*.rs"
+    - "laiath/crates/*/src/*.rs"
+  write:
+    - "workloads/tests_e2e/test_*.py"
+    - "workloads/tests_catalog.csv"
+    - "laiath/crates/*/tests/*.rs"
+prerequisites:
+  knowledge:
+    - "laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md"
+    - "laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md"
+  tools:
+    - "git diff --name-only --diff-filter=AM"
+    - "pytest"
+tags:
+  - "commands"
+  - "testing"
+  - "evidence"
+  - "verification"
+  - "acceptance"
+  - "ci-artifacts"
+  - "feature"
+status: active
+source: ".claude/commands/laiath/evidence-driven-verification.md"
+---

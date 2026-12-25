@@ -1,0 +1,28 @@
+---
+id: S-537
+name: "wl-test-add"
+description: "TDD entry point for LAIATH engine feature development. Given changed crates or a feature name, identifies affected WL-IDs from the laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md feature×WL matrix, checks elimination rules, determines T1/T2/T3 tier from the docs/architecture/authoritative-architecture.md crate dependency graph, and generates Rust test stubs with // wl: annotations BEFORE feature code is written. Enforces test-first at the workflow level."
+domain: commands
+scope:
+  read:
+    - "laiath/crates/laiath-api/tests/*.rs"
+    - "laiath/crates/laiath-core/tests/*.rs"
+  write:
+    - "laiath/crates/laiath-api/tests/*.rs"
+    - "laiath/crates/laiath-core/tests/*.rs"
+prerequisites:
+  knowledge:
+    - "laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md"
+    - "docs/architecture/authoritative-architecture.md"
+  tools:
+    - "git diff --name-only HEAD"
+tags:
+  - "commands"
+  - "tdd"
+  - "workload"
+  - "test-generation"
+  - "k080"
+  - "e2e"
+status: active
+source: ".claude/commands/laiath/wl-test-add.md"
+---

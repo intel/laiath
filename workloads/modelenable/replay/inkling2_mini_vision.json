@@ -1,0 +1,16 @@
+[
+  {
+    "name": "vision-same",
+    "turns": [
+      {"append": [{"role": "user", "content": [{"image": "img256"}, {"passage": true}, {"type": "text", "text": "What colour is this image? Answer with one word."}]}]},
+      {"fresh": true, "append": [{"role": "user", "content": [{"image": "img256"}, {"passage": true}, {"type": "text", "text": "What colour is this image? Answer with one word."}]}]}
+    ]
+  },
+  {
+    "name": "vision-diff",
+    "turns": [
+      {"append": [{"role": "user", "content": [{"passage": true}, {"image": "img576"}, {"type": "text", "text": "Describe this image in one short sentence."}]}]},
+      {"fresh": true, "append": [{"role": "user", "content": [{"passage": true}, {"image": "img576r"}, {"type": "text", "text": "Describe this image in one short sentence."}]}]}
+    ]
+  }
+]

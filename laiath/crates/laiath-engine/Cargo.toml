@@ -1,0 +1,78 @@
+[package]
+name = "laiath-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "LAIATH inference engine cdylib (BF16 SOA forward path for Q4_0/Q4_K_M/Q5_K_M) loadable by laiath-api via abi_stable."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+sycl = ["laiath-engine-base/sycl"]
+mock-kernels = ["sycl", "laiath-engine-base/mock-kernels", "laiath-multicard?/mock-kernels"]
+# β #3 round-2 audit: mirror feature so workspace-level
+# --features expert-cache-debug produces consistent telemetry
+# regardless of whether legacy or DLL path is taken.
+expert-cache-debug = ["laiath-engine-base/expert-cache-debug"]
+memtrace = ["laiath-engine-base/memtrace"]
+# off by default; turns on the debug-only environment reads (dumps, traces, fault injection)
+# listed as debug classes in `laiath/crates/laiath-diag/env-registry.md`; tests get it through the dev-dependency.
+diagnostics = ["laiath-diag/diagnostics"]
+# 2-card TP+EP serving (engine.multicard_devices / --multicard-devices); without it a set key is refused.
+multicard = ["sycl", "dep:laiath-multicard", "laiath-multicard/sycl"]
+
+[dependencies]
+laiath-diag = { workspace = true }
+# The cross-FFI bridge — both api exe and this cdylib link the same
+# rlib copy at the SAME version, otherwise the abi_stable handshake
+# fails. Single-source-of-truth = laiath-engine-abi at workspace
+# version (DT-005).
+laiath-engine-abi = { path = "../laiath-engine-abi" }
+# The engine-side shared base. Statically linked into this cdylib;
+# DT-003 explicitly accepts the resulting per-cdylib duplication.
+laiath-engine-base = { path = "../laiath-engine-base" }
+# Sibling crates the C4.3 driver borrows from for scheduler dispatch
+# (laiath-runtime), session/cache types (laiath-cache), and sampling
+# helpers (laiath-sampling). All three are also pulled in transitively
+# via laiath-engine-base; we name them here so the driver code can
+# reference their public types directly without going through engine-base
+# re-exports for every scheduler/cache type. DT-003 already
+# accepts the linkage cost. Mirrors the C4.2 default cdylib's deps.
+laiath-cache = { path = "../laiath-cache" }
+laiath-runtime = { path = "../laiath-runtime" }
+laiath-sampling = { path = "../laiath-sampling" }
+# Memory sampler (engine_mem_sampler) reads the USM high-water mark via
+# `laiath_kernels::vram_snapshot()`. laiath-kernels is already pulled in
+# transitively through laiath-engine-base; named here so the sampler can
+# call its public re-exports without going through engine-base.
+laiath-kernels = { path = "../laiath-kernels" }
+# Grammar / structured-output enforcement.
+laiath-grammar = { path = "../laiath-grammar" }
+# Phase 5c (vision-support epic) — `vision_preprocess::preprocess_image` /
+# `VisionPreprocessConfig` turn raw image bytes into `pixel_values` +
+# `image_grid_thw` for the placeholder-expansion step in state.rs. Already
+# pulled in transitively via laiath-engine-base; named here so state.rs can
+# call it directly (mirrors the laiath-cache/-runtime/-sampling precedent
+# above).
+laiath-model = { path = "../laiath-model" }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+abi_stable = { workspace = true }
+# Engine-base prefill/from_session_with_paged propagate anyhow::Error; we
+# need to name that type in run_paged's return to keep `?` inference happy.
+anyhow = { workspace = true }
+# Multi-card layer (optional; `multicard` feature). Depends on laiath-engine-base, never the reverse.
+laiath-multicard = { path = "../laiath-multicard", optional = true }
+
+[dev-dependencies]
+laiath-diag = { workspace = true, features = ["diagnostics"] }
+# Test-metadata macro (`laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md`/`laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md` audit framework). Used by the
+# UTF-8 boundary-safe emit unit tests in `state.rs`. The macro expands
+# to reference `laiath_test_meta`, so both crates are required.
+laiath-test-meta = { path = "../laiath-test-meta" }
+laiath-test-macros = { path = "../laiath-test-macros" }
+linkme = { workspace = true }

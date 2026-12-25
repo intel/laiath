@@ -1,0 +1,53 @@
+{
+  "shapes": {
+    "q": [
+      1,
+      1,
+      16,
+      256
+    ],
+    "k_cache": [
+      1024,
+      64,
+      2,
+      256
+    ],
+    "v_cache": [
+      1024,
+      64,
+      2,
+      256
+    ],
+    "block_table": [
+      1,
+      1024
+    ],
+    "seq_lens": [
+      1
+    ],
+    "output": [
+      1,
+      1,
+      16,
+      256
+    ]
+  },
+  "dtypes": {
+    "q": "bfloat16",
+    "k_cache": "bfloat16",
+    "v_cache": "bfloat16",
+    "block_table": "int32",
+    "seq_lens": "int32",
+    "output": "bfloat16"
+  },
+  "latency_ms": 52.62129424999999,
+  "warmup": 5,
+  "iters": 20,
+  "context_len": 65536,
+  "page_size": 64,
+  "n_q_heads": 16,
+  "n_kv_heads": 2,
+  "head_dim": 256,
+  "seq_q": 1,
+  "total_bytes": 134238212
+}

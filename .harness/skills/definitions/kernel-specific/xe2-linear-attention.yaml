@@ -1,0 +1,8 @@
+---
+id: S-229
+name: "xe2-linear-attention"
+description: "name: xe2-linear-attention"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/gla-gdn-linear-attention/SKILL.md"
+status: active
+---

@@ -1,0 +1,96 @@
+{
+ "meta": {
+  "contract_version": "1.0",
+  "kernel": {
+   "name": "gemm_q4k_bf16_soa_gemv",
+   "op_kind": "gemv",
+   "combination": ["gemm_q4k_bf16_soa_gemv"]
+  },
+  "platform": {
+   "device": "Xe2-BMG B70",
+   "backend": "sycl-tla",
+   "gpu_ids": "0"
+  },
+  "precision": {
+   "dtype": "bf16",
+   "accum_dtype": "fp32"
+  },
+  "baseline": {
+   "kind": "reference_impl",
+   "source_path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/baseline_gemm_q4k.py",
+   "callable": "baseline_gemm_q4k:run"
+  },
+  "tolerance": {
+   "metric": "default",
+   "value": 0.05
+  },
+  "io_buffers": {
+   "format": "bin",
+   "input_bins": [
+    {
+     "name": "input",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/input.bin",
+     "shape": [48, 4096],
+     "dtype": "bfloat16"
+    },
+    {
+     "name": "qs",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/qs.bin",
+     "shape": [14336, 16, 128],
+     "dtype": "uint8"
+    },
+    {
+     "name": "scales",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/scales.bin",
+     "shape": [14336, 16, 12],
+     "dtype": "uint8"
+    },
+    {
+     "name": "d",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/d.bin",
+     "shape": [14336, 16],
+     "dtype": "float16"
+    },
+    {
+     "name": "dmin",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/dmin.bin",
+     "shape": [14336, 16],
+     "dtype": "float16"
+    }
+   ],
+   "output_bins": [
+    {
+     "name": "output",
+     "path": "<KO_ROOT>/workflow/pilot_cases/q4k_gemv_sycltla_m48_n14336_k4096/buffers/output.bin",
+     "shape": [48, 14336],
+     "dtype": "bfloat16"
+    }
+   ]
+  },
+  "pipeline": {
+   "type": "pytorch",
+   "integration_point": "flashinfer_bench.apply:gemm_q4k_bf16_soa_gemv",
+   "paths": {
+    "harness_repo": "<WORK_DIR>/flashinfer-bench",
+    "python_env": "<WORK_DIR>/conda/envs/vllm_xpu",
+    "kernel_package": "<WORK_DIR>/kernel_package"
+   }
+  },
+  "budget": {
+   "attempts": 10
+  },
+  "optimization_strategy": {
+   "mode": "exhaust_budget_pick_best",
+   "target_speedup": 1.1,
+   "partial_credit_speedup": 1.03
+  },
+  "hints": [
+   "REAL measured context (2026-09-09, off-workflow experiments with the queue-fidelity fix applied -- the perf numbers recorded in prior runs q4k_gemv_sycltla_m48_n14336_k4096_1/_2/_3 are VOID, they measured host launch overhead due to a CUTLASS adapter default-queue bug, now fixed and mandatory): the port of the skill's Q4_K SOA mainloop at BLK_M=32/BLK_N=512/BLK_K=32, SGLayout(1,32,1), Stages=4, fp32 scale/zero, N=2 rotation measures 177.7 us; the same kernel unrotated (N=1) measures 167.1 us. Baseline (this contract's Python reference) is 10.05 ms. Roofline: memory-bound (AI~172 << ridge~268, roofline_ms~0.0594 on contract bytes) -- so ~2-3x real headroom to the BW floor is on the table.",
+   "MANDATORY mechanics for every sycl-tla candidate (all documented in kernel_toolchain_skills/sycl-tla-build/SKILL.md): (1) QUEUE FIDELITY -- pass the framework queue into the CUTLASS adapter: g_gemm_op->initialize(args, ws, &q) and g_gemm_op->run(&q); the no-stream run() lands on compat::get_default_queue(), silently reducing the measurement to host launch overhead (~6-10us) while correctness still passes. (2) CACHE-DEFEAT ROTATION -- self-rotate the repacked-weight intermediate through N=max(2,floor(ULT_L3_BYTES/bytes_per_copy)+2) copies via an internal static call counter (measured cache capacity on this box is ~26 MB; ping-pong of >=16 MB buffers reads at full DRAM speed).",
+   "Known compile facts: BLK_M=32 and 64 compile; BLK_M=48 hits the copy-atom prefetch-selector static_assert (XE_2D_U16x16x32_LD_N selector table only has N in {1,2,4,8,16,32}). The sc[s]==0 degenerate-scale fix is already applied in the shipped asset (xe_mma_q4k_mainloop.hpp + q4k_gemm_cutlass_mainloop.cpp). The golden-ULT icpx shim for SPIR-V ext flags is documented in sycl-tla-build/SKILL.md.",
+   "Traffic-reduction lever worth weighing: the repacked design reads ~45 MB/call (29.4 MB int4 weight + 14.7 MB fp32 scale/zero) vs the 34.8 MB the roofline prices from the contract's raw buffers -- fp32 S/Z are 4x the packed u8 originals. Narrower S/Z storage (e.g. fp16, or packed u8 with in-mainloop widen; note bf16 S/Z was tried once and hurt accuracy materially) moves the honest DRAM floor from ~77 us toward ~59-68 us. Otherwise the levers are the standard BW-utilization set: BLK_N/SGLayout/PipelineStages sweep, A-operand reuse across M-tiles, wave/occupancy shape at M=48 (only 56 workgroups on 32 XE cores at the current tiling)."
+  ],
+  "task": "Optimize a Q4_K (GGUF SOA) BF16 GEMM at M=48, N=14336, K=4096 -- a GEMV-like decode-batch shape -- using the sycl-tla backend specifically (required). The op is memory-bound per roofline; drive measured latency from the ~167-178 us real starting point toward the BW floor with production-realistic measurement (queue fidelity + cache-defeat rotation enforced)."
+ },
+ "description": "Q4_K GEMV-like GEMM (M=48, N=14336, K=4096) on B70, sycl-tla backend required, budget 10 attempts, exhaust_budget_pick_best. Fourth launch: prior runs' perf records voided by the CUTLASS adapter default-queue bug (fixed + documented); real starting point ~167-178 us (~33-36% of the memory roofline); tolerance default (0.05, no outlier cap)."
+}

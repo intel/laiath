@@ -1,0 +1,22 @@
+---
+id: S-597
+name: remote-build-test
+description: "Shared recipe to build and test the working tree (uncommitted files included) on a named remote box: .laiath/scripts/remote_test.py ships laiath/ plus the side files the crate build scripts read outside it (found by scanning build.rs), runs the command offline in a container image with a mounted cargo cache (or in the box shell), prints a REMOTE-TEST header, returns the command's rc and removes the remote dir; --dry-run shows the tar list and ssh lines. Plan reuses it for any ULT row, ra check or case placed on a remote box instead of writing a per-task tar/scp line."
+domain: tooling
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "ssh"
+    - "docker (on the box, for --image)"
+    - "python"
+tags:
+  - remote
+  - build
+  - test
+  - placement
+status: active
+source: "skills/pipeline/remote-build-test.md"
+---

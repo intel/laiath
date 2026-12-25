@@ -1,0 +1,881 @@
+{
+  "key": "inkling2_mini",
+  "template_jinja": "laiath/crates/laiath-model/src/testdata/inkling2_mini_chat_template.jinja",
+  "template_sha256": "fe46192babf92ea6415f1131b0f9c5bf46f00b3c43b5f1f52f9f8b04b373e2cd",
+  "cases": [
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": true
+          }
+        }
+      ],
+      "rendered": "f_bool<|content_invoke_tool_json|>{\"name\":\"f_bool\",\"args\":{\"p\":true}}<|end_message|>"
+    },
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": false
+          }
+        }
+      ],
+      "rendered": "f_bool<|content_invoke_tool_json|>{\"name\":\"f_bool\",\"args\":{\"p\":false}}<|end_message|>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 0
+          }
+        }
+      ],
+      "rendered": "f_int<|content_invoke_tool_json|>{\"name\":\"f_int\",\"args\":{\"p\":0}}<|end_message|>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": -7
+          }
+        }
+      ],
+      "rendered": "f_int<|content_invoke_tool_json|>{\"name\":\"f_int\",\"args\":{\"p\":-7}}<|end_message|>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 42
+          }
+        }
+      ],
+      "rendered": "f_int<|content_invoke_tool_json|>{\"name\":\"f_int\",\"args\":{\"p\":42}}<|end_message|>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 3.5
+          }
+        }
+      ],
+      "rendered": "f_number<|content_invoke_tool_json|>{\"name\":\"f_number\",\"args\":{\"p\":3.5}}<|end_message|>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 9.0
+          }
+        }
+      ],
+      "rendered": "f_number<|content_invoke_tool_json|>{\"name\":\"f_number\",\"args\":{\"p\":9.0}}<|end_message|>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": -0.25
+          }
+        }
+      ],
+      "rendered": "f_number<|content_invoke_tool_json|>{\"name\":\"f_number\",\"args\":{\"p\":-0.25}}<|end_message|>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "hello"
+          }
+        }
+      ],
+      "rendered": "f_string<|content_invoke_tool_json|>{\"name\":\"f_string\",\"args\":{\"p\":\"hello\"}}<|end_message|>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "42"
+          }
+        }
+      ],
+      "rendered": "f_string<|content_invoke_tool_json|>{\"name\":\"f_string\",\"args\":{\"p\":\"42\"}}<|end_message|>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "true"
+          }
+        }
+      ],
+      "rendered": "f_string<|content_invoke_tool_json|>{\"name\":\"f_string\",\"args\":{\"p\":\"true\"}}<|end_message|>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "line1\nline2"
+          }
+        }
+      ],
+      "rendered": "f_string<|content_invoke_tool_json|>{\"name\":\"f_string\",\"args\":{\"p\":\"line1\\nline2\"}}<|end_message|>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "héllo 世界"
+          }
+        }
+      ],
+      "rendered": "f_string<|content_invoke_tool_json|>{\"name\":\"f_string\",\"args\":{\"p\":\"héllo 世界\"}}<|end_message|>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "celsius"
+          }
+        }
+      ],
+      "rendered": "f_enum<|content_invoke_tool_json|>{\"name\":\"f_enum\",\"args\":{\"p\":\"celsius\"}}<|end_message|>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "2"
+          }
+        }
+      ],
+      "rendered": "f_enum<|content_invoke_tool_json|>{\"name\":\"f_enum\",\"args\":{\"p\":\"2\"}}<|end_message|>"
+    },
+    {
+      "type": "null",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_null",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_null",
+          "arguments": {
+            "p": null
+          }
+        }
+      ],
+      "rendered": "f_null<|content_invoke_tool_json|>{\"name\":\"f_null\",\"args\":{\"p\":null}}<|end_message|>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": [
+              1,
+              "a",
+              true,
+              null
+            ]
+          }
+        }
+      ],
+      "rendered": "f_array<|content_invoke_tool_json|>{\"name\":\"f_array\",\"args\":{\"p\":[1, \"a\", true, null]}}<|end_message|>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": []
+          }
+        }
+      ],
+      "rendered": "f_array<|content_invoke_tool_json|>{\"name\":\"f_array\",\"args\":{\"p\":[]}}<|end_message|>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {
+              "k": 1,
+              "s": "x"
+            }
+          }
+        }
+      ],
+      "rendered": "f_object<|content_invoke_tool_json|>{\"name\":\"f_object\",\"args\":{\"p\":{\"k\": 1, \"s\": \"x\"}}}<|end_message|>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {}
+          }
+        }
+      ],
+      "rendered": "f_object<|content_invoke_tool_json|>{\"name\":\"f_object\",\"args\":{\"p\":{}}}<|end_message|>"
+    },
+    {
+      "type": "nested",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_nested",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_nested",
+          "arguments": {
+            "p": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "rendered": "f_nested<|content_invoke_tool_json|>{\"name\":\"f_nested\",\"args\":{\"p\":{\"a\": {\"b\": [1, 2, {\"c\": null}]}}}}<|end_message|>"
+    },
+    {
+      "type": "optional",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {
+            "p": "7"
+          }
+        }
+      ],
+      "rendered": "f_optional<|content_invoke_tool_json|>{\"name\":\"f_optional\",\"args\":{\"p\":\"7\"}}<|end_message|>"
+    },
+    {
+      "type": "optional",
+      "omitted": true,
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {}
+        }
+      ],
+      "rendered": "f_optional<|content_invoke_tool_json|>{\"name\":\"f_optional\",\"args\":{}}<|end_message|>"
+    },
+    {
+      "type": "combined",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_all",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "bool": {
+                  "type": "boolean"
+                },
+                "int": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "number"
+                },
+                "string": {
+                  "type": "string"
+                },
+                "enum": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                },
+                "null": {
+                  "type": "null"
+                },
+                "array": {
+                  "type": "array"
+                },
+                "object": {
+                  "type": "object"
+                },
+                "nested": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                },
+                "optional": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bool",
+                "int",
+                "number",
+                "string",
+                "enum",
+                "null",
+                "array",
+                "object",
+                "nested"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "f_str",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_all",
+          "arguments": {
+            "bool": true,
+            "int": 0,
+            "number": 3.5,
+            "string": "hello",
+            "enum": "celsius",
+            "null": null,
+            "array": [
+              1,
+              "a",
+              true,
+              null
+            ],
+            "object": {
+              "k": 1,
+              "s": "x"
+            },
+            "nested": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            },
+            "optional": "7"
+          }
+        },
+        {
+          "name": "f_str",
+          "arguments": {
+            "p": "second"
+          }
+        }
+      ],
+      "rendered": "f_all<|content_invoke_tool_json|>{\"name\":\"f_all\",\"args\":{\"array\":[1, \"a\", true, null],\"bool\":true,\"enum\":\"celsius\",\"int\":0,\"nested\":{\"a\": {\"b\": [1, 2, {\"c\": null}]}},\"null\":null,\"number\":3.5,\"object\":{\"k\": 1, \"s\": \"x\"},\"optional\":\"7\",\"string\":\"hello\"}}<|end_message|><|message_model|>f_str<|content_invoke_tool_json|>{\"name\":\"f_str\",\"args\":{\"p\":\"second\"}}<|end_message|>"
+    }
+  ]
+}

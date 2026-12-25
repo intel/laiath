@@ -1,0 +1,8 @@
+---
+id: S-302
+name: "esimd-kernel-testing"
+description: "name: esimd-kernel-testing"
+domain: kernel_toolchain
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/esimd-kernel-testing/SKILL.md"
+status: active
+---

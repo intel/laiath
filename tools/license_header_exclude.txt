@@ -1,0 +1,16 @@
+# Protex Wox/.trellis matches under .laiath/scripts were confirmed false positives by the owner on 2026-12-18 and are not excluded.
+# Protex-mentioned files under skills/optimization/kernel_optimizer (source protex-scan-report-2.csv, any codeMatchAll row);
+# not ours to relicense without confirmation, so left untouched (workflow/tools/roofline_calc.py excepted: user-confirmed first-party).
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/gemv-gguf-quant/iq2-xxs/assets/iq2_tables.h
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/vllm-integration/assets/minicpm5_moe.py
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-dense-gemm/assets/gemm_fp16_bench.cpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-quantized-gemv/assets/q4k_gemm_cutlass_mainloop.cpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-quantized-gemv/assets/q8_0_gemm_cutlass_mainloop.cpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-quantized-gemv/assets/xe_mma_q4k_mainloop.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-sdp-prefill/assets/overlay/flash_attention_v2/collective/copy_block_slm.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-sdp-prefill/assets/overlay/flash_attention_v2/collective/fmha_fusion.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-sdp-prefill/assets/overlay/flash_attention_v2/collective/xe_fmha_fwd_epilogue.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-sdp-prefill/assets/overlay/flash_attention_v2/collective/xe_fmha_fwd_mainloop.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-sdp-prefill/assets/overlay/flash_attention_v2/kernel/xe_fmha_fwd_kernel.hpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/sycl-tla-build/assets/q4k_gemm_cutlass_mainloop.cpp
+skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_toolchain_skills/sycl-tla-build/assets/xe_mma_q4k_mainloop.hpp

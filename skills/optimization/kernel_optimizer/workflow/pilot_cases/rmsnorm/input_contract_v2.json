@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "contract_version": "1.0",
+    "kernel": {
+      "name": "rmsnorm_fused",
+      "op_kind": "rmsnorm",
+      "combination": ["rmsnorm_fused"]
+    },
+    "platform": {
+      "device": "Xe3-PTL 12XE",
+      "backend": "sycl-esimd",
+      "gpu_ids": "0"
+    },
+    "precision": {
+      "dtype": "fp16",
+      "accum_dtype": "fp32"
+    },
+    "baseline": {
+      "kind": "reference_impl",
+      "source_path": "<KO_ROOT>/workflow/pilot_cases/rmsnorm/baseline_rmsnorm.py",
+      "callable": "baseline_rmsnorm:run"
+    },
+    "tolerance": {
+      "metric": "max_rel_err",
+      "value": 0.01
+    },
+    "io_buffers": {
+      "format": "bin",
+      "input_bins": [
+        { "name": "hidden_states", "path": "<KO_ROOT>/workflow/pilot_cases/rmsnorm/buffers/hidden_states.bin", "shape": [4096, 8192], "dtype": "float16" },
+        { "name": "weight", "path": "<KO_ROOT>/workflow/pilot_cases/rmsnorm/buffers/weight.bin", "shape": [8192], "dtype": "float16" }
+      ],
+      "output_bins": [
+        { "name": "output", "path": "<KO_ROOT>/workflow/pilot_cases/rmsnorm/buffers/output.bin", "shape": [4096, 8192], "dtype": "float16" }
+      ]
+    },
+    "pipeline": {
+      "type": "pytorch",
+      "integration_point": "flashinfer_bench.apply:rmsnorm_fused"
+    },
+    "budget": {
+      "attempts": 10
+    },
+    "optimization_strategy": {
+      "mode": "exhaust_budget_pick_best",
+      "target_speedup": 1.1,
+      "partial_credit_speedup": 1.03
+    },
+    "hints": [
+      "This kernel is purely memory-bandwidth-bound: reduction + elementwise scale over a [4096, 8192] fp16 tensor, no data reuse -- arithmetic intensity is about 1 FLOP/byte, far to the left of any GPU's roofline ridge point.",
+      "It reads and writes in large, row-aligned blocks -- the access pattern favors big block loads/stores per row, not small scattered accesses.",
+      "This box's peak HW bandwidth is ~105 GB/s; the first pilot on this exact kernel only reached ~15% of that (1.26x over baseline). With enough parallel threads/work-items, large block read+write per row, and SIMD-width compute for the reduction/scale, 5x or more over the original baseline is achievable -- do not settle for a small win, and use the full attempt budget to keep pushing past the first improvement you find."
+    ],
+    "task": "Fuse the reduce+normalize+scale passes into one ESIMD kernel to close the bandwidth gap (baseline measured at 12.37 GB/s vs this box's ~105 GB/s peak). This run's goal is to explore the full 10-attempt budget via a tree-structured search (see docs/design-loop-tree-search.md) rather than stop at the first attempt that clears 1.1x."
+  },
+  "description": "Rerun of the RMSNorm design<->impl<->verify pilot (v1 stopped at 1.26x on attempt 2; v2/pilot_rmsnorm_4 hit the API daily cost limit partway through a 16-attempt run) with the tree-structured search memory, exhaust_budget_pick_best strategy, a 10-attempt budget, GPU clock locked to 2100MHz for stable measurements, and explicit HW/algorithmic hints pointing at a much higher achievable ceiling (5x+)."
+}

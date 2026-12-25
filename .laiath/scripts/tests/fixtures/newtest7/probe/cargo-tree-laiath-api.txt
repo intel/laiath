@@ -1,0 +1,687 @@
+laiath-api v0.1.0 (C:\work\repo2\laiath\crates\laiath-api)
+abi_stable v0.11.3
+abi_stable_derive v0.11.3 (proc-macro)
+abi_stable_shared v0.11.0
+core_extensions v1.5.4
+as_derive_utils v0.11.0
+core_extensions v1.5.4
+proc-macro2 v1.0.106
+unicode-ident v1.0.24
+quote v1.0.45
+proc-macro2 v1.0.106 (*)
+syn v1.0.109
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+unicode-ident v1.0.24
+core_extensions v1.5.4
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v1.0.109 (*)
+typed-arena v2.0.2
+abi_stable_shared v0.11.0
+core_extensions v1.5.4
+core_extensions_proc_macros v1.5.4 (proc-macro)
+const_panic v0.2.15
+typewit v1.15.2
+core_extensions v1.5.4 (*)
+crossbeam-channel v0.5.15
+crossbeam-utils v0.8.21
+generational-arena v0.2.9
+cfg-if v1.0.4
+libloading v0.7.4
+cfg-if v1.0.4
+lock_api v0.4.14
+scopeguard v1.2.0
+parking_lot v0.12.5
+lock_api v0.4.14 (*)
+parking_lot_core v0.9.12
+cfg-if v1.0.4
+libc v0.2.184
+smallvec v1.15.1
+paste v1.0.15 (proc-macro)
+repr_offset v0.2.2
+tstr v0.2.4
+tstr_proc_macros v0.2.2 (proc-macro)
+serde v1.0.228
+serde_core v1.0.228
+serde_derive v1.0.228 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+unicode-ident v1.0.24
+serde_derive v1.0.228 (proc-macro) (*)
+serde_json v1.0.149
+indexmap v2.14.0
+equivalent v1.0.2
+hashbrown v0.17.0
+itoa v1.0.18
+memchr v2.8.0
+serde_core v1.0.228
+zmij v1.0.21
+anyhow v1.0.102
+base64 v0.22.1
+chrono v0.4.44
+iana-time-zone v0.1.65
+num-traits v0.2.19
+hdrhistogram v7.5.4
+base64 v0.21.7
+byteorder v1.5.0
+crossbeam-channel v0.5.15 (*)
+flate2 v1.1.9
+crc32fast v1.5.0
+cfg-if v1.0.4
+miniz_oxide v0.8.9
+adler2 v2.0.1
+simd-adler32 v0.3.9
+nom v7.1.3
+memchr v2.8.0
+minimal-lexical v0.2.1
+num-traits v0.2.19
+image v0.25.10
+bytemuck v1.25.0
+byteorder-lite v0.1.0
+color_quant v1.1.0
+exr v1.74.2
+bit_field v0.10.3
+half v2.7.1
+cfg-if v1.0.4
+zerocopy v0.8.48
+zerocopy-derive v0.8.48 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+lebe v0.5.3
+miniz_oxide v0.8.9 (*)
+num-complex v0.4.6
+bytemuck v1.25.0
+num-traits v0.2.19
+pulp v0.22.3
+bytemuck v1.25.0
+cfg-if v1.0.4
+libm v0.2.16
+num-complex v0.4.6 (*)
+paste v1.0.15 (proc-macro)
+pulp-wasm-simd-flag v0.1.1
+raw-cpuid v11.6.0
+bitflags v2.11.0
+reborrow v0.5.5
+rayon-core v1.13.0
+crossbeam-deque v0.8.6
+crossbeam-epoch v0.9.18
+crossbeam-utils v0.8.21
+crossbeam-utils v0.8.21
+crossbeam-utils v0.8.21
+smallvec v1.15.1
+zune-inflate v0.2.54
+simd-adler32 v0.3.9
+gif v0.14.2
+color_quant v1.1.0
+weezl v0.1.12
+image-webp v0.2.4
+byteorder-lite v0.1.0
+quick-error v2.0.1
+moxcms v0.8.1
+num-traits v0.2.19
+pxfm v0.1.30
+num-traits v0.2.19
+png v0.18.1
+bitflags v2.11.0
+crc32fast v1.5.0 (*)
+fdeflate v0.3.7
+simd-adler32 v0.3.9
+flate2 v1.1.9 (*)
+miniz_oxide v0.8.9 (*)
+qoi v0.4.1
+bytemuck v1.25.0
+ravif v0.13.0
+avif-serialize v0.8.9
+arrayvec v0.7.6
+imgref v1.12.2
+loop9 v0.1.5
+imgref v1.12.2
+quick-error v2.0.1
+rav1e v0.8.1
+aligned-vec v0.6.4
+equator v0.4.2
+equator-macro v0.4.2 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+arg_enum_proc_macro v0.3.4 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+arrayvec v0.7.6
+av-scenechange v0.14.1
+aligned v0.4.3
+as-slice v0.2.1
+stable_deref_trait v1.2.1
+anyhow v1.0.102
+arg_enum_proc_macro v0.3.4 (proc-macro) (*)
+arrayvec v0.7.6
+log v0.4.29
+num-rational v0.4.2
+num-bigint v0.4.6
+num-integer v0.1.46
+num-traits v0.2.19
+num-traits v0.2.19
+num-integer v0.1.46 (*)
+num-traits v0.2.19
+num-traits v0.2.19
+pastey v0.1.1 (proc-macro)
+rayon v1.12.0
+either v1.15.0
+rayon-core v1.13.0 (*)
+thiserror v2.0.18
+thiserror-impl v2.0.18 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+v_frame v0.3.9
+aligned-vec v0.6.4 (*)
+num-traits v0.2.19
+y4m v0.8.0
+av1-grain v0.2.5
+anyhow v1.0.102
+arrayvec v0.7.6
+log v0.4.29
+nom v8.0.0
+memchr v2.8.0
+num-rational v0.4.2 (*)
+v_frame v0.3.9 (*)
+bitstream-io v4.10.0
+no_std_io2 v0.9.4
+memchr v2.8.0
+cfg-if v1.0.4
+itertools v0.14.0
+either v1.15.0
+libc v0.2.184
+log v0.4.29
+maybe-rayon v0.1.1
+cfg-if v1.0.4
+rayon v1.12.0 (*)
+new_debug_unreachable v1.0.6
+noop_proc_macro v0.3.0 (proc-macro)
+num-derive v0.4.2 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+num-traits v0.2.19
+paste v1.0.15 (proc-macro)
+profiling v1.0.18
+profiling-procmacros v1.0.18 (proc-macro)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+simd_helpers v0.1.0 (proc-macro)
+quote v1.0.45 (*)
+thiserror v2.0.18 (*)
+v_frame v0.3.9 (*)
+rayon v1.12.0 (*)
+rgb v0.8.53
+rayon v1.12.0 (*)
+rgb v0.8.53
+tiff v0.11.3
+fax v0.2.7
+flate2 v1.1.9 (*)
+half v2.7.1 (*)
+quick-error v2.0.1
+weezl v0.1.12
+zune-jpeg v0.5.15
+zune-core v0.5.1
+zune-core v0.5.1
+zune-jpeg v0.5.15 (*)
+laiath-cache v0.1.0 (C:\work\repo2\laiath\crates\laiath-cache)
+thiserror v2.0.18 (*)
+tracing v0.1.44
+pin-project-lite v0.2.17
+tracing-attributes v0.1.31 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+tracing-core v0.1.36
+once_cell v1.21.4
+laiath-core v0.1.0 (C:\work\repo2\laiath\crates\laiath-core)
+laiath-cache v0.1.0 (C:\work\repo2\laiath\crates\laiath-cache) (*)
+laiath-engine-base v0.1.0 (C:\work\repo2\laiath\crates\laiath-engine-base)
+abi_stable v0.11.3 (*)
+anyhow v1.0.102
+laiath-cache v0.1.0 (C:\work\repo2\laiath\crates\laiath-cache) (*)
+laiath-engine-abi v0.1.0 (C:\work\repo2\laiath\crates\laiath-engine-abi)
+abi_stable v0.11.3 (*)
+laiath-grammar v0.1.0 (C:\work\repo2\laiath\crates\laiath-grammar)
+blake3 v1.8.4
+arrayref v0.3.9
+arrayvec v0.7.6
+cfg-if v1.0.4
+constant_time_eq v0.4.2
+cpufeatures v0.3.0
+laiath-model v0.1.0 (C:\work\repo2\laiath\crates\laiath-model)
+anyhow v1.0.102
+blake3 v1.8.4 (*)
+image v0.25.10 (*)
+minijinja v2.21.0
+indexmap v2.14.0 (*)
+memo-map v0.3.3
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+minijinja-contrib v2.21.0
+minijinja v2.21.0 (*)
+serde v1.0.228 (*)
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+thiserror v2.0.18 (*)
+tracing v0.1.44 (*)
+llguidance v1.7.4 (C:\work\repo2\laiath\third_party\llguidance\parser)
+anyhow v1.0.102
+derivre v0.3.11
+ahash v0.8.12
+cfg-if v1.0.4
+getrandom v0.3.4
+cfg-if v1.0.4
+libc v0.2.184
+once_cell v1.21.4
+serde v1.0.228 (*)
+zerocopy v0.8.48 (*)
+anyhow v1.0.102
+bytemuck v1.25.0
+bytemuck_derive v1.10.2 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+hashbrown v0.15.5
+regex-syntax v0.8.10
+strum v0.27.2
+strum_macros v0.27.2 (proc-macro)
+heck v0.5.0
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+indexmap v2.14.0 (*)
+rayon v1.12.0 (*)
+referencing v0.29.1
+ahash v0.8.12 (*)
+fluent-uri v0.3.2
+borrow-or-share v0.2.4
+ref-cast v1.0.25
+ref-cast-impl v1.0.25 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+serde v1.0.228 (*)
+once_cell v1.21.4
+parking_lot v0.12.5 (*)
+percent-encoding v2.3.2
+serde_json v1.0.149 (*)
+regex-syntax v0.8.10
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+toktrie v1.7.4 (C:\work\repo2\laiath\third_party\llguidance\toktrie)
+anyhow v1.0.102
+bytemuck v1.25.0
+bytemuck_derive v1.10.2 (proc-macro) (*)
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+lru v0.16.4
+hashbrown v0.16.1
+allocator-api2 v0.2.21
+equivalent v1.0.2
+foldhash v0.2.0
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+thiserror v2.0.18 (*)
+toktrie v1.7.4 (C:\work\repo2\laiath\third_party\llguidance\toktrie) (*)
+tracing v0.1.44 (*)
+laiath-kernels v0.1.0 (C:\work\repo2\laiath\crates\laiath-kernels)
+thiserror v2.0.18 (*)
+tracing v0.1.44 (*)
+laiath-model v0.1.0 (C:\work\repo2\laiath\crates\laiath-model) (*)
+laiath-runtime v0.1.0 (C:\work\repo2\laiath\crates\laiath-runtime)
+hdrhistogram v7.5.4 (*)
+laiath-cache v0.1.0 (C:\work\repo2\laiath\crates\laiath-cache) (*)
+laiath-sampling v0.1.0 (C:\work\repo2\laiath\crates\laiath-sampling)
+lru v0.16.4 (*)
+memmap2 v0.9.10
+libc v0.2.184
+serde_json v1.0.149 (*)
+tracing v0.1.44 (*)
+laiath-model v0.1.0 (C:\work\repo2\laiath\crates\laiath-model) (*)
+laiath-runtime v0.1.0 (C:\work\repo2\laiath\crates\laiath-runtime) (*)
+laiath-engine-abi v0.1.0 (C:\work\repo2\laiath\crates\laiath-engine-abi) (*)
+laiath-model v0.1.0 (C:\work\repo2\laiath\crates\laiath-model) (*)
+pdfium-render v0.9.3
+bitflags v2.11.0
+bytemuck v1.25.0
+bytes v1.11.1
+chrono v0.4.44 (*)
+image v0.25.10 (*)
+itertools v0.14.0 (*)
+libloading v0.7.4 (*)
+log v0.4.29
+maybe-owned v0.3.4
+once_cell v1.21.4
+utf16string v0.2.0
+byteorder v1.5.0
+vecmath v1.0.0
+piston-float v1.0.1
+regex v1.12.3
+aho-corasick v1.1.4
+memchr v2.8.0
+memchr v2.8.0
+regex-automata v0.4.14
+aho-corasick v1.1.4 (*)
+memchr v2.8.0
+regex-syntax v0.8.10
+regex-syntax v0.8.10
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+thiserror v2.0.18 (*)
+tokio v1.51.0
+bytes v1.11.1
+libc v0.2.184
+mio v1.2.0
+libc v0.2.184
+parking_lot v0.12.5 (*)
+pin-project-lite v0.2.17
+signal-hook-registry v1.4.8
+errno v0.3.14
+libc v0.2.184
+libc v0.2.184
+socket2 v0.6.3
+libc v0.2.184
+tokio-macros v2.7.0 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+toml v0.8.23
+serde v1.0.228 (*)
+serde_spanned v0.6.9
+serde v1.0.228 (*)
+toml_datetime v0.6.11
+serde v1.0.228 (*)
+toml_edit v0.22.27
+indexmap v2.14.0 (*)
+serde v1.0.228 (*)
+serde_spanned v0.6.9 (*)
+toml_datetime v0.6.11 (*)
+toml_write v0.1.2
+winnow v0.7.15
+tracing v0.1.44 (*)
+tracing-appender v0.2.5
+crossbeam-channel v0.5.15 (*)
+symlink v0.1.0
+thiserror v2.0.18 (*)
+time v0.3.47
+deranged v0.5.8
+powerfmt v0.2.0
+itoa v1.0.18
+num-conv v0.2.1
+powerfmt v0.2.0
+time-core v0.1.8
+tracing-subscriber v0.3.23
+matchers v0.2.0
+regex-automata v0.4.14 (*)
+nu-ansi-term v0.50.3
+once_cell v1.21.4
+regex-automata v0.4.14 (*)
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+sharded-slab v0.1.7
+lazy_static v1.5.0
+smallvec v1.15.1
+thread_local v1.1.9
+cfg-if v1.0.4
+tracing v0.1.44 (*)
+tracing-core v0.1.36 (*)
+tracing-log v0.2.0
+log v0.4.29
+once_cell v1.21.4
+tracing-core v0.1.36 (*)
+tracing-serde v0.2.0
+serde v1.0.228 (*)
+tracing-core v0.1.36 (*)
+tracing-subscriber v0.3.23 (*)
+laiath-test-macros v0.1.0 (proc-macro) (C:\work\repo2\laiath\crates\laiath-test-macros)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+serde v1.0.228
+serde_core v1.0.228
+serde_derive v1.0.228 (proc-macro) (*)
+serde_yaml v0.9.34+deprecated
+indexmap v2.14.0
+equivalent v1.0.2
+hashbrown v0.17.0
+itoa v1.0.18
+ryu v1.0.23
+serde v1.0.228 (*)
+unsafe-libyaml v0.2.11
+syn v2.0.117 (*)
+laiath-test-meta v0.1.0 (C:\work\repo2\laiath\crates\laiath-test-meta)
+linkme v0.3.36
+linkme-impl v0.3.36 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+linkme v0.3.36 (*)
+reqwest v0.12.28
+base64 v0.22.1
+bytes v1.11.1
+encoding_rs v0.8.35
+cfg-if v1.0.4
+futures-core v0.3.32
+futures-util v0.3.32
+futures-core v0.3.32
+futures-task v0.3.32
+pin-project-lite v0.2.17
+slab v0.4.12
+h2 v0.4.13
+atomic-waker v1.1.2
+bytes v1.11.1
+fnv v1.0.7
+futures-core v0.3.32
+futures-sink v0.3.32
+http v1.4.0
+bytes v1.11.1
+itoa v1.0.18
+indexmap v2.14.0 (*)
+slab v0.4.12
+tokio v1.51.0 (*)
+tokio-util v0.7.18
+bytes v1.11.1
+futures-core v0.3.32
+futures-sink v0.3.32
+pin-project-lite v0.2.17
+tokio v1.51.0 (*)
+tracing v0.1.44 (*)
+http v1.4.0 (*)
+http-body v1.0.1
+bytes v1.11.1
+http v1.4.0 (*)
+http-body-util v0.1.3
+bytes v1.11.1
+futures-core v0.3.32
+http v1.4.0 (*)
+http-body v1.0.1 (*)
+pin-project-lite v0.2.17
+hyper v1.9.0
+atomic-waker v1.1.2
+bytes v1.11.1
+futures-channel v0.3.32
+futures-core v0.3.32
+futures-core v0.3.32
+h2 v0.4.13 (*)
+http v1.4.0 (*)
+http-body v1.0.1 (*)
+httparse v1.10.1
+itoa v1.0.18
+pin-project-lite v0.2.17
+smallvec v1.15.1
+tokio v1.51.0 (*)
+want v0.3.1
+try-lock v0.2.5
+hyper-tls v0.6.0
+bytes v1.11.1
+http-body-util v0.1.3 (*)
+hyper v1.9.0 (*)
+hyper-util v0.1.20
+base64 v0.22.1
+bytes v1.11.1
+futures-channel v0.3.32 (*)
+futures-util v0.3.32 (*)
+http v1.4.0 (*)
+http-body v1.0.1 (*)
+hyper v1.9.0 (*)
+ipnet v2.12.0
+libc v0.2.184
+percent-encoding v2.3.2
+pin-project-lite v0.2.17
+socket2 v0.6.3 (*)
+tokio v1.51.0 (*)
+tower-service v0.3.3
+tracing v0.1.44 (*)
+native-tls v0.2.18
+log v0.4.29
+openssl v0.10.78
+bitflags v2.11.0
+cfg-if v1.0.4
+foreign-types v0.3.2
+foreign-types-shared v0.1.1
+libc v0.2.184
+once_cell v1.21.4
+openssl-macros v0.1.1 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+openssl-sys v0.9.114
+libc v0.2.184
+openssl-probe v0.2.1
+openssl-sys v0.9.114 (*)
+tokio v1.51.0 (*)
+tokio-native-tls v0.3.1
+native-tls v0.2.18 (*)
+tokio v1.51.0 (*)
+tower-service v0.3.3
+hyper-util v0.1.20 (*)
+log v0.4.29
+mime v0.3.17
+native-tls v0.2.18 (*)
+percent-encoding v2.3.2
+pin-project-lite v0.2.17
+rustls-pki-types v1.14.0
+zeroize v1.8.2
+serde v1.0.228 (*)
+serde_json v1.0.149 (*)
+serde_urlencoded v0.7.1
+form_urlencoded v1.2.2
+percent-encoding v2.3.2
+itoa v1.0.18
+ryu v1.0.23
+serde v1.0.228 (*)
+sync_wrapper v1.0.2
+futures-core v0.3.32
+tokio v1.51.0 (*)
+tokio-native-tls v0.3.1 (*)
+tokio-util v0.7.18 (*)
+tower v0.5.3
+futures-core v0.3.32
+futures-util v0.3.32 (*)
+pin-project-lite v0.2.17
+sync_wrapper v1.0.2 (*)
+tokio v1.51.0 (*)
+tower-layer v0.3.3
+tower-service v0.3.3
+tower-http v0.6.8
+bitflags v2.11.0
+bytes v1.11.1
+futures-util v0.3.32 (*)
+http v1.4.0 (*)
+http-body v1.0.1 (*)
+iri-string v0.7.12
+pin-project-lite v0.2.17
+tower v0.5.3 (*)
+tower-layer v0.3.3
+tower-service v0.3.3
+tower-service v0.3.3
+url v2.5.8
+form_urlencoded v1.2.2 (*)
+idna v1.1.0
+idna_adapter v1.2.1
+icu_normalizer v2.2.0
+icu_collections v2.2.0
+displaydoc v0.2.5 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+potential_utf v0.1.5
+zerovec v0.11.6
+yoke v0.8.2
+stable_deref_trait v1.2.1
+yoke-derive v0.8.2 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+synstructure v0.13.2
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+zerofrom v0.1.7
+zerofrom-derive v0.1.7 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+synstructure v0.13.2 (*)
+zerofrom v0.1.7 (*)
+zerovec-derive v0.11.3 (proc-macro)
+proc-macro2 v1.0.106 (*)
+quote v1.0.45 (*)
+syn v2.0.117 (*)
+utf8_iter v1.0.4
+yoke v0.8.2 (*)
+zerofrom v0.1.7 (*)
+zerovec v0.11.6 (*)
+icu_normalizer_data v2.2.0
+icu_provider v2.2.0
+displaydoc v0.2.5 (proc-macro) (*)
+icu_locale_core v2.2.0
+displaydoc v0.2.5 (proc-macro) (*)
+litemap v0.8.2
+tinystr v0.8.3
+displaydoc v0.2.5 (proc-macro) (*)
+zerovec v0.11.6 (*)
+writeable v0.6.3
+zerovec v0.11.6 (*)
+writeable v0.6.3
+yoke v0.8.2 (*)
+zerofrom v0.1.7 (*)
+zerotrie v0.2.4
+displaydoc v0.2.5 (proc-macro) (*)
+yoke v0.8.2 (*)
+zerofrom v0.1.7 (*)
+zerovec v0.11.6 (*)
+smallvec v1.15.1
+zerovec v0.11.6 (*)
+icu_properties v2.2.0
+icu_collections v2.2.0 (*)
+icu_locale_core v2.2.0 (*)
+icu_properties_data v2.2.0
+icu_provider v2.2.0 (*)
+zerotrie v0.2.4 (*)
+zerovec v0.11.6 (*)
+smallvec v1.15.1
+utf8_iter v1.0.4
+percent-encoding v2.3.2
+serde_json v1.0.149 (*)
+tempfile v3.27.0
+fastrand v2.4.1
+getrandom v0.4.2
+cfg-if v1.0.4
+libc v0.2.184
+once_cell v1.21.4
+rustix v1.1.4
+bitflags v2.11.0
+linux-raw-sys v0.12.1
+tokio v1.51.0 (*)
+tower v0.5.3 (*)

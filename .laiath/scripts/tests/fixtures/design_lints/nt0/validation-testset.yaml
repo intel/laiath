@@ -1,0 +1,624 @@
+schema: validation-testset/v2
+task: 10-23-issue-1662
+task_type: [FE]
+pass_policy: explicit
+budget: {max_cases: 20, reserve_rt: 1}
+target:
+  model: Qwen3.6-35B-A3B-UD-Q4_K_M
+  gguf: "${LAIATH_MODEL_DIR:-/models}/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+  profiles: [Q4_K_M-RADIX-MTP-PERF, Q4_K_M-RADIX-MTP-SMOE]
+  gpu: "Intel Arc Pro B70 (DiscreteVRAM), one card, via LAIATH_GPU_EXEC"
+sources:
+  laiath_3: 6debd240  # = 715e8c82 + lock-only (Cargo.lock); perf/back-compat base pin
+deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**"]
+deps_exclude: ["doctor/**", "**/*.md"]
+
+coverage:
+  - {aspect: "A1 prerequisites measured: pinned BW, host-read share per rung x subs, hand-off floor +/- spin", cases: [V10]}
+  - {aspect: "A2 off by default, init reason, no regression (resident, tiered, subs/prefetch legs)", cases: [V09, V01, V14, V15, V16]}
+  - {aspect: "A3 selection / skip / combine / alignment on device", cases: [V06, V11]}
+  - {aspect: "A4 CPU math int8/f32 tolerance, token and worker invariance", cases: [V06, V08, V01]}
+  - {aspect: "A5 production path live: counters, shadow, MTP rows 3/6, 2 sessions, auto policy, contention", cases: [V11, V08]}
+  - {aspect: "A6 slot lifetime, idle/abandon/regrow, policy transitions, CLI env rules", cases: [V01, V02, V08]}
+  - {aspect: "A7 measured rung table + GSM8K quality", cases: [V12a, V12, V13]}
+  - {aspect: "A8 docs + registry row", cases: [V05]}
+
+mandatory:
+  perf_sweep: [V14, V15]
+  t1_unit: [V01, V02]
+  api_ladder: [V09, V10, V11, V12a, V12]
+
+cases:
+  # ------------------------------------------------------------------ local
+  - id: V01
+    title: "laiath-engine-base --lib twice (pre-existing + new moe_cpu_offload/moe_cpu_pool/policy/host_pool tests), results diffed"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine-base::moe_cpu", anchors: []}
+    new: true
+    prompt_source: "n/a — synthetic unit-test inputs"
+    tier: smoke
+    est_min: 4
+    latency_reason: "R8 / AC5: the whole crate lib suite must run twice with identical results"
+    machine: local
+    wp: [WP1, WP2, WP3a, WP3b, WP5, WP-Va1]
+    required_by: [R5, R6, R7, R8]
+    lands_at: laiath/crates/laiath-engine-base/src/
+    enroll: ci
+    deps: ["laiath/crates/laiath-engine-base/**", ".laiath/tasks/10-23-issue-1662/tools/old_tests_unchanged.py"]
+    run: {cmd: "set -o pipefail; python .laiath/tasks/10-23-issue-1662/tools/old_tests_unchanged.py 715e8c82 laiath/crates/laiath-engine-base laiath/crates/laiath-kernels laiath/crates/laiath-api || exit 1; cd laiath && mkdir -p target && cargo test -p laiath-engine-base --lib > target/v01-1.log 2>&1; r1=$?; cargo test -p laiath-engine-base --lib > target/v01-2.log 2>&1; r2=$?; cat target/v01-1.log; for i in 1 2; do grep -oE 'test [A-Za-z0-9_:]+( - should panic)? \\.\\.\\. ' target/v01-$i.log | sort > target/v01-$i.t; grep -E '^test result:' target/v01-$i.log | sed 's/; finished in .*//' > target/v01-$i.r; done; test $r1 -eq 0 && test $r2 -eq 0 && cmp target/v01-1.t target/v01-2.t && cmp target/v01-1.r target/v01-2.r && echo IDENTICAL_RUNS"}
+    pass: "both runs exit 0, same sorted set of test names and same `test result:` counts line (timing stripped) in both runs (IDENTICAL_RUNS); every pre-existing #[test] fn body byte-identical to 715e8c82 (OLD_TESTS_UNCHANGED)"
+    evidence_required:
+      - {pattern: "IDENTICAL_RUNS", why: "prints only when r1 == 0 and r2 == 0 and the sorted `test <name> ... ` name lists are equal and the `test result:` lines with `; finished in .*` stripped are equal"}
+      - {pattern: "OLD_TESTS_UNCHANGED n=[1-9]\\d* changed=0 removed=0", why: "prints only when every #[test] fn present at 715e8c82 in the 3 crates exists at HEAD with a byte-identical body (D47)"}
+      - {pattern: "init_reason_matrix \\.\\.\\. ok", why: "D38: reasons gate_off / no_table / no_avxvnni / ok (avxvnni detection injected)"}
+      - {pattern: "gate_parse_matrix \\.\\.\\. ok", why: "D32 gate off by default"}
+      - {pattern: "window_guard_early_return \\.\\.\\. ok", why: "D20"}
+      - {pattern: "window_layout_offsets_aligned_and_ordered \\.\\.\\. ok", why: "D39"}
+      - {pattern: "idle_abandon_regrow_rules \\.\\.\\. ok", why: "D40"}
+      - {pattern: "reduction_order_independent_of_workers \\.\\.\\. ok", why: "D41 basis"}
+      - {pattern: "default_cpu_set_leaves_two_cores \\.\\.\\. ok", why: "D10"}
+      - {pattern: "eligibility_matrix \\.\\.\\. ok", why: "D17, D21"}
+      - {pattern: "latch_after_timeout \\.\\.\\. ok", why: "D24"}
+      - {pattern: "regrow_then_idle \\.\\.\\. ok", why: "D25"}
+      - {pattern: "policy_transitions \\.\\.\\. ok", why: "D44"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: "n/a (new tests)"
+    acs: [AC5, AC6]
+
+  - id: V02
+    title: "laiath-api --lib incl. moe_cpu CLI flag/env matrix"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-api::smoe_cli", anchors: ["workloads/tests_catalog.csv:105"]}
+    new: true
+    prompt_source: "n/a — pure flag mapping tests"
+    tier: full
+    est_min: 3
+    latency_reason: "R7 / AC5: whole laiath-api lib suite, featureless as in CI T1"
+    machine: local
+    wp: [WP5]
+    required_by: [R7]
+    lands_at: laiath/crates/laiath-api/src/
+    enroll: ci
+    deps: ["laiath/crates/laiath-api/**"]
+    run: {cmd: "cd laiath && cargo test -p laiath-api --lib 2>&1"}
+    pass: "exit 0; flag sets env only when unset; nothing written when neither is given"
+    evidence_required:
+      - {pattern: "moe_cpu_flags_env_matrix \\.\\.\\. ok", why: "D33, D34, D35"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: "n/a (new tests)"
+    acs: [AC5]
+
+  - id: V03
+    title: "driver selftests on the in-process stub server (every scenarios driver)"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-drivers-selftest", anchors: []}
+    new: true
+    prompt_source: "n/a — stub bodies copied from the real chat handler"
+    tier: smoke
+    est_min: 1
+    machine: local
+    wp: [WP-Va1, WP-Va2, WP-Vb, WP-Vc]
+    required_by: [R9]
+    lands_at: none
+    landing_reason: "task-local driver selftests for the #1662 B70 fixture; not permanent CI coverage"
+    deps: [".laiath/tasks/10-23-issue-1662/scenarios/run_case.sh", ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py", ".laiath/tasks/10-23-issue-1662/scenarios/cpu_live.py", ".laiath/tasks/10-23-issue-1662/scenarios/rung_table.py", ".laiath/tasks/10-23-issue-1662/scenarios/gsm8k.py", ".laiath/tasks/10-23-issue-1662/scenarios/perf_pytest.py", ".laiath/tasks/10-23-issue-1662/scenarios/wl14_ab.py", ".laiath/tasks/10-23-issue-1662/scenarios/stub_server.py", ".laiath/tasks/10-23-issue-1662/scenarios/ensure_build.sh", ".laiath/tasks/10-23-issue-1662/tools/old_tests_unchanged.py"]
+    run: {cmd: "T=.laiath/tasks/10-23-issue-1662/scenarios; python $T/../tools/old_tests_unchanged.py --selftest && bash $T/ensure_build.sh --selftest && bash $T/run_case.sh --selftest && python $T/prereq.py --selftest && python $T/cpu_live.py --selftest && python $T/rung_table.py --selftest && python $T/gsm8k.py --selftest && python $T/perf_pytest.py --selftest && python $T/wl14_ab.py --selftest"}
+    pass: "every driver prints its SELFTEST PASS line; rung helper-unset -> NOT_RUN and restore-on-exception paths exercised; old-tests guard flags edit/removal"
+    evidence_required:
+      - {pattern: "OLD_TESTS SELFTEST PASS", why: "pre-existing test guard flags an edited and a removed test fn"}
+      - {pattern: "PREREQ SELFTEST PASS .*heavy_not_run=ok", why: "prereq driver parses BW/share/floor lines; heavy_not_run=ok prints only when the selftest's stub legs show: D legs refused on the ttm term + helper unset -> PREREQ_TTM + PREREQ_LEG_NOT_RUN and PREREQ PASS; a C leg refused -> PREREQ FAIL; a D leg with no host_budget line and no share -> PREREQ FAIL (no silent skip)"}
+      - {pattern: "LIVE SELFTEST PASS .*heavy_not_run=ok", why: "live driver verdict fields; heavy_not_run=ok prints only when the auto_high stub leg refused on the ttm term + helper unset gives LIVE_TTM + LIVE_LEG_NOT_RUN and LIVE_EXT PASS, and a refused rung C leg gives LIVE_EXT FAIL"}
+      - {pattern: "RUNG SELFTEST PASS .*not_run_path=ok restore_on_exception=ok engine_heavy=ok", why: "A4 and D54 restore paths; engine_heavy=ok prints only when a rung whose estimate fits but whose stub engine line refuses (ok=0, pinned_total + 1 GiB > ttm_limit) is routed heavy with raise pages = ceil((pinned_total + 1 GiB)/4096) from that line"}
+      - {pattern: "GSM8K SELFTEST PASS", why: "answer extraction + verdict rules"}
+      - {pattern: "PERF_PYTEST SELFTEST PASS", why: "prints only when perf_pytest.py --selftest finds base save, ratio ok/not-ok at tol 3 and 5, reason=no_base exit 1, radix/MOE_CPU env popped and MOE_CPU_INIT parse all as plan.md §C9 states"}
+      - {pattern: "WL14AB SELFTEST PASS order=ok perf=ok agree=ok base_tree=ok", why: "prints only when wl14_ab.py --selftest (stub children) shows: call order base,head,base,head,base,head then agree base,head; equal m5 medians -> ok=true, head medians 6% low -> ok=false, a missing report -> reps=2/3 ok=false, a head child not gate_off -> FAIL; DEFAULT_AGREE b=1 c=0 -> ok, b=4 c=0 -> not ok, b=2 c=2 (agree 0.867) -> ok; base sha mismatch -> reason=sha_mismatch exit 1 (plan.md §V16 rule)"}
+    baseline: "n/a (new)"
+    acs: [AC1, AC3]
+
+  - id: V04
+    title: "replay recorded B70 server logs through every GPU scenario case's evidence patterns"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-replay", anchors: []}
+    new: true
+    prompt_source: "n/a — fixtures copied by this cmd from the newest recorded GPU-run artifact runs/<case>-<UTC ts>.log"
+    after: [V09, V10, V11, V11b, V12a, V12, V13]
+    tier: full
+    est_min: 1
+    machine: local
+    wp: [WP-Va2, WP-Vb]
+    required_by: [R9]
+    lands_at: none
+    landing_reason: "task-local replay of recorded B70 logs for the #1662 fixture; not permanent CI coverage"
+    deps: [".laiath/tasks/10-23-issue-1662/validation-testset.yaml"]
+    run: {cmd: "set -o pipefail; T=.laiath/tasks/10-23-issue-1662; mkdir -p $T/fixtures || exit 1; for c in V09 V10 V11 V11b V12a V12 V13; do f=$(ls $T/runs/$c-2*.log 2>/dev/null | sort | tail -n 1); test -n \"$f\" || { echo \"NO_FIXTURE $c\"; exit 1; }; cp \"$f\" $T/fixtures/$c.server.log || exit 1; echo \"FIXTURE $c <- $f\"; python .laiath/scripts/validation_status.py replay $T $c --output $T/fixtures/$c.server.log || exit 1; done"}
+    pass: "for each of the 7 GPU cases the newest recorded run artifact exists and is copied to fixtures/<case>.server.log, and its REPLAY line is matched=m/m (every evidence pattern of that case matches the real log)"
+    evidence_required:
+      - {pattern: "REPLAY V09 matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V09 evidence_required pattern matches fixtures/V09.server.log (cmd_replay missing == [])"}
+      - {pattern: "REPLAY V10 matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V10 evidence_required pattern matches fixtures/V10.server.log"}
+      - {pattern: "REPLAY V11 matched=(\\d+)/\\1 ", why: "live proof patterns match a real log: prints matched=m/m only when every V11 pattern matches fixtures/V11.server.log"}
+      - {pattern: "REPLAY V11b matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V11b pattern matches fixtures/V11b.server.log"}
+      - {pattern: "REPLAY V12a matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V12a pattern matches fixtures/V12a.server.log"}
+      - {pattern: "REPLAY V12 matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V12 pattern matches fixtures/V12.server.log"}
+      - {pattern: "REPLAY V13 matched=(\\d+)/\\1 ", why: "prints matched=m/m only when every V13 pattern matches fixtures/V13.server.log"}
+    baseline: "n/a (new)"
+    acs: [AC2]
+
+  - id: V05
+    title: "feature doc sections + feature-registry row dgpu-smoe-host-tier-cpu-compute"
+    provenance: {pool: new, pid: "new/harness/unit/issue1662-docs", anchors: []}
+    new: true
+    prompt_source: "n/a — doc check"
+    tier: full
+    est_min: 1
+    machine: local
+    wp: [WP6]
+    required_by: [R10]
+    lands_at: none
+    landing_reason: "one-off acceptance check of the doc and registry row this task lands"
+    deps: ["docs/features/feature-registry.yaml", "docs/features/dgpu-smoe-host-tier-cpu-compute.md"]
+    run: {cmd: "python -c \"import yaml,re,sys; t=open('docs/features/feature-registry.yaml').read(); yaml.safe_load(t); d=open('docs/features/dgpu-smoe-host-tier-cpu-compute.md').read(); ok=('dgpu-smoe-host-tier-cpu-compute' in t) and all(re.search(h,d,re.I) for h in ['knob','polic','rung table','known gap']); print('DOCS_OK' if ok else 'DOCS_MISSING'); sys.exit(0 if ok else 1)\""}
+    pass: "registry parses, row present, doc has knobs/policy/rung table/known gaps"
+    evidence_required:
+      - {pattern: "DOCS_OK", why: "prints only when the row id is in the registry and all 4 doc sections match"}
+    baseline: "n/a (new)"
+    acs: [AC7]
+
+  # ------------------------------------------------------------------ GPU crate tests (B70)
+  - id: V06
+    title: "GPU kernel tests: selection matrix, GEMM skip, combine, 64B alignment, CPU math int8/f32 vs GPU, token invariance, pinned BW"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-kernels::moe_tier_ops_test+moe_cpu_experts_test+host_read_bw", anchors: ["workloads/tests_catalog.csv:109"]}
+    new: true
+    prompt_source: "n/a — synthetic SOA records built by the tests"
+    tier: full
+    est_min: 8
+    machine: gpu
+    wp: [WP-KD1, WP-KD2, WP1]
+    required_by: [R3, R4, R8]
+    lands_at: laiath/crates/laiath-kernels/tests/
+    enroll: ci
+    deps: ["laiath/crates/laiath-kernels/**"]
+    run: {cmd: "set -o pipefail; cd laiath && cargo test -p laiath-kernels --features sycl --release --test moe_tier_ops_test --test moe_cpu_experts_test --test host_read_bw -- --nocapture --test-threads=1 2>&1"}
+    pass: "exit 0; int8 rel_l2 <= 4e-2, f32 rel_l2 <= 5e-3 (asserted in the tests and printed)"
+    evidence_required:
+      - {pattern: "cpu_select_matrix \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D43 incl. staged slot outside the table range not CPU"}
+      - {pattern: "gemm_skip_null_entries_no_read \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D12"}
+      - {pattern: "combine_adds_cpu_rows \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D13"}
+      - {pattern: "export_buffers_64b_aligned \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D15"}
+      - {pattern: "export_combine_publish_order_stress \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "10000 windows: no host read of jobs/act sees a stamp older than hdr.seq; combine never reads res before the host publishes it"}
+      - {pattern: "int8_vs_gpu_rel_l2 \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D45"}
+      - {pattern: "f32_vs_gpu_rel_l2 \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D46"}
+      - {pattern: "one_token_x3_equals_three_calls \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D42"}
+      - {pattern: "q5k_record_shorter_than_slot \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "down dtype from layer (R-b)"}
+      - {pattern: "PREREQ_BW alloc=malloc_host pinned_gbps=", why: "D2 allocator + BW printed"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suites ran"}
+    baseline: "n/a (new)"
+    acs: [AC4, AC6]
+
+  - id: V07
+    title: "laiath-kernels whole sycl suite twice on the B70, results diffed"
+    provenance: {pool: catalog, pid: "ci/t1-unit/rust/laiath-kernels", anchors: ["workloads/tests_catalog.csv:109"]}
+    new: false
+    tier: full
+    est_min: 90
+    latency_reason: "R8 / AC5 / D47: cargo test -p laiath-kernels --features sycl (124 test targets, --release as CI build_kernel_ult.bat:89) must pass twice identically, single-threaded as CI run_kernel_ult.bat:96; release test-target build ~30-40 min on the B70 plus two suite runs (oscar_fused_perf_probe alone >5 min); run with validation_status --timeout 6900 inside a runner Bash timeout of 7200000 ms"
+    machine: gpu
+    deps: ["laiath/crates/laiath-kernels/**"]
+    run:
+      cmd: |-
+        set -o pipefail; cd laiath && mkdir -p target || exit 1; BASE_FAILS="target:gemma4_geglu_q4k_fused_test target:gpu_compute_verify target:gpu_gdn_batch_n_test target:gpu_gdn_verify_f32state_test target:moe_prefetch_overlap target:q8_0_aosparity_vecacc_test test:gemma4_geglu_q4k_fused_gemma_production_shape test:gemma4_geglu_q4k_fused_matches_cpu_reference test:q8_0_aosparity_vecacc_hoist_bit_identical_to_prehoist test:q8_0_aosparity_vecacc_m_self_consistent test:test_gpu_gdn_bf16_batch_n_equivalence test:test_gpu_gdn_verify_f32state_io_nosnap_and_replay test:test_gpu_q4_0_larger_matrix test:v12_b_engine"; for i in 1 2; do cargo test -p laiath-kernels --features sycl --release --no-fail-fast -- --test-threads=1 > target/v07-$i.log 2>&1; echo $? > target/v07-$i.rc; done; r1=$(cat target/v07-1.rc); r2=$(cat target/v07-2.rc); cat target/v07-1.log; for i in 1 2; do grep -oE 'test [A-Za-z0-9_:]+( - should panic)? \.\.\. ' target/v07-$i.log | sort > target/v07-$i.t; grep -E '^test result:' target/v07-$i.log | sed 's/; finished in .*//' > target/v07-$i.r; { grep -oE -- '-p laiath-kernels -.(lib|test [A-Za-z0-9_]+)' target/v07-$i.log | sed -E 's/^-p laiath-kernels -.//; s/^test /target:/; s/^lib$/target:lib/'; grep -oE '^---- [A-Za-z0-9_:]+ stdout ----' target/v07-$i.log | sed -E 's/^---- (.*) stdout ----$/test:\1/'; } | sort -u > target/v07-$i.f; done; echo "V07_RC r1=$r1 r2=$r2"; echo "V07_FAILED_TARGETS run1=[$(tr '\n' ' ' < target/v07-1.f)] run2=[$(tr '\n' ' ' < target/v07-2.f)]"; unexp=""; for t in $(cat target/v07-1.f); do case " $BASE_FAILS " in *" $t "*) ;; *) unexp="$unexp $t";; esac; done; echo "V07_BASE_ESCAPE base_fails=[$BASE_FAILS] unexpected=[$unexp]"; test "$r1" = "$r2" && cmp target/v07-1.t target/v07-2.t && cmp target/v07-1.r target/v07-2.r && cmp target/v07-1.f target/v07-2.f && test -z "$unexp" && { test "$r1" -eq 0 || test -s target/v07-1.f; } && echo IDENTICAL_RUNS
+    pass: "cargo test -p laiath-kernels --features sycl --release passes twice with identical results: r1 == r2; both runs exit 0, unless every failing token (target:<test target> from cargo's `-p laiath-kernels --test X`/`--lib` rerun lines, test:<name> from libtest `---- <name> stdout ----`) is in BASE_FAILS; BASE_FAILS holds exactly the 14 tokens of the V07_FAILED_TARGETS run1 line of the at-base log .laiath/tasks/10-23-issue-1662/runs/V07-20261023T160921Z.log:4986 (base 6debd240, validation-runs.jsonl record 50, at_base true), so any other failing token FAILs the case. A token enters BASE_FAILS only from the V07_FAILED_TARGETS line of a recorded `run V07 --at-base` log (plan.md §V07, key review def:V07); same sorted test names, same `test result:` lines (timing stripped) and same failing-token set in both runs (IDENTICAL_RUNS)"
+    evidence_required:
+      - {pattern: "IDENTICAL_RUNS", why: "prints only when r1 == r2 and (r1 == 0 or target/v07-1.f is non-empty) and target/v07-{1,2}.t (sorted test names), .r (`test result:` lines, `; finished in .*` stripped) and .f (failing tokens) are byte-equal and unexpected (tokens of v07-1.f not in BASE_FAILS) is empty; BASE_FAILS = the 14 tokens of runs/V07-20261023T160921Z.log:4986, so either both exit codes == 0 or every failing token is one of those 14"}
+      - {pattern: "V07_BASE_ESCAPE base_fails=\\[[^\\]]*\\] unexpected=\\[\\]", why: "decision echo, always printed; unexpected=[] only when every failing token of run 1 is in BASE_FAILS (the 14 at-base tokens of runs/V07-20261023T160921Z.log:4986)"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suites ran"}
+    baseline: "at-base on demand only: when a HEAD run prints a non-empty V07_FAILED_TARGETS, one `validation_status.py run <task> V07 --at-base` (6debd240) is the only proof that may put a token into BASE_FAILS (plan.md §V07)"
+    acs: [AC5]
+
+  - id: V07d
+    title: "default-config twin of V07: laiath-kernels sycl lib target, debug profile, default test threads, twice, results diffed"
+    provenance: {pool: catalog, pid: "ci/t1-unit/rust/laiath-kernels", anchors: ["workloads/tests_catalog.csv:109"]}
+    new: false
+    tier: full
+    est_min: 35
+    latency_reason: "R8 / AC5 / D47, default-config twin of V07 (plan.md §V07 twin): debug-profile sycl build of the laiath-kernels lib (the profile cargo test uses with no flag) plus two lib-test runs; the debug build is the cost (>30 min cold, incremental when target/debug from runs/V07-20261023T060226Z.log is still on the box)"
+    machine: gpu
+    deps: ["laiath/crates/laiath-kernels/**"]
+    run:
+      cmd: |-
+        set -o pipefail; cd laiath && mkdir -p target || exit 1; for i in 1 2; do cargo test -p laiath-kernels --features sycl --lib > target/v07d-$i.log 2>&1; echo $? > target/v07d-$i.rc; done; r1=$(cat target/v07d-1.rc); r2=$(cat target/v07d-2.rc); cat target/v07d-1.log; for i in 1 2; do grep -oE 'test [A-Za-z0-9_:]+( - should panic)? \.\.\. ' target/v07d-$i.log | sort > target/v07d-$i.t; grep -E '^test result:' target/v07d-$i.log | sed 's/; finished in .*//' > target/v07d-$i.r; done; echo "V07D_RC r1=$r1 r2=$r2"; test "$r1" = 0 && test "$r2" = 0 && cmp target/v07d-1.t target/v07d-2.t && cmp target/v07d-1.r target/v07d-2.r && echo V07D_IDENTICAL_RUNS
+    pass: "cargo test -p laiath-kernels --features sycl --lib in cargo's default config (debug profile, default test threads, fail-fast) passes twice with identical results: both exit codes 0, same sorted test names and same `test result:` lines (timing stripped) in both runs (V07D_IDENTICAL_RUNS)"
+    evidence_required:
+      - {pattern: "V07D_IDENTICAL_RUNS", why: "prints only when r1 == 0 and r2 == 0 and target/v07d-{1,2}.t (sorted test names) and .r (`test result:` lines, `; finished in .*` stripped) are byte-equal"}
+      - {pattern: "V07D_RC r1=0 r2=0", why: "decision echo, always printed; matches only when both cargo exit codes == 0"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suites ran"}
+    baseline: "n/a: default-config twin of V07, HEAD only (plan.md §V07 twin)"
+    acs: [AC5]
+
+  - id: V08
+    title: "engine-base sycl GPU tests: workers 1 vs 4 bit-equal, shadow counts injected mismatch, verify rows 3/6"
+    provenance: {pool: new, pid: "new/ci/t1-unit/rust/laiath-engine-base::moe_cpu_gpu@B70", anchors: []}
+    new: true
+    prompt_source: "n/a — synthetic records and activations"
+    tier: full
+    est_min: 8
+    machine: gpu
+    wp: [WP3a, WP3b, WP4]
+    required_by: [R5, R6, R8]
+    lands_at: laiath/crates/laiath-engine-base/src/
+    enroll: todo-nightly
+    todo: "needs a B70 CI stage running cargo test -p laiath-engine-base --features sycl --lib moe_cpu_gpu"
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**"]
+    run: {cmd: "set -o pipefail; cd laiath && LAIATH_TEST_GPU=1 cargo test -p laiath-engine-base --features sycl --release --lib moe_cpu_gpu -- --test-threads=1 2>&1"}
+    pass: "exit 0; tests panic (not skip) when LAIATH_TEST_GPU=1 and GPU init fails; slot-lifetime tests use an Abandoned-draining window (plan.md §C7)"
+    evidence_required:
+      - {pattern: "workers_1_vs_4_bit_equal \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D41"}
+      - {pattern: "shadow_counts_injected_mismatch \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D23"}
+      - {pattern: "verify_rows_3_and_6 \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D27"}
+      - {pattern: "verify_rows_12_two_sessions_bit_equal \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "fused 2-session verify rows 2x(K+1)=12 fit the grown window, workers 1 vs 4 equal (plan.md §C2)"}
+      - {pattern: "join_timeout_recomputes_on_gpu \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D24: timed-out layer accum equals the all-GPU reference, latched_off, next layer opens no window"}
+      - {pattern: "ineligible_layout_keeps_pcie \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D21: Q4_0 / other down dtype opens no window"}
+      - {pattern: "maintain_defers_while_window_draining \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D29: slot bytes unchanged until drain, deferred_cpu_window > 0"}
+      - {pattern: "seed_defers_while_window_draining \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D30"}
+      - {pattern: "prefill_unpin_waits_for_drain \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "D31"}
+      - {pattern: "window_query_under_pool_lock_no_deadlock \\.\\.\\. (?:ok|[^\\n]*\\n(?:(?!test )[^\\n]*\\n)*?ok)$", why: "reentrancy"}
+      - {pattern: "test result: ok\\. [1-9]", why: "suite ran"}
+    baseline: "n/a (new)"
+    acs: [AC6]
+
+  # ------------------------------------------------------------------ GPU E2E ladder (B70)
+  - id: V09
+    title: "canary: default config (subs on, subs off, prefetch on) -> CPU path off with init reason; table mode live; AVX-VNNI + GGUF sha echoed"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_live[canary]@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: canary
+    tier: smoke
+    est_min: 6
+    machine: gpu
+    wp: [WP-Va2]
+    required_by: [R7]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1662 on the B70; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/cpu_live.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh canary 2>&1"}
+    pass: "CANARY PASS: 3 default legs each print init enabled=false reason=gate_off and answer one 1K request (thinking off) with non-degenerate text; table mode on; a 4th leg (resident, no --ssd-moe-enable, LAIATH_MOE_CPU_EXPERTS=force) prints reason=no_table"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "COTENANT none", why: "no other GPU process on the card"}
+      - {pattern: "GGUF_SHA256=ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61", why: "B70 model bytes equal the analysed GGUF (R-e)"}
+      - {pattern: "CPU_FLAGS avxvnni=true", why: "ASSUMPTION: B70 host has AVX-VNNI; fallback prints false and init reason=no_avxvnni"}
+      - {pattern: "CANARY_LEG subs=off .*init_reason=gate_off", why: "D32/D38 with substitution off"}
+      - {pattern: "CANARY_LEG prefetch=on .*init_reason=gate_off", why: "D32/D38 with prefetch on"}
+      - {pattern: "CANARY_LEG force_resident .*init_reason=no_table", why: "D38: prints only when the leg's [moe_cpu] init line has enabled=false reason=no_table"}
+      - {pattern: "\\[moe_cpu\\] init enabled=false .*table_vram_slots=(?P<v>\\d+)", why: "N1 at fraction 0.6 reaches the CPU-path init",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "CANARY PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC5]
+
+  - id: V10
+    title: "cheap: the three prerequisites — pinned BW, host-read share per rung C/D x subs on/off, hand-off floor spin 0/1"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/prereq@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: cheap
+    after: [V09]
+    tier: smoke
+    est_min: 8
+    machine: gpu
+    wp: [WP-Va1, WP1]
+    required_by: [R2]
+    lands_at: none
+    landing_reason: "task-local prerequisite measurement for #1662 on the B70; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/tests/host_read_bw.rs", ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh prereq 2>&1"}
+    pass: "PREREQ PASS = BW, rung C shares (subs on/off), both floors and FAULTS clean always printed; each rung D leg prints its PREREQ_SHARE, or (only when the engine refused the pinned tier on the ttm term) the PREREQ_TTM pinned_total/ttm_limit line followed by PREREQ_LEG_NOT_RUN reason=helper_unset|helper_failed (scope A4, plan.md §C8 heavy-leg rule); any other missing leg is FAIL (presence, not payoff, scope A1); numbers go to the final summary (D5), rung D said plainly absent when not run"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "PREREQ_BW alloc=malloc_host pinned_gbps=\\S+ anon_gbps=\\S+ ratio=", why: "D2"}
+      - {pattern: "PREREQ_SHARE rung=C subs=on host_share=\\S+ decode_tps=[0-9.]+", why: "D3 rung C subs on, CPU path absent"}
+      - {pattern: "PREREQ_SHARE rung=C subs=off host_share=\\S+ decode_tps=[0-9.]+", why: "D3 rung C subs off, CPU path absent"}
+      - {pattern: "(?:PREREQ_SHARE rung=D subs=on host_share=\\S+ decode_tps=[0-9.]+|PREREQ_TTM leg=D_on pinned_total=\\d+ ttm_limit=\\d+ raise_pages=\\d+\\n(?:.*\\n)*?PREREQ_LEG_NOT_RUN leg=D_on reason=helper_(?:unset|failed))", why: "D3 rung D subs on, CPU path absent: the share line, or (A4, heavy leg) the not-run pair; PREREQ_TTM prints only when the leg's engine `[moe_tiers] host_budget` line has ok=0 and pinned_total + 1 GiB > ttm_limit (prereq.py raise_pages), NOT_RUN only after it when LAIATH_TTM_RAISE_CMD/RESTORE_CMD is unset or the raise exits non-zero"}
+      - {pattern: "(?:PREREQ_SHARE rung=D subs=off host_share=\\S+ decode_tps=[0-9.]+|PREREQ_TTM leg=D_off pinned_total=\\d+ ttm_limit=\\d+ raise_pages=\\d+\\n(?:.*\\n)*?PREREQ_LEG_NOT_RUN leg=D_off reason=helper_(?:unset|failed))", why: "D3 rung D subs off: same rule as D_on"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59: prints gpu=0 only when no leg's server log has a GPU fault / device-lost line and mem_gate=0 only when no memory-gate refusal line"}
+      - {pattern: "PREREQ_FLOOR spin=0 handoff_us_per_layer=\\S+ vs_breakeven_us=170", why: "D4 + D26 without busy wait"}
+      - {pattern: "PREREQ_FLOOR spin=1 handoff_us_per_layer=", why: "D26 with busy wait"}
+      - {pattern: "\\[moe_cpu\\] init enabled=false .*table_vram_slots=(?P<v>\\d+)", why: "first leg is rung C (fraction 0.6): N1 slots",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "PREREQ PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC1]
+
+  - id: V11
+    title: "live proof under serving traffic: force (shadow on) AR 1K/8K, MTP rows 3/6, 2 sessions on/off"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_live[live]@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K + workloads/perf-sweep/prompts.json#8K"
+    rung: cheap
+    after: [V10]
+    tier: smoke
+    est_min: 10
+    machine: gpu
+    wp: [WP-Va2, WP3a, WP3b, WP-KD1, WP-KD2]
+    required_by: [R4, R5, R6]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1662 on the B70; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "2", "--max-ctx", "10240", "--pool-blocks", "320"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1", LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_CPU_SHADOW_EVERY: "8"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 320, max_concurrent: 2}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/cpu_live.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh live 2>&1"}
+    pass: "LIVE PASS: windows>0, experts_cpu>0, join_timeouts=0, abandoned=0, shadow_checks>0, shadow_fail=0 in the force leg; MTP rows 3 and 6 windows counted; 2-session on and off outputs non-degenerate, no GPU fault; FAULTS clean (auto, CLI, prefetch and contention legs are V11b)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "\\[moe_cpu\\] init enabled=true mode=force .*table_vram_slots=(?P<v>\\d+)", why: "force leg on; N1 formula",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "\\[moe_cpu\\] stats windows=[1-9]\\d* experts_cpu=[1-9]\\d* join_timeouts=0 abandoned=0 shadow_checks=[1-9]\\d* shadow_fail=0", why: "D16/D22/D23/D56 production path under serving traffic"}
+      - {pattern: "LIVE_MTP rows=3 windows=[1-9]", why: "D27 verify K=2"}
+      - {pattern: "LIVE_MTP rows=6 windows=[1-9]", why: "D27 verify K=5"}
+      - {pattern: "LIVE_CONC on_ok=true off_ok=true gpu_faults=0", why: "D28"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59: prints gpu=0 only when no leg log has a GPU fault / device-lost line and mem_gate=0 only when no memory-gate refusal"}
+      - {pattern: "LIVE PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC2]
+
+  - id: V11b
+    title: "live extended: CLI f32 leg, prefetch leg, 2-session MTP K=5 window growth, auto high/low (natural trigger), contention off/on"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/cpu_live[live_ext]@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K + workloads/perf-sweep/prompts.json#8K"
+    rung: cheap
+    after: [V11]
+    tier: full
+    est_min: 14
+    latency_reason: "R4/R9: 6 server legs (CLI f32, prefetch, 2-session MTP K=5, auto high, auto low, contend) each need a model boot"
+    machine: gpu
+    wp: [WP-Va2, WP3a, WP4, WP5]
+    required_by: [R4, R6, R9]
+    lands_at: none
+    landing_reason: "task-local live acceptance driver for #1662 on the B70; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "2", "--max-ctx", "10240", "--pool-blocks", "320"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1", LAIATH_MOE_CPU_EXPERTS: "force", LAIATH_MOE_CPU_SHADOW_EVERY: "8"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 320, max_concurrent: 2}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/cpu_live.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh live_ext 2>&1"}
+    pass: "LIVE_EXT PASS: auto low leg (rung C subs on) decides off consistent with on_at/off_at; auto high leg (rung D subs off) decides on, or (only when the engine refused rung D's pinned tier on the ttm term) prints the LIVE_TTM pinned_total/ttm_limit line followed by LIVE_LEG_NOT_RUN reason=helper_unset|helper_failed (scope A4, plan.md §C8); CLI f32 and prefetch legs run windows with shadow_fail=0; 2-session MTP K=5 reaches rows_max=12 with no over-cap window; CONTEND off/on numbers printed at rung C with CPU experts in the on leg; FAULTS clean"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "\\[moe_cpu\\] init enabled=true mode=force .*table_vram_slots=(?P<v>\\d+)", why: "first leg is the CLI f32 leg at rung C (fraction 0.6): N1 slots",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "\\[moe_cpu\\] policy host_share=\\S+ on_at=\\S+ off_at=\\S+ window=64 decision=(on|off)", why: "D36 natural trigger: raw share and branch (auto leg, default shadow)"}
+      - {pattern: "(?:LIVE_AUTO leg=high host_share=\\S+ decision=on consistent=true|LIVE_TTM leg=auto_high pinned_total=\\d+ ttm_limit=\\d+ raise_pages=\\d+\\n(?:.*\\n)*?LIVE_LEG_NOT_RUN leg=auto_high reason=helper_(?:unset|failed))", why: "D36: rung D subs off leg; LIVE_AUTO prints decision=on only when the last policy line of the leg has decision=on and host_share >= on_at; LIVE_TTM prints only when the leg's engine `[moe_tiers] host_budget` line has ok=0 and pinned_total + 1 GiB > ttm_limit, NOT_RUN only after it when the helper env is unset or the raise exits non-zero (A4)"}
+      - {pattern: "LIVE_AUTO leg=low host_share=\\S+ decision=off consistent=true", why: "D36: rung C subs on leg; prints decision=off only when the last policy line of the leg has decision=off and host_share < on_at"}
+      - {pattern: "CONTEND rung=C decode_tps_off=[0-9.]+ decode_tps_on=[0-9.]+ deferred_cpu_window=\\d+ experts_cpu_on=[1-9]\\d*", why: "D60 + D29: same maintenance traffic with the path off then on at rung C subs off (fits the default ttm limit), both numbers printed; experts_cpu_on = stats experts_cpu of the contend_on leg, so the line prints a nonzero value only when CPU windows ran during that leg"}
+      - {pattern: "LIVE_CLI f32=true windows=[1-9]\\d* shadow_fail=0", why: "D35: prints only when the leg started with --moe-cpu-experts force --moe-cpu-f32 has init f32=true and stats windows > 0"}
+      - {pattern: "LIVE_PREFETCH stage_excluded=[1-9]\\d* shadow_fail=0", why: "D18: prefetch-on force leg; stats stage_excluded > 0 and no shadow mismatch"}
+      - {pattern: "LIVE_CONC_MTP sessions=2 k=5 rows_max=12 windows_over_cap=0", why: "plan.md §C2: two fused MTP K=5 sessions; prints rows_max from the stats line"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59: prints gpu=0 only when no leg log has a GPU fault / device-lost line and mem_gate=0 only when no memory-gate refusal"}
+      - {pattern: "LIVE_EXT PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC2]
+
+  - id: V12a
+    title: "scaled rung table: rung C, AR, 1K, subs on, off vs force, 3 reps"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/rung_table[scaled]@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K"
+    rung: scaled
+    scale_of: V12
+    after: [V11]
+    tier: full
+    est_min: 15
+    latency_reason: "R9 / D48: one rung-table point needs 2 server boots x 3 reps; shrinks V12 to one point"
+    machine: gpu
+    wp: [WP-Vb]
+    required_by: [R9]
+    lands_at: none
+    landing_reason: "task-local B70 measurement for #1662; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--no-mtp", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", ".laiath/tasks/10-23-issue-1662/scenarios/rung_table.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh rung_scaled 2>&1"}
+    pass: "RUNG PASS: the point is measured with no fault; its verdict (win/flat/flat-noisy/loss) is reported, not gated (D55)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "\\[moe_cpu\\] init enabled=\\S+ .*table_vram_slots=(?P<v>\\d+)", why: "rung C (fraction 0.6): N1 slots",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "RUNG_TABLE rung=C mode=AR ctx=1K subs=on tps_off=\\S+ tps_on=\\S+ ratio=\\S+ spread_off=\\S+ spread_on=\\S+ verdict=(win|flat|flat-noisy|loss)", why: "ratio with spreads and the pre-stated 5% rule"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59"}
+      - {pattern: "RUNG PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC3]
+
+  - id: V12
+    title: "full rung table: rungs C/D/65/75/85 x AR+MTP K=2 x 1K+8K x subs on/off, off vs force; heavy rungs via the box ttm helper"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/rung_table[full]@Q4_K_M-SSD-RUNGS", anchors: []}
+    new: true
+    prompt_source: "workloads/perf-sweep/prompts.json#1K + workloads/perf-sweep/prompts.json#8K"
+    rung: full
+    after: [V12a]
+    tier: full
+    est_min: 240
+    cost: heavy
+    latency_reason: "R9 / D48-D54: 5 rungs x 2 modes x 2 ctx x 2 subs x on/off x 3 reps is the acceptance table"
+    machine: gpu
+    wp: [WP-Vb]
+    required_by: [R9]
+    lands_at: none
+    landing_reason: "task-local B70 rung table for #1662; numbers land in the feature doc"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", ".laiath/tasks/10-23-issue-1662/scenarios/rung_table.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh rung_full 2>&1"}
+    pass: "RUNG PASS: rung C measured with no fault; every other rung measured with no fault, or (only when its first leg's engine `[moe_tiers] host_budget` line refused the pinned tier on the ttm term) RUNG_TTM pinned_total/ttm_limit then RUNG <r> NOT_RUN reason=helper_unset|helper_failed|mem_short (A4; heavy = engine refusal, plan.md §C8, not the driver's estimate); MemAvailable checked per heavy rung; verdicts reported, not gated, no claimed gain beyond the numbers (D55)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "MEMAVAIL_KB=\\d+", why: "memory discipline before heavy rungs"}
+      - {pattern: "\\[moe_cpu\\] init enabled=\\S+ .*table_vram_slots=(?P<v>\\d+)", why: "legs run rung C first (fraction 0.6), so the first init line is N1",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "RUNG_TABLE rung=C mode=MTP ctx=8K subs=off .*time_per_round_ms=", why: "D49/D51/D53 corner"}
+      - {pattern: "(?:RUNG_TABLE rung=D mode=AR ctx=8K subs=on .*verdict=|RUNG_TTM rung=D pinned_total=\\d+ ttm_limit=\\d+ raise_pages=\\d+\\n(?:.*\\n)*?RUNG D NOT_RUN reason=helper_(?:unset|failed))", why: "D48/D50-D52 second rung: the point, or (A4, heavy) the not-run pair; RUNG_TTM prints only when rung D's first leg's engine `[moe_tiers] host_budget` line has ok=0 and pinned_total + 1 GiB > ttm_limit, NOT_RUN reason=helper_* only after it when the helper env is unset or the raise exits non-zero"}
+      - {pattern: "(RUNG_HELPER raise=true restore=true|RUNG \\S+ NOT_RUN reason=)", why: "D54: prints raise=true restore=true only when LAIATH_TTM_RAISE_CMD and LAIATH_TTM_RESTORE_CMD both exited 0; unset -> NOT_RUN reason=helper_unset (A4)"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59"}
+      - {pattern: "RUNG PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC3, AC4]
+
+  - id: V13
+    title: "GSM8K 200: AR off vs AR force (int8), and AR vs MTP K=2 in the same CPU config, rung C"
+    provenance: {pool: new, pid: "new/suite/t3-e2e/scenarios/gsm8k@Q4_K_M-SSD-RUNG-C", anchors: []}
+    new: true
+    prompt_source: "new — no GSM8K items exist in the repo (workloads/prompts has none); fixture workloads/prompts/gsm8k-200.json"
+    rung: cheap
+    after: [V11]
+    tier: full
+    est_min: 150
+    cost: heavy
+    latency_reason: "R9 / D57-D58: 200 items x 3 legs greedy at offloaded decode speed"
+    machine: gpu
+    wp: [WP-Vb]
+    required_by: [R9]
+    lands_at: none
+    landing_reason: "task-local B70 quality check for #1662; not permanent CI coverage"
+    server:
+      profile: none
+      argv: ["--ssd-moe-enable", "--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "10240", "--pool-blocks", "160"]
+      env: {LAIATH_MOE_SSD_POOL_FRACTION: "0.6", LAIATH_FORCE_DISABLE_RADIX: "1"}
+      formula: {page_size: 64, max_ctx: 10240, pool_blocks: 160, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "workloads/prompts/gsm8k-200.json", ".laiath/tasks/10-23-issue-1662/scenarios/gsm8k.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh gsm8k 2>&1"}
+    pass: "GSM8K PASS: |acc_on-acc_off| <= 0.04 and sign test p >= 0.05; AR vs MTP |acc delta| <= 0.03 and discordant-pair sign test p >= 0.05, agreement report-only (plan.md §C8, §V13 AR-vs-MTP rule); thinking off per request; no GPU fault"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "GSM8K leg=ar_off acc=\\S+ n=200", why: "baseline leg complete"}
+      - {pattern: "\\[moe_cpu\\] init enabled=\\S+ .*table_vram_slots=(?P<v>\\d+)", why: "rung C (fraction 0.6): N1 slots",
+         expect: {value: 6144, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:171"}
+      - {pattern: "GSM8K_ONOFF delta=\\S+ discordant=\\d+ p=\\S+ ok=true", why: "prints ok=true only when |delta| <= 0.04 and p >= 0.05 (D57)"}
+      - {pattern: "GSM8K_ARMTP agree=\\S+ delta=\\S+ b=\\d+ c=\\d+ p=\\S+ ok=true", why: "prints ok=true only when abs(delta) <= 0.03 and p == sign_test_p(b, c) >= 0.05 (b = AR-only correct, c = MTP-only correct); agree is report-only and not in the condition (D58)"}
+      - {pattern: "FAULTS gpu=0 mem_gate=0", why: "D59"}
+      - {pattern: "GSM8K PASS", why: "driver verdict"}
+    baseline: "n/a (new)"
+    acs: [AC4]
+
+  # ------------------------------------------------------------------ perf sweep + back-compat vs base (default config)
+  - id: V14
+    title: "perf-sweep 1K (resident, CPU path off by default) vs base"
+    provenance: {pool: perf-sweep, pid: "suite/perf/e2e/test_perf_sweep.py::test_perf_sweep_bf16[1k]@Q4_K_M-RADIX-MTP-PERF",
+                 anchors: ["workloads/tests_catalog.csv:90", "workloads/tests_e2e/test_perf_sweep.py:817"]}
+    new: false
+    rung: cheap
+    after: [V09]
+    tier: full
+    est_min: 7
+    passes: 2
+    passes_reason: "perf: decode_tps timing varies run to run on the same code"
+    machine: gpu
+    server:
+      profile: Q4_K_M-RADIX-MTP-PERF
+      argv: ["--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "37888", "--kv-cache-dtype", "bf16"]
+      env: {}
+      formula: {page_size: 64, max_ctx: 37888, pool_blocks: 592, max_concurrent: 1}
+    wp: [WP-Vc]
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/run_case.sh", ".laiath/tasks/10-23-issue-1662/scenarios/perf_pytest.py", ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py", "workloads/tests_e2e/test_perf_sweep.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh perf 'test_perf_sweep_bf16[1k]' 2>&1"}
+    pass: "pytest PASS; decode_tps ratio HEAD/base >= 0.97 vs the saved base-commit run on the same B70 (one-sided 3% regression floor, plan.md §V14-V15 rule)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "PERF_RATIO decode_tps=\\S+ base=\\S+ ratio=[0-9.]+ tol_pct=(?P<v>[0-9.]+) rule=floor ok=true",
+         why: "D32 no decode regression vs base: prints ok=true only when (1 - decode_tps/base) * 100 <= tol_pct (ratio >= 0.97, one-sided; a faster head passes); expect pins tol_pct to the plan.md §C8 constant 3",
+         expect: {value: 3, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:170"}
+      - {pattern: "1 passed", why: "pytest case passed"}
+    baseline: "PASS@6debd240 (WP-V runner, run --at-base; 6debd240 = 715e8c82 + Cargo.lock only)"
+    acs: [AC5]
+
+  - id: V15
+    title: "perf-sweep 8K (resident, CPU path off by default) vs base"
+    provenance: {pool: perf-sweep, pid: "suite/perf/e2e/test_perf_sweep.py::test_perf_sweep_bf16[8k]@Q4_K_M-RADIX-MTP-PERF",
+                 anchors: ["workloads/tests_catalog.csv:93", "workloads/tests_e2e/test_perf_sweep.py:817"]}
+    new: false
+    rung: cheap
+    after: [V09]
+    tier: full
+    est_min: 8
+    passes: 2
+    passes_reason: "perf: decode_tps timing varies run to run on the same code"
+    machine: gpu
+    server:
+      profile: Q4_K_M-RADIX-MTP-PERF
+      argv: ["--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "37888", "--kv-cache-dtype", "bf16"]
+      env: {}
+      formula: {page_size: 64, max_ctx: 37888, pool_blocks: 592, max_concurrent: 1}
+    wp: [WP-Vc]
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/run_case.sh", ".laiath/tasks/10-23-issue-1662/scenarios/perf_pytest.py", ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py", "workloads/tests_e2e/test_perf_sweep.py"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh perf 'test_perf_sweep_bf16[8k]' 2>&1"}
+    pass: "pytest PASS; decode_tps ratio HEAD/base >= 0.97 vs the saved base-commit run on the same B70 (one-sided 3% regression floor, plan.md §V14-V15 rule)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed"}
+      - {pattern: "PERF_RATIO decode_tps=\\S+ base=\\S+ ratio=[0-9.]+ tol_pct=(?P<v>[0-9.]+) rule=floor ok=true",
+         why: "D32 no decode regression vs base: prints ok=true only when (1 - decode_tps/base) * 100 <= tol_pct (ratio >= 0.97, one-sided; a faster head passes); expect pins tol_pct to the plan.md §C8 constant 3",
+         expect: {value: 3, tol_pct: 0}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:170"}
+      - {pattern: "1 passed", why: "pytest case passed"}
+    baseline: "PASS@6debd240 (WP-V runner, run --at-base; 6debd240 = 715e8c82 + Cargo.lock only)"
+    acs: [AC5]
+
+  - id: V16
+    title: "WL-14 smoe-throughput (tiered + substitution, CPU path off by default): base and head interleaved in one run"
+    provenance: {pool: catalog, pid: "suite/t3-e2e/e2e/test_bench_wl.py::test_wl_14[smoe-throughput]@Q4_K_M-RADIX-MTP-SMOE",
+                 anchors: ["workloads/tests_catalog.csv:83"]}
+    new: false
+    rung: cheap
+    after: [V09]
+    tier: full
+    est_min: 18
+    passes: 2
+    passes_reason: "perf: m5 decode tps timing and near-tie greedy answers vary run to run on the same code"
+    latency_reason: "R7 / D32: tiered default-off no-op judged against the base exe in the same run: 3 base + 3 head WL-14 runs interleaved (~1.4 min each) plus 30 greedy GSM8K answers per side (~2.7 min each), plan.md §V16 rule"
+    machine: gpu
+    wp: [WP-Vb, WP-Vc, WP-Vf]
+    server:
+      profile: Q4_K_M-RADIX-MTP-SMOE
+      argv: ["--mtp-gguf", "/models/Qwen3.6-35B-A3B-GGUF/qwen3.6-35b-Q4_0-pure-MTP.gguf", "--max-concurrent", "1", "--max-ctx", "32768", "--ssd-moe-enable", "--ssd-pool-stats"]
+      env: {}
+      formula: {page_size: 64, max_ctx: 32768, pool_blocks: 512, max_concurrent: 1}
+    deps: ["laiath/crates/laiath-engine-base/**", "laiath/crates/laiath-kernels/**", "laiath/crates/laiath-api/**", ".laiath/tasks/10-23-issue-1662/scenarios/run_case.sh", ".laiath/tasks/10-23-issue-1662/scenarios/wl14_ab.py", ".laiath/tasks/10-23-issue-1662/scenarios/perf_pytest.py", ".laiath/tasks/10-23-issue-1662/scenarios/gsm8k.py", ".laiath/tasks/10-23-issue-1662/scenarios/prereq.py", ".laiath/tasks/10-23-issue-1662/scenarios/ensure_build.sh", "workloads/tests_e2e/test_bench_wl.py", "workloads/prompts/gsm8k-200.json"]
+    run: {cmd: "bash .laiath/tasks/10-23-issue-1662/scenarios/run_case.sh wl14 2>&1"}
+    pass: "WL14AB PASS: base exe from the 6debd240 base tree; 3 base + 3 head WL-14 runs interleaved, all pytest passed; ratio of medians of m5 decode tps head/base within 5%; every head run [moe_cpu] init reason=gate_off; DEFAULT_AGREE base and head in the same run: |acc_head-acc_base| <= 0.10 and sign test p >= 0.05, agreement report-only; summed FAULTS 0/0 (plan.md §C8, §V16 rule)"
+    evidence_required:
+      - {pattern: "^SERVER_ARGV ", why: "effective argv echoed (relayed child output)"}
+      - {pattern: "WL14AB_BASE sha=6debd240d58e97bedaee5ad43cf71ad1beadfc18 \\S+ ok=true", why: "prints ok=true only when git -C <base tree> rev-parse HEAD == 6debd240d58e97bedaee5ad43cf71ad1beadfc18 and REPO_ROOT=<base tree> ensure_build.sh rc == 0"}
+      - {pattern: "WL14AB_PYTEST passed=6 of=6", why: "prints passed=6 only when all 6 perf_pytest.py wl14 children exit 0 and each printed a PERF_AB line with m5_tps != na"}
+      - {pattern: "WL14AB_HEAD_INIT gate_off=3 of=3", why: "D32: prints gate_off=3 only when each of the 3 head children printed MOE_CPU_INIT role=head reason=gate_off"}
+      - {pattern: "PERF_RATIO decode_tps=\\S+ base=\\S+ ratio=(?P<v>[0-9.]+) tol_pct=5 metric=m5_aggregate reps=3/3 .*ok=true", why: "prints ok=true only when reps == 3/3 per side and abs(median(head m5_tps)/median(base m5_tps) - 1) <= 0.05",
+         expect: {value: 1.0, tol_pct: 5}, formula_ref: ".laiath/tasks/10-23-issue-1662/plan.md:170"}
+      - {pattern: "DEFAULT_AGREE n=30 agree=\\S+ delta=\\S+ b=\\d+ c=\\d+ p=\\S+ ok=true", why: "D32: prints ok=true only when abs(acc_head - acc_base) <= 0.10 and p == sign_test_p(b, c) >= 0.05 (b = base-only correct, c = head-only correct, both answer sets from this run); agree is report-only and not in the condition"}
+      - {pattern: "WL14AB_FAULTS gpu=0 mem_gate=0", why: "prints gpu=0 mem_gate=0 only when the FAULTS counts summed over all 8 child server logs are 0 and 0"}
+      - {pattern: "WL14AB PASS", why: "driver verdict: printed only when every line above is ok"}
+    baseline: "PASS@6debd240 (WP-V runner, run --at-base; 6debd240 = 715e8c82 + Cargo.lock only); at HEAD the base exe runs in the same invocation (plan.md §V16 rule)"
+    acs: [AC5]
+
+smoke:
+  rationale: >-
+    One cheap case per aspect: engine-base lib twice (V01), driver selftests and replays (V03, V04), the B70
+    ladder canary -> prerequisites -> live proof (V09, V10, V11). Perf, crate GPU suites, the rung table and
+    GSM8K are full-tier.
+  budget_min: 30
+  est_total_min: 30
+full:
+  est_total_min: 491
+fail_followup: "smoke fail -> debug (raw artifacts; its NEXT: decides) -> rerun --tier smoke; full fail -> debug -> run <id> -> run --stale --target, one full pass at the end (S-591 §8)"

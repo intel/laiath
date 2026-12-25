@@ -1,0 +1,6 @@
+{
+  "hf_model": "gemma-4-26B-A4B",
+  "model_key": "gemma4_26b",
+  "transformers_version": "5.5.4",
+  "generated_note": "deterministic; no timestamp"
+}

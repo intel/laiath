@@ -1,0 +1,17 @@
+=== sample 0 rc=1 dur=0.3s cmd='export LAIATH_CAPTURE=1; export LAIATH_DBG_AUTOINSTALL=0; d=$(mktemp -d) && trap \'rm -rf "$d"\' EXIT && base64 -d | tar -xz -C "$d" && "$(python3 -V >/dev/null 2>&1 && echo python3 || echo python)" "$d'
+
+
+
+'export' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���
+
+���������ļ���
+
+
+=== sample 1 rc=1 dur=0.3s cmd='export LAIATH_CAPTURE=1; export LAIATH_DBG_AUTOINSTALL=0; d=$(mktemp -d) && trap \'rm -rf "$d"\' EXIT && base64 -d | tar -xz -C "$d" && "$(python3 -V >/dev/null 2>&1 && echo python3 || echo python)" "$d'
+
+
+
+'export' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���
+
+���������ļ���
+

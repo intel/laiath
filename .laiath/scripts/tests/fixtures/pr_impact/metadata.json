@@ -1,0 +1,118 @@
+{
+ "packages": [
+  {
+   "name": "laiath-kernels",
+   "manifest_path": "@WT@/laiath/crates/laiath-kernels/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-core",
+   "manifest_path": "@WT@/laiath/crates/laiath-core/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-engine-abi",
+   "manifest_path": "@WT@/laiath/crates/laiath-engine-abi/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-sampling",
+   "manifest_path": "@WT@/laiath/crates/laiath-sampling/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-grammar",
+   "manifest_path": "@WT@/laiath/crates/laiath-grammar/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-engine-base",
+   "manifest_path": "@WT@/laiath/crates/laiath-engine-base/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "laiath-kernels",
+     "path": "@WT@/laiath/crates/laiath-kernels"
+    },
+    {
+     "name": "laiath-core",
+     "path": "@WT@/laiath/crates/laiath-core"
+    },
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-engine",
+   "manifest_path": "@WT@/laiath/crates/laiath-engine/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "laiath-engine-base",
+     "path": "@WT@/laiath/crates/laiath-engine-base"
+    },
+    {
+     "name": "laiath-sampling",
+     "path": "@WT@/laiath/crates/laiath-sampling"
+    },
+    {
+     "name": "laiath-grammar",
+     "path": "@WT@/laiath/crates/laiath-grammar"
+    },
+    {
+     "name": "laiath-engine-abi",
+     "path": "@WT@/laiath/crates/laiath-engine-abi"
+    },
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-api",
+   "manifest_path": "@WT@/laiath/crates/laiath-api/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "laiath-engine",
+     "path": "@WT@/laiath/crates/laiath-engine"
+    },
+    {
+     "name": "serde"
+    }
+   ]
+  },
+  {
+   "name": "laiath-testkit",
+   "manifest_path": "@WT@/laiath/crates/laiath-testkit/Cargo.toml",
+   "dependencies": [
+    {
+     "name": "laiath-core",
+     "path": "@WT@/laiath/crates/laiath-core"
+    },
+    {
+     "name": "serde"
+    }
+   ]
+  }
+ ],
+ "workspace_members": []
+}

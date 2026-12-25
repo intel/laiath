@@ -1,0 +1,8 @@
+---
+id: S-235
+name: "xe3-onednn-fp16-gemm"
+description: "name: xe3-onednn-fp16-gemm"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/onednn-fp16-gemm/SKILL.md"
+status: active
+---

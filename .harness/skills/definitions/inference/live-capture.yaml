@@ -1,0 +1,22 @@
+---
+id: S-595
+name: live-capture
+description: "Live-process evidence capture for a hung, crashing or device-lost LAIATH process (Linux and Windows). Use via proc_snapshot.py when a validation case times out, the server hangs, aborts or reports DEVICE_LOST, BEFORE the process is killed: all-thread stack samples grouped and classified spinning / blocked / GPU-wait, crash backtraces, Windows user-mode dump plus TDR correlation, Linux xe devcoredump plus fdinfo GPU-spin check. Raw artifacts are saved for the debug agent. Do not attach for timing races, external host processes or criterion/numerics failures."
+domain: inference
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "proc_snapshot.py"
+tags:
+  - debug
+  - hang
+  - crash
+  - tdr
+  - devcoredump
+  - live-capture
+status: active
+source: "skills/debug/live_capture/SKILL.md"
+---

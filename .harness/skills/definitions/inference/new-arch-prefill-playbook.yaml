@@ -1,0 +1,23 @@
+---
+id: S-611
+name: "laiath-new-arch-prefill-playbook"
+description: "Prefill on a decode-born engine for a new architecture with mixed formats and new ops (mHC, PLE, GDN, QSA, MTP): structural audit before kernels, chunk size by kernel m limits, op/format inventory, ranking by remaining e2e ms, reuse levels then KO; Qwen4-35B-A3B 1155 -> 265 ms timeline"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-engine-base/src/model/forward/*.rs"
+    - "laiath/crates/laiath-engine-base/src/model/layers/*.rs"
+  write: []
+prerequisites:
+  knowledge:
+    - "skills/pipeline/laiath-kernel-reuse-levels.md"
+    - "skills/optimization/trace_skill/host_trace_BKM.md"
+  tools:
+    - "vtune-lite (skills/profiling/vtune-lite-setup-and-usage.md)"
+tags:
+  - prefill
+  - performance
+  - new-architecture
+  - qwen4
+status: active
+source: "skills/pipeline/laiath-new-arch-prefill-playbook.md"

@@ -1,0 +1,11 @@
+<task-notification>
+<task-id>a3cf0285bd86574cd</task-id>
+<tool-use-id>toolu_01MbkfPaozqqoJtGrK2wUj1o</tool-use-id>
+<output-file>/tmp/claude-1000/-mnt-noah-home-frameworks-ai-laiath/fixture-session/tasks/a3cf0285bd86574cd.output</output-file>
+<status>completed</status>
+<summary>Agent "Verify slice C2 vs HEAD" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>The subagent ended without delivering a report through SubagentHandback, so no report was delivered. Its unsent text is not shown. Send the agent a message (SendMessage) to ask it to deliver its report.
+</result>
+<usage><subagent_tokens>139711</subagent_tokens><tool_uses>70</tool_uses><duration_ms>296281</duration_ms></usage>
+</task-notification>

@@ -1,0 +1,27 @@
+---
+id: S-519
+name: "task-force"
+description: "Multi-agent breakthrough session — research / brainstorm / debug formations with parallel subagents + red-team + synthesizer"
+domain: commands
+scope:
+  read:
+    - ".laiath/tasks/**/*.md"
+    - "**/*.md"
+    - "**/*.rs"
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "Agent Teams (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1)"
+tags:
+  - "commands"
+  - "multi-agent"
+  - "research"
+  - "brainstorm"
+  - "debug"
+  - "red-team"
+status: active
+source: ".claude/commands/laiath/task-force.md"
+---

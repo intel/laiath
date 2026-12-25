@@ -1,0 +1,40 @@
+{
+  "gguf_derived_count": 0,
+  "divergences": [
+    {
+      "s": "บันดาล",
+      "hf_ids": [
+        34947,
+        64020,
+        154835
+      ],
+      "reason": "LAIATH-vs-HF encode divergence confirmed NOT derivable from the GGUF: a from-scratch reference BPE walker applied directly to the raw tokenizer.ggml.merges rank table (no LAIATH Rust code involved) reproduces the exact same single-token merge LAIATH produces, so the GGUF merges list itself (as packaged by the Q4_K_M quantizer) does not encode the split HF tokenizers reaches via its from-vocab BPE trainer state. This is the known class of GGUF-merges-list-vs-HF-tokenizers divergence (orphan vocab entries reachable by decode but not by greedy from-scratch BPE merge), not a LAIATH bpe_merge bug -- see fixtures_sources.md for the verification command and laiath-model/src/tokenizer.rs bpe_merge (unaffected)."
+    },
+    {
+      "s": "ছু",
+      "hf_ids": [
+        149184,
+        148611
+      ],
+      "reason": "LAIATH-vs-HF encode divergence confirmed NOT derivable from the GGUF: a from-scratch reference BPE walker applied directly to the raw tokenizer.ggml.merges rank table (no LAIATH Rust code involved) reproduces the exact same single-token merge LAIATH produces, so the GGUF merges list itself (as packaged by the Q4_K_M quantizer) does not encode the split HF tokenizers reaches via its from-vocab BPE trainer state. This is the known class of GGUF-merges-list-vs-HF-tokenizers divergence (orphan vocab entries reachable by decode but not by greedy from-scratch BPE merge), not a LAIATH bpe_merge bug -- see fixtures_sources.md for the verification command and laiath-model/src/tokenizer.rs bpe_merge (unaffected)."
+    },
+    {
+      "s": "ไม่รู้",
+      "hf_ids": [
+        83063,
+        18064,
+        21596,
+        148438
+      ],
+      "reason": "LAIATH-vs-HF encode divergence confirmed NOT derivable from the GGUF: a from-scratch reference BPE walker applied directly to the raw tokenizer.ggml.merges rank table (no LAIATH Rust code involved) reproduces the exact same single-token merge LAIATH produces, so the GGUF merges list itself (as packaged by the Q4_K_M quantizer) does not encode the split HF tokenizers reaches via its from-vocab BPE trainer state. This is the known class of GGUF-merges-list-vs-HF-tokenizers divergence (orphan vocab entries reachable by decode but not by greedy from-scratch BPE merge), not a LAIATH bpe_merge bug -- see fixtures_sources.md for the verification command and laiath-model/src/tokenizer.rs bpe_merge (unaffected)."
+    },
+    {
+      "s": " กรัม",
+      "hf_ids": [
+        149597,
+        153757
+      ],
+      "reason": "LAIATH-vs-HF encode divergence confirmed NOT derivable from the GGUF: a from-scratch reference BPE walker applied directly to the raw tokenizer.ggml.merges rank table (no LAIATH Rust code involved) reproduces the exact same single-token merge LAIATH produces, so the GGUF merges list itself (as packaged by the Q4_K_M quantizer) does not encode the split HF tokenizers reaches via its from-vocab BPE trainer state. This is the known class of GGUF-merges-list-vs-HF-tokenizers divergence (orphan vocab entries reachable by decode but not by greedy from-scratch BPE merge), not a LAIATH bpe_merge bug -- see fixtures_sources.md for the verification command and laiath-model/src/tokenizer.rs bpe_merge (unaffected)."
+    }
+  ]
+}

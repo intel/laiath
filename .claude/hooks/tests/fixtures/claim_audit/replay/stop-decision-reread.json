@@ -1,0 +1,152 @@
+{
+ "caller": "main",
+ "expect": {
+  "carrier_unreadable": false,
+  "decision": "allow",
+  "kind": null,
+  "rows": [],
+  "skipped": 1
+ },
+ "ext": {},
+ "kind": "stop",
+ "ledger": [
+  {
+   "at": 10000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "text": "text of c1"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10001.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10002.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s0",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10003.0,
+   "claim_id": "c1",
+   "data": {
+    "finding": {
+     "cost": "S",
+     "impact": "part",
+     "scope": "core"
+    },
+    "prompt_ok": true,
+    "revision": 1,
+    "round": 1,
+    "seat": "s1",
+    "verdict": "REFUTE"
+   },
+   "kind": "verdict",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "main-stop",
+    "claims": [
+     "c1"
+    ]
+   },
+   "kind": "handed_to_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "state": "AWAITING_MAIN"
+   },
+   "kind": "hold_opened_main",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {},
+   "kind": "ladder_requested",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10600.0,
+   "claim_id": "c1",
+   "data": {
+    "cause": "notice",
+    "headless": false,
+    "n": 1,
+    "target": "main"
+   },
+   "kind": "main_block",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10601.0,
+   "claim_id": "c1",
+   "data": {
+    "accepted_risk": false,
+    "chosen": "fix-full",
+    "containment": "",
+    "downstream_type": null,
+    "forced": false,
+    "options": [
+     {
+      "cost": "S",
+      "income": "FULL",
+      "option": "fix-full",
+      "reversible": true,
+      "risk": "LOW"
+     }
+    ],
+    "rec_hash": "76f0304c38d20fef",
+    "revisit": "",
+    "winner": "fix-full"
+   },
+   "kind": "decision",
+   "owner": "s1:main"
+  },
+  {
+   "at": 10601.0,
+   "claim_id": "c1",
+   "data": {
+    "chosen": "fix-full"
+   },
+   "kind": "exec_block",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "stop-decision-reread",
+ "now": 10602.0,
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "done\n```claim-decisions\n{\"claim_followups\": [{\"claim_id\": \"c1\", \"options\": [{\"option\": \"fix-full\", \"risk\": \"LOW\", \"income\": \"FULL\", \"cost\": \"S\", \"reversible\": true}], \"chosen\": \"fix-full\"}]}\n```\n",
+  "session_id": "s1"
+ },
+ "tool": "Stop"
+}

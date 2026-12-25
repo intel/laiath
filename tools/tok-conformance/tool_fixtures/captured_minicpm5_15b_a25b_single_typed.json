@@ -1,0 +1,70 @@
+{
+  "key": "minicpm5_15b_a25b",
+  "scenario": "single_typed",
+  "model_sha256": "e950da92a7aff20874601fca42b1c4a0c2d788ac246bcfa88713d30ba4e5bcc3",
+  "gguf_file": "MiniCPM5-16a3-1113opd-it164-q3gud.gguf",
+  "captured_at": "2026-11-24T16:43:47.896048+00:00",
+  "engine_commit": "43d28427f3dd22f1e1b4042c4a12c061e2ea4a09+wt",
+  "url_model_id": "MiniCPM5-16a3-1113opd-it164-q3gud",
+  "prompt": "<|im_start|>system\n# Tools\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"f_all\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"metric\": {\"type\": \"boolean\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}, \"tags\": {\"type\": \"array\"}}, \"required\": [\"city\", \"days\", \"metric\", \"unit\", \"tags\"]}}}\n</tools>\n\nTool usage guidelines:\n- You may call zero or more functions. If no function calls are needed, just answer normally and do not include any <function ... </function>.\n- When calling a function, return an XML object within <function ... </function> using:\n<function name=\"function-name\"><param name=\"param-name\">param-value</param></function>\n- param-value may be multi-line. If it contains <, & or newline characters, wrap it in a CDATA block: <param name=\"param-name\"><![CDATA[...multi-line value...]]></param><|im_end|>\n<|im_start|>user\nCall f_all with city=Berlin, days=3, metric=true, unit=celsius, tags=[\"a\",\"b\"]. Reply with the call only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "prompt_note": "raw_prompt: the prompt field is the exact model input",
+  "request_path": "/v1/completions",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "f_all",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            },
+            "days": {
+              "type": "integer"
+            },
+            "metric": {
+              "type": "boolean"
+            },
+            "unit": {
+              "type": "string",
+              "enum": [
+                "celsius",
+                "fahrenheit"
+              ]
+            },
+            "tags": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "city",
+            "days",
+            "metric",
+            "unit",
+            "tags"
+          ]
+        }
+      }
+    }
+  ],
+  "raw_output": "<function name=\"f_all\"><param name=\"city\">Berlin</param><param name=\"days\">3</param><param name=\"metric\">True</param><param name=\"unit\">celsius</param><param name=\"tags\">['a', 'b']</param></function>",
+  "raw_full": "<function name=\"f_all\"><param name=\"city\">Berlin</param><param name=\"days\">3</param><param name=\"metric\">True</param><param name=\"unit\">celsius</param><param name=\"tags\">['a', 'b']</param></function>",
+  "expected_calls": [
+    {
+      "name": "f_all",
+      "arguments": {
+        "city": "Berlin",
+        "days": 3,
+        "metric": true,
+        "unit": "celsius",
+        "tags": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  ],
+  "expected_source": "pinned in prompt + python native-format parser",
+  "attempts": 1
+}

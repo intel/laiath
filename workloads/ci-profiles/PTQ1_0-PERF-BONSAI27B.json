@@ -1,0 +1,12 @@
+{
+  "_comment": "Ternary-Bonsai-2.5-27B (PTQ1_0, qwen35 dense) AR-only 4K/8K perf sweep. max-ctx=10240 covers 8000 input + 1024 output with headroom. per_wl_restart=true for cold-start isolation, matching Q4_K_M-PERF-QWEN38-27B.",
+  "server_args": "--no-mtp --max-concurrent 1 --max-ctx 10240 --pool-blocks 256 --kv-cache-dtype bf16",
+  "clear_kv_cache": true,
+  "per_wl_restart": true,
+  "model_dir": "Ternary-Bonsai-2.5-27B-GGUF",
+  "report_model": "bonsai27b",
+  "report_group": "AR",
+  "gguf": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+  "mtp_gguf": null,
+  "model_id": "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp"
+}

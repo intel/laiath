@@ -1,0 +1,62 @@
+{
+ "caller": "main",
+ "expect": {
+  "decision": "deny",
+  "kind": "registered",
+  "rows": [
+   [
+    "declared",
+    "c1",
+    "replay-session:main",
+    {
+     "text": "a new claim beside a free form id",
+     "evidence": [
+      "cmd:true"
+     ],
+     "claim_kind": "other",
+     "critical": false,
+     "irrev": false,
+     "downstream": "none",
+     "evidence_hash": {},
+     "label": "n",
+     "task": ""
+    },
+    1002.0
+   ]
+  ]
+ },
+ "kind": "registration",
+ "ledger": [
+  {
+   "claim_id": "plan-20261014T093334Z-1bd200b0",
+   "data": {
+    "claim_kind": "other",
+    "critical": false,
+    "downstream": "none",
+    "evidence": [
+     "cmd:true"
+    ],
+    "irrev": false,
+    "label": "ff",
+    "text": "free form id claim"
+   },
+   "kind": "declared",
+   "owner": "replay-session:main"
+  }
+ ],
+ "name": "free-id-mint-after-free-ids",
+ "payload": {
+  "cwd": "/work/laiath",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "replay-session",
+  "tool_input": {
+   "args": "[{\"label\": \"n\", \"claim\": \"a new claim beside a free form id\", \"claim_kind\": \"other\", \"criticality\": \"routine\", \"irreversible_downstream\": false, \"downstream_agent\": \"none\", \"evidence\": [\"cmd:true\"]}]",
+   "skill": "claim-audit"
+  },
+  "tool_name": "Skill",
+  "tool_use_id": "toolu_01",
+  "transcript_path": "/x/t.jsonl"
+ },
+ "tool": "Skill"
+}

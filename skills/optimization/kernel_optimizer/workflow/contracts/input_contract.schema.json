@@ -1,0 +1,434 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "input_contract.schema.json",
+  "title": "Input Contract — `meta` shape for the workflow's entry envelope",
+  "description": "Produced by the calling pipeline agent, consumed first by director_agent. Field groups `platform`/`precision`/`baseline`/`tolerance` implement this project's 'fix the input' design principle (platform, precision, baseline, tolerance). `io_buffers` and `baseline.kind=fallback_slow_path` support benchmark_agent's E2E bin-file data collection requirement.",
+  "type": "object",
+  "required": ["contract_version", "kernel", "platform", "precision", "baseline", "tolerance", "io_buffers", "pipeline"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": { "const": "1.0" },
+
+    "kernel": {
+      "type": "object",
+      "description": "Identity of the kernel (or ordered kernel combination, or one module of existing ops) to optimize. No new op types may appear here: every entry of `combination`, and every op a `stages` entry lists, must already exist in the pipeline. A module (e.g. an attention block or a whole decoder layer) is ONE `combination` entry plus `stages`; `fusion_scope` says how far the Design Loop may fuse inside it.",
+      "required": ["name", "combination"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "Human-readable identifier, e.g. 'qkv_gemm' or 'sdp_hd256+topk'." },
+        "op_kind": { "type": "string", "description": "Operator family, e.g. 'gemm', 'sdp', 'topk'. Optional if combination already disambiguates." },
+        "combination": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "Ordered list of kernel names to be called in sequence. A single-kernel case is a 1-element list. A module is a 1-element list naming the module (its parts go in `stages`), never one entry per op."
+        },
+        "mega": {
+          "type": "boolean",
+          "description": "true = the caller requires a megakernel (= monokernel, 'mono'): the whole module as a resident megakernel design of at most `max_kernels_per_call` (default 8) kernel launches per call per rank (a launch boundary costs a few microseconds, so a design may split the module where a latency-bound chain needs its own launch shape, e.g. a WG-specialized indexer front kernel plus a back-half kernel). Same requirement as `mono: true` and as `fusion_scope: \"mega\"` -- any of them turns it on: fusion_scope becomes 'mega' (verify counts the launches per call per rank over all queues, the driver rejects a candidate above the limit), the run is a megakernel run (MEGA_MODE: impl on the strongest model, design reads the megakernel skills), and kernel.stages (>= 2) + baseline.stage_chain (or no_chain_reason) are required. For exactly one launch set fusion_scope 'one_kernel' (or max_kernels_per_call 1). Contradicting it with fusion_scope 'free'/'keep_stages' is refused. Words in hints/task are never enforced -- set the field."
+        },
+        "mono": {
+          "type": "boolean",
+          "description": "Alias of `mega` (monokernel = megakernel): same effect, see `mega`."
+        },
+        "capture_safe": {
+          "type": "boolean",
+          "description": "true = the serving engine replays this kernel from a captured graph (XPU/CUDA graph, SYCL graph). Then nothing that changes per call may be a host-side kernel argument (epochs, tags, step counters, flag patterns live in device memory and the kernel advances them), the slot may not allocate or upload on the hot path, and correctness may not depend on the host calling it every step. design/impl follow it; verify_agent checks the slot source (verify_agent.md step 3c). The workflow does not replay graphs itself: capture ranges and metadata refresh between replays belong to the caller's integration."
+        },
+        "fusion_scope": {
+          "type": "string",
+          "enum": ["free", "mega", "one_kernel", "keep_stages"],
+          "description": "How far the Design Loop may fuse inside the declared interface (the interface itself -- inputs, outputs, integration_point -- is fixed in every mode). 'free' (default when absent) = design_agent decides how many kernels, from the stage-time breakdown and the skills. 'mega' (what kernel.mega / kernel.mono true mean) = a megakernel design of at most `max_kernels_per_call` (default 8) kernel launches per call per rank, all queues counted; verify_agent counts them and a candidate above the limit is not accepted. 'one_kernel' = the caller requires exactly ONE kernel submission per call (per rank under TP); verify_agent counts the launches and a candidate with more is not accepted. 'keep_stages' = keep the declared `stages` boundaries (one or more kernels per stage, no kernel spanning two stages). 'mega', 'one_kernel' and 'keep_stages' are caller requirements, not hints: put them here, not in `hints`/`task`."
+        },
+        "max_kernels_per_call": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Only with fusion_scope 'mega' (kernel.mega / kernel.mono true): the most kernel launches one call may submit per rank, summed over all queues (count_launches.py kernels_per_call_per_rank). Default 8 when absent; the maximum is 8. 1 = the same check as 'one_kernel'. director refuses it with any other fusion_scope."
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 2,
+          "description": "Required for a module (a contract whose op set spans more than one existing kernel: an attention block, an MLP/MoE block, a whole decoder layer). Ordered stages of the module as the pipeline runs it TODAY, one entry per existing kernel or tight group of ops. benchmark_agent times each stage of the baseline chain (perf.stages), design_agent decides fusion from that breakdown, and 'keep_stages' cuts at these boundaries.",
+          "items": {
+            "type": "object",
+            "required": ["name", "ops"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "Short stage name, e.g. 'qkv_proj', 'attn_decode', 'o_proj+residual', 'moe'." },
+              "ops": { "type": "string", "description": "The existing ops/kernels this stage covers, in pipeline terms (e.g. 'rmsnorm + fp8 qkv GEMV')." },
+              "baseline_symbol": { "type": "string", "description": "The existing kernel/function that implements this stage in the baseline chain (FFI symbol or 'module:attr'), when there is one." },
+              "allreduce_after": { "type": "boolean", "description": "Under platform.tp: the baseline runs a TP all-reduce after this stage." }
+            }
+          }
+        },
+        "serving_range": {
+          "type": "object",
+          "description": "Optional: the range serving uses per dynamic axis, e.g. {\"m\": [2, 20]} (min, max). benchmark_agent derives boundary cases from it (the edges plus the baseline's dispatch thresholds +-1, benchmark_agent.md 'Boundary cases'); verify runs them for designs that change the grid geometry.",
+          "additionalProperties": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }
+        },
+        "row_invariance": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional (user_discipline.md Rule 9, 'Row invariance instead of bit-equality'). Row r of the listed outputs must not depend on how many rows are in the call: across the focus and support cases, wherever the listed inputs share a byte-identical row prefix (dim 0), the candidate outputs must be byte-identical on that prefix (run_shape_cases.py --row-invariance). Use it for speculative-verify / multi-row kernels whose row count changes per call, together with the default tolerance against the reference (e.g. the m=1 kernel's output), instead of a bit-identical gate. Needs support_cases whose row-indexed inputs are row prefixes of the focus inputs.",
+          "required": ["inputs", "outputs"],
+          "properties": {
+            "inputs": { "type": "array", "items": { "type": "string" }, "description": "Row-indexed input names (dim 0 = row), e.g. ['x']." },
+            "outputs": { "type": "array", "items": { "type": "string" }, "description": "Row-indexed output names checked bitwise, e.g. ['out']." }
+          }
+        },
+        "shape_binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "With support_cases: which shape keys are run-time variables (dynamic) and which compile-time constants (static). Keys: a numeric kernel.axes key (e.g. 'context_len') or a bin dim '<name>[<d>]' (e.g. 'x[0]' = M of input x). Default: a key whose value differs between the focus and any case is dynamic, every other key static (constants ULT_AXIS_<KEY> / ULT_DIM_<NAME>_<d> in ult_config.h). 'static' lists a varying key that is a build configuration instead (one compiled variant per value, e.g. head_dim 128 vs 256); 'dynamic' lists a key that varies in serving although every declared case has the same value. workflow/tools/shape_case_meta.py resolves it.",
+          "properties": {
+            "dynamic": { "type": "array", "items": { "type": "string" } },
+            "static": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "axes": {
+          "type": "object",
+          "description": "Optional explicit compute axes for op_kinds whose FLOPs cannot be inferred from io_buffers shapes via infer_mnk's generic A/B/C-shape heuristic (e.g. paged/quantized attention-decode). Required when kernel.op_kind is one of roofline_calc.py's ATTENTION_DECODE_OP_KINDS or 'decoder_layer_decode'; ignored/optional otherwise.",
+          "additionalProperties": false,
+          "properties": {
+            "batch": { "type": "integer" },
+            "seq_q": { "type": "integer" },
+            "n_q_heads": { "type": "integer" },
+            "n_kv_heads": { "type": "integer" },
+            "head_dim": { "type": "integer" },
+            "context_len": { "type": "integer" },
+            "tokens_selected_per_query": { "type": "integer", "description": "For token-level sparse-gather SDP kernels (op_kind 'sdp', QSA/DSA family): the per-query selected-token budget (e.g. 2048 = 512 pooled 4-token blocks). Its presence switches roofline_calc.py to the sparse_gather_sdp hybrid model -- memory is priced from the SELECTED K/V streaming traffic (bytes = B*seq_q*tokens*n_kv_heads*head_dim*width*2), not the dense declared K/V bins; without it such a kernel silently gets a fictional ~40x-too-low floor (bug caught live 2026-08-27 on qsa_sparse_sdp_b70_v1). For op_kind 'decoder_layer_decode' with mixer 'sparse_attention': the KV positions ONE decode step reads per sequence (the union of the selected tokens / blocks, the local window and the sink tokens)." },
+            "is_causal": { "type": "boolean", "description": "For ATTENTION_DECODE_OP_KINDS only: whether the attention pattern is causal. Defaults to false (full/non-causal) when absent -- a causal kernel MUST set this true, or roofline_calc.py will price it against the full (non-causal) score-matrix FLOP count, inflating the compute floor by roughly 2x for the square seq_q==context_len case and silently understating real headroom." },
+            "mixer": { "type": "string", "enum": ["attention", "linear_attention", "sparse_attention"], "description": "For op_kind 'decoder_layer_decode': the layer's token mixer. 'sparse_attention' (top-k selected KV + an indexer: DSA / NSA / QSA / InfLLMv2): each step reads min(context_len, tokens_selected_per_query) positions x kv_bytes_per_pos, plus (once context_len > tokens_selected_per_query) context_len x indexer_bytes_per_pos for the indexer keys and the int32 index; requires tokens_selected_per_query. Declaring such a layer as 'attention' prices a dense KV read the kernel never does (director refuses it). 'attention' (default when n_kv_heads/head_dim/context_len are set): roofline_calc.py adds the KV-cache read, which grows with context_len. 'linear_attention' (GDN / gated delta net / any fixed-size recurrent state): the state is read once and written once per call and does NOT grow with context, so roofline_calc.py adds 2 x batch x recurrent_state_bytes and ignores context_len. Set it on every GDN layer: a GDN layer priced as attention gets a context-dependent KV term that does not exist." },
+            "kv_bytes_per_pos": { "type": "number", "description": "For mixer 'sparse_attention': KV bytes of one context position on one rank (K + V, all KV heads, scales included). Default n_kv_heads * head_dim * 2 * dtype width; give it for MLA / latent or quantized KV. A gathered position is priced at no less than one 64 B cache line." },
+            "indexer_bytes_per_pos": { "type": "number", "description": "For mixer 'sparse_attention': bytes the indexer reads per context position per decode step (its keys + scales; a compressed / pooled key amortized over the positions it covers). This term grows with context_len. Absent = 0 with a warning note (optimistic floor)." },
+            "indexer_heads": { "type": "integer", "description": "For mixer 'sparse_attention': indexer query heads, for the indexer FLOPs (2 x heads x head_dim x context_len per query). Optional." },
+            "indexer_head_dim": { "type": "integer", "description": "For mixer 'sparse_attention': indexer head dim. Optional." },
+            "mixer_bytes": { "type": "number", "description": "For op_kind 'decoder_layer_decode', any mixer: the per-call mixer byte count computed by the caller from the model (KV / state / indexer traffic, per rank). Replaces the mixer formula; roofline.json records mixer_bytes_source 'caller' and roofline_basis 'caller_override'. Prefer the structured sparse_attention fields; use this when the layer has traffic no formula models." },
+        "recurrent_state_bytes": { "type": "integer", "description": "For mixer 'linear_attention': bytes of ONE sequence's recurrent state on one rank (e.g. GDN conv state + ssm state). Absent = the sum of the in-place inputs (inputs an output names in inplace_of) divided by batch." },
+        "streamed_weight_bytes": { "type": "integer", "description": "For op_kind 'decoder_layer_decode' (a whole decoder layer at decode in one kernel): weight bytes ONE call streams -- dense weights + only the top_k routed experts + norms/scales, not the declared expert-pool bins. roofline_calc.py prices memory as this plus the mixer traffic: the KV-cache read (batch*context_len*n_kv_heads*head_dim*2*dtype width) for mixer 'attention', or 2 x batch x recurrent_state_bytes for mixer 'linear_attention' (GDN)." },
+            "active_weight_params": { "type": "integer", "description": "For op_kind 'decoder_layer_decode': weight elements touched per token (dense + top_k experts). FLOPs = 2*this*batch*seq_q + 4*batch*seq_q*n_q_heads*head_dim*context_len (sparse_attention: the selected positions instead of context_len, plus the indexer), priced on XVE (M=1)." }
+          }
+        }
+      }
+    },
+
+    "platform": {
+      "type": "object",
+      "description": "Input-contract field: 'platform'.",
+      "required": ["device", "backend"],
+      "additionalProperties": false,
+      "properties": {
+        "device": { "type": "string", "description": "The contract-declared target platform, e.g. 'Xe3-PTL 12XE' (Arc B390, PCI VEN_8086&DEV_B080), 'Xe2-BMG B70' (Arc Pro B70, PCI 8086:E223), 'Xe2-BMG B60' (PCI 8086:E210), 'Xe2-BMG B65' (Arc Pro B65, PCI 8086:E222), 'Xe2-LNL'. director_agent resolves the matching skills/HW/<platform>/ skill and refuses the contract if the declared platform does not match the device detected on the machine." },
+        "backend": { "type": "string", "enum": ["sycl-esimd", "sycl-tla", "sycl", "auto"], "description": "Which kernel backend to optimize. 'sycl' = plain SYCL (nd_range + sub_group + SLM, no ESIMD, no CUTLASS; the backend of the megakernel-decode / in-kernel-p2p-allreduce skills). 'auto' or absent (the default) resolves to 'sycl' for a megakernel run (kernel.mega / kernel.mono / fusion_scope 'one_kernel') and to 'sycl-esimd' otherwise. An explicit value is followed strictly (see optimization-strategy/SKILL.md's 'Backend selection' section) -- 'sycl-tla' is recommended only for dense GEMM / quantized small-M GEMV (skills/kernel/kernel-developing/kernel_specific_skills/sycl-tla-{dense-gemm,quantized-gemv}/), usable-if-requested elsewhere. 'sycl-tla' is Linux-only in this repo: on Windows it ALWAYS resolves to 'sycl-esimd' when absent/'auto', and an explicit 'sycl-tla' declaration on Windows is a director_agent refusal (see user_discipline.md Rule 10), never a silent downgrade." },
+        "gpu_ids": { "type": "string", "description": "Comma-separated device indices to run on, default '0'. Under `tp`, the TP ranks' devices in rank order (rank r = the r-th index); must list exactly tp.size indices." },
+        "tp": {
+          "type": "object",
+          "description": "Tensor parallelism across several GPUs of ONE host. Absent = one GPU (today's behaviour). Present = every io_buffers entry is per-rank (rank_paths) or replicated, the golden ULT is the multi-GPU variant (ult_framework_tp.cpp.template: one process per rank, cross-rank buffers through Level Zero IPC, as in serving), latency = wall time of one call on all ranks, and the roofline adds a comm term. See skills/kernel/kernel-developing/kernel_toolchain_skills/multi-gpu-tp-kernel-testing/SKILL.md.",
+          "required": ["size"],
+          "additionalProperties": false,
+          "properties": {
+            "size": { "type": "integer", "minimum": 2, "description": "Number of TP ranks (GPUs)." },
+            "comm": { "type": "string", "enum": ["any", "in_kernel_p2p", "separate_collective"], "description": "What a candidate may use for the TP reduction. 'any' (default) = design_agent chooses; 'in_kernel_p2p' = push writes into peer memory from inside the kernel (skills: in-kernel-p2p-allreduce); 'separate_collective' = the candidate keeps a separate all-reduce step between kernels (implemented inside the slot; the ULT has no oneCCL)." },
+            "allreduces_per_call": { "type": "integer", "minimum": 0, "description": "TP all-reduces one call of the baseline performs (e.g. 2 per decoder layer: after attention and after the MLP/MoE). Prices the roofline comm term." },
+            "allreduce_bytes": { "type": "integer", "minimum": 0, "description": "Bytes of ONE all-reduce message per rank (e.g. batch x hidden x 2 for fp16)." },
+            "comm_alpha_us": { "type": "number", "description": "Per-all-reduce fixed cost for the roofline comm term. Default 7 (measured median of a library all-reduce of a 4 KB message on 2x B70); the PCIe floor (2x one-way write latency, in-kernel-p2p-allreduce/assets/p2p_latency_probe.cpp) is the honest lower bound for an in-kernel all-reduce." },
+            "comm_bw_gbps": { "type": "number", "description": "All-reduce bus bandwidth for the roofline comm term. Default 21 (measured on 2x B70)." }
+          }
+        }
+      }
+    },
+
+    "precision": {
+      "type": "object",
+      "description": "Input-contract field: 'precision'.",
+      "required": ["dtype"],
+      "additionalProperties": false,
+      "properties": {
+        "dtype": { "type": "string", "description": "Primary compute/storage dtype, e.g. 'fp16', 'bf16', 'int4'." },
+        "accum_dtype": { "type": "string", "description": "Accumulation dtype if different, e.g. 'fp32'." }
+      }
+    },
+
+    "baseline": {
+      "type": "object",
+      "description": "Input-contract field: 'baseline'. Also carries benchmark_agent's requirement: reproduce the target kernel's func+perf, OR only its fallback/reference slow path if that is all that exists.",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["existing_kernel", "reference_impl", "fallback_slow_path"],
+          "description": "'existing_kernel' = an already-optimized kernel to beat (the >3% bar). 'reference_impl' = a correctness oracle with unknown perf. 'fallback_slow_path' = ONLY a slow/naive path exists; benchmark_agent must reproduce this path's own func+perf as the baseline. A module with baseline.start_kernel needs 'existing_kernel': the start kernel is the kernel to beat."
+        },
+        "source_path": { "type": "string", "description": "Filesystem path to the baseline source, if it exists on disk." },
+        "callable": { "type": ["string", "null"], "description": "'module:attr' resolvable callable for the baseline, or null if none." },
+        "stage_chain": {
+          "type": "object",
+          "description": "For a module (kernel.stages present): the chain of EXISTING kernels the pipeline runs today for this module, callable as one unit (e.g. the framework's own layer forward with its production kernels, graphs on). This is the perf yardstick: benchmark_agent measures it as one call and per stage. Required for a module whose baseline.kind is 'reference_impl' unless `no_chain_reason` is given -- an eager reference makes the speedup meaningless (one past run: eager 10.5 ms vs a 0.21 ms roofline).",
+          "required": ["callable"],
+          "additionalProperties": false,
+          "properties": {
+            "source_path": { "type": "string", "description": "Filesystem path of the chain's entry point." },
+            "callable": { "type": "string", "description": "'module:attr' (pytorch) or FFI symbol list (LAIATH) that runs the whole chain once on the contract's inputs." },
+            "launcher": { "type": "string", "description": "Under platform.tp with a multi-process baseline (e.g. torch.distributed + XCCL): the command that starts the ranks (e.g. 'torchrun --nproc-per-node 2 bench_chain.py'). benchmark_agent runs it as is." },
+            "description": { "type": "string" }
+          }
+        },
+        "ref_source": {
+          "type": "string",
+          "enum": ["upstream_reference", "stage_chain_dump"],
+          "description": "Where the frozen reference output (output_bins) comes from. 'upstream_reference' (default): the caller produced it with a reference implementation and it is frozen on entry (the historical rule). 'stage_chain_dump': the output_bins (and input_bins) are dumped from the production chain itself -- the pipeline's own layer forward at its hook point, real weights and KV, original quantization, each rank's actual tensors as rank_paths. ALLOWED ONLY for a megakernel / monokernel module (kernel.stages with fusion_scope 'one_kernel', or director's mega_candidate): a 100+-op layer has no practical hand-written reference, and a hand-written one drifts from production (one pilot re-quantized block FP8 as per-tensor). Because the reference is then the baseline itself, `ref_crosscheck` is required: a chain bug would otherwise count as correct. The caller should do the dump (it knows the hook point); benchmark_agent dumps it itself through stage_chain only when the output files are absent. Every output is dumped, in-place ones included (inplace_of); the dump runs with known-bad paths off (e.g. the oneCCL ARC all-reduce, CCL_..._ARC=0; eager or graphs off)."
+        },
+        "ref_crosscheck": {
+          "type": "object",
+          "description": "Required with ref_source 'stage_chain_dump': an INDEPENDENT reference (eager PyTorch math, not the chain's kernels or collectives) that recomputes the module, at least on a reduced case (fewer tokens / one card / smaller context), to prove the chain dump is right. benchmark_agent runs it and gates the chain's output against it (tolerance with margin for XCCL vs single-card summation order).",
+          "required": ["callable"],
+          "additionalProperties": false,
+          "properties": {
+            "source_path": { "type": "string" },
+            "callable": { "type": "string", "description": "'module:attr' computing every output of the module from the same inputs (unsharded, one device)." },
+            "scope": { "type": "string", "description": "What it covers: 'full' (the contract's shape) or the reduced case, e.g. 'batch 1, context 2048, one rank's shards gathered'." },
+            "tolerance": { "type": "object", "additionalProperties": false, "properties": { "metric": { "type": "string" }, "value": { "type": "number" } }, "description": "Gate for chain-vs-independent (default: the contract tolerance)." }
+          }
+        },
+        "no_chain_reason": { "type": "string", "description": "For a module without a stage_chain: why no existing chain exists (e.g. 'new model, the pipeline has no kernels for it yet'). Makes director_agent accept a reference_impl-only module; the run then reports speedups against the reference and says so." },
+        "start_kernel": {
+          "type": "object",
+          "description": "For a module run that CONTINUES from an already-optimized kernel (an existing mega / mono kernel, or the kernel an earlier KO run delivered): that kernel is the comparison object. benchmark_agent builds it into the golden ULT, gates it against the references and times it under the same convention as every candidate; its latency is the baseline latency, so target_speedup, partial_credit_speedup, the exhaust_budget_pick_best ranking and the reported speedup all refer to it, and node 0 is the start kernel. baseline.stage_chain stays the correctness oracle (chain_check / stage_chain_dump) and a second yardstick (speedup_over_chain). If it cannot run on this contract as is (e.g. a context-limit lift), the driver's first node ports it and that node's verified latency becomes the reference. No node faster than the start kernel => final_status 'no_gain_over_start' (nothing is integrated). Requires baseline.kind 'existing_kernel' and a module contract (kernel.stages); a single kernel puts its start source in baseline.source_path instead. Words in hints ('start FROM the existing mega kernel') are not enforced -- use this field (user_discipline.md Rule 13 item 9).",
+          "required": ["source_path"],
+          "additionalProperties": false,
+          "properties": {
+            "source_path": { "type": "string", "description": "The start kernel as a golden-ULT kernel slot (kernel_slot.cpp, the same slot interface as every candidate), e.g. an earlier run's MEMORY_DIR/nodes/<id>.cpp or an existing mega kernel wrapped as a slot." },
+            "needs_port": { "type": "boolean", "description": "true: the caller knows it does not run on this contract as is (benchmark_agent also decides this itself). The driver then forces node 1 to be the port." },
+            "port_notes": { "type": "string", "description": "What the port must change (e.g. 'lift the 64K context limit to 128K'). Passed to the port node's design and impl." },
+            "origin": { "type": "string", "description": "Where the kernel comes from (run id + node id, pipeline file, commit), for the report." }
+          }
+        }
+      }
+    },
+
+    "tolerance": {
+      "type": "object",
+      "description": "Input-contract field: 'tolerance'. Machine-checkable correctness gate used by director_agent and, later, verify_agent.",
+      "required": ["metric", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "metric": { "type": "string", "enum": ["max_rel_err", "max_abs_err", "cosine_sim", "default"], "description": "Comparison metric between candidate output and the frozen baseline/reference output. 'default' opts into the framework's standard lenient gate (gen_ult_config.py DEFAULT_TOLERANCE_GATES: elementwise abs-OR-rel pair, 3% quota, no outlier cap) -- the recommended choice per user_discipline Rule 9; a named metric gets its OWN strict single comparator verbatim." },
+        "value": { "type": "number", "description": "Threshold for `metric` (e.g. 0.01 for 1% max_rel_err, or 0.999 for cosine_sim)." },
+        "rtol": { "type": "number" },
+        "atol": { "type": "number" }
+      }
+    },
+
+    "io_buffers": {
+      "type": "object",
+      "description": "E2E data-collection buffers benchmark_agent uses to drive the kernel with real captured data, and against which it records the baseline's function+perf.",
+      "required": ["format", "input_bins", "output_bins"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": "bin", "description": "Buffers are raw flat binary files; shape/dtype are given per-entry below." },
+        "input_bins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "path", "shape", "dtype"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "path": { "type": "string" },
+              "shape": { "type": "array", "items": { "type": "integer" } },
+              "dtype": { "type": "string" },
+              "rank_paths": { "type": "array", "items": { "type": "string" }, "description": "Under platform.tp only: one file per rank (rank order), each this entry's per-rank `shape` -- e.g. a column-parallel weight shard. Absent = the buffer is replicated: every rank reads `path`. `path` stays required (rank 0's file when sharded)." },
+              "shard_axis": { "type": "integer", "description": "With rank_paths: the axis of the FULL tensor the shards split (rank order, equal parts), e.g. 1 for a row-parallel weight [N, K] split along K. Lets workflow/tools/check_tp_shards.py prove the shards reassemble to full_path." },
+              "full_path": { "type": "string", "description": "With rank_paths: the unsharded tensor the single-GPU reference was computed from. Required for the multi-card reference check (benchmark_agent.md 'TP reference path') when the reference output comes from an unsharded reference implementation." },
+              "production_strides": { "type": "array", "items": { "type": "integer" }, "description": "Element strides of this tensor as the pipeline holds it in production, when that differs from row-major contiguous for `shape` (e.g. a weight kept as a transposed view: shape [K,N] with strides [1,K]). The .bin is always written row-major in `shape` order; the kernel must read the production layout, so design/impl index by these strides and integration passes the production tensor without a copy. A stage_chain dump MUST record it for every non-contiguous tensor it saves: `.contiguous()` before saving silently changes the layout the kernel is built for, and integration then needs a persistent weight copy." },
+                "sweep": { "type": "boolean", "description": "false = the golden ULT allocates this input once and shares it across the cache-flush sweep copies (gen_ult_config.py does this by itself for inputs of >= 4 x L3). State false only for a buffer that is also cold in serving (an expert pool, a KV cache): a module then needs one copy of it on the card, not SWEEP copies. A shared input is NOT automatically cold: only the bytes one call reads count (touched_bytes_per_call); benchmark_agent makes that slice cold or the run needs sweep_justification." },
+                "touched_bytes_per_call": { "type": "integer", "minimum": 0, "description": "Optional, for a shared input: bytes ONE call actually reads from it (MoE: expert union x per-expert bytes; KV cache: positions read x bytes per position). Below 4 x L3 the slice stays partly cache-resident across calls unless the golden ULT rotates it (sweep_variants) or flushes L3 between calls; benchmark_agent computes it when absent (gen_ult_config.py --touched)." },
+                "sweep_variants": { "type": "object", "additionalProperties": false, "required": ["paths", "rotates"], "description": "Optional, for a small SWEPT input (routing ids, x, an expert / block base offset): alternative files of the same size; copy c of the golden ULT loads variant c % (len(paths)+1), so consecutive timed calls touch a different slice of the shared inputs named in rotates. Correctness always uses `path`. benchmark_agent may create them itself (gen_ult_config.py --variants).", "properties": { "paths": { "type": "array", "items": { "type": "string" } }, "rotates": { "type": "array", "items": { "type": "string" } } } },
+                "sweep_justification": { "type": "string", "description": "Optional, for a shared input whose touched slice stays warm in the golden ULT (below 4 x L3, not rotated, no L3 flush): why that is acceptable. Without it the driver rejects such a baseline (warm golden ULT = cache-inflated latencies)." }
+            }
+          }
+        },
+        "output_bins": {
+          "type": "array",
+          "description": "EVERY output of the operator or module, including in-place updates of inputs (`inplace_of`). The golden ULT gates every entry, each against its own reference with its own dtype and tolerance: a layer with two outputs (hidden, residual) and a KV-cache write declares three.",
+          "items": {
+            "type": "object",
+            "required": ["name", "path", "shape", "dtype"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "path": { "type": "string" },
+              "shape": { "type": "array", "items": { "type": "integer" } },
+              "dtype": { "type": "string" },
+              "rank_paths": { "type": "array", "items": { "type": "string" }, "description": "Under platform.tp only: one reference file per rank, when ranks legitimately hold different outputs (e.g. a column-parallel output shard). Absent = every rank's output must match `path` (the normal case after an all-reduce), and the golden ULT also requires the ranks' outputs to be byte-identical to each other." },
+              "inplace_of": { "type": "string", "description": "Name of the input_bins entry this output IS after one call: the operator updates that input in place (a KV-cache write at slot_mapping, an in-place residual add). `path` holds the input's full post-call state (same shape and dtype). The golden ULT passes the input's buffer for this output and gates its post-call state like any other output. Declare every side effect a module has on its inputs this way: an undeclared in-place write is never checked." },
+              "tolerance": { "type": "object", "additionalProperties": false, "properties": { "metric": { "type": "string" }, "value": { "type": "number" } }, "description": "Per-output tolerance override, same metrics as the top-level `tolerance` (e.g. exact for an index output). Absent = the contract's tolerance." }
+            }
+          }
+        }
+      }
+    },
+
+    "support_cases": {
+      "type": "array",
+      "description": "Other shapes the SAME kernel must serve besides the focus case (dynamic shapes: other M/N/K, other batch sizes, the serving upper bound such as context_len 512K). The top-level io_buffers and kernel.axes ARE the focus case: the Design Loop optimizes it, and target_speedup / roofline / partial credit / the final speedup all refer to it. Every support case must pass the same correctness gate as the focus (same tolerance, all outputs, all ranks) -- function is mandatory. Perf is loose: where benchmark could time the baseline at that shape, the candidate may be slower than it by at most 1.5x (slower but within = warning only, more = the node is not accepted); without a baseline only correctness is gated. Shapes: a DYNAMIC shape key (default: one whose value differs between the focus and a case) reaches the slot only at run time (ult_in_dim / ult_out_dim / ult_axis); a STATIC key is also a compile-time constant (ULT_AXIS_* / ULT_DIM_*); kernel.shape_binding overrides the default. ULT_IN_SIZES / ULT_OUT_SIZES are never read by the slot. Enforced by the driver: benchmark must report every case with its references and case ULT (and the baseline agreeing with them where it runs) or the run is rejected; verify must report support_check (workflow/tools/run_shape_cases.py). Absent or empty = focus only (unchanged behavior). Caller rules: workflow/user_discipline.md Rule 14.",
+      "items": {
+        "type": "object",
+        "required": ["name", "io_buffers"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "description": "Unique case name, e.g. 'ctx512k', 'm8'. 'focus' is reserved." },
+          "why": { "type": "string", "description": "Why serving needs this shape (upper bound, frequent bucket, ...)." },
+          "axes": {
+            "type": "object",
+            "description": "kernel.axes values that differ in this case (e.g. {\"context_len\": 524288}); merged key by key over kernel.axes."
+          },
+          "io_buffers": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Overlay on the focus io_buffers, matched by name (workflow/tools/shape_case_meta.py resolves it). input_bins: list only the inputs whose shape or file differs (an omitted input reuses the focus file, e.g. weights). output_bins: list EVERY output with this case's reference file. Names, order, dtypes, inplace_of, sweep and tolerance come from the focus.",
+            "properties": {
+              "input_bins": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": { "type": "string", "description": "Name of a focus io_buffers entry (same list)." },
+                    "shape": {
+                      "type": "array",
+                      "items": { "type": "integer" },
+                      "description": "This case's shape (same rank as the focus entry; per rank under platform.tp)."
+                    },
+                    "dtype": { "type": "string", "description": "Optional; must equal the focus entry's dtype." },
+                    "path": { "type": "string", "description": "This case's file. Required when the shape differs from the focus entry." },
+                    "rank_paths": { "type": "array", "items": {"type": "string"}, "description": "Under platform.tp: this case's per-rank files." },
+                    "production_strides": { "type": "array", "items": {"type": "integer"} }
+                  }
+                }
+              },
+              "output_bins": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": { "type": "string", "description": "Name of a focus io_buffers entry (same list)." },
+                    "shape": {
+                      "type": "array",
+                      "items": { "type": "integer" },
+                      "description": "This case's shape (same rank as the focus entry; per rank under platform.tp)."
+                    },
+                    "dtype": { "type": "string", "description": "Optional; must equal the focus entry's dtype." },
+                    "path": { "type": "string", "description": "This case's file. Required when the shape differs from the focus entry." },
+                    "rank_paths": { "type": "array", "items": {"type": "string"}, "description": "Under platform.tp: this case's per-rank files." },
+                    "production_strides": { "type": "array", "items": {"type": "integer"} }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "description": "Which target inference pipeline this kernel serves. Only benchmark_agent and integration_agent are allowed to read the fields beyond `type`/`integration_point` (see workflow/pipeline/).",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["LAIATH", "flashinfer_bench", "pytorch"], "description": "Supported pipelines. 'pytorch' = standalone PyTorch-XPU pilot (paths: kernel_package + python_env, optionally harness_repo); role files define its procedure." },
+        "integration_point": { "type": "string", "description": "Opaque-to-everyone-but-integration_agent pointer into the pipeline (e.g. a module path or op-registration name)." },
+        "paths": {
+          "type": "object",
+          "description": "Machine/user-specific filesystem paths for the target pipeline's trees. THE source of truth for pipeline paths: integration_agent and the pipeline knowledge docs read these, and MUST NOT fall back to any hardcoded or assumed location. The caller supplies the paths for the pipeline they actually have on disk. Required for the pipeline type you declare (director_agent refuses a pipeline type whose paths are absent), so a contract that names a pipeline without its trees is invalid by construction.",
+          "additionalProperties": false,
+          "properties": {
+            "flashinfer_bench_repo": { "type": "string", "description": "Absolute path to the flashinfer-bench repo (measurement harness — read/call, never edit). Required when type == 'flashinfer_bench'." },
+            "kernel_package": { "type": "string", "description": "Absolute path to the standalone PyTorch-XPU kernel-package tree (csrc/, lgrf_uni/, build.bat — the flashinfer_bench pipeline's own deliverable tree, where integration_agent writes and git-commits). Required when type == 'flashinfer_bench' or 'pytorch'." },
+            "laiath_root": { "type": "string", "description": "Absolute path to the LAIATH Cargo workspace directory, the folder that holds `Cargo.toml`, `crates/` and `target/` (in the LAIATH repo this is `<repo>/laiath`, not the repo root). Required when type == 'LAIATH'. Explicitly NOT assumed from any directory convention — the caller names the exact tree (this box has many LAIATH copies; only the one the caller owns is correct)." },
+            "python_env": { "type": "string", "description": "Absolute path to the python environment (site-packages with torch-XPU) that runs the target pipeline. Required when type == 'pytorch'." },
+            "harness_repo": { "type": "string", "description": "Absolute path to the measurement harness repo used by the pytorch pilot flow (e.g. flashinfer-bench checkout). Required when type == 'pytorch' and the harness is repo-based." }
+          }
+        },
+        "cold_bench": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional: the pipeline's own isolated, cold-input micro-benchmark of this kernel (e.g. a LAIATH bench binary that times the production kernel on cold inputs). integration_agent uses it for the in-tree A/B after every new best node (integration_agent.md 'In-tree A/B mode'); absent = integration_agent looks for one in the pipeline tree and reports bench_available=false when there is none.",
+          "properties": {
+            "command": { "type": "string", "description": "How to run it for one kernel variant (the candidate is selected by a feature / env switch or a rebuilt file)." },
+            "description": { "type": "string" }
+          }
+        }
+      }
+    },
+
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional caller clock advice (workflow/user_discipline.md Rule 12). A power-capped GPU does not run the real workload at the HW skill's locked clock: e.g. an unlocked Xe3 PTL iGPU runs a long compute-bound prefill at ~1.44 GHz under PL1 (65 W) and ~1.67 GHz under PL2, not 2.1 GHz. When the caller (LAIATH) measured that clock, director_agent locks to suggested_mhz instead of the skill clock and verify_agent grades every node against the measured-clock roofline. Absent = previous behaviour (lock to the skill clock; refuse when the lock fails).",
+      "properties": {
+        "suggested_mhz": { "type": "number", "description": "Clock to lock to and grade at: the base workload's steady-state median clock measured only inside the phase being optimized (e.g. prefill), under the power state named below." },
+        "power_state": { "type": "string", "enum": ["PL1", "PL2", "PL4", "thermal", "none", "mixed", "unknown"], "description": "Power state suggested_mhz was measured under (freq_sampler.py rule)." },
+        "os": { "type": "string", "enum": ["linux", "windows"] },
+        "clock_sensitive": { "type": "boolean", "description": "false = the caller classified the workload as memory-bound; the clock is recorded but not locked to suggested_mhz (director uses the skill clock)." },
+        "allow_unlocked": { "type": "boolean", "description": "true = when the lock cannot be taken (no root / no vendor tool), measure unlocked (freq_stable=false) instead of refusing. Every perf number then carries the clock sampled during its own timed loop." },
+        "source": { "type": "string", "description": "Who measured suggested_mhz, e.g. 'laiath-prefill-freq'." }
+      }
+    },
+
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hard design constraints the search must respect (verify_agent rejects a node that violates one).",
+      "properties": {
+        "no_persistent_weight_copy": { "type": "boolean", "description": "Default true when absent. A candidate must not keep a dequantized / re-laid-out copy of the weights alive across calls (e.g. a persistent bf16 cache of quantized weights). Dequantizing into a per-call staging scratch that is reused is allowed. verify_agent checks the device-memory delta of the candidate against the baseline and against the declared scratch." },
+        "max_scratch_bytes": { "type": "integer", "minimum": 0, "description": "Upper bound for extra per-call scratch the candidate may allocate (staging buffers); the memory-delta check uses it." }
+      }
+    },
+
+    "lite_mode": {
+      "type": "boolean",
+      "description": "Opt-in lite mode for simple kernels (workflow/user_discipline.md Rule 11); default off. When true AND budget.attempts is NOT set AND this is the run's first pass (not a resume): max budget 10 -> 2, impl_agent's internal attempt budget 40 -> 10, macro attempts cost 1x instead of 2x. An explicit budget.attempts turns it off; any resume runs in full mode. The driver strips this field before any agent sees the contract and excludes it from the resume fingerprint. 'Simple' = roofline_calc.py's lite_mode_fit.simple (one side of the roofline dominates by >= 100x); director_agent warns, never refuses, when a lite run targets a non-simple kernel."
+    },
+
+    "budget": {
+      "type": "object",
+      "description": "Attempt budget for the design/impl/verify tree-search loop. Cost per attempt varies (see docs/design-loop-tree-search.md) -- this is a float budget, not a plain attempt count.",
+      "additionalProperties": false,
+      "properties": {
+        "attempts": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "optimization_strategy": {
+      "type": "object",
+      "description": "Controls when the Design Loop stops. Absent entirely => defaults to {mode: 'stop_at_threshold', target_speedup: 1.1, partial_credit_speedup: 1.03}, i.e. today's original behavior.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["stop_at_threshold", "exhaust_budget_pick_best"],
+          "description": "'stop_at_threshold' = break as soon as one node clears target_speedup (original behavior). 'exhaust_budget_pick_best' = keep growing the search tree for the whole budget, then integrate whichever qualifying node has the highest speedup_over_original_baseline."
+        },
+        "target_speedup": { "type": "number", "description": "Minimum speedup_over_original_baseline for a node to be workflow_target_met/verified. Default 1.1." },
+        "partial_credit_speedup": { "type": "number", "description": "Minimum speedup_over_original_baseline to record as real (but non-qualifying) progress. Default 1.03." },
+        "require_profiler": { "type": "boolean", "description": "Default false. true = the run needs per-kernel counters: when director_agent's profiler probe (step 2.8, after sourcing oneAPI, real collections on a probe exe) finds profiler_level below full, the driver stops before the baseline with final_status 'stopped_profiler_unavailable' instead of spending the attempt budget. false = the run continues at the available level (full / stall_asm / none) and reports it: profiler_level, profiler_warnings and profiling_report_required in the final result, report.html banner." },
+        "in_tree_ab": { "type": "string", "enum": ["auto", "warn", "gate", "off"], "description": "Default 'auto' (= 'warn'): after verify accepts a NEW best node (at least partial_credit_speedup), integration_agent re-times it with the pipeline's own isolated cold bench (pipeline.cold_bench); a gain that does not reproduce (less than half of the golden-ULT gain) is recorded as a warning and the node stays accepted -- the pipeline's data (expert routing, cache state) may legitimately differ from the contract's, and KO reports the gain on the contract's data. 'gate' = un-accept a not-reproduced node and add a ledger entry. 'off' = never run it." },
+        "in_tree_ab_max_runs": { "type": "integer", "minimum": 0, "description": "At most this many in-tree A/B runs per pass (default 4; each costs about 5-10 minutes)." }
+      }
+    },
+
+    "hints": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Free-text HW/algorithmic guidance for design_agent/impl_agent only (e.g. 'this kernel is memory-bandwidth-bound', 'favor large row-aligned block reads', 'peak HW bandwidth is ~105 GB/s'). Never pipeline-specific -- design_agent/impl_agent stay pipeline-unaware regardless of what hints say."
+    },
+
+    "task": { "type": "string", "description": "Optional natural-language steer, e.g. 'focus on wrapper overhead'." }
+  }
+}

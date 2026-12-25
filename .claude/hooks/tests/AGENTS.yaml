@@ -1,0 +1,103 @@
+# AGENTS.yaml — governance file for `.claude/hooks/tests/AGENTS.md`
+#
+# Same-basename companion. Runtime readers never load this file; editors and
+# auditors load it before modifying or auditing the markdown.
+
+target:
+  path: .claude/hooks/tests/AGENTS.md
+  naming_convention: same-basename
+  role: >-
+    Directory gateway for the hook test suite: runner selectors, exit codes, manifest and budget rules.
+  reader: >-
+    Agents and engineers running, adding or fixing hook tests.
+  version: "1.0"
+  version_date: "2026-10-19"
+  changelog:
+    - version: "1.0"
+      date: "2026-10-19"
+      changes: >-
+        Initial brief with the scope-to-command table for running hook tests in parallel.
+  consumption:
+    readers: >-
+      Hot path: gate Triad, § 0 index, § 1..§ 4 bodies, §Z digest. The markdown terminates at §Z.
+    editors: >-
+      Load this YAML and the markdown fresh before editing; bump target.version and record the change in target.changelog.
+    auditors: >-
+      Run every audit below without sampling and emit [AUDIT: R-0N PASS/FAIL] per rule.
+  change_control:
+    requirement:
+      - reliable_reason
+      - user_permission
+    forbidden_reasons:
+      - cosmetic restyle or formatting churn
+      - unbudgeted gate bloat
+    changelog_policy: >-
+      Version and release notes live in target.version and target.changelog only; zero changelog rows in the markdown.
+
+rules_of_a_rule:
+  - id: R-01
+    statement: >-
+      Keep the four-layer layout (gate Triad, index, bodies, closing digest at EOF) with no changelog section in the markdown.
+    audit: >-
+      python3 -c "import re,sys; c=open('.claude/hooks/tests/AGENTS.md',encoding='utf-8').read(); sys.exit(0 if c.startswith('---') and not re.search(r'^#+\s*§V\b',c,re.M) and re.search(r'^## §Z — Closing Gate Digest',c,re.M) else 1)"
+  - id: R-02
+    statement: >-
+      Exactly one opening Critical-Gate Core and one verbatim restatement in §Z.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/tests/AGENTS.md',encoding='utf-8') if x.startswith('> **CRITICAL-GATE')]; sys.exit(0 if len(l)==2 and l[0]==l[1] else 1)"
+  - id: R-03
+    statement: >-
+      The Core is at most 40 words.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/tests/AGENTS.md',encoding='utf-8') if x.startswith('> **CRITICAL-GATE')]; sys.exit(0 if len(l[0].split())<=40 else 1)"
+  - id: R-04
+    statement: >-
+      The Verification Annex is at most 80 words and appears only at Layer 1.
+    audit: >-
+      python3 -c "import sys; l=[x.strip('> \n') for x in open('.claude/hooks/tests/AGENTS.md',encoding='utf-8') if x.startswith('> **Verification Annex')]; sys.exit(0 if len(l)==1 and len(l[0].split())<=80 else 1)"
+  - id: R-05
+    statement: >-
+      Every command in the scope table is run from the repository root and names a real runner flag; no file paths into other repositories.
+    audit: >-
+      python3 .claude/hooks/tests/run_tests.py --list
+  - id: R-06
+    statement: >-
+      Combined gate lines (opening Triad and §Z digest) stay at or under 15% of the file.
+    audit: >-
+      python3 -c "import sys; L=open('.claude/hooks/tests/AGENTS.md',encoding='utf-8').readlines(); g=sum(1 for x in L if x.startswith(('> [!IMPORTANT]','> [!NOTE]','> **'))); sys.exit(0 if g/len(L)<=0.15 else 1)"
+  - id: R-07
+    statement: >-
+      No HTML comments; frontmatter starts on line 1.
+    audit: >-
+      grep -c '<!--' .claude/hooks/tests/AGENTS.md must print 0, and line 1 must be ---.
+  - id: R-08
+    statement: >-
+      No file URIs and no absolute filesystem paths; internal links are relative.
+    audit: >-
+      grep -nE 'file:///|/home/' .claude/hooks/tests/AGENTS.md must match nothing.
+
+checklists:
+  pre_edit:
+    - R-01: Load this YAML and .claude/hooks/tests/AGENTS.md fresh.
+    - R-03: Keep Core <= 40 words and Annex <= 80 words.
+    - R-02: Keep the §Z digest identical to the opening Core.
+    - R-05: When the runner flags or exit codes change, update the scope table.
+    - change_control: Obtain user permission before changing normative rules.
+  post_edit:
+    - R-01..R-04: Run the audits above.
+    - R-05: Execute each command in the scope table once (use --list for a dry check).
+    - R-06: Verify gate ratio <= 15%.
+    - R-07: Verify no HTML comments and frontmatter on line 1.
+    - R-08: Verify no file URIs or absolute paths.
+    - change_control: Bump target.version and add a target.changelog entry.
+
+cluster_manifest:
+  - id: CLUSTER-01
+    name: Scoped Parallel Test Run Invariant (P0)
+    layer_1_line: 9
+    layer_4_digest_line: 100
+    core_text: >-
+      CRITICAL-GATE — Scoped Parallel Test Run Invariant (P0). When running or adding hook tests in `.claude/hooks/tests/`, select by scope with `python3 .claude/hooks/tests/run_tests.py` flags (`--hook`, `--file`, `--changed`, `--since`) so files run in parallel; exit 3 means unstable source, not failure.
+    annex_line: 12
+    annex_text: >-
+      Verification Annex — Scoped Parallel Test Run Invariant. Satisfied state: the selected files exit 0 under the runner, every test file has exactly one `MANIFEST` entry (`covers`, `est_s`, `kind`) and passes the manifest drift guard, and no `xfail` marker is stale. Scope: all test files and runner infrastructure under `.claude/hooks/tests/`. Exceptions: none.

@@ -1,0 +1,3783 @@
+{
+ "ca56262d_cut": {
+  "agents": {
+   "MAIN": {
+    "aid": "MAIN",
+    "comp": 0,
+    "desc": "",
+    "kind": null,
+    "model": null,
+    "not_run": [],
+    "peak": 0,
+    "results": {},
+    "segments": [
+     [
+      1792219077.42,
+      null
+     ]
+    ],
+    "seq": [],
+    "subtask": null,
+    "t0": 1792217998.653,
+    "t1": 1792219077.42,
+    "tools": {},
+    "tu": {},
+    "turn_ended": false,
+    "type": "main",
+    "usage": {}
+   },
+   "abbcd2bdd2f3ae7fe": {
+    "aid": "abbcd2bdd2f3ae7fe",
+    "comp": 0,
+    "desc": "x",
+    "kind": null,
+    "model": null,
+    "not_run": [],
+    "peak": 0,
+    "results": {},
+    "segments": [
+     [
+      1792217838.245,
+      null
+     ]
+    ],
+    "seq": [],
+    "subtask": null,
+    "t0": 1792217838.245,
+    "t1": 1792217838.444,
+    "tools": {},
+    "tu": {},
+    "turn_ended": false,
+    "type": "runner",
+    "usage": {}
+   }
+  },
+  "events": {},
+  "reqs": [],
+  "t0": 1792217998.653,
+  "t_end": 1792219077.42
+ },
+ "make_fixture_debugging": {
+  "agents": {
+   "MAIN": {
+    "aid": "MAIN",
+    "comp": 0,
+    "desc": "",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 600,
+    "results": {},
+    "segments": [
+     [
+      1799996400.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996455.0,
+      "Agent",
+      {
+       "prompt": "Level 1 design for 09-99-demo",
+       "subagent_type": "plan"
+      },
+      "mm0"
+     ],
+     [
+      1799996575.0,
+      "Agent",
+      {
+       "prompt": "Red-team the testset",
+       "subagent_type": "red-team"
+      },
+      "mm1"
+     ],
+     [
+      1799996695.0,
+      "Agent",
+      {
+       "prompt": "L2-RT dispose findings",
+       "subagent_type": "plan"
+      },
+      "mm2"
+     ],
+     [
+      1799996815.0,
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 1",
+       "subagent_type": "research"
+      },
+      "mm3"
+     ],
+     [
+      1799996935.0,
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 2",
+       "subagent_type": "research"
+      },
+      "mm4"
+     ],
+     [
+      1799997055.0,
+      "Agent",
+      {
+       "prompt": "Level-2 plan: fold facts",
+       "subagent_type": "plan"
+      },
+      "mm5"
+     ],
+     [
+      1799997175.0,
+      "Agent",
+      {
+       "prompt": "SUBTASK: t3\nWP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+       "subagent_type": "implement"
+      },
+      "mm6"
+     ],
+     [
+      1799997295.0,
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+       "subagent_type": "implement"
+      },
+      "mm7"
+     ],
+     [
+      1799997415.0,
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc123",
+       "subagent_type": "check"
+      },
+      "mm8"
+     ],
+     [
+      1799997535.0,
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+       "subagent_type": "implement"
+      },
+      "mm9"
+     ],
+     [
+      1799997655.0,
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc124",
+       "subagent_type": "check"
+      },
+      "mm10"
+     ],
+     [
+      1799997775.0,
+      "Agent",
+      {
+       "prompt": "run smoke",
+       "subagent_type": "runner"
+      },
+      "mm11"
+     ],
+     [
+      1799997895.0,
+      "Agent",
+      {
+       "prompt": "debug C02 failure",
+       "subagent_type": "debug"
+      },
+      "mm12"
+     ],
+     [
+      1799998015.0,
+      "Agent",
+      {
+       "prompt": "debug C04 failure",
+       "subagent_type": "debug"
+      },
+      "mm13"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996400.0,
+    "t1": 1799998140.0,
+    "tools": {
+     "Agent": 14
+    },
+    "tu": {
+     "tu_main_achk1": [
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc123",
+       "subagent_type": "check"
+      }
+     ],
+     "tu_main_achk2": [
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc124",
+       "subagent_type": "check"
+      }
+     ],
+     "tu_main_adbg1": [
+      "Agent",
+      {
+       "prompt": "debug C02 failure",
+       "subagent_type": "debug"
+      }
+     ],
+     "tu_main_adbg2": [
+      "Agent",
+      {
+       "prompt": "debug C04 failure",
+       "subagent_type": "debug"
+      }
+     ],
+     "tu_main_aimpl1": [
+      "Agent",
+      {
+       "prompt": "SUBTASK: t3\nWP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aimpl2": [
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aimpl3": [
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aplan1": [
+      "Agent",
+      {
+       "prompt": "Level 1 design for 09-99-demo",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_aplan2": [
+      "Agent",
+      {
+       "prompt": "L2-RT dispose findings",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_aplan3": [
+      "Agent",
+      {
+       "prompt": "Level-2 plan: fold facts",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_ares1": [
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 1",
+       "subagent_type": "research"
+      }
+     ],
+     "tu_main_ares2": [
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 2",
+       "subagent_type": "research"
+      }
+     ],
+     "tu_main_arteam1": [
+      "Agent",
+      {
+       "prompt": "Red-team the testset",
+       "subagent_type": "red-team"
+      }
+     ],
+     "tu_main_arun1": [
+      "Agent",
+      {
+       "prompt": "run smoke",
+       "subagent_type": "runner"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "main",
+    "usage": {
+     "mm0": [
+      1799996455.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm1": [
+      1799996575.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm10": [
+      1799997655.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm11": [
+      1799997775.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm12": [
+      1799997895.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm13": [
+      1799998015.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm2": [
+      1799996695.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm3": [
+      1799996815.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm4": [
+      1799996935.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm5": [
+      1799997055.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm6": [
+      1799997175.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm7": [
+      1799997295.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm8": [
+      1799997415.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm9": [
+      1799997535.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ]
+    }
+   },
+   "achk1": {
+    "aid": "achk1",
+    "comp": 0,
+    "desc": "CHECK-MODE: review abc123",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "achk1_t0": [
+      false,
+      "ok"
+     ],
+     "achk1_t1": [
+      false,
+      "VERDICT-RECORDED review abc1234def56 not_clear"
+     ]
+    },
+    "segments": [
+     [
+      1799997420.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997430.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_achk1_1"
+     ],
+     [
+      1799997430.0,
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict not_clear"
+      },
+      "m_achk1_1"
+     ],
+     [
+      1799997520.0,
+      "SubagentHandback",
+      {
+       "message": "FINDING: see wp/FIX1.md"
+      },
+      "m_achk1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997420.0,
+    "t1": 1799997520.0,
+    "tools": {
+     "Bash": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "achk1_hb": [
+      "SubagentHandback",
+      {
+       "message": "FINDING: see wp/FIX1.md"
+      }
+     ],
+     "achk1_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "achk1_t1": [
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict not_clear"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "check",
+    "usage": {
+     "m_achk1_1": [
+      1799997430.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_achk1_2": [
+      1799997520.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "achk2": {
+    "aid": "achk2",
+    "comp": 0,
+    "desc": "CHECK-MODE: review abc124",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "achk2_t0": [
+      false,
+      "ok"
+     ],
+     "achk2_t1": [
+      false,
+      "VERDICT-RECORDED review abc1234def56 clear"
+     ]
+    },
+    "segments": [
+     [
+      1799997660.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997670.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_achk2_1"
+     ],
+     [
+      1799997670.0,
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict clear"
+      },
+      "m_achk2_1"
+     ],
+     [
+      1799997760.0,
+      "SubagentHandback",
+      {
+       "message": "GATE-REVIEW-CLEAR abc1240"
+      },
+      "m_achk2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997660.0,
+    "t1": 1799997760.0,
+    "tools": {
+     "Bash": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "achk2_hb": [
+      "SubagentHandback",
+      {
+       "message": "GATE-REVIEW-CLEAR abc1240"
+      }
+     ],
+     "achk2_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "achk2_t1": [
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict clear"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "check",
+    "usage": {
+     "m_achk2_1": [
+      1799997670.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_achk2_2": [
+      1799997760.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "adbg1": {
+    "aid": "adbg1",
+    "comp": 0,
+    "desc": "debug C02 failure",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "adbg1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997900.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997910.0,
+      "Bash",
+      {
+       "command": "cargo test"
+      },
+      "m_adbg1_1"
+     ],
+     [
+      1799998000.0,
+      "SubagentHandback",
+      {
+       "message": "Observed: wrong output\nRoot cause: off-by-one in loop\n### Fix Applied\n- fixed index\nVerdict: fixed\nNEXT: run C02"
+      },
+      "m_adbg1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997900.0,
+    "t1": 1799998000.0,
+    "tools": {
+     "Bash": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "adbg1_hb": [
+      "SubagentHandback",
+      {
+       "message": "Observed: wrong output\nRoot cause: off-by-one in loop\n### Fix Applied\n- fixed index\nVerdict: fixed\nNEXT: run C02"
+      }
+     ],
+     "adbg1_t0": [
+      "Bash",
+      {
+       "command": "cargo test"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "debug",
+    "usage": {
+     "m_adbg1_1": [
+      1799997910.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_adbg1_2": [
+      1799998000.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "adbg2": {
+    "aid": "adbg2",
+    "comp": 0,
+    "desc": "debug C04 failure",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "adbg2_t0": [
+      false,
+      "ok"
+     ],
+     "adbg2_t1": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799998020.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799998030.0,
+      "Bash",
+      {
+       "command": "ls"
+      },
+      "m_adbg2_1"
+     ],
+     [
+      1799998030.0,
+      "Write",
+      {
+       "file_path": ".laiath/tasks/09-99-demo/debug-graph.json"
+      },
+      "m_adbg2_1"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799998020.0,
+    "t1": 1799998041.0,
+    "tools": {
+     "Bash": 1,
+     "Write": 1
+    },
+    "tu": {
+     "adbg2_t0": [
+      "Bash",
+      {
+       "command": "ls"
+      }
+     ],
+     "adbg2_t1": [
+      "Write",
+      {
+       "file_path": ".laiath/tasks/09-99-demo/debug-graph.json"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "debug",
+    "usage": {
+     "m_adbg2_1": [
+      1799998030.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ]
+    }
+   },
+   "aimpl1": {
+    "aid": "aimpl1",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl1_t0": [
+      false,
+      "ok"
+     ],
+     "aimpl1_t1": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997180.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997190.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl1_1"
+     ],
+     [
+      1799997190.0,
+      "Edit",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl1_1"
+     ],
+     [
+      1799997280.0,
+      "SubagentHandback",
+      {
+       "message": "WP1 done"
+      },
+      "m_aimpl1_2"
+     ]
+    ],
+    "subtask": "t3",
+    "t0": 1799997180.0,
+    "t1": 1799997280.0,
+    "tools": {
+     "Edit": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl1_hb": [
+      "SubagentHandback",
+      {
+       "message": "WP1 done"
+      }
+     ],
+     "aimpl1_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "aimpl1_t1": [
+      "Edit",
+      {
+       "file_path": "a.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl1_1": [
+      1799997190.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl1_2": [
+      1799997280.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aimpl2": {
+    "aid": "aimpl2",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997300.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997310.0,
+      "Edit",
+      {
+       "file_path": "b.rs"
+      },
+      "m_aimpl2_1"
+     ],
+     [
+      1799997400.0,
+      "SubagentHandback",
+      {
+       "message": "WP2 done"
+      },
+      "m_aimpl2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997300.0,
+    "t1": 1799997400.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl2_hb": [
+      "SubagentHandback",
+      {
+       "message": "WP2 done"
+      }
+     ],
+     "aimpl2_t0": [
+      "Edit",
+      {
+       "file_path": "b.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl2_1": [
+      1799997310.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl2_2": [
+      1799997400.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aimpl3": {
+    "aid": "aimpl3",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl3_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997540.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997550.0,
+      "Edit",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl3_1"
+     ],
+     [
+      1799997640.0,
+      "SubagentHandback",
+      {
+       "message": "FIX1 done"
+      },
+      "m_aimpl3_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997540.0,
+    "t1": 1799997640.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl3_hb": [
+      "SubagentHandback",
+      {
+       "message": "FIX1 done"
+      }
+     ],
+     "aimpl3_t0": [
+      "Edit",
+      {
+       "file_path": "a.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl3_1": [
+      1799997550.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl3_2": [
+      1799997640.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan1": {
+    "aid": "aplan1",
+    "comp": 0,
+    "desc": "Level 1 design for 09-99-demo",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996460.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996470.0,
+      "Write",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan1_1"
+     ],
+     [
+      1799996560.0,
+      "SubagentHandback",
+      {
+       "message": "plan done"
+      },
+      "m_aplan1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996460.0,
+    "t1": 1799996560.0,
+    "tools": {
+     "SubagentHandback": 1,
+     "Write": 1
+    },
+    "tu": {
+     "aplan1_hb": [
+      "SubagentHandback",
+      {
+       "message": "plan done"
+      }
+     ],
+     "aplan1_t0": [
+      "Write",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan1_1": [
+      1799996470.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan1_2": [
+      1799996560.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan2": {
+    "aid": "aplan2",
+    "comp": 0,
+    "desc": "L2-RT dispose findings",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996700.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996710.0,
+      "Edit",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan2_1"
+     ],
+     [
+      1799996800.0,
+      "SubagentHandback",
+      {
+       "message": "disposed"
+      },
+      "m_aplan2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996700.0,
+    "t1": 1799996800.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aplan2_hb": [
+      "SubagentHandback",
+      {
+       "message": "disposed"
+      }
+     ],
+     "aplan2_t0": [
+      "Edit",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan2_1": [
+      1799996710.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan2_2": [
+      1799996800.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan3": {
+    "aid": "aplan3",
+    "comp": 0,
+    "desc": "Level-2 plan: fold facts",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan3_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997060.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997070.0,
+      "Edit",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan3_1"
+     ],
+     [
+      1799997160.0,
+      "SubagentHandback",
+      {
+       "message": "folded"
+      },
+      "m_aplan3_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997060.0,
+    "t1": 1799997160.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aplan3_hb": [
+      "SubagentHandback",
+      {
+       "message": "folded"
+      }
+     ],
+     "aplan3_t0": [
+      "Edit",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan3_1": [
+      1799997070.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan3_2": [
+      1799997160.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "ares1": {
+    "aid": "ares1",
+    "comp": 0,
+    "desc": "Level-2 fact card 1",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "ares1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996820.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996830.0,
+      "Grep",
+      {
+       "pattern": "foo"
+      },
+      "m_ares1_1"
+     ],
+     [
+      1799996920.0,
+      "SubagentHandback",
+      {
+       "message": "card 1"
+      },
+      "m_ares1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996820.0,
+    "t1": 1799996920.0,
+    "tools": {
+     "Grep": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "ares1_hb": [
+      "SubagentHandback",
+      {
+       "message": "card 1"
+      }
+     ],
+     "ares1_t0": [
+      "Grep",
+      {
+       "pattern": "foo"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "research",
+    "usage": {
+     "m_ares1_1": [
+      1799996830.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_ares1_2": [
+      1799996920.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "ares2": {
+    "aid": "ares2",
+    "comp": 0,
+    "desc": "Level-2 fact card 2",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "ares2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996940.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996950.0,
+      "Grep",
+      {
+       "pattern": "bar"
+      },
+      "m_ares2_1"
+     ],
+     [
+      1799997040.0,
+      "SubagentHandback",
+      {
+       "message": "card 2"
+      },
+      "m_ares2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996940.0,
+    "t1": 1799997040.0,
+    "tools": {
+     "Grep": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "ares2_hb": [
+      "SubagentHandback",
+      {
+       "message": "card 2"
+      }
+     ],
+     "ares2_t0": [
+      "Grep",
+      {
+       "pattern": "bar"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "research",
+    "usage": {
+     "m_ares2_1": [
+      1799996950.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_ares2_2": [
+      1799997040.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "arteam1": {
+    "aid": "arteam1",
+    "comp": 0,
+    "desc": "Red-team the testset",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "arteam1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996580.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996590.0,
+      "Read",
+      {
+       "file_path": "validation-testset.yaml"
+      },
+      "m_arteam1_1"
+     ],
+     [
+      1799996680.0,
+      "SubagentHandback",
+      {
+       "message": "RT-DISPOSE C01"
+      },
+      "m_arteam1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996580.0,
+    "t1": 1799996680.0,
+    "tools": {
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "arteam1_hb": [
+      "SubagentHandback",
+      {
+       "message": "RT-DISPOSE C01"
+      }
+     ],
+     "arteam1_t0": [
+      "Read",
+      {
+       "file_path": "validation-testset.yaml"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "red-team",
+    "usage": {
+     "m_arteam1_1": [
+      1799996590.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_arteam1_2": [
+      1799996680.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "arun1": {
+    "aid": "arun1",
+    "comp": 0,
+    "desc": "run smoke",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "arun1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997780.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997790.0,
+      "Bash",
+      {
+       "command": "python validation_status.py run .laiath/tasks/09-99-demo --tier smoke"
+      },
+      "m_arun1_1"
+     ],
+     [
+      1799997880.0,
+      "SubagentHandback",
+      {
+       "message": "smoke ok"
+      },
+      "m_arun1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997780.0,
+    "t1": 1799997880.0,
+    "tools": {
+     "Bash": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "arun1_hb": [
+      "SubagentHandback",
+      {
+       "message": "smoke ok"
+      }
+     ],
+     "arun1_t0": [
+      "Bash",
+      {
+       "command": "python validation_status.py run .laiath/tasks/09-99-demo --tier smoke"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "runner",
+    "usage": {
+     "m_arun1_1": [
+      1799997790.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_arun1_2": [
+      1799997880.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   }
+  },
+  "events": {},
+  "reqs": [
+   {
+    "agent": "aplan1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p1",
+    "qs": "agent:custom",
+    "t": 1799996470.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "arteam1",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_arteam1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p2",
+    "qs": "agent:custom",
+    "t": 1799996590.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aplan2",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p3",
+    "qs": "agent:custom",
+    "t": 1799996710.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "ares1",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_ares1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p4",
+    "qs": "agent:custom",
+    "t": 1799996830.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "ares2",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_ares2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p5",
+    "qs": "agent:custom",
+    "t": 1799996950.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aplan3",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan3_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p6",
+    "qs": "agent:custom",
+    "t": 1799997070.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl1",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p7",
+    "qs": "agent:custom",
+    "t": 1799997190.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl2",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p8",
+    "qs": "agent:custom",
+    "t": 1799997310.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "achk1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_achk1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p9",
+    "qs": "agent:custom",
+    "t": 1799997430.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl3",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl3_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p10",
+    "qs": "agent:custom",
+    "t": 1799997550.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "achk2",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_achk2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p11",
+    "qs": "agent:custom",
+    "t": 1799997670.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "arun1",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_arun1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p12",
+    "qs": "agent:custom",
+    "t": 1799997790.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "adbg1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_adbg1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p13",
+    "qs": "agent:custom",
+    "t": 1799997910.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "adbg2",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_adbg2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p14",
+    "qs": "agent:custom",
+    "t": 1799998030.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux0",
+    "qs": "generate_session_title",
+    "t": 1799996430.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux1",
+    "qs": "quota",
+    "t": 1799996431.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux2",
+    "qs": "haiku_summary",
+    "t": 1799996432.0,
+    "ttft_ms": 0
+   }
+  ],
+  "t0": 1799996400.0,
+  "t_end": 1799998140.0
+ },
+ "make_fixture_events": {
+  "agents": {
+   "MAIN": {
+    "aid": "MAIN",
+    "comp": 0,
+    "desc": "",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 600,
+    "results": {},
+    "segments": [
+     [
+      1799996400.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996455.0,
+      "Agent",
+      {
+       "prompt": "Level 1 design for 09-99-demo",
+       "subagent_type": "plan"
+      },
+      "mm0"
+     ],
+     [
+      1799996575.0,
+      "Agent",
+      {
+       "prompt": "Red-team the testset",
+       "subagent_type": "red-team"
+      },
+      "mm1"
+     ],
+     [
+      1799996695.0,
+      "Agent",
+      {
+       "prompt": "L2-RT dispose findings",
+       "subagent_type": "plan"
+      },
+      "mm2"
+     ],
+     [
+      1799996815.0,
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 1",
+       "subagent_type": "research"
+      },
+      "mm3"
+     ],
+     [
+      1799996935.0,
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 2",
+       "subagent_type": "research"
+      },
+      "mm4"
+     ],
+     [
+      1799997055.0,
+      "Agent",
+      {
+       "prompt": "Level-2 plan: fold facts",
+       "subagent_type": "plan"
+      },
+      "mm5"
+     ],
+     [
+      1799997175.0,
+      "Agent",
+      {
+       "prompt": "SUBTASK: t3\nWP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+       "subagent_type": "implement"
+      },
+      "mm6"
+     ],
+     [
+      1799997295.0,
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+       "subagent_type": "implement"
+      },
+      "mm7"
+     ],
+     [
+      1799997415.0,
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc123",
+       "subagent_type": "check"
+      },
+      "mm8"
+     ],
+     [
+      1799997535.0,
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+       "subagent_type": "implement"
+      },
+      "mm9"
+     ],
+     [
+      1799997655.0,
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc124",
+       "subagent_type": "check"
+      },
+      "mm10"
+     ],
+     [
+      1799997775.0,
+      "Agent",
+      {
+       "prompt": "run smoke",
+       "subagent_type": "runner"
+      },
+      "mm11"
+     ],
+     [
+      1799997895.0,
+      "Agent",
+      {
+       "prompt": "debug C02 failure",
+       "subagent_type": "debug"
+      },
+      "mm12"
+     ],
+     [
+      1799998015.0,
+      "Agent",
+      {
+       "prompt": "debug C04 failure",
+       "subagent_type": "debug"
+      },
+      "mm13"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996400.0,
+    "t1": 1799998140.0,
+    "tools": {
+     "Agent": 14
+    },
+    "tu": {
+     "tu_main_achk1": [
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc123",
+       "subagent_type": "check"
+      }
+     ],
+     "tu_main_achk2": [
+      "Agent",
+      {
+       "prompt": "CHECK-MODE: review abc124",
+       "subagent_type": "check"
+      }
+     ],
+     "tu_main_adbg1": [
+      "Agent",
+      {
+       "prompt": "debug C02 failure",
+       "subagent_type": "debug"
+      }
+     ],
+     "tu_main_adbg2": [
+      "Agent",
+      {
+       "prompt": "debug C04 failure",
+       "subagent_type": "debug"
+      }
+     ],
+     "tu_main_aimpl1": [
+      "Agent",
+      {
+       "prompt": "SUBTASK: t3\nWP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aimpl2": [
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aimpl3": [
+      "Agent",
+      {
+       "prompt": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+       "subagent_type": "implement"
+      }
+     ],
+     "tu_main_aplan1": [
+      "Agent",
+      {
+       "prompt": "Level 1 design for 09-99-demo",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_aplan2": [
+      "Agent",
+      {
+       "prompt": "L2-RT dispose findings",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_aplan3": [
+      "Agent",
+      {
+       "prompt": "Level-2 plan: fold facts",
+       "subagent_type": "plan"
+      }
+     ],
+     "tu_main_ares1": [
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 1",
+       "subagent_type": "research"
+      }
+     ],
+     "tu_main_ares2": [
+      "Agent",
+      {
+       "prompt": "Level-2 fact card 2",
+       "subagent_type": "research"
+      }
+     ],
+     "tu_main_arteam1": [
+      "Agent",
+      {
+       "prompt": "Red-team the testset",
+       "subagent_type": "red-team"
+      }
+     ],
+     "tu_main_arun1": [
+      "Agent",
+      {
+       "prompt": "run smoke",
+       "subagent_type": "runner"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "main",
+    "usage": {
+     "mm0": [
+      1799996455.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm1": [
+      1799996575.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm10": [
+      1799997655.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm11": [
+      1799997775.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm12": [
+      1799997895.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm13": [
+      1799998015.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm2": [
+      1799996695.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm3": [
+      1799996815.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm4": [
+      1799996935.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm5": [
+      1799997055.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm6": [
+      1799997175.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm7": [
+      1799997295.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm8": [
+      1799997415.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ],
+     "mm9": [
+      1799997535.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      500,
+      0
+     ]
+    }
+   },
+   "achk1": {
+    "aid": "achk1",
+    "comp": 0,
+    "desc": "CHECK-MODE: review abc123",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "achk1_t0": [
+      false,
+      "ok"
+     ],
+     "achk1_t1": [
+      false,
+      "VERDICT-RECORDED review abc1234def56 not_clear"
+     ]
+    },
+    "segments": [
+     [
+      1799997420.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997430.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_achk1_1"
+     ],
+     [
+      1799997430.0,
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict not_clear"
+      },
+      "m_achk1_1"
+     ],
+     [
+      1799997520.0,
+      "SubagentHandback",
+      {
+       "message": "FINDING: see wp/FIX1.md"
+      },
+      "m_achk1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997420.0,
+    "t1": 1799997520.0,
+    "tools": {
+     "Bash": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "achk1_hb": [
+      "SubagentHandback",
+      {
+       "message": "FINDING: see wp/FIX1.md"
+      }
+     ],
+     "achk1_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "achk1_t1": [
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict not_clear"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "check",
+    "usage": {
+     "m_achk1_1": [
+      1799997430.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_achk1_2": [
+      1799997520.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "achk2": {
+    "aid": "achk2",
+    "comp": 0,
+    "desc": "CHECK-MODE: review abc124",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "achk2_t0": [
+      false,
+      "ok"
+     ],
+     "achk2_t1": [
+      false,
+      "VERDICT-RECORDED review abc1234def56 clear"
+     ]
+    },
+    "segments": [
+     [
+      1799997660.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997670.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_achk2_1"
+     ],
+     [
+      1799997670.0,
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict clear"
+      },
+      "m_achk2_1"
+     ],
+     [
+      1799997760.0,
+      "SubagentHandback",
+      {
+       "message": "GATE-REVIEW-CLEAR abc1240"
+      },
+      "m_achk2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997660.0,
+    "t1": 1799997760.0,
+    "tools": {
+     "Bash": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "achk2_hb": [
+      "SubagentHandback",
+      {
+       "message": "GATE-REVIEW-CLEAR abc1240"
+      }
+     ],
+     "achk2_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "achk2_t1": [
+      "Bash",
+      {
+       "command": "python .laiath/scripts/check_verdict.py record .laiath/tasks/09-99-demo --mode review --sha abc1234def5678 --verdict clear"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "check",
+    "usage": {
+     "m_achk2_1": [
+      1799997670.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_achk2_2": [
+      1799997760.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "adbg1": {
+    "aid": "adbg1",
+    "comp": 0,
+    "desc": "debug C02 failure",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "adbg1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997900.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997910.0,
+      "Bash",
+      {
+       "command": "cargo test"
+      },
+      "m_adbg1_1"
+     ],
+     [
+      1799998000.0,
+      "SubagentHandback",
+      {
+       "message": "Observed: wrong output\nRoot cause: off-by-one in loop\n### Fix Applied\n- fixed index\nVerdict: fixed\nNEXT: run C02"
+      },
+      "m_adbg1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997900.0,
+    "t1": 1799998000.0,
+    "tools": {
+     "Bash": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "adbg1_hb": [
+      "SubagentHandback",
+      {
+       "message": "Observed: wrong output\nRoot cause: off-by-one in loop\n### Fix Applied\n- fixed index\nVerdict: fixed\nNEXT: run C02"
+      }
+     ],
+     "adbg1_t0": [
+      "Bash",
+      {
+       "command": "cargo test"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "debug",
+    "usage": {
+     "m_adbg1_1": [
+      1799997910.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_adbg1_2": [
+      1799998000.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "adbg2": {
+    "aid": "adbg2",
+    "comp": 0,
+    "desc": "debug C04 failure",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "adbg2_t0": [
+      false,
+      "ok"
+     ],
+     "adbg2_t1": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799998020.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799998030.0,
+      "Bash",
+      {
+       "command": "ls"
+      },
+      "m_adbg2_1"
+     ],
+     [
+      1799998030.0,
+      "Write",
+      {
+       "file_path": ".laiath/tasks/09-99-demo/debug-graph.json"
+      },
+      "m_adbg2_1"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799998020.0,
+    "t1": 1799998041.0,
+    "tools": {
+     "Bash": 1,
+     "Write": 1
+    },
+    "tu": {
+     "adbg2_t0": [
+      "Bash",
+      {
+       "command": "ls"
+      }
+     ],
+     "adbg2_t1": [
+      "Write",
+      {
+       "file_path": ".laiath/tasks/09-99-demo/debug-graph.json"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "debug",
+    "usage": {
+     "m_adbg2_1": [
+      1799998030.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ]
+    }
+   },
+   "aimpl1": {
+    "aid": "aimpl1",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP1.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl1_t0": [
+      false,
+      "ok"
+     ],
+     "aimpl1_t1": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997180.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997190.0,
+      "Read",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl1_1"
+     ],
+     [
+      1799997190.0,
+      "Edit",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl1_1"
+     ],
+     [
+      1799997280.0,
+      "SubagentHandback",
+      {
+       "message": "WP1 done"
+      },
+      "m_aimpl1_2"
+     ]
+    ],
+    "subtask": "t3",
+    "t0": 1799997180.0,
+    "t1": 1799997280.0,
+    "tools": {
+     "Edit": 1,
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl1_hb": [
+      "SubagentHandback",
+      {
+       "message": "WP1 done"
+      }
+     ],
+     "aimpl1_t0": [
+      "Read",
+      {
+       "file_path": "a.rs"
+      }
+     ],
+     "aimpl1_t1": [
+      "Edit",
+      {
+       "file_path": "a.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl1_1": [
+      1799997190.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl1_2": [
+      1799997280.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aimpl2": {
+    "aid": "aimpl2",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/WP2.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997300.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997310.0,
+      "Edit",
+      {
+       "file_path": "b.rs"
+      },
+      "m_aimpl2_1"
+     ],
+     [
+      1799997400.0,
+      "SubagentHandback",
+      {
+       "message": "WP2 done"
+      },
+      "m_aimpl2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997300.0,
+    "t1": 1799997400.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl2_hb": [
+      "SubagentHandback",
+      {
+       "message": "WP2 done"
+      }
+     ],
+     "aimpl2_t0": [
+      "Edit",
+      {
+       "file_path": "b.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl2_1": [
+      1799997310.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl2_2": [
+      1799997400.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aimpl3": {
+    "aid": "aimpl3",
+    "comp": 0,
+    "desc": "WP-BRIEF: .laiath/tasks/09-99-demo/wp/FIX1.md",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aimpl3_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997540.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997550.0,
+      "Edit",
+      {
+       "file_path": "a.rs"
+      },
+      "m_aimpl3_1"
+     ],
+     [
+      1799997640.0,
+      "SubagentHandback",
+      {
+       "message": "FIX1 done"
+      },
+      "m_aimpl3_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997540.0,
+    "t1": 1799997640.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aimpl3_hb": [
+      "SubagentHandback",
+      {
+       "message": "FIX1 done"
+      }
+     ],
+     "aimpl3_t0": [
+      "Edit",
+      {
+       "file_path": "a.rs"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "implement",
+    "usage": {
+     "m_aimpl3_1": [
+      1799997550.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aimpl3_2": [
+      1799997640.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan1": {
+    "aid": "aplan1",
+    "comp": 0,
+    "desc": "Level 1 design for 09-99-demo",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996460.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996470.0,
+      "Write",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan1_1"
+     ],
+     [
+      1799996560.0,
+      "SubagentHandback",
+      {
+       "message": "plan done"
+      },
+      "m_aplan1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996460.0,
+    "t1": 1799996560.0,
+    "tools": {
+     "SubagentHandback": 1,
+     "Write": 1
+    },
+    "tu": {
+     "aplan1_hb": [
+      "SubagentHandback",
+      {
+       "message": "plan done"
+      }
+     ],
+     "aplan1_t0": [
+      "Write",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan1_1": [
+      1799996470.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan1_2": [
+      1799996560.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan2": {
+    "aid": "aplan2",
+    "comp": 0,
+    "desc": "L2-RT dispose findings",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996700.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996710.0,
+      "Edit",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan2_1"
+     ],
+     [
+      1799996800.0,
+      "SubagentHandback",
+      {
+       "message": "disposed"
+      },
+      "m_aplan2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996700.0,
+    "t1": 1799996800.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aplan2_hb": [
+      "SubagentHandback",
+      {
+       "message": "disposed"
+      }
+     ],
+     "aplan2_t0": [
+      "Edit",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan2_1": [
+      1799996710.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan2_2": [
+      1799996800.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "aplan3": {
+    "aid": "aplan3",
+    "comp": 0,
+    "desc": "Level-2 plan: fold facts",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "aplan3_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997060.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997070.0,
+      "Edit",
+      {
+       "file_path": "plan.md"
+      },
+      "m_aplan3_1"
+     ],
+     [
+      1799997160.0,
+      "SubagentHandback",
+      {
+       "message": "folded"
+      },
+      "m_aplan3_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997060.0,
+    "t1": 1799997160.0,
+    "tools": {
+     "Edit": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "aplan3_hb": [
+      "SubagentHandback",
+      {
+       "message": "folded"
+      }
+     ],
+     "aplan3_t0": [
+      "Edit",
+      {
+       "file_path": "plan.md"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "plan",
+    "usage": {
+     "m_aplan3_1": [
+      1799997070.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_aplan3_2": [
+      1799997160.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "ares1": {
+    "aid": "ares1",
+    "comp": 0,
+    "desc": "Level-2 fact card 1",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "ares1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996820.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996830.0,
+      "Grep",
+      {
+       "pattern": "foo"
+      },
+      "m_ares1_1"
+     ],
+     [
+      1799996920.0,
+      "SubagentHandback",
+      {
+       "message": "card 1"
+      },
+      "m_ares1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996820.0,
+    "t1": 1799996920.0,
+    "tools": {
+     "Grep": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "ares1_hb": [
+      "SubagentHandback",
+      {
+       "message": "card 1"
+      }
+     ],
+     "ares1_t0": [
+      "Grep",
+      {
+       "pattern": "foo"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "research",
+    "usage": {
+     "m_ares1_1": [
+      1799996830.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_ares1_2": [
+      1799996920.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "ares2": {
+    "aid": "ares2",
+    "comp": 0,
+    "desc": "Level-2 fact card 2",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "ares2_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996940.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996950.0,
+      "Grep",
+      {
+       "pattern": "bar"
+      },
+      "m_ares2_1"
+     ],
+     [
+      1799997040.0,
+      "SubagentHandback",
+      {
+       "message": "card 2"
+      },
+      "m_ares2_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996940.0,
+    "t1": 1799997040.0,
+    "tools": {
+     "Grep": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "ares2_hb": [
+      "SubagentHandback",
+      {
+       "message": "card 2"
+      }
+     ],
+     "ares2_t0": [
+      "Grep",
+      {
+       "pattern": "bar"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "research",
+    "usage": {
+     "m_ares2_1": [
+      1799996950.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_ares2_2": [
+      1799997040.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "arteam1": {
+    "aid": "arteam1",
+    "comp": 0,
+    "desc": "Red-team the testset",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "arteam1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799996580.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799996590.0,
+      "Read",
+      {
+       "file_path": "validation-testset.yaml"
+      },
+      "m_arteam1_1"
+     ],
+     [
+      1799996680.0,
+      "SubagentHandback",
+      {
+       "message": "RT-DISPOSE C01"
+      },
+      "m_arteam1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799996580.0,
+    "t1": 1799996680.0,
+    "tools": {
+     "Read": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "arteam1_hb": [
+      "SubagentHandback",
+      {
+       "message": "RT-DISPOSE C01"
+      }
+     ],
+     "arteam1_t0": [
+      "Read",
+      {
+       "file_path": "validation-testset.yaml"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "red-team",
+    "usage": {
+     "m_arteam1_1": [
+      1799996590.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_arteam1_2": [
+      1799996680.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "arun1": {
+    "aid": "arun1",
+    "comp": 0,
+    "desc": "run smoke",
+    "kind": null,
+    "model": "claude-opus",
+    "not_run": [],
+    "peak": 1100,
+    "results": {
+     "arun1_t0": [
+      false,
+      "ok"
+     ]
+    },
+    "segments": [
+     [
+      1799997780.0,
+      null
+     ]
+    ],
+    "seq": [
+     [
+      1799997790.0,
+      "Bash",
+      {
+       "command": "python validation_status.py run .laiath/tasks/09-99-demo --tier smoke"
+      },
+      "m_arun1_1"
+     ],
+     [
+      1799997880.0,
+      "SubagentHandback",
+      {
+       "message": "smoke ok"
+      },
+      "m_arun1_2"
+     ]
+    ],
+    "subtask": null,
+    "t0": 1799997780.0,
+    "t1": 1799997880.0,
+    "tools": {
+     "Bash": 1,
+     "SubagentHandback": 1
+    },
+    "tu": {
+     "arun1_hb": [
+      "SubagentHandback",
+      {
+       "message": "smoke ok"
+      }
+     ],
+     "arun1_t0": [
+      "Bash",
+      {
+       "command": "python validation_status.py run .laiath/tasks/09-99-demo --tier smoke"
+      }
+     ]
+    },
+    "turn_ended": false,
+    "type": "runner",
+    "usage": {
+     "m_arun1_1": [
+      1799997790.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      1000,
+      0
+     ],
+     "m_arun1_2": [
+      1799997880.0,
+      "claude-opus",
+      100,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   }
+  },
+  "events": {
+   "subagent_completed": [
+    {
+     "agent": "adbg1",
+     "tool_use_id": "adbg1_t0"
+    }
+   ],
+   "tool_decision": [
+    {
+     "agent": "adbg1",
+     "event.timestamp": "2027-01-15T07:05:00.000Z",
+     "tool_name": "Bash",
+     "tool_use_id": "adbg1_t0"
+    },
+    {
+     "agent": null,
+     "event.timestamp": "2027-01-15T07:05:00.000Z",
+     "tool_name": "Bash",
+     "tool_use_id": "no_such_tool_use"
+    }
+   ],
+   "tool_result": [
+    {
+     "agent": "adbg1",
+     "event.timestamp": "2027-01-15T07:05:00.000Z",
+     "tool_name": "Bash",
+     "tool_use_id": "adbg1_t0"
+    },
+    {
+     "agent": null,
+     "event.timestamp": "2027-01-15T07:05:00.000Z",
+     "tool_name": "Bash",
+     "tool_use_id": "no_such_tool_use"
+    }
+   ]
+  },
+  "reqs": [
+   {
+    "agent": "aplan1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p1",
+    "qs": "agent:custom",
+    "t": 1799996470.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "arteam1",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_arteam1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p2",
+    "qs": "agent:custom",
+    "t": 1799996590.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aplan2",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p3",
+    "qs": "agent:custom",
+    "t": 1799996710.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "ares1",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_ares1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p4",
+    "qs": "agent:custom",
+    "t": 1799996830.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "ares2",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_ares2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p5",
+    "qs": "agent:custom",
+    "t": 1799996950.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aplan3",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aplan3_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p6",
+    "qs": "agent:custom",
+    "t": 1799997070.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl1",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p7",
+    "qs": "agent:custom",
+    "t": 1799997190.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl2",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p8",
+    "qs": "agent:custom",
+    "t": 1799997310.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "achk1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_achk1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p9",
+    "qs": "agent:custom",
+    "t": 1799997430.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "aimpl3",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_aimpl3_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p10",
+    "qs": "agent:custom",
+    "t": 1799997550.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "achk2",
+    "cc": 1000,
+    "cost": 1.0,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_achk2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p11",
+    "qs": "agent:custom",
+    "t": 1799997670.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "arun1",
+    "cc": 1000,
+    "cost": 1.25,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_arun1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p12",
+    "qs": "agent:custom",
+    "t": 1799997790.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "adbg1",
+    "cc": 1000,
+    "cost": 0.5,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_adbg1_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p13",
+    "qs": "agent:custom",
+    "t": 1799997910.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": "adbg2",
+    "cc": 1000,
+    "cost": 0.75,
+    "cr": 0,
+    "dur_ms": 1500,
+    "inp": 100,
+    "mid": "m_adbg2_1",
+    "model": "claude-opus",
+    "out": 10,
+    "pid": "p14",
+    "qs": "agent:custom",
+    "t": 1799998030.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux0",
+    "qs": "generate_session_title",
+    "t": 1799996430.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux1",
+    "qs": "quota",
+    "t": 1799996431.0,
+    "ttft_ms": 0
+   },
+   {
+    "agent": null,
+    "cc": 0,
+    "cost": 0.01,
+    "cr": 0,
+    "dur_ms": 300,
+    "inp": 10,
+    "mid": null,
+    "model": "claude-haiku",
+    "out": 5,
+    "pid": "aux2",
+    "qs": "haiku_summary",
+    "t": 1799996432.0,
+    "ttft_ms": 0
+   }
+  ],
+  "t0": 1799996400.0,
+  "t_end": 1799998140.0
+ }
+}

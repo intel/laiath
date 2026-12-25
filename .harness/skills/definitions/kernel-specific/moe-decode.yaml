@@ -1,0 +1,8 @@
+---
+id: S-222
+name: "moe-decode"
+description: "MoE decode ESIMD GEMV kernel for W4A16 GPTQ INT4 on Intel Xe2 GPU."
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/moe-kernels/moe-decode/SKILL.md"
+status: active
+---

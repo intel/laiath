@@ -1,0 +1,26 @@
+---
+id: S-579
+name: "news-generation"
+description: "Regenerate the README's News section (dated Highlights + collapsed More) from closed GitHub issues/PRs, scored against a VP filter / News Score rubric and the LAIATH manifesto principles; encodes the sglang-style bullet format contract (achievement-first, single month + category tag, no issue-number citations, measured-data-only benefit numbers)."
+domain: commands
+scope:
+  read:
+    - "README.md"
+    - "docs/LAIATH_manifesto.md"
+  write:
+    - "README.md"
+prerequisites:
+  knowledge:
+    []
+  tools:
+    - "gh issue list --state closed --json number,title,closedAt"
+    - "gh pr list --state closed --json number,title,closedAt,mergedAt"
+tags:
+  - "commands"
+  - "news"
+  - "readme"
+  - "docs"
+  - "executive-summary"
+status: active
+source: ".claude/commands/laiath/news-generation.md"
+---

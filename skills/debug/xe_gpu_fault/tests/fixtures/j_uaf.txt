@@ -1,0 +1,50 @@
+1796713223.492068 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796713223.490:2356258): apparmor="DENIED" operation="open" class="file" profile="snap.firmware-updater.firmware-notifier" name="/proc/sys/vm/max_map_count" pid=1537286 comm="firmware-notifi" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796724023.460969 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796724023.459:2356259): apparmor="DENIED" operation="open" class="file" profile="snap.firmware-updater.firmware-notifier" name="/proc/sys/vm/max_map_count" pid=1537876 comm="firmware-notifi" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796734823.477060 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796734823.475:2356260): apparmor="DENIED" operation="open" class="file" profile="snap.firmware-updater.firmware-notifier" name="/proc/sys/vm/max_map_count" pid=1538496 comm="firmware-notifi" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796739102.455024 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796739102.453:2356261): apparmor="DENIED" operation="open" class="file" profile="nslookup" name="/proc/sys/net/ipv4/ip_local_port_range" pid=1540937 comm="nslookup" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796739102.455127 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796739102.453:2356262): apparmor="DENIED" operation="open" class="file" profile="nslookup" name="/proc/sys/net/ipv4/ip_local_port_range" pid=1540937 comm="nslookup" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796739102.469984 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796739102.468:2356263): apparmor="DENIED" operation="open" class="file" profile="nslookup" name="/proc/sys/net/ipv4/ip_local_port_range" pid=1540942 comm="nslookup" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796739102.470092 sas-Lunar-Lake-Client-Platform kernel: audit: type=1400 audit(1796739102.468:2356264): apparmor="DENIED" operation="open" class="file" profile="nslookup" name="/proc/sys/net/ipv4/ip_local_port_range" pid=1540942 comm="nslookup" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+1796739130.514128 sas-Lunar-Lake-Client-Platform kernel: usb 3-4: USB disconnect, device number 3
+1796740160.665963 sas-Lunar-Lake-Client-Platform systemd-sysv-generator[1542725]: SysV service '/etc/init.d/besclient' lacks a native systemd unit file, automatically generating a unit file for compatibility.
+1796740160.666066 sas-Lunar-Lake-Client-Platform systemd-sysv-generator[1542725]: Please update package to include a native systemd unit file.
+1796740160.666089 sas-Lunar-Lake-Client-Platform systemd-sysv-generator[1542725]: ! This compatibility logic is deprecated, expect removal soon. !
+1796711464.169900 sas-Lunar-Lake-Client-Platform systemd-journald[24608]: Time jumped backwards, rotating.
+1796712198.285285 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: 
+                                                                 ASID: 34
+                                                                 Faulted Address: 0x000000000ea00000
+                                                                 FaultType: 0
+                                                                 AccessType: 1
+                                                                 FaultLevel: 3
+                                                                 EngineClass: 5 ccs
+                                                                 EngineInstance: 0
+1796712198.285662 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Fault response: Unsuccessful -EINVAL
+1796712198.285786 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine memory CAT error [18]: class=ccs, logical_mask: 0x1, guc_id=22
+1796712198.286789 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine reset: engine_class=ccs, logical_mask: 0x1, guc_id=22, state=0x249
+1796712198.287044 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Timedout job: seqno=4294967169, lrc_seqno=4294967169, guc_id=22, flags=0x20 in pf_sycl [1544273]
+1796712198.287132 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Xe device coredump has been created
+1796712198.287213 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Check your /sys/class/drm/card1/device/devcoredump/data
+1796712498.351291 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: 
+                                                                 ASID: 82
+                                                                 Faulted Address: 0x000000000ea00000
+                                                                 FaultType: 0
+                                                                 AccessType: 1
+                                                                 FaultLevel: 3
+                                                                 EngineClass: 5 ccs
+                                                                 EngineInstance: 0
+1796712498.351552 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Fault response: Unsuccessful -EINVAL
+1796712498.351648 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine memory CAT error [18]: class=ccs, logical_mask: 0x1, guc_id=28
+1796712498.352527 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine reset: engine_class=ccs, logical_mask: 0x1, guc_id=28, state=0x249
+1796712498.352616 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Timedout job: seqno=4294967169, lrc_seqno=4294967169, guc_id=28, flags=0x20 in pf_sycl [1547313]
+1796712503.188314 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: 
+                                                                 ASID: 94
+                                                                 Faulted Address: 0x0000fffffe600000
+                                                                 FaultType: 0
+                                                                 AccessType: 1
+                                                                 FaultLevel: 1
+                                                                 EngineClass: 5 ccs
+                                                                 EngineInstance: 0
+1796712503.188788 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Fault response: Unsuccessful -EINVAL
+1796712503.189009 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine memory CAT error [18]: class=ccs, logical_mask: 0x1, guc_id=28
+1796712503.189394 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Engine reset: engine_class=ccs, logical_mask: 0x1, guc_id=28, state=0x249
+1796712503.189605 sas-Lunar-Lake-Client-Platform kernel: xe 0000:00:02.0: [drm] Tile0: GT0: Timedout job: seqno=4294967169, lrc_seqno=4294967169, guc_id=28, flags=0x20 in pf_sycl [1547360]

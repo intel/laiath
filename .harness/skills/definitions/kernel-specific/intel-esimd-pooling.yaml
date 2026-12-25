@@ -1,0 +1,8 @@
+---
+id: S-214
+name: "intel-esimd-pooling"
+description: "name: intel-esimd-pooling"
+domain: kernel_specific
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_specific_skills/intel-esimd-pooling/SKILL.md"
+status: active
+---

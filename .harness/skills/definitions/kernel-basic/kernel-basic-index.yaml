@@ -1,0 +1,8 @@
+---
+id: S-101
+name: "kernel-basic-index"
+description: "Kernel Basic Skills"
+domain: kernel_basic
+source: "skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/kernel_basic_skills/SKILL.md"
+status: active
+---

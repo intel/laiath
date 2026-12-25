@@ -1,0 +1,32 @@
+---
+id: S-549
+name: "laiath-memory-prometheus-surface"
+description: "Use when: 'want a Grafana memory panel' / 'page on-call when KV > 90% of budget' / 'operator OOM, need live state' / 'compare memory of release A vs B'. Not for: post-mortem leak forensics (→ S-548) or ADDING a new gauge that returns 0 (→ S-550) — this skill is for CONSUMING the existing surface. Also: hook up Prometheus / configure Grafana panels / write alerts / investigate production OOM. Triggers: prometheus / grafana / monitoring dashboard / memory alert / /v1/metrics / live memory."
+domain: observability
+scope:
+  read:
+    - "laiath/crates/laiath-api/src/handlers/metrics.rs"
+    - "laiath/crates/laiath-api/src/metrics.rs"
+    - "laiath/crates/laiath-api/src/metrics_layer.rs"
+    - "laiath/crates/laiath-api/src/host_rss.rs"
+    - "laiath/crates/laiath-cache/src/shared_block_pool.rs"
+  write:
+    - "laiath/crates/laiath-api/src/handlers/metrics.rs"
+prerequisites:
+  knowledge:
+    - "K-086 -- deleted, no replacement, see issue #1177 (was a collided ID: a structured-logging spec wrapper vs docs/external/ext-framework-test-catalog.md -- both since deleted)"
+  skills:
+    - "S-547"
+  tools:
+    - "curl http://localhost:8080/v1/metrics"
+    - "cargo test -p laiath-api --test metrics_surface_test"
+tags:
+  - prometheus
+  - metrics
+  - observability
+  - operator-facing
+  - host-rss
+  - kv-block
+status: active
+source: "skills/pipeline/laiath-memory-prometheus-surface.md"
+---

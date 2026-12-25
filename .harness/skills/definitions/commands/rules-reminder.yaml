@@ -1,0 +1,25 @@
+---
+id: S-565
+name: "rules-reminder"
+description: "Loop-safe self-check card that re-anchors the always-on rules WITHOUT reading any file (rules inlined so periodic /loop invocation costs near-zero context): CLAUDE.md behavioral guidelines (think-before-coding / simplicity-first / surgical-changes / goal-driven), AGENTS.md key points (5-phase state machine, main-agent-orchestrates + subagent roles, all SYCL-ESIMD kernel work to kernel-design-impl, INDEX anchors), and don't-reinvent-the-wheel (check for an existing skill first for kernel optimize/compute, build, server start/stop, etc.; route no-tradeoff decisions through auto-decide), and git-as-memory (temp local commits for feature-enable/optimize/debug steps, kept out of the final PR), and resource hygiene (stop the server the moment a run finishes or errors so the single shared GPU's VRAM is freed for the next build/run/agent)"
+domain: commands
+scope:
+  read:
+    []
+  write:
+    []
+prerequisites:
+  knowledge:
+    []
+  tools:
+    []
+tags:
+  - "commands"
+  - "meta"
+  - "behavioral-guidelines"
+  - "workflow-discipline"
+  - "loop"
+  - "self-check"
+status: active
+source: ".claude/commands/laiath/rules-reminder.md"
+---

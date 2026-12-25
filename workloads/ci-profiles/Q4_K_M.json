@@ -1,0 +1,12 @@
+{
+  "_comment": "Qwen3.6-35B-A3B Q4_K_M, no MTP. Single-concurrent to avoid EWMA chunk shrink from JIT warm-up.",
+  "server_args": "--no-mtp --max-concurrent 1",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "Qwen3.6-35B-A3B-GGUF",
+  "report_model": "qwen36",
+  "report_group": "AR",
+  "gguf": "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "Qwen3.6-35B-A3B-UD-Q4_K_M"
+}

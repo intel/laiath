@@ -1,0 +1,12 @@
+{
+  "_comment": "MiniCPM-V-4.7-35B-A3B AR profile, WL-01 simple Q&A single-turn validation. --max-concurrent 1 and --max-ctx 8192 mirror the Qwen3.8 WL-01 baseline (WL-01's short prompt/output shape needs no concurrency or large context headroom).",
+  "server_args": "--max-concurrent 1 --max-ctx 8192 --kv-cache-dtype bf16 --no-mtp",
+  "clear_kv_cache": true,
+  "per_wl_restart": false,
+  "model_dir": "MiniCPM-V-4.7",
+  "report_model": "minicpm-v47",
+  "report_group": "AR",
+  "gguf": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
+  "mtp_gguf": null,
+  "model_id": "MiniCPM-V-4_7-35B-A3B-Q4_K_M"
+}

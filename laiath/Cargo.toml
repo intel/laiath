@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/laiath-cache",
+    "crates/laiath-sampling",
+    "crates/laiath-runtime",
+    "crates/laiath-model",
+    "crates/laiath-core",
+    "crates/laiath-kernels",
+    "crates/laiath-api",
+    "crates/laiath-grammar",
+    "crates/laiath-test-meta",
+    "crates/laiath-test-macros",
+    "crates/laiath-engine-abi",
+    "crates/laiath-engine-base",
+    "crates/laiath-engine",
+    "crates/laiath-npu-engine",
+    "crates/laiath-diag",
+    "crates/laiath-multicard",
+    "crates/laiath-multicard-kernels",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+tracing-appender = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+# crates.io 1.9.1 lacks upstream llguidance #390 (token-mask cache not cleared on
+# rollback/reset); bump to the first release containing it before wiring
+# GrammarSession::rollback into speculative decoding.
+llguidance = { version = "1.9.1", default-features = true }
+toktrie = "1.9.1"
+ring = "0.17"
+lru = "0.16"
+linkme = "=0.3.36"
+yaml_serde = "0.10"
+laiath-diag = { path = "crates/laiath-diag" }
+jsonschema = { version = "0.18", features = ["draft202012"] }
+abi_stable = "0.11"
+
+[profile.coverage]
+inherits = "release"
+# Coverage line-mapping fix: release opt-level=3 + codegen-units=16 inline
+# aggressively across call sites, which merges/loses per-line coverage
+# regions in LLVM source-based coverage. Lower opt-level + max codegen-units
+# reduce inlining so instrumented laiath-api.exe attributes lines accurately,
+# while the heavy compute stays in the AOT SYCL DLLs (icpx -O2, profile-
+# independent) so e2e wall-time stays close to --release.
+opt-level = 1
+codegen-units = 256
+# Keep OFF (release defaults): debug-assertions/overflow-checks do NOT affect
+# coverage line-mapping, and turning them on risks re-triggering the
+# eager-eval-panic class of bug just fixed in tokenizer.rs elsewhere, turning
+# a coverage run into a spurious panic. Stated explicitly so a future edit to
+# [profile.release] can't leak them in.
+debug-assertions = false
+overflow-checks = false
+# Line tables so llvm-cov demangles + attributes accurately (release has none).
+debug = 1

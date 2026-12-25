@@ -1,0 +1,25 @@
+# Docs not selected by the resolver, not cited by an instruction file and not tagged reference-only|archive.
+# The list may only shrink: tag or cite a doc, then delete its line.
+docs/architecture/adr-host-kv-tier.md
+docs/architecture/adr-pin-device-only.md
+docs/architecture/crypto-inventory.md
+docs/harness/feature-regression-guard-design.md
+docs/harness/gate-replay-rates.md
+docs/harness/genai-compat-assessment.md
+docs/harness/gpu-sync-contract.md
+docs/harness/hook-path-convention.md
+docs/harness/long-validation-runs.md
+docs/lang/CHANGELOG.md
+docs/lang/markdown.md
+docs/lang/python.md
+docs/playbooks/INDEX.md
+docs/playbooks/instruction-standards-bootstrap.md
+docs/standards/CHANGELOG.md
+docs/standards/INDEX.md
+docs/standards/context-scoping-and-compaction-standard.md
+docs/standards/dispatch-block-standard.md
+docs/standards/dispatch-context-scoping-standard.md
+docs/standards/instruction-document-attention-standard.md
+docs/standards/playbook-spec.md
+docs/standards/standard-spec.md
+docs/standards/task-decomposition-standard.md

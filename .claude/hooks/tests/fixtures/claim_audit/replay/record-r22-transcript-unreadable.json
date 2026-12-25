@@ -1,0 +1,56 @@
+{
+ "expect": {
+  "decision": "record",
+  "rows": [
+   [
+    "verdict",
+    "c1",
+    "s1:main",
+    {
+     "prompt_ok": false,
+     "reason": "because store.py:12 says so",
+     "seat": "a2",
+     "verdict": "CONFIRM"
+    },
+    1100.0
+   ]
+  ]
+ },
+ "kind": "record",
+ "ledger": [
+  {
+   "at": 1000.0,
+   "claim_id": "c1",
+   "data": {
+    "claim_kind": "other",
+    "evidence": [
+     "cmd:pytest -q"
+    ],
+    "label": "c1",
+    "text": "the cache is bounded"
+   },
+   "kind": "declared",
+   "owner": "s1:main"
+  },
+  {
+   "at": 1010.0,
+   "claim_id": "c1",
+   "data": {
+    "round": 1
+   },
+   "kind": "dispatched",
+   "owner": "s1:main"
+  }
+ ],
+ "name": "record-r22-transcript-unreadable",
+ "now": 1100.0,
+ "payload": {
+  "agent_id": "a2",
+  "agent_type": "claim-reviewer",
+  "model": null,
+  "prompt": null,
+  "report": "### Claim ID: c1\n\n### Verdict\nCONFIRM\n\n### Reasoning\nbecause store.py:12 says so\n\n",
+  "session_id": "s1"
+ },
+ "title": "R-22: no prompt and no model: the verdict is audit only"
+}

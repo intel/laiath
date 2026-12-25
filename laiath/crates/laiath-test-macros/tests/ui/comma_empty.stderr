@@ -1,0 +1,5 @@
+error: empty token in value `WL-04,,WL-05` (consecutive or leading commas not allowed; plan §3 LOCKED)
+ --> tests/ui/comma_empty.rs:6:20
+  |
+6 | #[laiath_test(wl = "WL-04,,WL-05", suite = "CI", tier = "T2", status = "active", needs_gpu = "no")]
+  |                    ^^^^^^^^^^^^^^

@@ -1,0 +1,234 @@
+# Build
+laiath/target/
+laiath/*.exe
+laiath/*.dll
+laiath/*.lib
+laiath/*.pdb
+laiath/*.d
+laiath/crates/laiath-kernels/sycl/build/
+
+# Reference data (large .npy files, generated from PyTorch)
+*.npy
+# mrope_position_oracle_test's fixtures are tiny synthetic-input oracle
+# dumps (hundreds of bytes, no model weights) meant to be checked in --
+# see crates/laiath-engine-base/tests/mrope_position_oracle_test.rs.
+!laiath/crates/laiath-engine-base/reference_data_mrope/*.npy
+laiath/reference_data*/
+laiath/dump_hidden*/
+laiath/dump_gdn*/
+laiath/dump_moe*/
+
+# VTune profiling
+laiath/vtune_*/
+
+# Local scratch dirs (debug/verification artifacts; may contain real PII
+# from production request logs during correctness investigations). Never
+# committed.
+laiath/scratch_*
+
+# Root-level scratch dir for production-log correctness investigations
+# (request/response .md dumps embedding real base64 image PII). Never
+# committed.
+/vision/
+
+# Benchmark CSV output
+laiath/*.csv
+
+# Ad-hoc perf/trace/request-response scratch artifacts from manual
+# investigations (vtune-lite jsonl dumps, launch scripts, req/resp bodies).
+# Never committed -- regenerate as needed per investigation.
+laiath/*.jsonl
+laiath/launch_*.sh
+laiath/req_body*.json
+laiath/resp*.json
+laiath/*_response.json
+laiath/*_baseline.md
+
+# GGUF model files
+*.gguf
+
+# Previous analysis (large, read-only reference)
+previous/
+
+# IDE
+.vscode/
+.idea/
+.cursor/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Python bytecode cache (harness hooks, scripts)
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Laiath local state
+.laiath/.developer
+.laiath/.ralph-state.json
+.laiath/.current-task
+.laiath/.step-audit-state.json
+.laiath/.step-usage-state.json
+.laiath/.audit-loop-state.json
+.laiath/.handoff/
+.laiath/platforms/
+.laiath/.hook-errors.jsonl
+.laiath/telemetry/
+.laiath/.machine-liveness.json
+.laiath/.machine-liveness.json.*
+# Option pipeline v2 runtime state (gate/, records/, events.jsonl, ledger.jsonl; design docs/harness/option-pipeline-v2.md 7.1)
+.laiath/.option-pipeline/
+.option-pipeline/
+# Claim ledger runtime state (ledger.jsonl, locks, anchors; design claim-audit S-1 to S7)
+.claim-ledger/
+.laiath/.claim-ledger/
+.laiath/.claim-gates-off
+.laiath/.claim-audit/
+# Claim-audit mode file (user-written, per developer: first line full or off)
+.laiath/.claim-audit-mode
+
+# Claude local
+.claude/plans/
+.claude/projects/
+# Claude hook override audit log (local, per-machine; written by post-merge-followup-check.py)
+.claude/hook-overrides.log
+# per-developer Claude Code settings: local only, never tracked
+.claude/settings.local.json
+
+# Task Force worktrees (generated, not source)
+**/worktree/
+
+# test_large_max_new_tokens.py writes stderr.log/stdout.log at CWD
+stderr.log
+stdout.log
+
+# Local scratch root — release-notes pipeline (PRD #390), commit-message
+# rewriter helpers, issue-body drafts, etc. Never committed.
+.run/
+
+# Local-only Windows launcher/build scripts (hardcoded absolute paths, per-machine)
+/*.bat
+log.txt
+
+# Benchmark history — large CSVs OK in git up to 10 MB; larger ones get LFS
+benchmarks/history/*.csv.lfs
+benchmarks/archive/*.csv.gz.partial
+
+# vtune-lite (formerly unitrace) / chrome-device-logging JSON dumps — can be 50-200+ MB each.
+# Keep them out of git regardless of which subdir they land in.
+laiath-bench.exe.*.json
+laiath/laiath-bench.exe.*.json
+laiath/traces/
+traces/
+# kernel_optimizer tracks traces/.gitkeep (its own .gitignore ignores the run dirs inside)
+!/skills/optimization/kernel_optimizer/traces/
+*.chrome.json
+*.unitrace.json
+*.vtune-lite.json
+
+# Local test run artifacts — never commit these
+# dev-box output of the benchmark status update (LAIATH_REPO_ROOT); the tracked dir is retired
+docs/wl-status/
+ci-reports/
+ci-reports-trace/
+ci-reports-msnt-*/
+*.log
+# Recorded-log test fixtures are inputs, not run artifacts (_test_validation_status.py replay row)
+!.laiath/scripts/tests/fixtures/round6/*.log
+!.laiath/scripts/tests/fixtures/newtest6/*.log
+kernel-trace.jsonl
+ab-baseline-outputs.json
+ab-mycode-outputs.json
+
+# Build output text files
+*.txt
+!docs/**/*.txt
+!.laiath/**/*.txt
+!laiath/crates/**/*.txt
+!skills/pipeline/scripts/**/*.txt
+!skills/**/*.txt
+!tools/**/*.txt
+
+# Backup files
+*.bak
+
+# Workspace-local CI artifacts
+.laiath/workspace/
+
+
+# One-off build scripts in laiath/ root (legacy)
+laiath/*.bat
+laiath/*.vbs
+laiath/*.ps1
+
+# Prevent re-creation of duplicate docs (canonical locations are workloads/prompts/ and workloads/def/)
+laiath/docs/prompts/
+laiath/docs/workloads/
+docs/workloads/
+
+# Nested .claude directories — only root .claude/ is authoritative
+docs/.claude/
+laiath/.claude/
+
+# Prevent misplaced root-level dirs inside laiath/ subdir
+laiath/.laiath/
+laiath/.github/
+
+# Removed directories — prevent re-creation
+.spike/
+sparks/
+
+# Tests belong in workloads/, not root
+/tests_e2e/
+/tests/
+
+# Scripts belong in skills/pipeline/scripts/, not root
+/scripts/
+
+# Local SSD-offload test cache dirs (offload_*_replay.py)
+/_off_*/
+.tmp_audit/
+
+# DFlash2 R2R determinism-investigation run artifacts (transient server
+# responses / sweep captures written to the repo root by the probe scripts).
+# Evidence for the investigation, not source — regenerate by re-running.
+/resp_*.json
+/sweep_*.json
+/*_results/
+/*_results[0-9]*/
+
+# validation_status.py: results on an uncommitted case scope (R12)
+.laiath/tasks/**/validation-pending.jsonl
+.laiath/tasks/**/infra.json
+.laiath/tasks/**/infra.lock
+.laiath/tasks/**/infra.json.*.tmp
+.laiath/tasks/**/validation-status.verify.json
+.laiath/tasks/**/.validation-running.json
+.laiath/tasks/**/.validation-job.json
+.laiath/tasks/**/.validation-job.offset
+.laiath/tasks/**/.validation-job.*.tmp
+
+# Per-task reference registry, generated by ref_repos.py init / a headless run (see reference-repos.example.json)
+.laiath/reference-repos.json
+
+
+# Local workspace virtual environment and runtime shims
+/.venv
+/tools/bin/
+
+# Harness dependencies manifest
+!requirements-harness.txt
+
+
+
+# hook tests create a throwaway .laiath/ under their own dir (protected-path-gate forbids deleting it)
+.claude/hooks/tests/**/.laiath/
+.claude/hooks/tests/.laiath/
+
+# task-entry register: typed prompts (may hold secrets), never committed
+.laiath/.entries/
+
+# gtpin Doxygen XML: filenames exceed the Windows 260-char path limit and break clone/checkout.
+# Regenerable from the gtpin release package.
+embargo/skills/optimization/kernel_optimizer/tools/external-release-gtpin-*/Profilers/Docs/Doxygen/xml/
