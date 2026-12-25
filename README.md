@@ -33,7 +33,8 @@ When a GPU kernel is the bottleneck, the **[kernel loop](skills/optimization/ker
 <details>
 <summary><strong>▶ Watch the demo</strong> · From your agentic workflow to a custom inference engine</summary>
 
-https://github.com/user-attachments/assets/686bd58b-fdcf-423f-89e6-81b613af619d
+https://github.com/user-attachments/assets/a343547e-1536-4390-a401-fc5e479665eb
+
 
 </details>
 
