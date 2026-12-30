@@ -10,7 +10,7 @@
 //!   m=32 -> 8+8+8+8), at the draft-head shape, distinct per-row inputs, one NaN row; m = 16..=32.
 //! * `q8_0_soa_m32_r2r`: the merged call twice gives the same bits (m = 16, 20, 32).
 //! * `q8_0_soa_m32_all_arms_and_edges`: every (VL, K_SPLIT) arm at M_MAX 16 / 32 vs leaves, rows >= m untouched,
-//!   m = 0 / 33 and bf16io m = 16 refused.
+//!   m = 0, ncols = 128 and bf16io m = 16 refused.
 //! Only the SOA-only host entry (`quant_matvec_bf16in_kq_m_soa`, DFlash2 draft head) routes m 16..=32 here
 //! (`utils::q8_0_soa_merge_route`); DPAS-allowed callers keep their split.
 //! * `q8_0_soa_m32_vs_leaves_bench` (ignored): warm back-to-back ms per call, leaves vs merged.
@@ -146,7 +146,7 @@ fn q8_0_soa_m32_r2r() {
 
 /// Every (VL, K_SPLIT) arm of the FFI at M_MAX 16 / 32: ncols 4096 -> (512, 8), 2048 / 1024 -> (512, 2),
 /// 512 -> (256, 2), 256 -> (256, 1). Rows bitwise == leaf split, output rows >= m untouched (sentinel), and the
-/// edges: m = 0 / 33 refused, the bf16io FFI still refuses m = 16.
+/// edges: m = 0 and ncols = 128 refused, the bf16io FFI still refuses m = 16.
 #[laiath_test(
     wl="ALL", suite="Nightly", tier="T2", status="ignored", needs_gpu="inference",
     model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
@@ -199,14 +199,20 @@ fn q8_0_soa_m32_all_arms_and_edges() {
             println!("Q8M32-ARMS k={k} m={m}: bitwise == leaves {lv:?}, rows >= m untouched");
         }
         assert_eq!(call(&b, 0, 0), -1, "k={k}: m=0 must be refused");
-        assert_eq!(call(&b, 0, 33), -1, "k={k}: m=33 must be refused");
+        // m > 32 is served since WP-K3 (more work-groups, see pytorch_reference_test
+        // `q8_0_bf16in_m_above32`); an unsupported ncols is still refused at any m.
+        let rc128 = unsafe {
+            q8m(d_sc.as_ptr() as *const u8, d_va.as_ptr() as *const u8, d_x.as_ptr(), b.as_mut_ptr(),
+                N as i32, 128, 33)
+        };
+        assert_eq!(rc128, -1, "k={k}: ncols=128 must be refused");
         let o16 = gpu.alloc::<u16>(MMAX * N).unwrap();
         let rc = unsafe {
             laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_bf16io_m(d_sc.as_ptr() as *const u8,
                 d_va.as_ptr() as *const u8, d_x.as_ptr(), o16.as_mut_ptr(), N as i32, k as i32, 16)
         };
         assert_eq!(rc, -1, "k={k}: bf16io m=16 must stay refused");
-        println!("Q8M32-ARMS k={k}: m=0 / m=33 / bf16io m=16 refused (-1)");
+        println!("Q8M32-ARMS k={k}: m=0 / ncols=128 / bf16io m=16 refused (-1)");
     }
     println!("*** PASS q8_0_soa_m32_all_arms_and_edges ***");
 }

@@ -448,7 +448,11 @@ pub(crate) fn dense_mlp_forward_at(
     // fused SwiGLU+rotate), i.e. the same kernels decode_step_fast runs at m=1.
     let ptq1_0_ri_ok = seq_len <= 64
         && mlp.gate_dtype == 143 && mlp.up_dtype == 143 && mlp.down_dtype == 143;
-    if super::super::utils::row_invariant_multi_m() && !ptq1_0_ri_ok {
+    // A Gemma 4 batched verify / draft (G4BatchScope) is exempt too: there every
+    // dense matvec below is one m-grid launch over all rows or an error
+    // (`mgrid_scope_route`), never a per-row loop, and the GeGLU is elementwise.
+    let g4_batch_ok = super::super::utils::in_g4_batch_scope();
+    if super::super::utils::row_invariant_multi_m() && !ptq1_0_ri_ok && !g4_batch_ok {
         return Err(anyhow::anyhow!(
             "dense_mlp layer {}: RowInvariantMultiM fast path declined at m={seq_len} \
              (no row-invariant scalar fallback)",

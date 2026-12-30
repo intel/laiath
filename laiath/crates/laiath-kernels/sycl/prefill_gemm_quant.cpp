@@ -2531,10 +2531,30 @@ static inline PgqRsCacheState& pgq_rs() {
     return c ? laiath_exec_ext<PgqRsCacheState>(c, &g_pgq_rs_single) : g_pgq_rs_single;
 }
 
+// q4m-dec-H4 (LAIATH_H_MOE_DEFER): sum = false -> the same primitive without the sum post-op (dst = row_scale * GEMM,
+// key 101): with dst = C beforehand, the sum(1.0) form gives fl(C + S) bit for bit (checked at m 4096/3860/2204), so the
+// MoE combine can add S itself later (hc_combine_norm_moe_impl).
+static int pgq_q8_0_rowscale(const void* scales_fp16, const void* values_i8, const void* input_bf16,
+                             float* dst_f32, const float* row_scale, int M, int N, int K, bool sum);
+
 extern "C" LAIATH_API
 int laiath_onednn_prefill_dense_q8_0_rowscale_acc(
     const void* scales_fp16, const void* values_i8, const void* input_bf16,
     float* dst_f32, const float* row_scale, int M, int N, int K)
+{
+    return pgq_q8_0_rowscale(scales_fp16, values_i8, input_bf16, dst_f32, row_scale, M, N, K, true);
+}
+
+extern "C" LAIATH_API
+int laiath_onednn_prefill_dense_q8_0_rowscale_set(
+    const void* scales_fp16, const void* values_i8, const void* input_bf16,
+    float* dst_f32, const float* row_scale, int M, int N, int K)
+{
+    return pgq_q8_0_rowscale(scales_fp16, values_i8, input_bf16, dst_f32, row_scale, M, N, K, false);
+}
+
+static int pgq_q8_0_rowscale(const void* scales_fp16, const void* values_i8, const void* input_bf16,
+                             float* dst_f32, const float* row_scale, int M, int N, int K, bool sum)
 {
     try {
         if (!scales_fp16 || !values_i8 || !input_bf16 || !dst_f32 || !row_scale || M <= 0 || N <= 0 || K <= 0)
@@ -2549,7 +2569,7 @@ int laiath_onednn_prefill_dense_q8_0_rowscale_acc(
             std::lock_guard<std::mutex> g(cs.mtx);
             // A stale context drops g_pgq_cache; this cache is keyed on the engine pointer's lifetime the same way.
             if (cs.built_eng != pgq_eng().eng) { cs.cache.clear(); cs.built_eng = pgq_eng().eng; }
-            PgqKey k{100, M, K, N, 0, true};
+            PgqKey k{sum ? 100 : 101, M, K, N, 0, true};
             auto it = cs.cache.find(k);
             if (it != cs.cache.end()) {
                 e = it->second.get();
@@ -2565,7 +2585,7 @@ int laiath_onednn_prefill_dense_q8_0_rowscale_acc(
                 attr.set_deterministic(true);
                 post_ops po;
                 po.append_binary(algorithm::binary_mul, ne->s1_md);
-                po.append_sum(1.0f);
+                if (sum) po.append_sum(1.0f);
                 attr.set_post_ops(po);
                 ne->pd = std::make_unique<matmul::primitive_desc>(*pgq_eng().eng, ne->src_md, ne->wei_md, ne->dst_md, attr);
                 ne->prim = std::make_unique<matmul>(*ne->pd);

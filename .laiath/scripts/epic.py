@@ -577,11 +577,32 @@ def _plan_context(arg: str, root):
     return pf, parent, scope
 
 
+def _graph_lint_lines(parent):
+    """(lines, has_error) of `feature_graph.lint` for `<parent>/feature-graph.json`; None when no graph exists."""
+    if parent is None or not (parent / "feature-graph.json").is_file():
+        return None
+    import feature_graph  # lazy: the no-graph path imports nothing new
+    try:
+        findings = feature_graph.lint(parent / "feature-graph.json")
+    except SystemExit as e:  # feature_graph.load dies on unreadable JSON
+        return [f"fg-load: {e}"], True
+    return ([f"{rule}: {fid}: {msg}" if level == "error" else f"{rule}: {fid}: {msg} (warning)"
+             for level, rule, fid, msg in findings],
+            any(f[0] == "error" for f in findings))
+
+
 def cmd_validate_plan(args) -> int:
     import epic_tests
     root = _try_root()
     pf, parent, scope = _plan_context(args.plan, root)
     if not pf.is_file():
+        g = _graph_lint_lines(parent)
+        if g is not None:  # graph present, epic plan missing: lint the graph only
+            for line in g[0]:
+                print(line)
+            if not g[1]:
+                print("epic validate-plan: feature graph ok (no epic plan)")
+            return 1 if g[1] else 0
         print(f"epic validate-plan: {pf} not found", file=sys.stderr)
         return 1
     try:
@@ -609,7 +630,11 @@ def cmd_validate_plan(args) -> int:
                                      task_type=tt, scope=scope, full_roadmap=full)
     for f in found:
         print(f)
-    if found:
+    g = _graph_lint_lines(parent)
+    if g is not None:
+        for line in g[0]:
+            print(line)
+    if found or (g is not None and g[1]):
         return 1
     if args.enrich:
         if parent is not None and root is not None:

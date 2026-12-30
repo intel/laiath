@@ -2,7 +2,7 @@
 feature_id: moe-expert-ssd-offload
 feature_name: "MoE Expert SSD Offload (on-disk SOA expert store + host/tiered expert pool)"
 status: DONE
-last_reviewed: 2026-10-26
+last_reviewed: 2026-12-30
 lifecycle: CANONICAL
 authority_policy: GOLDEN_REF
 type: feature_spec
@@ -19,7 +19,8 @@ The dGPU 3-tier table mode, device-side substitution and next-layer prefetch are
 
 ## 1. Summary
 
-- Opt-in (default off). With offload on, the routed experts of a MoE model are not loaded into device memory. At first
+- Opt-in (default off), with one exception: on a discrete GPU, a qwen4exp model whose weights plus headroom do not fit device
+  memory turns offload on by itself (3.1). With offload on, the routed experts of a MoE model are not loaded into device memory. At first
   boot they are converted once from the GGUF into a per-layer on-disk SOA store; at run time each decode / MTP-verify
   MoE layer fetches only the experts the router selected.
 - The routed-expert path is Qwen-style MoE (`moe_forward_streaming_qwen`) and Gemma 4 (`Gemma4SlotPool`). Gemma 4 has
@@ -28,7 +29,7 @@ The dGPU 3-tier table mode, device-side substitution and next-layer prefetch are
   `HostSoaPool` of USM slots read by the GPU in place, LFRU eviction, optional predictive prefetch. dGPU (non-Gemma 4):
   a 3-tier pool (VRAM slab, pinned host tier, SSD), which with enough host memory runs as a device-resident table
   (see the dGPU doc).
-- Prefill never uses the per-expert pool (the only callers of `moe_forward_streaming_qwen` are decode, verify and batched decode; `prefill_streaming_qwen` is not called by the engine): it assembles a whole-layer SOA image (from the SSD store, or from the tiers on
+- Apart from short Qwen4 chunks (section 3.6), prefill never uses the per-expert pool (the only callers of `moe_forward_streaming_qwen` are decode, verify and batched decode; `prefill_streaming_qwen` is not called by the engine): it assembles a whole-layer SOA image (from the SSD store, or from the tiers on
   a dGPU) and converts it into a reusable device arena (section 3.6).
 - `--ssd-moe-enable` is a bundle: offload + SMOE substitution + prefill arena. Each part can be overridden by its env var.
 
@@ -42,13 +43,17 @@ The dGPU 3-tier table mode, device-side substitution and next-layer prefetch are
 | Gemma 4 (any platform) | `Gemma4SlotPool` per-layer slot arena + expert-id remap | not arena-eligible (`weights.rs`) |
 | Dense-FFN (Qwen3.5/3.6 dense, `n_experts == 1`) | refused at init | n/a |
 | Models loaded with `LAIATH_STREAM_WEIGHTS=1` (no SSD offload) | VRAM `ExpertCache` (see `docs/features/moe-expert-loading.md`) | full-layer reload |
+| Qwen4Moe | own arm (section 12) | own staging (section 12) |
+| qwen4exp | tiered pool with the GGUF shard mmaps as the cold tier, no SSD store | see 3.1 for the default-on case |
+| MiniCPM5 | own AoS Q3_K offload arm; the generic decision is off | own arm |
+| Inkling2Loop | generic offload refused at init (use `--expert-resident-gib`) | n/a |
 
 ## 3. Mechanism
 
 ### 3.1 Enable and resolve
 
 CLI flags in `laiath-api/src/bin/laiath-api.rs` (the `--ssd-moe-enable` / SMOE flag group) are mapped to env by `smoe_env_writes`
-(`laiath-api/src/smoe_cli.rs`) before the engine library loads; an env var already set always wins.
+(`laiath-api/src/smoe_cli.rs`; `--ssd-pool-stats` directly in `laiath-api.rs`) before the engine library loads; an env var already set always wins.
 
 | Flag | Env written |
 |---|---|
@@ -60,11 +65,12 @@ CLI flags in `laiath-api/src/bin/laiath-api.rs` (the `--ssd-moe-enable` / SMOE f
 `EngineState::from_config` resolves once, before any reader runs (`lib.rs`) with
 `resolve_offload` (`moe_offload_policy.rs`):
 
-- `LAIATH_MOE_SSD_ENABLE`: `"1"` -> on; unset or empty -> off; any other value -> off (`parse_offload_request`).
+- `LAIATH_MOE_SSD_ENABLE`: `"1"` -> on; any other non-empty value -> off; unset or empty -> off (`parse_offload_request`), except
+  on a dGPU when the weights do not fit (`source=default-dGPU reason=no_fit`; only qwen4exp computes the fit).
 - dGPU: substitution = offload and `LAIATH_SMOE_ENABLE != "0"`; arena = offload and `LAIATH_SMOE_PREFILL_ARENA != "0"`.
 - iGPU: substitution = `LAIATH_SMOE_ENABLE == "1"`; arena = `LAIATH_SMOE_PREFILL_ARENA == "1"`. So on an iGPU the env-only
   form `LAIATH_MOE_SSD_ENABLE=1` gives offload without substitution or arena; the CLI bundle sets both.
-- Startup line: `[smoe] resolved offload=<0|1> source=<explicit|default-dGPU|default-iGPU> reason=<explicit|not_requested> substitution=<0|1> prefill_arena=<0|1>`.
+- Startup line: `[smoe] resolved offload=<0|1> source=<explicit|default-dGPU|default-iGPU> reason=<explicit|not_requested|no_fit> substitution=<0|1> prefill_arena=<0|1>`.
 
 Processes that never install a decision (bench bins, unit tests) fall back to `== "1"` reads of the three vars
 (`legacy_decision`).
@@ -81,7 +87,8 @@ Processes that never install a decision (bench bins, unit tests) fall back to `=
   magic `EXPT`, layer, n_experts, gate/up/down dtype, gate/up/down record length, padded block length, CRC placeholder)
   followed by `n_experts` blocks of `padded_block_len` bytes. A block is `[gate SOA | up SOA | down SOA | zero pad]`
   with the padded length rounded up to 4096 bytes (`align_sector`).
-- Record content is SOA planes only, never AOS bytes. Supported dtypes in `append_soa_only`: 12 Q4_K
+- Records are SOA planes, except IQ4_XS (dtype 23), which has no SOA form and is stored as the expert's AOS bytes (the Qwen4
+  IQ4_XS kernels read AOS). MiniCPM5 uses its own AoS Q3_K store. Supported dtypes in `append_soa_only`: 23 IQ4_XS, 12 Q4_K
   (d, dmin, scales, qs), 13 Q5_K (+qh), 14 Q6_K (ql, qh, scales, d), 7 Q5_1 (d, m, qh, qs), 8 Q8_0 (scales, values). Any other dtype is an
   error at conversion time.
 - Gemma 4 fuses gate and up in one tensor `ffn_gate_up_exps`; its `Up` record has length 0.
@@ -92,7 +99,8 @@ Processes that never install a decision (bench bins, unit tests) fall back to `=
 - The CRC is computed at write time and is not verified on read.
 - Reads (`read_expert_combined_into`) are sector-aligned. Windows opens with `FILE_FLAG_NO_BUFFERING`.
   Linux opens with `O_DIRECT` only when the dGPU tier path set `STORE_DIRECT_IO` (`ess`),
-  reading through a page-aligned bounce buffer. Otherwise a normal buffered read.
+  reading through a page-aligned bounce buffer. Otherwise a normal buffered read. Whole-layer prefill reads have their own
+  `O_DIRECT` arm (section 12.3 (c)).
 - `LAIATH_SSD_IO_THREADS` (default 4, max 16, `0` = legacy locked reads) sizes `SsdIoPool` (`ess`, `ssd_io_pool.rs`).
 
 ### 3.3 Weight load under offload
@@ -152,6 +160,7 @@ goes through `moe_forward_streaming_qwen`. A per-step `SsdPrefetchState` (prefet
 
 ### 3.6 Prefill under offload
 
+- Qwen4 short chunks are the exception to the whole-layer image: they fetch only their routed experts from the pool (`docs/features/qwen4moe-offload-prefill-ondemand-experts.md`).
 - Qwen layers alias the resident non-routed tensors and build only the routed experts (`load_layer_prefill`;
   `prefill_pipeline_fast_path_eligible`, `weights`: arena on, offload on, not gemma4, not fold mode, layer loaded skip-routed,
   and not (`seq_len < moe_group_gemm_min_seq_len` with non-fusable gate/up dtype)).
@@ -182,8 +191,10 @@ copies planes into the slot arena. Only layers with Q5_1 down experts are pooled
 |---|---|---|
 | Dense-FFN arch or `n_experts == 1` with `LAIATH_STREAM_WEIGHTS=1` or offload on | `ConfigUnsupported` error at init | `lib.rs` |
 | Store missing | built at boot (first run is slow); lock wait > 30 min -> `WeightsLoad` error | `lib.rs` |
-| Qwen gate or up dtype != Q4_K (12) | MoE call errors; no AOS fallback | |
-| Expert dtype in the store not in {12,13,14,7,8} | conversion error | |
+| Qwen3.x (`moe_forward_streaming_qwen`): gate or up dtype != Q4_K (12) | MoE call errors; no AOS fallback | |
+| Expert dtype in the store not in {23,12,13,14,7,8} | conversion error | |
+| Inkling2Loop with offload on | `ConfigUnsupported` error naming `--expert-resident-gib` | `lib.rs` |
+| Qwen4Moe with `--max-concurrent` above 1, or per-row verify turned off | load error (section 12) | `mem_budget.rs` |
 | dGPU, Gemma 4 | no tiers/table (`dgpu_tiered` requires `!is_gemma4`); uses the slot pool | `lib.rs` |
 | dGPU tier budget does not fit | init error naming `LAIATH_MOE_SSD_POOL_FRACTION` or `LAIATH_MOE_HOST_TIER_MB` | `expert_tiers.rs` |
 | `LAIATH_MOE_SSD_ENABLE` set to anything but `1` | off | `moe_offload_policy.rs` |
@@ -201,7 +212,7 @@ copies planes into the slot arena. Only layers with Q5_1 down experts are pooled
 
 - MTP and continuous batching: all three Qwen forward paths (decode, verify, batched decode) dispatch through the same function (`batched_decode.rs`,
   `verify.rs`). The shipped CI profile runs offload with MTP and `--max-concurrent 1` (`workloads/ci-profiles/Q4_K_M-RADIX-MTP-SMOE.json`);
-  a profile named `Q4_K_M-RADIX-MTP-SMOE-PRUNEDV2-MC2.json` also exists (content not read).
+  `...-SMOE-PRUNEDV2.json` is the Qwen3.6 pruned-v2 counterpart, and `...-SMOE-PRUNEDV2-MC2.json` runs it at `--max-concurrent 2`.
 - Substitution makes output non-identical to the resident path once it fires (substituted expert is read, original routing weights are kept).
 - KV sizing on a dGPU subtracts the VRAM slab and prefill-arena reserve (dGPU doc).
 - Unverified: combining `LAIATH_STREAM_WEIGHTS=1` with offload. The engine skips store prep in that case and `preload_weights` converts
@@ -211,7 +222,7 @@ copies planes into the slot arena. Only layers with Q5_1 down experts are pooled
 
 | Knob | Default | Read at |
 |---|---|---|
-| `LAIATH_MOE_SSD_ENABLE` / `--ssd-moe-enable` | off | `lib.rs` |
+| `LAIATH_MOE_SSD_ENABLE` / `--ssd-moe-enable` | off (on for qwen4exp on a dGPU when the weights do not fit, 3.1) | `lib.rs` |
 | `LAIATH_SMOE_ENABLE` / `--no-smoe-substitution` | per platform (3.1) | `moe_offload_policy.rs` |
 | `LAIATH_SMOE_PREFILL_ARENA` | per platform (3.1) | same |
 | `LAIATH_MOE_SSD_STORE_DIR` | `<gguf dir>/<stem>_expert_ssd` | |
@@ -223,14 +234,22 @@ copies planes into the slot arena. Only layers with Q5_1 down experts are pooled
 | `LAIATH_SSD_POOL_FREE_RESERVE`, `_EVICT_BATCH`, `_EVICT_THREAD_BATCH`, `_EVICT_THREAD_ENABLE` | 0, 1, 100, on | |
 | `LAIATH_SSD_IO_THREADS` | 4 (0 = locked path) | |
 | `LAIATH_SMOE_PREFILL_ZERO_COPY` | off | `prefill_soa_arena.rs` |
-| `LAIATH_MOE_DGPU_TIERS`, `_HOST_TIER_MB`, `_PREFILL_FROM_TIERS`, `_DEVICE_GATHER`, `_PREFILL_STAGING_SLOTS`, `_SLOT_TABLE`, `_KV_BONUS_MB`, `_TABLE_*` | see dGPU doc | |
+| `LAIATH_MOE_DGPU_TIERS`, `_HOST_TIER_MB`, `_PREFILL_FROM_TIERS`, `_DEVICE_GATHER`, `_PREFILL_STAGING_SLOTS`, `_SLOT_TABLE`, `_KV_BONUS_MB`, `_TABLE_*` | see dGPU doc (host tier: 8192 MiB, 14217 for qwen4exp) | |
 | Diagnostics: `LAIATH_SSD_POOL_STATS` / `--ssd-pool-stats`, `LAIATH_SSD_POOL_EVICT_TRACE`, `LAIATH_MOE_PREFILL_PROF`, `LAIATH_PREFILL_POOL_PROFILE`, `LAIATH_MOE_TIERS_VERIFY` | off |, |
 
 ## 8. Observability
 
+- With `--ssd-moe-enable` the binary also prints `[smoe] offload=.. substitution=.. prefill-arena=..` on stdout.
 - Prometheus gauges from the engine-resolved object (`laiath-api/src/handlers/metrics.rs`; payload built by
   `resolved_offload_metrics_json`, injected at `laiath-engine/src/lib.rs`): `laiath_moe_offload_enabled`, `_substitution`, `_prefill_arena`,
-  `_info{source,reason}`, `_smoe_subs` (table counter, or legacy counter when offload is on), `_host_demand` (table mode only) and `_prefetch_*` (table mode only).
+  `_info{source,reason}`, `_smoe_subs` (table counter, or legacy counter when offload is on), `_host_demand` (table mode only) `_decode_read_bytes` (per-expert store reads), `_prefill_read_bytes` (whole-layer prefill reads) and `_prefetch_*` (table mode only).
+- Stream counter series, from the last published stderr counter lines (`moe_offload.stream`). They are cumulative since server start and update when a line prints (request end, and the periodic tier line), not mid-request. A group appears only after its line has printed.
+  - Tiers: `laiath_moe_tier_lookups_total{source="vram|host|ssd"}`, `_ssd_rereads_total`, `_copy_bytes_total{dir="h2d|d2h"}`, `_demotions_total`, `_host_drops_total`, gauges `_occupancy{tier="vram|host"}`, `_distinct_cached`, `_accounting_ok`.
+  - Paging (`[moe_tiers] paging` line): histogram `laiath_moe_page_ins_per_forward` (buckets `0|4|16|32|64|128|256|+Inf`), `laiath_moe_layer_page_ins_total{layer,source="host|ssd"}`, `laiath_moe_tier_ssd_read_seconds_total`, gauge `laiath_moe_page_ins_open_forward`.
+  - CPU experts (see `docs/features/smoe-cpu-expert-compute.md`): `laiath_moe_cpu_*`.
+  - Expert reuse: `laiath_moe_reuse_*`, `laiath_moe_hot_gate_promotions_total`.
+  - Bubble: `laiath_moe_bubble_calls_total`, `_rows_total`, `_d2h_wait_seconds_total`, `_host_seconds_total`.
+- `python3 tools/server/moe_metrics_recorder.py --launch --bin <laiath-api> --gguf <model> --server-arg=--ssd-moe-enable --server-log <log> --history <file.jsonl> --label <name> --check` runs a fixed request set, appends one snapshot to the history file and compares the series with the log.
 - Feature trace: `ssd_expert_hits` / `ssd_expert_misses` (`laiath-engine-abi/src/lib.rs`) come from process-wide counters that move only when
   `--ssd-pool-stats` is on and only on per-layer fetch paths; `/v1` responses derive `expert_cache_hit_rate` from them
   (`laiath-api/src/engine.rs`).
@@ -244,7 +263,7 @@ copies planes into the slot arena. Only layers with Q5_1 down experts are pooled
   (`expert_slot_pool.rs`). UNVERIFIED: whether a Gemma 4 prefill chunk can reach this and what the remap then returns (not traced).
 - The predictive prefetch applies to the legacy pool only and is off by default; the code does not gate it on a measured hit rate. No committed benchmark artifact
   for hit rate or TPS exists in the tree, so none is quoted.
-- Offload requires Qwen gate/up Q4_K and a bf16-capable shared expert (3.4).
+- Qwen3.x offload requires gate/up Q4_K and a bf16-capable shared expert (3.4). Qwen4Moe also takes IQ4_XS and Q5_K gate/up (section 12).
 
 ## 10. Tests (all exist)
 
@@ -262,8 +281,8 @@ Covers the iGPU MoE SSD offload and SMOE substitution (+ GPU top-16 router) rows
 
 | ID | Invariant | Guard (run from `laiath/`) | Tier | Run |
 |---|---|---|---|---|
-| MO-I1 | offload / substitution / prefill-arena decision matrix incl. the iGPU env-only row (offload without substitution or arena), request tristate, install conflicts, startup line, legacy SMOE gate | `cargo test -p laiath-engine-base --lib moe_offload_policy` | L | 8 passed |
-| MO-I2 | CLI bundle: `--ssd-moe-enable` sets offload + substitution + arena, `--no-smoe-substitution`, env precedence | `cargo test -p laiath-api --lib smoe_cli` | L | 11 passed (includes the CPU-expert and prefetch CLI rows, tagged for their own features) |
+| MO-I1 | offload / substitution / prefill-arena decision matrix incl. the iGPU env-only row (offload without substitution or arena), request tristate, install conflicts, startup line, legacy SMOE gate | `cargo test -p laiath-engine-base --lib moe_offload_policy` | L | 8 passed (the module now has 9 tests) |
+| MO-I2 | CLI bundle: `--ssd-moe-enable` sets offload + substitution + arena, `--no-smoe-substitution`, env precedence | `cargo test -p laiath-api --lib smoe_cli` | L | 11 passed (the module now has 10 `cli_smoe_*` tests; includes the CPU-expert and prefetch CLI rows, tagged for their own features) |
 | MO-I3 | SSD expert store file format and reads | `cargo test -p laiath-engine-base --lib expert_ssd_store` | L | 10 passed, 2 ignored |
 | MO-I4 | host pool claim/publish and tiers, legacy SMOE substitution (`legacy_smoe_subs_counted_on_substitute`, table-vs-legacy sequence parity), SSD IO pool, prefill pool + SOA arena | `LAIATH_TEST_GPU=1 cargo test --offline --features sycl -p laiath-engine-base --lib -- --test-threads=1 expert_host_pool ssd_io_pool expert_prefill_pool prefill_soa_arena expert_ssd_store` | G | 87 passed, 2 ignored |
 | MO-I4b | slot pool (Gemma 4 expert slots): round trip, eviction + refetch, cache hit is not a miss, input order | `LAIATH_TEST_GPU=1 cargo test --offline --features sycl -p laiath-engine-base --lib -- --test-threads=1 expert_slot_pool` | G | 4 passed alone; also passes together with the MO-I4 group (91 passed, 2 ignored in one process, 3 runs plus slot-first). Fixed 2026-10-27: the hit/miss counters were gated on a process-wide flag (`ssd_pool_stats_enabled`, `expert_ssd_store.rs`) that the other pool tests pinned off; `ensure_resident` now counts under `cfg(test)` (`expert_slot_pool.rs`), production unchanged |
@@ -292,6 +311,8 @@ Code: `forward/qwen4moe_moe_offload.rs` (decode and verify arm), `forward/qwen4m
 `mem_budget.rs` (fit check, `q4m_offload_kv_reserve`), `laiath-kernels/src/qwen4moe.rs` (route and experts kernels over pointer records).
 
 - **Enable.** `LAIATH_MOE_SSD_ENABLE=1`, or `--ssd-moe-enable --no-smoe-substitution`; both give offload without substitution.
+  On a dGPU the env form prints `substitution=1` in `[smoe] resolved`, but the Qwen4 arm reads only `LAIATH_SMOE_ENABLE == "1"`,
+  so it does not substitute.
 - **Store bands.** The routed experts are converted once to the on-disk SOA store, one record `[gate][up][down]` per expert, in the GGUF's own dtypes
   (IQ4_XS gate/up kept verbatim, Q4_K, Q5_K gate/up; Q5_K and Q6_K down). No requantisation, so greedy output equals the resident path.
   The largest per-layer record set pads to 2,301,952 B per slot (layers 32-39).
@@ -301,6 +322,9 @@ Code: `forward/qwen4moe_moe_offload.rs` (decode and verify arm), `forward/qwen4m
   table of records, and an experts kernel reading planes at `record_base + plane_offset`. Decode m = 1 and verify m = 2..5 use the same arm.
 - **Prefill.** One layer at a time is read whole from the store (double-buffered next-layer read) and written into a reusable device staging image in the
   resident layout (589,299,712 B); the unchanged resident prefill runs on it.
+- **Platform of the sizing rules.** Pool sizing (C-POOL), the 120-slot floor and the prefill `m_cap` fallback below are the iGPU
+  arm. On a dGPU Qwen4Moe uses the 3-tier pool (`docs/features/dgpu-smoe-3tier-table-mode.md`, section 3.1): the pool
+  fraction sizes the VRAM slab and `LAIATH_MOE_HOST_TIER_MB` the host tier (section 12.5).
 - **Pool sizing (C-POOL).** `LAIATH_MOE_SSD_POOL_FRACTION` wins when set. Otherwise
   `slots = floor((visible - resident - stage - kv_reserve - headroom) / slot_bytes)`, headroom `LAIATH_Q4M_OFFLOAD_HEADROOM_MB` (default 1024), and
   `kv_reserve` covers the FA KV pool, GDN snapshot pool, MTP KV and per-row verify snapshots. Fewer than 120 slots is a load error naming every term.
@@ -313,7 +337,7 @@ Code: `forward/qwen4moe_moe_offload.rs` (decode and verify arm), `forward/qwen4m
   - `--max-concurrent` above 1 is refused (`qwen4moe expert offload supports max_concurrent 1`).
   - `LAIATH_Q4M_VERIFY_PERROW_MOE=0` is refused under offload.
   - A verify with no row snapshots runs the staged prefill path (`qwen4moe_prefill.rs`): correct but slow.
-  - This section's plain offload has no SMOE substitution (see `### 12.2 Qwen4 substitution` for the opt-in rule); predictive prefetch and CPU expert compute are not used.
+  - This section's plain offload has no SMOE substitution (see `### 12.2 Qwen4 substitution` for the opt-in rule); predictive prefetch is not used; CPU expert compute is off by default (used by the runs in section 12.5).
 
 ### 12.1 Verification
 
@@ -451,3 +475,75 @@ other two. 32K `b_ttft_ms` is 195911, 283036 and 196587 across the three runs, s
 
 **Caveats.** `eng_mb_tok` counts page-cache hits (section 12.3 (b)); this run does not by itself resolve a 5% tok/s gain at this box's noise, so any ratio is quoted with its
 SPREAD; MTP-over-AR at 2K (0.97 to 1.30) is noise-dominated and 8K is 1.02 to 1.18. Stage-image lending is deferred.
+
+### 12.5 Three-tier offload results on Arc Pro B50 and B70
+
+Qwen4-35B-A3B Q4_K_M with its experts spread over VRAM, pinned host memory and the SSD store, with MTP drafting and CPU
+expert compute (`docs/features/smoe-cpu-expert-compute.md`, sections 12 and 13) switched on. Table mode is off for this
+model (`[moe_tiers] table off reason=dtype`), so experts are fetched layer by layer.
+
+**Final results** (engine at commit `cbceca910`; each figure is the mean of 2 boots):
+
+| | Arc Pro B50 (16 GB) | Arc Pro B70 (32 GB) |
+|---|---|---|
+| Decode speed, tok/s | 57.7 | 153.9 |
+| Decode speed of the 2nd and 3rd request, tok/s | 61 | 213 |
+| Baseline decode speed, tok/s | 26.5 | 34.6 |
+| VRAM hit rate (baseline) | 92.9% (76.4%) | 99.5% (76.5%) |
+| Bandwidth ceiling, tok/s | 72.8 | 183 |
+| Roofline (measured / ceiling) | 79.3% | 84.0% |
+| MTP draft accept rate | 95.4% | 96.4% |
+| Experts computed on the CPU | 29.5% | none |
+| SSD reads per token | 4.5 | 1.8 |
+| Time to first token, s | 9.0 | 13.6 |
+
+- **Baseline** differs from the final setting in four ways: CPU experts off, 8 GiB host tier, VRAM pool fraction 0.15 and
+  no MTP. CPU experts alone moved the B50 from 26.5 to 29.0 tok/s and the B70 from 34.6 to 32.6; most of the gain comes
+  from the larger host tier and VRAM pool and from MTP.
+- **Decode speed** is total decode tokens over total decode time of 3 identical 4K requests (first token of each excluded).
+  They follow one 32-token warm-up request on the same prompt, and the first measured request is still the slowest.
+- **VRAM hit rate** is the share of GPU expert lookups served from VRAM. Experts computed on the CPU are not lookups.
+- **Ceiling** is a bandwidth model: the time to read every weight byte of one token at the measured speed of where it
+  sits, one source after another, at the measured accept rate. It charges no compute, copy or sync time. Measured
+  VRAM / host memory / SSD speeds in GB/s: B50 177 / 90 / 6.0, B70 449 / 345 / 3.64.
+  Dense weights (2.82 GB) are read once per pass and the MTP draft (0.57 GB) twice per pass (k = 2), expert bytes use
+  the average expert size, and CPU-computed experts are charged at host memory speed.
+- **B70 at its final setting is in effect two-tier on this prompt:** 8192 VRAM slots hold every expert the prompt
+  touches, the host tier ends empty and the CPU computes nothing.
+
+**Test hosts** (Ubuntu 26.04, oneAPI 2026.1.0):
+
+| | B50 host | B70 host |
+|---|---|---|
+| CPU | Core i9-13900K | Xeon 6767P |
+| Host memory | 31 GiB | 247 GiB |
+| Host tier at the final setting (16 GiB requested) | 5092 slots, about 10.9 GiB (short of host memory) | 2080 slots, about 4.5 GiB (the experts left outside VRAM plus 32 spare) |
+
+**Reproduce.** Build `laiath-api` in release mode with SYCL, then from the repository root:
+
+```bash
+export ONEAPI_DEVICE_SELECTOR=level_zero:0
+export LAIATH_SMOE_ENABLE=0
+export LAIATH_MOE_SSD_ENABLE=1
+export LAIATH_MOE_HOST_TIER_MB=16384
+export LAIATH_MOE_CPU_EXPERTS=force
+export LAIATH_MOE_CPU_EXPERTS_CPUS=16-23      # B50 host: 8 E-cores. B70 host: 8-15
+export LAIATH_MOE_SSD_POOL_FRACTION=0.21      # B50. B70: 0.8
+export LD_LIBRARY_PATH=$PWD/laiath/target/release:$LD_LIBRARY_PATH
+
+python3 tools/server/moe_metrics_recorder.py --launch \
+  --bin laiath/target/release/laiath-api --gguf <Qwen4-35B-A3B-UD-Q4_K_M first shard> \
+  --server-log server.log --history history.jsonl --label offload \
+  --perf-case 4K --reps 3 \
+  --server-arg=--max-ctx --server-arg=8192 \
+  --server-arg=--max-concurrent --server-arg=1 \
+  --server-arg=--ssd-moe-enable \
+  --server-arg=--mtp-gguf --server-arg=<Qwen4-35B-A3B MTP head Q4_K GGUF>
+```
+
+The request is the `4K` case of `workloads/perf-sweep/prompts.json` (temperature 0, thinking off, radix off, up to 1024
+output tokens). Read the GGUF files once before booting so they start in the page cache. `LAIATH_MOE_SSD_POOL_FRACTION`
+is a fraction of all 10240 experts, not of VRAM, so set it for each card's memory. The `history.jsonl` row holds the
+speed, hit rate, accept rate and per-tier lookup counts.
+One call is one boot and one row; the table is the mean of two boots. The B70 runs also set `LAIATH_MOE_SSD_STORE_DIR`
+to put the store on a local disk.

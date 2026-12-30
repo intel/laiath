@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import longctx_needle  # noqa: E402
 import me_2c_e2e  # noqa: E402  (image content part + fixture table helpers shared with the 2c driver)
 import me_client  # noqa: E402
 import me_metrics  # noqa: E402
@@ -48,7 +49,7 @@ HERE = Path(__file__).resolve().parent
 SELFREF_KL = 1e-6
 PAIRS = (("a-b", "2b1.kl_mean.decode_pair"), ("a-c", "2b1.kl_mean.decode_pair"), ("b-c", "2b1.kl_mean.prefill_pair"))
 VISION_PAIRS = (("a-cd", "2b1.kl_mean.prefill_pair"),)  # --vision: decode rows of the unchunked (a) vs the chunked (c) prefill
-# PROXY (plan.md §27, RT-94): top1 - top2 log-prob margin under which a greedy divergence is a near-tie; value and meaning
+# PROXY (a design-time proxy): top1 - top2 log-prob margin under which a greedy divergence is a near-tie; value and meaning
 # from docs/features/model-forward-contract.md:153-154 (section 5.6 argmax near-tie margin), borrowed for inkling2.
 # A near-tie divergence ends that prompt's comparison; each prompt's pre-divergence rows meet the kl_mean bound; the run is
 # INCONCLUSIVE only with a clean pair and too few rows over all image prompts or more than one short prompt (plan.md §29, §30).
@@ -57,6 +58,9 @@ DRIVER_INCONCLUSIVE_EXIT = 75  # validation_status.py DRIVER_INCONCLUSIVE_EXIT
 CONFIDENT_P1 = 0.9  # confident stratum: max(p1_ref, p1_cand) >= this (plan.md §34.3 section 1)
 SHAPE_DELTA_FLOOR = 0.005  # PROXY, plan.md §34.3 section 6: floor of the shape-arm delta bound
 R2R_ENV = "LAIATH_PREFILL_ONEDNN_DETERMINISTIC"
+SLIDING_WINDOW = 2048  # muse_glimmer sliding window: rows at positions >= this are the NoPE global layers' region, judged separately from the in-window rows
+REGION_MIN_POSITIONS = 8
+TOP1_ALPHA = 0.01  # false-fail rate of a correct engine at agreement p0, per gate, under independent rows (plan contract)
 
 
 def scoped_key(rows, key, model, chunk=None):
@@ -179,6 +183,29 @@ def common_positions(*seqs):
     return out
 
 
+def _top1_gate(k, n, p0, lo95_bound):
+    """(ok, k_min): with `p0` (the expected top-1 agreement) the binomial lower tail P(X <= k) at n rows must be at least
+    TOP1_ALPHA, and k_min is the smallest passing k; with p0 None the Wilson test wilson_lo95(k, n) >= lo95_bound."""
+    if p0 is None:
+        ok = me_metrics.wilson_lo95(k, n) >= lo95_bound
+        k_min = next((i for i in range(n + 1) if me_metrics.wilson_lo95(i, n) >= lo95_bound), n + 1)
+        return ok, k_min
+    tail, k_min, ok = 0.0, n + 1, False
+    for i in range(n + 1):
+        tail += math.comb(n, i) * p0 ** i * (1 - p0) ** (n - i)
+        if tail >= TOP1_ALPHA:
+            k_min = i
+            break
+    return k >= k_min, k_min
+
+
+def top1_gate(k, n, rows, qk):
+    """(ok, k_min) of the top-1 agreement gate for the 2b2 row set of `qk`: binomial lower tail against
+    `2b2.<qk>.top1_expected` when that row exists, else the Wilson test against `2b2.<qk>.top1_lo95`."""
+    row = rows.get(f"2b2.{qk}.top1_expected")
+    return _top1_gate(k, n, None if row is None else row["value"], rows[f"2b2.{qk}.top1_lo95"]["value"])
+
+
 def shape_check(ref, dflt, shape, frac, bounds):
     """2b2 shape arm (plan.md §34.3 section 6): `bounds` = {"kl_mean", "kl_p99", "top1_lo95"} of the 2b2 row set. Restricts
     ref, default and shape rows to the common positions; returns the shape stats plus kl_default, delta, delta_bound,
@@ -193,16 +220,20 @@ def shape_check(ref, dflt, shape, frac, bounds):
     arms_kl = compare(dflt, shape)["kl_mean"]
     ratio = delta / arms_kl if arms_kl else float("inf")
     reasons = []
+    top1_ok, k_min = _top1_gate(s["k"], s["positions"], bounds.get("top1_expected"), bounds["top1_lo95"])
     if not s["kl_mean"] <= bounds["kl_mean"]:
         reasons.append(f"shape kl_mean {s['kl_mean']:.6g} over bound {bounds['kl_mean']:g}")
     if not s["kl_p99"] <= bounds["kl_p99"]:
         reasons.append(f"shape kl_p99 {s['kl_p99']:.6g} over bound {bounds['kl_p99']:g}")
-    if not s["top1_lo95"] >= bounds["top1_lo95"]:
-        reasons.append(f"shape top1_lo95 {s['top1_lo95']:.6f} under bound {bounds['top1_lo95']:g}")
+    if not top1_ok:
+        if bounds.get("top1_expected") is None:
+            reasons.append(f"shape top1_lo95 {s['top1_lo95']:.6f} under bound {bounds['top1_lo95']:g}")
+        else:
+            reasons.append(f"shape top1 k={s['k']} of n={s['positions']} under k_min={k_min} (p0={bounds['top1_expected']:g})")
     if not delta <= delta_bound:
         reasons.append(f"|kl_shape - kl_default| {delta:.6g} over delta_bound {delta_bound:.6g}")
     return {"positions": s["positions"], "kl_mean": s["kl_mean"], "kl_p99": s["kl_p99"], "top1_lo95": s["top1_lo95"],
-            "kl_default": kl_default, "delta": delta, "delta_bound": delta_bound, "arms_kl": arms_kl, "ratio": ratio,
+            "top1": s["top1"], "k": s["k"], "k_min": k_min, "kl_default": kl_default, "delta": delta, "delta_bound": delta_bound, "arms_kl": arms_kl, "ratio": ratio,
             "ok": not reasons, "reasons": reasons}
 
 
@@ -288,6 +319,9 @@ def start_server(a, manifest, out, tag, dumps, chunk=None):
         argv.append("--no-mtp")
     if dspark and tag != "refseq" and "--no-dspark" not in argv:
         argv.append("--no-dspark")
+    # A DFlash2 draft writes no C-LOGITS line on its spec route either; these legs keep it loaded and send every
+    # request with `engine.disable_mtp` (post), so it takes the AR route (`MG-SPEC-ROUTE ... reason=disable_mtp`).
+    dflash2 = "--dflash2-draft" in shlex.split(os.environ.get("LAIATH_ME_EXTRA_ARGV", ""))
     if a.pool_blocks:
         argv += ["--pool-blocks", a.pool_blocks]
     if getattr(a, "mmproj", None):
@@ -299,7 +333,12 @@ def start_server(a, manifest, out, tag, dumps, chunk=None):
     for name in dict.fromkeys(allow):  # value read from srv.env, the env Popen gets (me_client.py:191, :200)
         print(f"ME_ENV server={tag} {name}={srv.env.get(name, 'unset')}", flush=True)
     srv.start()
+    if dflash2 and tag != "refseq":
+        AR_BASES.add(srv.base)
     return srv
+
+
+AR_BASES = set()  # base URLs of the servers whose requests carry engine.disable_mtp (DFlash2 draft, start_server)
 
 
 def s1_chunk(a, manifest):
@@ -308,6 +347,8 @@ def s1_chunk(a, manifest):
 
 
 def post(base, path, body):
+    if base in AR_BASES:
+        body = {**body, "extras": {**(body.get("extras") or {}), "engine.disable_mtp": "1"}}
     status, resp = me_client.http_json(base + path, body)
     if status != 200 or not isinstance(resp, dict) or not resp.get("choices"):
         raise RuntimeError(f"HTTP {status}: {str(resp)[:300]}")
@@ -513,7 +554,7 @@ def compare(ref_seqs, cand_seqs):
     n, k = len(kls), sum(agree)
     if not n:
         return {"positions": 0, "missing": missing}
-    return {"positions": n, "kl_mean": float(np.mean(kls)), "kl_max": float(np.max(kls)), "kl_p99": me_metrics.p99(kls), "top1": k / n,
+    return {"positions": n, "kl_mean": float(np.mean(kls)), "kl_max": float(np.max(kls)), "kl_p99": me_metrics.p99(kls), "top1": k / n, "k": k,
             "top1_lo95": me_metrics.wilson_lo95(k, n), "dp": me_metrics.dp_stats(ref_rows, cand_rows),
             "worst": locs[int(np.argmax(kls))], "missing": missing}
 
@@ -558,16 +599,36 @@ def refseq_record(model, gguf_sha256, max_new, sequences):
                            "continuation_ids": s["continuation_ids"]} for s in sequences]}
 
 
+def chat_prompt_tokens(base, messages):
+    """usage.prompt_tokens of a 1-token greedy chat request (the engine's own count of the rendered prompt)."""
+    status, resp = me_client.http_json(base + "/v1/chat/completions",
+                                       me_client.chat_body(messages, temperature=0, max_tokens=1))
+    if status != 200 or not isinstance(resp, dict) or not resp.get("choices"):
+        raise RuntimeError(f"HTTP {status}: {str(resp)[:300]}")
+    return (resp.get("usage") or {}).get("prompt_tokens")
+
+
+def long_prompt_entry(a, manifest):
+    """The refseq prompt entry whose user message is an n-token filler (`--long-prompt n`), past the 2048 window."""
+    words = me_2c_e2e.filler_words(a.gguf, manifest)
+    text, _needle = longctx_needle.build_prompt(words, a.long_prompt)
+    return {"id": f"long-{a.long_prompt}", "messages": [{"role": "user", "content": text}]}
+
+
 def run_refseq(a, manifest, detok):
     path = me_client.REPO / manifest["refseq"]
     ids_file, max_new = Path(a.out) / "ids_refseq.jsonl", a.max_new or 128
     seqs, failures = [], []
+    entries = prompts_2b(a.sequences)
+    if getattr(a, "long_prompt", None):
+        entries = entries + [long_prompt_entry(a, manifest)]
     srv = start_server(a, manifest, a.out, "refseq", {"LAIATH_DUMP_PROMPT_IDS": ids_file})
     if srv.wait_ready():
-        for p in prompts_2b(a.sequences):
+        for p in entries:
             try:
                 k = len(read_ids(ids_file, detok))
-                post(srv.base, "/v1/chat/completions", me_client.chat_body(p["messages"], temperature=0, max_tokens=1))
+                n_tok = chat_prompt_tokens(srv.base, p["messages"])
+                print(f"ME_REFSEQ prompt_id={p['id']} prompt_tokens={n_tok}")
                 rendered_ids = read_ids(ids_file, detok)[k]
                 rendered = detok.decode(rendered_ids)
                 gen = raw_prefill(srv.base, rendered, max_new)
@@ -586,6 +647,9 @@ def run_refseq(a, manifest, detok):
     srv.stop()
     for f in failures:
         print(f"ME_REFSEQ failure prompt_id={f['prompt_id']} reason={f['reason']}")
+    for sq in seqs:  # the MGP0 log carries the fixture
+        print(f"ME_REFSEQ ids prompt_id={sq['prompt_id']} " + json.dumps(
+            {"prompt_ids": sq["prompt_ids"], "continuation_ids": sq["continuation_ids"]}, separators=(",", ":")))
     ok = bool(seqs) and not failures
     if seqs:
         rec = refseq_record(manifest["model"], manifest["gguf_sha256"], max_new, seqs)
@@ -889,7 +953,7 @@ def run_2b1(a, manifest, rows, detok):
                              "a": rows_a, "a_ch": dict(meta), "a2": a2, "a2_ch": a2_ch, "b": b_reps, "drift": drift})
             except RuntimeError as e:
                 failures.append(failure(p["id"], f"decode/prefill request failed: {e}"))
-        if a.vision:  # RT-8: image rows always enter through the prompt prefill
+        if a.vision:  # image rows always enter through the prompt prefill
             print(f"ME_2B1 leg=decode image_path=prefill images={imgs_a}", flush=True)
         for fx in (bc_seqs if a.bc_ids else []):  # path b on the frozen ids, R passes (a drifted position is dropped for all)
             try:
@@ -1055,6 +1119,55 @@ def run_2b1(a, manifest, rows, detok):
     return 0 if ok and self_ok else 1
 
 
+def ppl_stats(fulls, ref_seqs, eng_seqs):
+    """(ppl_engine, ppl_ref, ratio, n): exp of the mean next-token NLL over the sampled positions both sides hold
+    (row k scores token k+1 of `full`; the last row has no next token in the ids and is left out). None when n == 0."""
+    ne = nr = 0.0
+    n = 0
+    for full, r, c in zip(fulls, ref_seqs, eng_seqs):
+        for pos in sorted(set(r) & set(c)):
+            if pos + 1 >= len(full):
+                continue
+            t = full[pos + 1]
+            ne -= float(me_metrics.log_softmax(c[pos])[t])
+            nr -= float(me_metrics.log_softmax(r[pos])[t])
+            n += 1
+    if not n:
+        return None
+    pe, pr = math.exp(ne / n), math.exp(nr / n)
+    return pe, pr, pe / pr, n
+
+
+def past_window_check(ref_seqs, eng_seqs, bounds, window=SLIDING_WINDOW):
+    """(ok, stats, line): the 2b2 compare over rows at positions >= `window` only, against the same bounds as the pooled
+    rows, so a defect there is not diluted by the in-window rows; the region has its own gate. Fewer than REGION_MIN_POSITIONS usable
+    positions fails."""
+    pick = lambda seqs: [{p: v for p, v in sq.items() if p >= window} for sq in seqs]  # noqa: E731
+    st = compare(pick(ref_seqs), pick(eng_seqs))
+    n = st["positions"]
+    if not n:
+        return False, st, f"ME_2B2 region=past_window positions=0 ok=false"
+    p0 = bounds.get("top1_expected")
+    top1_ok, k_min = _top1_gate(st["k"], n, p0, bounds["top1_lo95"])
+    st["k_min"] = k_min
+    ok = (n >= REGION_MIN_POSITIONS and st["kl_mean"] <= bounds["kl_mean"] and st["kl_p99"] <= bounds["kl_p99"]
+          and top1_ok)
+    head = f"ME_2B2 region=past_window positions={n} kl_mean={st['kl_mean']:.6g} kl_p99={st['kl_p99']:.6g} "
+    if p0 is None:
+        line = head + f"top1_lo95={st['top1_lo95']:.6f} min_positions={REGION_MIN_POSITIONS} ok={str(ok).lower()}"
+    else:
+        line = (head + f"top1={st['top1']:.6f} bound_top1={k_min / n:.6f} min_positions={REGION_MIN_POSITIONS} "
+                f"ok={str(ok).lower()} k={st['k']} p0={p0:g} alpha={TOP1_ALPHA:g}")
+    return ok, st, line
+
+
+def not_run_2b2(out, manifest, why):
+    print(f"SKIP_REASON: {why}")
+    print(me_report.write(out, "2b2", "NOT_RUN", model=manifest["model"], gguf_sha256=manifest["gguf_sha256"],
+                          reference_level="none"))
+    return 0
+
+
 def hf_level(a, manifest, n_prompts):
     """(level, reason, refseq): `none` when no BF16 reference can be used, `reduced` when the fixture has fewer sequences
     than prompts tagged 2b."""
@@ -1068,6 +1181,7 @@ def hf_level(a, manifest, n_prompts):
     m = re.search(r"HF_REF level=(\w+) reason=(.*)", r.stdout)
     if r.returncode or not m:
         return "none", f"me_hf_ref.py available failed: {(r.stdout + r.stderr).strip()[-200:]}", None
+    print(m.group(0).strip())  # the subprocess `HF_REF level=... reason=...` line, verbatim
     refseq = json.loads(path.read_text(encoding="utf-8"))
     level = m.group(1)
     if level == "full" and len(refseq["sequences"]) < n_prompts:
@@ -1077,14 +1191,23 @@ def hf_level(a, manifest, n_prompts):
 
 def run_2b2(a, manifest, rows, detok):
     out = Path(a.out)
+    if not a.hf_dir and os.environ.get("LAIATH_ME_REF_CACHE_ONLY") == "1":
+        a.hf_dir = "-"  # cache-only mode reads nothing from the checkpoint dir; the argument is only a placeholder
     n_prompts = len(prompts_2b())
     level, reason, refseq = hf_level(a, manifest, n_prompts)
     if level == "none":
-        print(f"SKIP_REASON: {a.hf_dir} ({reason})")
-        print(me_report.write(out, "2b2", "NOT_RUN", model=manifest["model"], gguf_sha256=manifest["gguf_sha256"],
-                              reference_level="none"))
-        return 0
-    keys = [f"2b2.{manifest['quant_key']}.{m}" for m in ("kl_mean", "kl_p99", "top1_lo95")]
+        return not_run_2b2(out, manifest, f"{a.hf_dir} ({reason})")
+    qk = getattr(a, "quant_key", None) or manifest["quant_key"]
+    keys = [f"2b2.{qk}.{m}" for m in ("kl_mean", "kl_p99", "top1_lo95")]
+    ppl_key = f"2b2.{qk}.ppl_ratio"
+    p0 = rows.get(f"2b2.{qk}.top1_expected", {}).get("value")
+    # the ppl ratio is gated when --quant-key names a row set or the row exists; a model without the row keeps its old gate
+    strict = bool(getattr(a, "quant_key", None)) or ppl_key in rows
+    if strict:
+        keys.append(ppl_key)
+    absent = [k for k in keys if k not in rows]
+    if absent:
+        raise SystemExit(f"ME_2B2 threshold error: no thresholds.json row for {', '.join(absent)}")
     frac_key = f"2b2.{manifest['model']}.shape_frac"
     frac_row = rows.get(frac_key) if a.shape_chunk else None
     if frac_row is not None and (isinstance(frac_row["value"], bool) or not isinstance(frac_row["value"], (int, float))):
@@ -1129,7 +1252,7 @@ def run_2b2(a, manifest, rows, detok):
         failures.append(failure("-", f"server not ready, exit={srv.exit_code()}"))
     srv.stop()
     shape_ready = False
-    if a.shape_chunk:  # s2 at the shape chunk reads the same positions; stopped before me_hf_ref.py runs (RT-86)
+    if a.shape_chunk:  # s2 at the shape chunk reads the same positions; stopped before me_hf_ref.py runs
         sh_dir, sh_ids, sh_hidden = out / "logits_2b2s", out / "ids_2b2s.jsonl", out / "hidden_dump_s2"
         sh_hidden.mkdir(parents=True, exist_ok=True)
         srv = start_server(a, manifest, out, "s2", {"LAIATH_DUMP_LOGITS": sh_dir, "LAIATH_DUMP_PROMPT_IDS": sh_ids,
@@ -1159,6 +1282,10 @@ def run_2b2(a, manifest, rows, detok):
             hf_err = (p.stdout + p.stderr).strip()[-300:] if p.returncode else None
         except OSError as e:
             hf_err = f"cannot start me_hf_ref.py: {e}"
+        none_line = None if hf_err else re.search(r"HF_REF level=none reason=(.*)", p.stdout)
+        if none_line:  # cache-only miss: no reference rows, so the tier is NOT_RUN, never a verdict
+            print(none_line.group(0).strip())
+            return not_run_2b2(out, manifest, f"{a.hf_dir} ({none_line.group(1).strip()})")
         if hf_err:
             failures.append(failure("-", f"me_hf_ref.py logits failed: {hf_err}"))
         else:
@@ -1188,7 +1315,7 @@ def run_2b2(a, manifest, rows, detok):
         else:
             sc = shape_check(ref_seqs, eng_seqs, [r["shape"] for r in recs], frac_row["value"],
                              {"kl_mean": rows[keys[0]]["value"], "kl_p99": rows[keys[1]]["value"],
-                              "top1_lo95": rows[keys[2]]["value"]})
+                              "top1_lo95": rows[keys[2]]["value"], "top1_expected": p0})
             sh_ok = sc["ok"]
             if sc["positions"]:
                 print(f"ME_2B2 shape chunk={a.shape_chunk} positions={sc['positions']} kl_mean={sc['kl_mean']:.6g} "
@@ -1208,16 +1335,41 @@ def run_2b2(a, manifest, rows, detok):
             if not g:
                 failures.append(failure(worst_id, f"{name} {s[name]:.6g} over bound {rows[key]['value']:g} ({key}); max KL here",
                                         position=worst_pos))
-        g = s["top1_lo95"] >= rows[keys[2]]["value"]
+        g, k_min = top1_gate(s["k"], s["positions"], rows, qk)
         ok = ok and g
+        extra = "" if p0 is None else f" k={s['k']} n={s['positions']} k_min={k_min} p0={p0:g} alpha={TOP1_ALPHA:g}"
         print(f"ME_2B2 top1={s['top1']:.6f} lo95={s['top1_lo95']:.6f} bound={rows[keys[2]]['value']:g} "
-              f"source=thresholds.json:{keys[2]} ok={str(g).lower()}")
+              f"source=thresholds.json:{keys[2]} ok={str(g).lower()}{extra}")
         if not g:
-            failures.append(failure("-", f"top1_lo95 {s['top1_lo95']:.6f} under bound {rows[keys[2]]['value']:g} ({keys[2]})"))
+            failures.append(failure("-", f"top1_lo95 {s['top1_lo95']:.6f} under bound {rows[keys[2]]['value']:g} ({keys[2]})"
+                                    if p0 is None else
+                                    f"top1 k={s['k']} of n={s['positions']} under k_min={k_min} (p0={p0:g}, {qk}.top1_expected)"))
+        pp = ppl_stats([r["full"] for r in recs], ref_seqs, eng_seqs)
+        if pp is not None:
+            print(f"ME_2B2 ppl engine={pp[0]:.6g} ref={pp[1]:.6g} ratio={pp[2]:.6g} positions={pp[3]}")
+            metrics["ppl"] = {"engine": pp[0], "ref": pp[1], "ratio": pp[2], "positions": pp[3]}
+        if strict:
+            g = pp is not None and pp[2] <= rows[ppl_key]["value"]
+            ok = ok and g
+            print(f"ME_2B2 ppl_ratio={'nan' if pp is None else format(pp[2], '.6g')} bound={rows[ppl_key]['value']:g} "
+                  f"source=thresholds.json:{ppl_key} ok={str(g).lower()}")
+            if not g:
+                failures.append(failure("-", f"ppl_ratio {'missing' if pp is None else format(pp[2], '.6g')} over bound "
+                                             f"{rows[ppl_key]['value']:g} ({ppl_key})"))
+        if strict or any(len(r["full"]) > SLIDING_WINDOW for r in recs):
+            g, rs, line = past_window_check(ref_seqs, eng_seqs, {"kl_mean": rows[keys[0]]["value"],
+                                                                 "kl_p99": rows[keys[1]]["value"],
+                                                                 "top1_lo95": rows[keys[2]]["value"],
+                                                                 "top1_expected": p0})
+            ok = ok and g
+            print(line)
+            metrics["past_window"] = {k: rs.get(k) for k in ("positions", "kl_mean", "kl_p99", "top1_lo95", "top1", "k", "k_min")} | {"ok": g}
+            if not g:
+                failures.append(failure("-", f"past-window region (positions >= {SLIDING_WINDOW}): {line[len('ME_2B2 '):]}"))
         jumps = [d["first_jump_layer"] for d in diags if d.get("first_jump_layer") is not None]
         print(f"ME_2B2 diag first_jump_layer={min(jumps) if jumps else 'none'} " +
               " ".join(f"{k}={v:.6g}" for k, v in s["dp"].items()))
-        metrics.update({k: s[k] for k in ("kl_mean", "kl_p99", "top1", "top1_lo95")}, dp=s["dp"],
+        metrics.update({k: s[k] for k in ("kl_mean", "kl_p99", "top1", "top1_lo95", "k")}, k_min=k_min, dp=s["dp"],
                        first_jump_layer=min(jumps) if jumps else None)
     for r in recs[:2]:
         print(f"ME_2B2 sample seq={r['i']} text={detok.decode(r['full'][r['n_prompt']:])[:200]!r}")
@@ -1237,7 +1389,9 @@ def main(argv=None):
     ap.add_argument("--gguf", required=True)
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--exe", default=str(me_client.REPO / "laiath" / "target" / "release" / "laiath-api.exe"))
-    ap.add_argument("--hf-dir", help="BF16 HF checkpoint dir (2b2); without it 2b2 is NOT_RUN")
+    ap.add_argument("--hf-dir", help="BF16 HF checkpoint dir (2b2); without it 2b2 is NOT_RUN (unless LAIATH_ME_REF_CACHE_ONLY=1)")
+    ap.add_argument("--quant-key", help="2b2: thresholds.json row set `2b2.<k>.*` (default: the manifest quant_key); also gates ppl_ratio")
+    ap.add_argument("--long-prompt", type=int, help="refseq: add one sequence whose prompt is an n-token filler")
     ap.add_argument("--prompts", default="all", help="2b1: `all` or the number of 2b prompts to run")
     ap.add_argument("--sequences", default="all", help="refseq: `all` or the number of 2b prompts to generate")
     ap.add_argument("--max-new", type=int, help="tokens decoded per prompt (2b1 default 256, refseq default 128)")
@@ -1261,6 +1415,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.mtp and a.tier != "2b1":
         ap.error("--mtp needs --tier 2b1")
+    if a.quant_key and a.tier != "2b2":
+        ap.error("--quant-key needs --tier 2b2")
+    if a.long_prompt and a.tier != "refseq":
+        ap.error("--long-prompt needs --tier refseq")
     if a.b_reps < 1 or (a.r2r and a.b_reps < 2) or (a.r2r and a.tier != "2b1"):
         ap.error("--b-reps must be >= 1; --r2r needs --tier 2b1 and --b-reps >= 2")
     if a.vision and a.tier == "2b1" and not (a.fixtures and a.mmproj):

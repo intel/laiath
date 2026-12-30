@@ -3,18 +3,24 @@
 
 // Phase 2 smoke test: Gemma 4 MTP GGUF loader.
 //
-// Loads the real converted MTP head and checks (a) arch detection,
-// (b) parsed config matches the HF text_config, and (c) all 48 tensors
-// land on device with their declared shapes.
+// Loads the published `gemma4-assistant` MTP draft and checks (a) arch
+// detection, (b) parsed config matches the HF text_config, (c) the tensors
+// land on device with their declared shapes, and (d) bad metadata is rejected.
 //
-// Skipped when the GGUF file is absent (CI build without the model).
+// The config and upload tests are skipped when the GGUF file is absent (CI
+// build without the model); the `gemma4_assistant_*` tests fail instead.
 
 #![cfg(feature = "sycl")]
 
 use std::path::Path;
+use std::sync::Mutex;
+
+/// Dropping an owning `GpuDevice` shuts the process-wide runtime down, so tests that
+/// create one run one at a time. Take the guard before the device.
+static GPU_LOCK: Mutex<()> = Mutex::new(());
 
 fn mtp_gguf() -> String {
-    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-MTP.gguf")
+    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/mtp-gemma-4-26B-A4B-it.gguf")
 }
 
 fn maybe_skip() -> Option<String> {
@@ -26,32 +32,21 @@ fn maybe_skip() -> Option<String> {
 }
 
 #[test]
-fn gemma4_mtp_arch_probe() {
-    if let Some(reason) = maybe_skip() {
-        eprintln!("SKIP: {reason}");
-        return;
-    }
-    use laiath_engine_base::model::gguf::GgufFile;
-    use laiath_engine_base::model::mtp_gemma4::MtpHeadWeightsGemma4Soa;
-
-    let g = GgufFile::open(&mtp_gguf()).expect("open MTP gguf");
-    assert!(MtpHeadWeightsGemma4Soa::is_gemma4_mtp_gguf(&g),
-        "is_gemma4_mtp_gguf returned false on the gemma4_mtp converter output");
-    assert_eq!(g.tensors.len(), 48, "expected 48 tensors");
-    assert_eq!(g.get_str("general.architecture").unwrap(), "gemma4_mtp");
-}
-
-#[test]
 fn gemma4_mtp_config_matches_hf() {
     if let Some(reason) = maybe_skip() {
         eprintln!("SKIP: {reason}");
         return;
     }
     use laiath_engine_base::model::gguf::GgufFile;
-    use laiath_engine_base::model::mtp_gemma4::{Gemma4MtpConfig, Gemma4MtpLayerKind};
+    use laiath_engine_base::model::mtp_gemma4::Gemma4MtpConfig;
 
     let g = GgufFile::open(&mtp_gguf()).expect("open MTP gguf");
     let c = Gemma4MtpConfig::from_gguf(&g).expect("parse config");
+    assert_hf_config(&c);
+}
+
+fn assert_hf_config(c: &laiath_engine_base::model::mtp_gemma4::Gemma4MtpConfig) {
+    use laiath_engine_base::model::mtp_gemma4::Gemma4MtpLayerKind;
 
     // Numbers from the HF Gemma4Assistant text_config (mtp_config.json).
     assert_eq!(c.n_layers, 4);
@@ -93,8 +88,13 @@ fn gemma4_mtp_loader_uploads_all_tensors() {
     use laiath_engine_base::model::mtp_gemma4::MtpHeadWeightsGemma4Soa;
     use laiath_kernels::gpu::GpuDevice;
 
+    let _lock = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = GpuDevice::init().expect("init SYCL device");
     let head = MtpHeadWeightsGemma4Soa::load(&mtp_gguf(), &gpu).expect("load gemma4_mtp head");
+    assert_head_shapes(&head);
+}
+
+fn assert_head_shapes(head: &laiath_engine_base::model::mtp_gemma4::MtpHeadWeightsGemma4Soa) {
     let c = &head.config;
 
     assert_eq!(head.layers.len(), 4);
@@ -138,6 +138,71 @@ fn gemma4_mtp_loader_uploads_all_tensors() {
 
         // n_kv tracked but not stored on the struct (K/V are shared from main).
         let _ = n_kv;
+    }
+}
+
+// The `gemma4_assistant_*` tests do not skip: a missing model file fails them.
+
+#[test]
+fn gemma4_assistant_arch_probe() {
+    use laiath_engine_base::model::gguf::GgufFile;
+    use laiath_engine_base::model::mtp_gemma4::{Gemma4MtpFormat, MtpHeadWeightsGemma4Soa};
+
+    let g = GgufFile::open(&mtp_gguf()).expect("open MTP gguf");
+    assert_eq!(Gemma4MtpFormat::detect(&g), Some(Gemma4MtpFormat::Assistant));
+    assert!(MtpHeadWeightsGemma4Soa::is_gemma4_mtp_gguf(&g));
+    assert_eq!(g.tensors.len(), 49);
+}
+
+#[test]
+fn gemma4_assistant_config_matches_hf() {
+    use laiath_engine_base::model::gguf::GgufFile;
+    use laiath_engine_base::model::mtp_gemma4::Gemma4MtpConfig;
+
+    let g = GgufFile::open(&mtp_gguf()).expect("open MTP gguf");
+    let c = Gemma4MtpConfig::from_gguf(&g).expect("parse config");
+    assert_hf_config(&c);
+    assert_eq!(c.partial_fa, 0.25);
+}
+
+#[test]
+fn gemma4_assistant_loader_uploads_all_tensors() {
+    use laiath_engine_base::model::mtp_gemma4::MtpHeadWeightsGemma4Soa;
+    use laiath_kernels::gpu::GpuDevice;
+
+    let _lock = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("init SYCL device");
+    let head = MtpHeadWeightsGemma4Soa::load(&mtp_gguf(), &gpu).expect("load published head");
+    assert_head_shapes(&head);
+}
+
+#[test]
+fn gemma4_assistant_config_rejects_bad_metadata() {
+    use laiath_engine_base::model::gguf::{GgufFile, GgufValue};
+    use laiath_engine_base::model::mtp_gemma4::Gemma4MtpConfig;
+
+    let path = mtp_gguf();
+    let open = || GgufFile::open(&path).expect("open published gguf");
+    Gemma4MtpConfig::from_gguf(&open()).expect("unmodified metadata parses");
+
+    let head_count_kv = [8u32, 8, 4, 2].map(GgufValue::U32).to_vec();
+    for (key, value) in [
+        ("attention.sliding_window_pattern", None),
+        ("embedding_length_per_layer_input", Some(GgufValue::U32(256))),
+        ("attention.head_count_kv", Some(GgufValue::Array(head_count_kv))),
+        ("rope.dimension_count", Some(GgufValue::U32(256))),
+    ] {
+        let key = format!("gemma4-assistant.{key}");
+        let mut g = open();
+        match value {
+            Some(v) => {
+                g.metadata.insert(key.clone(), v);
+            }
+            None => assert!(g.metadata.remove(&key).is_some(), "{key} not in the file"),
+        }
+        let err = Gemma4MtpConfig::from_gguf(&g).expect_err(&key);
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&key), "error does not name {key}: {msg}");
     }
 }
 

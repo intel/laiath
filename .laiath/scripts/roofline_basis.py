@@ -18,10 +18,13 @@ Same model as the xpu skills Roofline single-card skill ("Achievable roofline: T
                  (xmx.sustained_tflops) for every GEMM whose activation stays bf16 (weight-only W4A16 / W8A16), and
                  the int8 XMX peak for the dense GEMM FLOPs that run as int8 x int8 under the engine's default
                  activation policy (model-info gemm_int8_flops_per_token, default 0). The int8 peak is --xmx-int8,
-                 else the profile's xmx.int8_sustained_tflops, else 2 x the bf16 peak (xmx_int8_source
-                 "assumed:2x-bf16"). The attention XVE floor (quantization-precision.md section 5) binds only for
+                 else the profile's xmx.int8_sustained_tflops (measured by a probe-override profile), else the
+                 profile's xmx.int8_peak_x x the bf16 peak ("assumed:<x>x-bf16:profile"), else 2 x the bf16 peak
+                 (xmx_int8_source "assumed:2x-bf16"). Both peaks and the bandwidth are the measured values of the
+                 platform profile (platform_profile.py measure), never datasheet numbers. The attention XVE floor (quantization-precision.md section 5) binds only for
                  FP8 / FP4 attention, which no profiled device runs natively (B70 / B390 have no FP8 MMA), so it is
-                 not a term of this gate.
+                 not a term of this gate (a probe-override profile may record fp8 / fp4 peaks in xmx.formats_tflops;
+                 the gate does not price FP8 / FP4 MMA yet).
   raw decode     raw roofline (no-penalty roofline; "ideal" in older names): t_raw = (dense_bytes + ma_bytes) / BW
                  per step; ma = routed experts (union over T = B*W tokens) + B * KV/state bytes; dense = every other
                  weight. KV/state bytes = model-info kv_read_bytes_per_token when present (top-k sparse: the
@@ -263,11 +266,13 @@ def sparse_positions(k0: int, m: int, S: int) -> float:
     return (2 * p0 + lo - 1) * lo / 2.0 + (m - lo) * S
 
 
-def int8_peak(xmx_tflops: float, xmx_int8_tflops: float | None = None) -> tuple:
-    """-> (int8 TFLOPS, source): the measured int8 peak, else INT8_PEAK_X x the bf16 peak (assumed)."""
+def int8_peak(xmx_tflops: float, xmx_int8_tflops: float | None = None, ratio: float | None = None) -> tuple:
+    """-> (int8 TFLOPS, source): the measured int8 peak, else ratio (the profile's xmx.int8_peak_x, from its probe
+    override; e.g. 1.0 on a part whose integer DPAS runs at the bf16 rate) or INT8_PEAK_X x the bf16 peak (assumed)."""
     if xmx_int8_tflops:
         return float(xmx_int8_tflops), "measured"
-    return INT8_PEAK_X * float(xmx_tflops), f"assumed:{INT8_PEAK_X:g}x-bf16"
+    x = float(ratio) if ratio else INT8_PEAK_X
+    return x * float(xmx_tflops), f"assumed:{x:g}x-bf16" + (":profile" if ratio else "")
 
 
 def prefill_time(info: dict, L: int, C: int, xmx_tflops: float, bw_gbps: float, clock: float = 1.0,
@@ -485,7 +490,7 @@ def compute(profile: dict, info: dict, ctxs: list, sha: str, pid: str, batch: in
         raise Refuse(2, f"profile {pid} lacks bandwidth.median_gbps or xmx.sustained_tflops")
     # int8 peak (per-MMA rule): --xmx-int8, else the profile's measured int8 peak, else INT8_PEAK_X x bf16 (assumed)
     i8_prof = (profile.get("xmx") or {}).get("int8_sustained_tflops")
-    i8_tf, i8_src = int8_peak(xmx, xmx_int8 or i8_prof)
+    i8_tf, i8_src = int8_peak(xmx, xmx_int8 or i8_prof, (profile.get("xmx") or {}).get("int8_peak_x"))
     if xmx_int8:
         i8_src = "arg"
     elif i8_prof:
@@ -644,7 +649,8 @@ def main(argv=None) -> int:
     ap.add_argument("--link-gbps", type=float, help="TP all-reduce link GB/s per card for the prefill bound (cards > 1; "
                                                     "default TP_LINK_GBPS 57, PCIe pix; use a measured value)")
     ap.add_argument("--xmx-int8", type=float, help="int8 XMX TFLOPS for gemm_int8_flops_per_token (default: the "
-                                                   "profile's xmx.int8_sustained_tflops, else 2 x the bf16 peak)")
+                                                   "profile's xmx.int8_sustained_tflops, else its xmx.int8_peak_x, else 2 x "
+                                                   "the bf16 peak)")
     ap.add_argument("--spec-info")
     ap.add_argument("--draft", choices=("mtp", "model"),
                     help="speculative decode draft priced in each round (required with --spec-width > 1): mtp = the "

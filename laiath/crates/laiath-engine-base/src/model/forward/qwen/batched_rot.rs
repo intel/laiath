@@ -206,6 +206,10 @@ pub fn batched_rot_n_m_qwen(
     gdn: RotGdnIo<'_>,
     want_hidden: bool,
 ) -> Result<RotBatchOut> {
+    // The batch's rows go into the first cache's verify-logits buffer.
+    if let Some(gc) = gpu_caches.first_mut() {
+        gc.verify_rows_m = None;
+    }
     let n = tokens.len();
     if n == 0 || sessions.len() != n || gpu_caches.len() != n {
         return Err(anyhow!(
@@ -368,6 +372,7 @@ pub fn batched_rot_n_m_qwen(
     gpu_caches[0].multi_scratch = Some(buf);
     gpu_caches[0].multi_seq_len = multi_seq_len_saved.max(rows);
     res?;
+    gpu_caches[0].verify_rows_m = Some(rows);
     // Deferred-replay verify: this round's raw rows sit in the other parity; assume full accept
     // (`n = m`), the caller narrows it on rejection. `gdn_states` lag by those rows until a funnel.
     if replay {

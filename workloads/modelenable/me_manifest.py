@@ -29,6 +29,8 @@ THINK_SETS = (("<think>", "</think>"), ("<|content_thinking|>",))  # the second:
 TURN_END = re.compile(r"end|eos|eot", re.I)
 NOT_STOP = re.compile(r"end_message")  # ends every message block (also the thinking block), not the turn
 EFFORT_DEFAULT = re.compile(r"reasoning_effort is not none else ([0-9.]+)")
+# Muse-Glimmer style: reasoning_effort defaults to a level and the reasoning is a `to=self` message-header turn (no think markers)
+EFFORT_HEADER = re.compile(r"reasoning_effort\s*\|\s*default\('([a-z0-9.]+)'")
 KEEP_ARRAYS = ("tokenizer.ggml.tokens", "tokenizer.ggml.token_type")
 
 
@@ -101,6 +103,9 @@ def build(meta, *, model, gguf_sha256, layer_kinds, quant, hf_eos=(), max_ctx, s
     effort = EFFORT_DEFAULT.search(template)
     thinking_default = bool(think) and ((bool(default) and default.group(1) == "True") or
                                         (effort is not None and float(effort.group(1)) > 0))
+    hdr = EFFORT_HEADER.search(template)
+    if hdr and "to=self" in template and hdr.group(1) not in ("none", "off", "0"):
+        thinking_default = True
     return {
         "model": model,
         "gguf_sha256": gguf_sha256,

@@ -1,6 +1,6 @@
 # Pause/stop verification and replay
 
-Standalone playbook (a standalone request of the telemetry-playbook task). It verifies one Stop or SubagentStop gate against a real transcript and reads the result through the user's outcome definitions TP, FP, IB and VB. Runs as `runner`, or `executor` when expected to take about 4 minutes or more (replay) plus `check` (labels); prompt body: [verifier card](../templates/agents/verifier.md). Index: [README](../README.md).
+Standalone playbook (a standalone request of the telemetry-playbook task). It verifies one Stop or SubagentStop gate against a real transcript and reads the result through the user's outcome definitions TP, FP, IB and VB. Runs as `runner` (replay) plus `check` (labels); prompt body: [verifier card](../templates/agents/verifier.md). Index: [README](../README.md).
 
 ## 1. Definitions
 

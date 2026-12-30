@@ -221,6 +221,7 @@ mod tests {
             prompt_tokens: 7,
             completion_tokens: 3,
             total_tokens: 10,
+            ..Default::default()
         };
         // Mirror the builder body so we can inspect the serialised wire
         // shape (axum's `Event` keeps its data string private).
@@ -245,7 +246,7 @@ mod tests {
             "chatcmpl-x",
             1,
             "m",
-            Usage { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+            Usage { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10, ..Default::default() },
         );
     }
 
@@ -261,7 +262,7 @@ mod tests {
     )]
     #[test]
     fn final_chunk_usage_shape_depends_on_include_usage() {
-        let usage = Usage { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 };
+        let usage = Usage { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10, ..Default::default() };
 
         // include_usage=false → Set(usage): populated object on the wire.
         let set_chunk = ChatCompletionChunk {

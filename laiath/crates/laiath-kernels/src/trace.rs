@@ -93,6 +93,7 @@ impl Drop for FwdScope {
 /// Whether tracing is enabled. Read once, cached.
 #[inline]
 pub fn enabled() -> bool {
+    g_spin();
     *ENABLED.get_or_init(|| {
         matches!(
             laiath_diag::diag_env!("LAIATH_TRACE_KERNELS").as_deref(),
@@ -336,7 +337,7 @@ pub fn record(
     // itself is attributed to the round it terminates.
     let bump_after = name == "laiath_argmax_f32" || name == "laiath_argmax_f32_m"
         || name == "laiath_argmax_f32_m_sessmask";
-    prof_mark(name, t0_ns, bump_after || name == "laiath_qwen4moe_lm_head_rows_q8_0");
+    prof_mark(name, t0_ns, bump_after || name == "laiath_qwen4moe_lm_head_rows_q8_0" || name == "laiath_qwen4moe_lm_head_rows_q8_0_dpas");
     if let Ok(mut w) = writer().lock() {
         // Manual JSON emit — avoids bringing in serde_json for this crate.
         // Field order is stable so downstream tools can parse without a
@@ -915,5 +916,37 @@ mod cov_tests_w3 {
         );
         let _ = std::fs::remove_file(&trace_file);
         let _ = std::fs::remove_file(&tree_file);
+    }
+}
+
+/// q4m_dec G host-sensitivity probe (diagnostic, default off): `LAIATH_G_SPIN_NS=<ns>` busy-waits that long in every
+/// traced kernel wrapper call (each wrapper calls [`enabled`] first) while the engine phase set by [`g_set_phase`]
+/// is in the mask `LAIATH_G_SPIN_PHASE` (bit 0 draft, bit 1 verify; default 3). The slope of round time over the
+/// added host time per phase is the critical fraction of that phase's launch path.
+static G_PHASE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static G_SPIN: OnceLock<(u64, u32)> = OnceLock::new();
+
+/// Engine phase for the spin probe: 0 none, 1 draft, 2 verify.
+pub fn g_set_phase(p: u32) {
+    G_PHASE.store(p, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+fn g_spin() {
+    let (ns, mask) = *G_SPIN.get_or_init(|| {
+        let ns = laiath_diag::diag_env!("LAIATH_G_SPIN_NS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let mask = laiath_diag::diag_env!("LAIATH_G_SPIN_PHASE").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(3);
+        (ns, mask)
+    });
+    if ns == 0 {
+        return;
+    }
+    let ph = G_PHASE.load(std::sync::atomic::Ordering::Relaxed);
+    if ph == 0 || (mask >> (ph - 1)) & 1 == 0 {
+        return;
+    }
+    let t0 = Instant::now();
+    while (t0.elapsed().as_nanos() as u64) < ns {
+        std::hint::spin_loop();
     }
 }

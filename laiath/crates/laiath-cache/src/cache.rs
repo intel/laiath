@@ -520,8 +520,7 @@ impl KVCacheCoordinator {
     /// carries is held by an entry `RadixTree::fa_reclaimable_block_refs`
     /// counts (so blocks also held by an active request, a locked match path
     /// or `exclude_prefix`'s own match are not counted). 0 with no tree. A
-    /// lower bound on what an eviction drain frees (see the tree fn: 0 when
-    /// an offload demote could decline and stop the drain).
+    /// lower bound on what an eviction drain frees (see the tree fn).
     pub fn fa_evictable_blocks(&self, exclude_prefix: &[crate::radix::TokenId]) -> usize {
         let Some(tree) = self.radix_tree() else {
             return 0;

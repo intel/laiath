@@ -52,14 +52,14 @@ def test_types_api(tmp):
     check(ct["pr-review"]["files"] == [".claude/commands/laiath/pr-review.md", "docs/architecture/authoritative-architecture.md"],
           "context-types pr-review files")
     check([t for t in task_types.TYPES if task_types.is_light(t)] == ["feature-lite", "debug", "doc", "experiment", "general"], "light set")
-    check(task_types.agents("feature-lite") == ["plan-lite", "implement", "kernel-design-impl", "check", "runner", "executor", "debug"], "agents feature-lite")
+    check(task_types.agents("feature-lite") == ["plan-lite", "implement", "kernel-design-impl", "check", "runner", "debug"], "agents feature-lite")
     check(task_types.LITE_TOKENS == {"FL": "feature-lite", "DL": "debug"}, "lite tokens")
     for arg, want in ((["FL"], "FL"), (["DL"], "DL"), (["FE", "FL"], None), ("FL", None), (("FL",), "FL"), (["FL", "DL"], None), ([], None), (None, None)):
         check(task_types.lite_kind(arg) == want, "lite_kind %r" % (arg,))
     check(not task_types.is_light(None), "untyped heavy")
-    check(task_types.agents("debug") == ["debug", "plan-lite", "implement", "check", "runner", "executor", "kernel-design-impl"], "agents debug")
+    check(task_types.agents("debug") == ["debug", "plan-lite", "implement", "check", "runner", "kernel-design-impl"], "agents debug")
     check(task_types.agents("doc") == ["implement", "check"], "agents doc")
-    check(task_types.agents("experiment") == ["runner", "executor", "debug"], "agents experiment")
+    check(task_types.agents("experiment") == ["runner", "debug"], "agents experiment")
     check(task_types.task_type(mk(tasks, "u")) is None, "untyped type")
     light = mk(tasks, "l", {"task_type": "debug"})
     check(task_types.task_type(light) == "debug", "typed type")

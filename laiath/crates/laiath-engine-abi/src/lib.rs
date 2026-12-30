@@ -261,7 +261,10 @@ use abi_stable::{
 /// 0.37.0: layout change — `REngineRequest` appends `priority`, `REngineConfig` appends
 /// `priority_scheduling`, `RSchedulerSnapshot` appends preemption/priority metric fields;
 /// API exe and engine DLL must be rebuilt together.
-pub const ENGINE_ABI_VERSION: &str = "0.37.0";
+/// 0.38.0: layout change — `RFeatureTrace` appends `route` and `route_reason` (NUL-padded UTF-8: the
+/// request's speculation route and its reason, qwen4moe only); `RPollOutcomeVariant` storage grows
+/// 64 -> 72 words. API exe and engine DLL must be rebuilt together.
+pub const ENGINE_ABI_VERSION: &str = "0.38.0";
 
 // =============================================================================
 // === Roles & content =========================================================
@@ -1304,6 +1307,32 @@ pub struct RFeatureTrace {
     /// ABI v0.32: id of the batched-prefill group forward this request took
     /// part in; `0` = not part of a group.
     pub prefill_group_fwd_id: u64,
+    /// ABI v0.38: route the request took (`spec`, `ar`, `df2_batch`), NUL-padded UTF-8; all zero = not reported
+    /// (every model but qwen4moe, or an older engine). Read it with [`route_str`].
+    pub route: [u8; 16],
+    /// ABI v0.38: why (`ok`, `images`, `grammar`, `igpu_no_ragged`, ...), NUL-padded, cut at 24 bytes.
+    pub route_reason: [u8; 24],
+}
+
+/// Pack `s` into a NUL-padded buffer of `N` bytes, cut at a char boundary.
+pub fn pack_route_str<const N: usize>(s: &str) -> [u8; N] {
+    let mut end = s.len().min(N);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = [0u8; N];
+    out[..end].copy_from_slice(&s.as_bytes()[..end]);
+    out
+}
+
+/// The text of a NUL-padded route buffer; `None` when empty (not reported).
+pub fn route_str(b: &[u8]) -> Option<String> {
+    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    if n == 0 {
+        None
+    } else {
+        Some(String::from_utf8_lossy(&b[..n]).into_owned())
+    }
 }
 
 /// Snapshot of TurboQuant kernel counters returned by
@@ -1909,7 +1938,8 @@ pub struct ROutcome {
     // to 456B (> 448B = 56 words). ABI v0.32 bumped 56 -> 64 words = 512B (layout change). The test
     // `feature_trace_prefill_forward_fields` (laiath-engine/src/prefill_group.rs) asserts
     // `size_of::<RPollOutcomeVariant>() <= 64 words`.
-    size = [usize; 64],
+    // ABI v0.38 bumped 64 -> 72 words = 576B: `RFeatureTrace` gained `route` + `route_reason` (+40B).
+    size = [usize; 72],
     traits(Debug, Clone),
 )))]
 #[sabi(with_constructor)]

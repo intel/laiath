@@ -61,8 +61,9 @@ pub const Q4M_DF2_SESS_MAX: usize = 4;
 /// the shared MTP batch gates keep `Q4M_BATCH_ROWS_MAX` (80). Equal to the row cap of every R-row kernel entry.
 pub const R_SERVE_MAX: usize = Q4M_DF2_SESS_MAX * VERIFY_M_MAX;
 
-/// Which engine drives the shared forward body: the iGPU MTP batch (`Mtp`: the m-row entries of the MTP batch, no
-/// tier line) or the B70 ragged DFlash2 verify (`Df2`: the R-row entries, C-S2-TIER lines).
+/// Which kernels the shared forward body launches: `Mtp`, the m-row entries (the iGPU MTP batch and the iGPU
+/// batched DFlash2 verify, no tier line), or `Df2`, the R-row entries of the B70 ragged DFlash2 verify (C-S2-TIER
+/// lines).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     Mtp,
@@ -234,8 +235,8 @@ pub struct Q4mVerifyOut {
     pub launches: u32,
     /// R of this forward (`sess_row0[M]`).
     pub rows: u32,
-    /// The `[R, vocab]` logits rows of this forward when the DFlash2 entry was asked for them (`want_logits`), else
-    /// `None` (greedy: nothing extra is written). Row `sess_row0[s] + t` is row `t` of session `s`.
+    /// The `[R, vocab]` logits rows of this forward when the caller asked for them (`want_logits`), else `None`
+    /// (greedy: nothing extra is written). Row `sess_row0[s] + t` is row `t` of session `s`.
     pub logits_rows: Option<Q4mLogitsRows>,
 }
 
@@ -294,21 +295,25 @@ pub(crate) fn kv_for(weights: &ModelWeights) -> Result<Qwen4MoeKv> {
 /// open lazy verify is resolved, `n_s - 1` (at least 1: the lazy final-state slot) snapshot slots exist, the PLE
 /// histories are synced and saved (`pre_gc_ple` / `pre_sess_ple`), `pre_pos`, `last_ids` and `kept = n_s` recorded.
 ///
-/// The iGPU MTP batch entry (route `Mtp`: m-row entries, no tier line, bounds 16 sessions / 80 rows).
+/// The iGPU MTP batch entry (route `Mtp`: m-row entries, no tier line, bounds 16 sessions / 80 rows). `want_logits`
+/// as in [`verify_qwen4moe_df2`]: `true` when some session of the round samples.
 pub fn verify_qwen4moe_batch(
     weights: &ModelWeights,
     gpu: &GpuDevice,
     entries: &mut [Q4mVerifyEntry<'_>],
     sh: &mut Q4mShared,
+    want_logits: bool,
 ) -> Result<Q4mVerifyOut> {
-    verify_batch_body(weights, gpu, entries, sh, Route::Mtp, false, None)
+    verify_batch_body(weights, gpu, entries, sh, Route::Mtp, want_logits, None)
 }
 
-/// The B70 ragged DFlash2 verify entry (C-S2-ROWS, t439 RT-S2D-3): the serving bound of [`q4m_df2_check_rows`]
-/// (`Q4M_DF2_SESS_MAX` 4 sessions, `R_SERVE_MAX` 32 rows, `Err` never a split), then the shared body on route `Df2`:
-/// every op is ONE launch over the R rows of all sessions through the R-row entries (`laiath_qwen4moe_df2b_*_rrow`,
-/// `*_rrow_dgpu` MoE, `hc_mix_rrow_q8`, `ple_mix_rrow_f32`) and the `_sess` entries, with a C-S2-TIER line per entry.
-/// The DFlash2 driver calls only this entry.
+/// The ragged DFlash2 verify entry (C-S2-ROWS, t439 RT-S2D-3): the serving bound of [`q4m_df2_check_rows`]
+/// (`Q4M_DF2_SESS_MAX` 4 sessions, `R_SERVE_MAX` 32 rows, `Err` never a split), then the shared body. Every op is ONE
+/// launch over the R rows of all sessions. On a discrete GPU the route is `Df2`: the R-row entries
+/// (`laiath_qwen4moe_df2b_*_rrow`, `*_rrow_dgpu` MoE, `hc_mix_rrow_q8`, `ple_mix_rrow_f32`) and the `_sess` entries,
+/// with a C-S2-TIER line per entry. On an integrated GPU (`q4m_igpu_batch_kernels`) the route is `Mtp`: the m-row
+/// entries the iGPU MTP batch runs, no tier line (the R-row entries are tuned for the discrete GPU). The DFlash2
+/// driver calls only this entry.
 ///
 /// `want_logits` (the logits seam, plan sec. 9.4): `true` also writes the `[R, vocab]` f32 logits rows into a buffer
 /// of `Q4mShared` that `Q4mVerifyOut.logits_rows` names; greedy passes `false` (the head gets a null logits pointer).
@@ -324,7 +329,8 @@ pub fn verify_qwen4moe_df2(
     capture: Option<&Df2Capture<'_>>,
 ) -> Result<Q4mVerifyOut> {
     q4m_df2_check_rows(entries.len(), entries.iter().map(|e| e.ids.len()).sum())?;
-    verify_batch_body(weights, gpu, entries, sh, Route::Df2, want_logits, capture)
+    let route = if laiath_kernels::gpu::q4m_igpu_batch_kernels() { Route::Mtp } else { Route::Df2 };
+    verify_batch_body(weights, gpu, entries, sh, route, want_logits, capture)
 }
 
 fn verify_batch_body(
@@ -360,7 +366,6 @@ fn verify_batch_body(
     // ---- DFlash2 options (checked before any session state is touched) ----
     let mut cap_value = None;
     if let Some(c) = capture {
-        ensure!(route == Route::Df2, "qwen4moe batch verify: the DFlash2 capture belongs to route Df2");
         ensure!(
             c.targets.len() == entries.len(),
             "qwen4moe ragged capture: {} targets for {} sessions", c.targets.len(), entries.len()
@@ -380,8 +385,8 @@ fn verify_batch_body(
         cap_value = Some(super::qwen4moe::capture_value()?);
     }
     if want_logits {
-        ensure!(route == Route::Df2, "qwen4moe batch verify: the logits rows belong to route Df2");
-        let need = R_SERVE_MAX * weights.vocab_size;
+        // Sized once for every round the scratch can serve: a later, wider round does not reallocate.
+        let need = sh.rows_max() * weights.vocab_size;
         if sh.df2_logits.as_ref().is_none_or(|l| l.len() < need) {
             if sh.df2_logits.is_some() {
                 gpu.sync();
@@ -1184,11 +1189,18 @@ fn run_batch(
         check_df2(&format!("LM head rrow (R={m})"), rc)?;
         tier_fast(route, "q4m_df2b_lm_head", "q8_0");
     } else {
+        // q4m-dec-E: greedy (no logits) goes through `verify_head_rows_call` (XMX head when LAIATH_Q4M_VERIFY_HEAD_DPAS=1).
         let rc = unsafe {
-            laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(
-                sc, va, s.mixed.as_ptr(), logits_ptr, buf.argmax_out.as_mut_ptr(), vocab as i32,
-                hidden as i32, m as i32,
-            )
+            if logits_ptr.is_null() {
+                super::qwen4moe_verify::verify_head_rows_call(
+                    sc, va, s.mixed.as_ptr(), buf.argmax_out.as_mut_ptr(), vocab as i32, hidden as i32, m as i32,
+                )
+            } else {
+                laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(
+                    sc, va, s.mixed.as_ptr(), logits_ptr, buf.argmax_out.as_mut_ptr(), vocab as i32,
+                    hidden as i32, m as i32,
+                )
+            }
         };
         check_rc("batch LM head rows", rc)?;
     }

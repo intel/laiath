@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 
-use laiath_kernels::gpu::{laiath_gpu_free, raw_malloc_device, raw_memcpy_h2d, DeviceView, GpuDevice};
+use laiath_kernels::gpu::{laiath_gpu_free, laiath_gpu_malloc_host, raw_memcpy_h2d, DeviceView, GpuDevice};
 
 use super::expert_ssd_store::{self, CombinedHeader};
 use super::weights::{Q4kSoaExperts, Q5_1SoaExperts};
@@ -224,11 +224,15 @@ impl Gemma4SlotPool {
             }));
         }
 
+        // Host USM: the file read writes it from the CPU. `raw_malloc_device` is shared USM
+        // (unbound) or device USM (bound context); on a dGPU a read(2) into it fails with
+        // EFAULT (os error 14), and device USM is never host-dereferenceable.
         let staging = if max_padded > 0 {
-            let p = raw_malloc_device(max_padded);
+            // SAFETY: plain FFI allocation; null is handled below, freed by `laiath_gpu_free` in Drop.
+            let p = unsafe { laiath_gpu_malloc_host(max_padded as i64) };
             if p.is_null() {
                 return Err(anyhow::anyhow!(
-                    "Gemma4SlotPool: staging USM alloc failed ({max_padded} bytes)"
+                    "Gemma4SlotPool: staging host USM alloc failed ({max_padded} bytes)"
                 ));
             }
             p

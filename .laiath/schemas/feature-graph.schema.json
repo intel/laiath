@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "laiath.feature-graph/v1",
+  "title": "Feature graph: features, edges between them, obligations and supported combos",
+  "type": "object",
+  "required": ["schema", "features"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "laiath.feature-graph/v1"},
+    "testsets": {"type": "object", "additionalProperties": {"type": "string"}},
+    "features": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "mode": {"type": "string"},
+          "phase": {"type": "string"},
+          "switch": {"type": "object"},
+          "default": {"enum": ["on", "off"]},
+          "wps": {"type": "array", "items": {"type": "string"}},
+          "contracts": {"type": "array", "items": {"type": "string"}},
+          "default_instance": {"type": "string"}
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "from", "to", "kind"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "from": {"type": "string", "minLength": 1},
+          "to": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["hard", "soft"]},
+          "contract": {"type": "string"},
+          "no_obligation": {"type": "string"},
+          "obligations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "owner"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "owner": {"type": "string", "minLength": 1},
+                "summary": {"type": "string"},
+                "wp": {"type": "string"},
+                "verify": {"type": "array", "items": {"type": "string"}},
+                "catalog": {"type": "string"},
+                "na": {"type": "string"}
+              },
+              "anyOf": [
+                {"required": ["na"]},
+                {"required": ["wp", "verify"]}
+              ]
+            }
+          }
+        }
+      }
+    },
+    "combos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "supported"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "supported": {"type": "boolean"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

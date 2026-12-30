@@ -145,7 +145,7 @@ Compile-time constants: `Q_ON 0.05`, `Q_OFF 0.035`, `POLICY_DWELL 2`, `POLICY_WI
 
 ## 8. Observability
 
-stderr only. There are no `laiath_*` Prometheus series for this feature (no `moe_cpu` / `cpu_expert` reference in `laiath-api/src` outside the CLI mapping).
+`/v1/metrics` carries the `[moe_cpu] stats` counters as `laiath_moe_cpu_*` (experts by device, windows, combines, timeouts, abandoned, median CPU time per expert, windows by row count) and the `[moe_cpu] hot` reuse counters as `laiath_moe_reuse_episodes`, `laiath_moe_reuse_gap_total`, `laiath_moe_reuse_closed_total` and `laiath_moe_hot_gate_promotions_total`. They update when the line prints (request end), not mid-request. The other lines below go to stderr only.
 
 - `[moe_cpu] init ...` (3.3), `[moe_cpu] policy state=... q=... folds=... step=...`, `[moe_cpu] latched off reason=<join_timeout|abandoned|invalid_window|regrow_failed|drain_failed>`,
   `[moe_cpu] warn ...`, `[moe_cpu] export refused rc=...`.

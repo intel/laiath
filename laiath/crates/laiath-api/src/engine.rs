@@ -245,6 +245,13 @@ pub struct FeatureTrace {
     /// ABI v0.32: id of the group forward this request ran in (0 = not grouped). Not serialized.
     #[serde(skip)]
     pub prefill_group_fwd_id: u64,
+    /// ABI v0.38: speculation route of a qwen4moe request (`spec`, `ar`, `df2_batch`); `None` for every other
+    /// model. Not serialized here: it is surfaced as `usage.route` (`route_reason` likewise).
+    #[serde(skip)]
+    pub route: Option<String>,
+    /// ABI v0.38: why the request took `route` (`ok`, `images`, `grammar`, `igpu_no_ragged`, ...). Not serialized here.
+    #[serde(skip)]
+    pub route_reason: Option<String>,
 }
 
 impl Default for FeatureTrace {
@@ -300,6 +307,8 @@ impl Default for FeatureTrace {
             prompt_ids_hash: None,
             prefill_forwards: 0,
             prefill_group_fwd_id: 0,
+            route: None,
+            route_reason: None,
         }
     }
 }
@@ -419,7 +428,9 @@ struct Router {
     think_split: Option<ThinkSplit>,
     /// inkling2_loop reasoning splitter (WP6a): `Some` for every inkling2_loop request.
     ink_split: Option<Inkling2Split>,
-    /// inkling2_loop with explicit thinking off: the template has no off switch (effort "none"
+    /// muse-glimmer message splitter: `Some` for every muse-glimmer chat request (disarmed by a raw prompt).
+    mg_split: Option<MuseGlimmerSplit>,
+    /// inkling2_loop (and muse-glimmer) with explicit thinking off: the template has no off switch (effort "none"
     /// still lets the model write a short thought), so the split thought text is dropped and
     /// reasoning is non-empty only when thinking is on (V05, modelenable-tier-run.md:26).
     ink_drop_reasoning: bool,
@@ -712,6 +723,170 @@ impl Inkling2Split {
     }
 }
 
+const MG_MESSAGE: &str = "<|message|>";
+const MG_ENDS: [&str; 3] = ["<|eom|>", "<|eot|>", "<|end|>"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MgState {
+    /// Between messages: `[<|start|>assistant] to=<recipient><|message|>` (or a bare `<|message|>`).
+    Header,
+    /// `to=self` message: reasoning text.
+    Reasoning,
+    /// `to=user` / `to=commentary` / bare message: content text.
+    Content,
+    /// Function recipient: the text from `to=` is tool-call source for the parser.
+    Tool,
+}
+
+enum MgHdr {
+    Need,
+    /// Next state and the byte count of `buf` to drop (the header, or the text before `to=` for a tool).
+    Msg(MgState, usize),
+    Other,
+}
+
+/// Classify the text at a message start. The generation prompt ends with `<|start|>assistant`,
+/// so the first message may begin ` to=...` without the start marker.
+fn mg_header(buf: &str) -> MgHdr {
+    const START: &str = "<|start|>";
+    const ROLE: &str = "assistant";
+    let mut s = buf.trim_start();
+    if s.is_empty() {
+        return MgHdr::Need;
+    }
+    if let Some(r) = s.strip_prefix(START) {
+        s = r;
+        if let Some(r) = s.strip_prefix(ROLE) {
+            s = r;
+        } else if ROLE.starts_with(s) {
+            return MgHdr::Need;
+        } else {
+            return MgHdr::Other;
+        }
+        s = s.trim_start();
+        if s.is_empty() {
+            return MgHdr::Need;
+        }
+    } else if START.starts_with(s) {
+        return MgHdr::Need;
+    }
+    let at = buf.len() - s.len();
+    if s.starts_with(MG_MESSAGE) {
+        return MgHdr::Msg(MgState::Content, at + MG_MESSAGE.len());
+    }
+    if MG_MESSAGE.starts_with(s) {
+        return MgHdr::Need;
+    }
+    let Some(rest) = s.strip_prefix("to=") else {
+        return if "to=".starts_with(s) { MgHdr::Need } else { MgHdr::Other };
+    };
+    match rest.find(MG_MESSAGE) {
+        Some(i) => {
+            let rec = rest[..i].trim();
+            if rec.is_empty() || rec.chars().any(char::is_whitespace) {
+                return MgHdr::Other;
+            }
+            let end = at + 3 + i + MG_MESSAGE.len();
+            match rec {
+                "self" => MgHdr::Msg(MgState::Reasoning, end),
+                "user" | "commentary" => MgHdr::Msg(MgState::Content, end),
+                _ => MgHdr::Msg(MgState::Tool, at),
+            }
+        }
+        None if rest.trim_end().chars().any(char::is_whitespace) => MgHdr::Other,
+        None => MgHdr::Need,
+    }
+}
+
+#[derive(Default)]
+struct MgOut {
+    reasoning: String,
+    /// `None` = nothing but markers and reasoning in this text (the token adds no logprob entry).
+    content: Option<String>,
+    /// Tool-call source (starts at `to=`, ends with the message end marker) for the parser.
+    tool: String,
+    resolution: Option<bool>,
+}
+
+/// muse-glimmer message splitter. Raw text = reasoning (`to=self` messages) + content (recipient
+/// `user`, `commentary` or none) + tool source (a function recipient's message, `to=` through its end
+/// marker) + dropped markers (`<|start|>assistant`, the `to=self|user|commentary` header,
+/// `<|message|>`, `<|eom|>`, `<|eot|>`, `<|end|>`). Text that starts with no header is content unchanged.
+pub(crate) struct MuseGlimmerSplit {
+    state: MgState,
+    buf: String,
+}
+
+impl MuseGlimmerSplit {
+    fn new() -> Self {
+        Self { state: MgState::Header, buf: String::new() }
+    }
+
+    fn holding(&self) -> bool {
+        self.state == MgState::Header
+    }
+
+    /// Length of the longest suffix of `s` that is a strict prefix of an end marker.
+    fn partial_end_len(s: &str) -> usize {
+        MG_ENDS
+            .iter()
+            .map(|m| {
+                (1..m.len().min(s.len() + 1))
+                    .rev()
+                    .find(|&k| s.is_char_boundary(s.len() - k) && s[s.len() - k..] == m[..k])
+                    .unwrap_or(0)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn feed(&mut self, text: &str) -> MgOut {
+        let mut out = MgOut::default();
+        self.buf.push_str(text);
+        loop {
+            if self.state == MgState::Header {
+                match mg_header(&self.buf) {
+                    MgHdr::Need => break,
+                    MgHdr::Msg(next, drop) => {
+                        self.buf.drain(..drop);
+                        self.state = next;
+                        out.resolution.get_or_insert(true);
+                    }
+                    MgHdr::Other => {
+                        self.state = MgState::Content;
+                        out.resolution.get_or_insert(false);
+                    }
+                }
+                continue;
+            }
+            let end = MG_ENDS.iter().filter_map(|m| self.buf.find(m).map(|i| (i, *m))).min_by_key(|(i, _)| *i);
+            let (cut, marker) = match end {
+                Some((i, m)) => (i, Some(m)),
+                None => (self.buf.len() - Self::partial_end_len(&self.buf), None),
+            };
+            let seg: String = self.buf.drain(..cut).collect();
+            if !seg.is_empty() || (marker.is_some() && self.state == MgState::Tool) {
+                match self.state {
+                    MgState::Reasoning => out.reasoning.push_str(&seg),
+                    MgState::Content => out.content.get_or_insert_with(String::new).push_str(&seg),
+                    _ => {
+                        out.tool.push_str(&seg);
+                        out.content.get_or_insert_with(String::new);
+                    }
+                }
+            }
+            let Some(m) = marker else { break };
+            if self.state == MgState::Tool {
+                // The parser sees the end marker so a rejected call does not strand it mid-message.
+                out.tool.push_str(m);
+            }
+            self.buf.drain(..m.len());
+            self.state = MgState::Header;
+        }
+        out
+    }
+}
+
 /// True when the rendered gemma4 generation prompt ends inside an open thought
 /// (`<|channel>thought\n`): the last message is a tool result AND the nearest preceding
 /// non-tool message is an assistant with non-empty `tool_calls` (RT-72 / RT-82).
@@ -762,6 +937,7 @@ impl Router {
             // inkling2_loop thinking is default ON and the model decides per request, so the
             // splitter is always armed: markers never reach content or reasoning_content.
             ink_split: (arch == "inkling2_loop").then(|| Inkling2Split::new(suppress_tool_calls)),
+            mg_split: (arch == "muse-glimmer").then(MuseGlimmerSplit::new),
             ink_drop_reasoning: false,
             swallowed_by_split: false,
             raw_prompt: false,
@@ -789,6 +965,10 @@ impl Router {
     /// Mark a raw-prompt request (`engine.raw_prompt=true` extra, `/v1/completions`): see `raw_prompt`.
     fn with_raw_prompt(mut self, extras: Option<&std::collections::HashMap<String, String>>) -> Self {
         self.raw_prompt = extras.is_some_and(|e| e.get("engine.raw_prompt").is_some_and(|v| v == "true"));
+        if self.raw_prompt {
+            // The caller wrote the prompt and reads the raw text: no reasoning split.
+            self.mg_split = None;
+        }
         self
     }
 
@@ -803,7 +983,7 @@ impl Router {
             self.think_hold = None;
             self.think_split = Some(ThinkSplit::new(gemma4_open_in_prompt(messages)));
         }
-        if self.arch == "inkling2_loop" {
+        if self.arch == "inkling2_loop" || self.arch == "muse-glimmer" {
             self.ink_drop_reasoning = matches!(thinking, Some(crate::protocol::openai::schema::Thinking::Off));
         }
         self
@@ -896,6 +1076,7 @@ impl Router {
         self.think_hold.is_some()
             || self.think_split.as_ref().is_some_and(ThinkSplit::holding)
             || self.ink_split.as_ref().is_some_and(Inkling2Split::holding)
+            || self.mg_split.as_ref().is_some_and(MuseGlimmerSplit::holding)
     }
 
     /// Whether the inkling2 splitter buffers an undecided lead (its tokens' entries are held).
@@ -911,6 +1092,32 @@ impl Router {
     fn route(&mut self, text: &str, seen_think_end: bool) -> Vec<TokenEvent> {
         if !seen_think_end {
             return vec![TokenEvent::Reasoning(text.to_string())];
+        }
+        if let Some(split) = self.mg_split.as_mut() {
+            let out = split.feed(text);
+            self.swallowed_by_split = out.content.is_none();
+            if let Some(r) = out.resolution {
+                self.think_resolution = Some(r);
+            }
+            let mut events = Vec::new();
+            if !out.reasoning.is_empty() && !self.ink_drop_reasoning {
+                events.push(TokenEvent::Reasoning(out.reasoning));
+            }
+            if self.suppress_tool_calls {
+                // No parser: tool source stays visible as content so the partition holds.
+                if let Some(c) = out.content {
+                    events.push(TokenEvent::Content(c + &out.tool));
+                }
+            } else {
+                if let Some(c) = out.content.filter(|c| !c.is_empty()) {
+                    events.push(TokenEvent::Content(c));
+                }
+                if !out.tool.is_empty() {
+                    let fed = self.feed_parser(&out.tool);
+                    events.extend(self.to_events(fed));
+                }
+            }
+            return events;
         }
         let split_out = if let Some(split) = self.think_split.as_mut() {
             Some(split.feed(text))
@@ -1007,6 +1214,13 @@ impl Router {
             split.buf.clear();
             // A held partial `<|end_message|>` of the answer is dropped, never leaked.
             split.tail.clear();
+        }
+        // muse-glimmer: an undecided header and a held partial end marker are dropped, never leaked.
+        if let Some(split) = self.mg_split.as_mut() {
+            if split.state == MgState::Header && !split.buf.is_empty() {
+                self.think_resolution = Some(true);
+            }
+            split.buf.clear();
         }
         if self.suppress_tool_calls {
             return (events, 0);
@@ -2360,6 +2574,8 @@ mod dll_path {
                 .then(|| format!("{:016x}", ft.prompt_ids_hash)),
             prefill_forwards: ft.prefill_forwards,
             prefill_group_fwd_id: ft.prefill_group_fwd_id,
+            route: laiath_engine_abi::route_str(&ft.route),
+            route_reason: laiath_engine_abi::route_str(&ft.route_reason),
         };
         features
     }
@@ -2890,6 +3106,21 @@ mod dll_path {
             let v = serde_json::to_value(&ft).unwrap();
             assert!(v.get("prompt_ids_hash").is_none());
             assert_eq!(v["tokenize_reused_tokens"], 0);
+        }
+
+        #[test]
+        fn route_fields_map_and_stay_off_the_features_wire() {
+            let ft = feature_trace_from_r(&RFeatureTrace::default());
+            assert_eq!((ft.route.as_deref(), ft.route_reason.as_deref()), (None, None));
+            let r = RFeatureTrace {
+                route: laiath_engine_abi::pack_route_str("ar"),
+                route_reason: laiath_engine_abi::pack_route_str("igpu_no_ragged"),
+                ..RFeatureTrace::default()
+            };
+            let ft = feature_trace_from_r(&r);
+            assert_eq!((ft.route.as_deref(), ft.route_reason.as_deref()), (Some("ar"), Some("igpu_no_ragged")));
+            let v = serde_json::to_value(&ft).unwrap();
+            assert!(v.get("route").is_none() && v.get("route_reason").is_none());
         }
     }
 
@@ -5478,6 +5709,204 @@ mod tests {
         ];
         for (name, msgs, open) in table {
             assert_eq!(gemma4_open_in_prompt(&msgs), open, "shape {name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod muse_glimmer_split_tests {
+    use super::*;
+    use crate::protocol::openai::schema::Thinking;
+
+    type Out = (String, String, Vec<(String, String)>);
+
+    fn router(suppress: bool) -> Router {
+        let mut types = std::collections::HashMap::new();
+        types.insert("value".to_string(), "object".to_string());
+        let schemas = std::collections::HashMap::from([("set_value_object".to_string(), types)]);
+        Router::new("muse-glimmer", suppress, schemas)
+    }
+
+    /// (reasoning, content, (tool name, arguments) per call) of the chunks routed then finished.
+    fn run_chunks(r: &mut Router, chunks: &[String]) -> Out {
+        let mut evs = Vec::new();
+        for c in chunks {
+            evs.extend(r.route(c, true));
+        }
+        evs.extend(r.finish().0);
+        let (mut reasoning, mut content, mut calls) = (String::new(), String::new(), Vec::new());
+        for e in evs {
+            match e {
+                TokenEvent::Reasoning(t) => reasoning.push_str(&t),
+                TokenEvent::Content(t) => content.push_str(&t),
+                TokenEvent::ToolCall(d) => {
+                    let f = d.function.unwrap();
+                    calls.push((f.name.unwrap_or_default(), f.arguments.unwrap_or_default()));
+                }
+                _ => {}
+            }
+        }
+        (reasoning, content, calls)
+    }
+
+    fn chars_of(s: &str) -> Vec<String> {
+        s.chars().map(|c| c.to_string()).collect()
+    }
+
+    fn two_way(s: &str) -> Vec<Vec<String>> {
+        (0..=s.len()).filter(|i| s.is_char_boundary(*i)).map(|i| vec![s[..i].to_string(), s[i..].to_string()]).collect()
+    }
+
+    const THINK_ANSWER: &str = "<|start|>assistant to=self<|message|>I think.<|eom|><|start|>assistant to=commentary<|message|>note. <|eom|><|start|>assistant to=user<|message|>Answer 42.<|eot|>";
+    const NO_START: &str = " to=self<|message|>R<|eom|><|message|>A<|eot|>";
+    const TOOL: &str = concat!(
+        "<|start|>assistant to=functions.set_value_object<|message|><atem:function_calls>\n",
+        "<atem:invoke name=\"set_value_object\">\n",
+        "<atem:parameter name=\"value\">{\"x\":1,\"y\":2}</atem:parameter>\n",
+        "</atem:invoke>\n</atem:function_calls><|eot|>",
+    );
+
+    fn atem_set_value(json: &str) -> String {
+        format!(
+            "<|start|>assistant to=functions.set_value_object<|message|><atem:function_calls>\n<atem:invoke name=\"set_value_object\">\n<atem:parameter name=\"value\">{json}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+        )
+    }
+
+    fn all_splits(text: &str) -> Vec<Vec<String>> {
+        let mut v = two_way(text);
+        v.push(chars_of(text));
+        v.push(vec![text.to_string()]);
+        v
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn partition_every_split() {
+        let cases = [
+            (THINK_ANSWER, "I think.", "note. Answer 42."),
+            (NO_START, "R", "A"),
+            // text with no header is content unchanged (its end marker is dropped)
+            ("plain words<|eot|>", "", "plain words"),
+            // truncated reasoning: the partial end marker is dropped at finish
+            ("<|start|>assistant to=self<|message|>still thinking<|eo", "still thinking", ""),
+            // a `<` inside the answer is content, not a held marker prefix
+            ("<|message|>a<b<|eot|>", "", "a<b"),
+        ];
+        for suppress in [true, false] {
+            for (raw, want_r, want_c) in cases {
+                for chunks in all_splits(raw) {
+                    let (r, c, calls) = run_chunks(&mut router(suppress), &chunks);
+                    assert_eq!((r.as_str(), c.as_str(), calls.len()), (want_r, want_c, 0), "suppress {suppress} {chunks:?}");
+                }
+            }
+        }
+        // Positive control: an arch with no split leaves the markers in the text and no reasoning.
+        let (r, c, _) =
+            run_chunks(&mut Router::new("qwen35", false, std::collections::HashMap::new()), &chars_of(THINK_ANSWER));
+        assert_eq!(r, "");
+        assert!(c.contains("to=self"), "{c:?}");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn stream_concat_equals_nonstream() {
+        for raw in [THINK_ANSWER, NO_START, TOOL] {
+            let whole = run_chunks(&mut router(false), &[raw.to_string()]);
+            for chunks in all_splits(raw) {
+                assert_eq!(run_chunks(&mut router(false), &chunks), whole, "{chunks:?}");
+            }
+            // The streamed-parser entry (client stream) gives the same fields.
+            let mut s = router(false).with_streaming(true);
+            assert_eq!(run_chunks(&mut s, &chars_of(raw)), whole, "streaming parser {raw:?}");
+        }
+        // Positive control: the reasoning really is split out of the whole-text result.
+        assert_eq!(run_chunks(&mut router(false), &[THINK_ANSWER.to_string()]).0, "I think.");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn thinking_off_drops_reasoning_only() {
+        for suppress in [true, false] {
+            let mk = |t: Option<Thinking>| router(suppress).with_thinking(t.as_ref(), &[]);
+            let on = run_chunks(&mut mk(Some(Thinking::On)), &chars_of(THINK_ANSWER));
+            assert_eq!(on.0, "I think.");
+            for chunks in all_splits(THINK_ANSWER) {
+                let off = run_chunks(&mut mk(Some(Thinking::Off)), &chunks);
+                assert_eq!((off.0.as_str(), off.1.as_str()), ("", "note. Answer 42."), "{chunks:?}");
+            }
+            // unset keeps the reasoning, like on
+            assert_eq!(run_chunks(&mut mk(None), &chars_of(THINK_ANSWER)), on);
+        }
+        // Tool calls survive thinking off.
+        let (r, c, calls) = run_chunks(&mut router(false).with_thinking(Some(&Thinking::Off), &[]), &chars_of(TOOL));
+        assert_eq!((r.as_str(), c.as_str(), calls.len()), ("", "", 1));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn raw_prompt_bypasses_split() {
+        let mut ex = std::collections::HashMap::new();
+        ex.insert("engine.raw_prompt".to_string(), "true".to_string());
+        let raw = router(false).with_raw_prompt(Some(&ex));
+        assert!(raw.mg_split.is_none());
+        let (r, _, _) = run_chunks(&mut router(true).with_raw_prompt(Some(&ex)), &chars_of(THINK_ANSWER));
+        assert_eq!(r, "");
+        // Positive control: no extra, or raw_prompt false, keeps the split armed.
+        assert!(router(false).with_raw_prompt(None).mg_split.is_some());
+        ex.insert("engine.raw_prompt".to_string(), "false".to_string());
+        assert!(router(false).with_raw_prompt(Some(&ex)).mg_split.is_some());
+        // Other archs never arm it.
+        assert!(Router::new("qwen35", false, std::collections::HashMap::new()).mg_split.is_none());
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn tool_call_through_router() {
+        for chunks in all_splits(TOOL) {
+            let (r, c, calls) = run_chunks(&mut router(false), &chunks);
+            assert_eq!((r.as_str(), c.as_str()), ("", ""), "{chunks:?}");
+            assert_eq!(calls.len(), 1, "{chunks:?}");
+            assert_eq!(calls[0].0, "set_value_object");
+            let args: serde_json::Value = serde_json::from_str(&calls[0].1).unwrap();
+            assert_eq!(args["value"]["x"], 1);
+            assert_eq!(args["value"]["y"], 2);
+        }
+        // Reasoning, a content note and two calls (the first ended by `<|eom|>`) in one reply.
+        let multi = format!(
+            "<|start|>assistant to=self<|message|>R<|eom|><|start|>assistant to=commentary<|message|>n<|eom|>{}<|eom|>{}",
+            atem_set_value(r#"{"x":1}"#),
+            format!("{}<|eot|>", atem_set_value(r#"{"x":2}"#)),
+        );
+        for chunks in all_splits(&multi) {
+            let (r, c, calls) = run_chunks(&mut router(false), &chunks);
+            assert_eq!((r.as_str(), c.as_str(), calls.len()), ("R", "n", 2), "{chunks:?}");
+        }
+        // The template's few-shot form has no `<|message|>`: not a call, the text stays in content.
+        let few_shot = "<|start|>assistant to=f_add\n\n<atem:function_calls>\n<atem:invoke name=\"f_add\">\n<atem:parameter name=\"a\">1</atem:parameter>\n</atem:invoke>\n</atem:function_calls><|eot|>";
+        for chunks in all_splits(few_shot) {
+            let (_, c, calls) = run_chunks(&mut router(false), &chunks);
+            assert!(calls.is_empty(), "{chunks:?}");
+            assert!(c.contains("<atem:function_calls>"), "{chunks:?}: {c:?}");
         }
     }
 }

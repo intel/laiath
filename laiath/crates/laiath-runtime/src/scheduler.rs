@@ -2749,23 +2749,54 @@ mod tests {
         judgment="deterministic-assert",
     )]
     #[test]
-    fn evictable_count_is_zero_when_offload_demote_can_decline() {
+    fn evictable_count_equals_drain_when_offload_demote_declines_on_internal_kv() {
         let (mut coord, tree) = radix_coord(10);
         // Offload on, but the spill hook declines (a failed gather).
         tree.set_kv_spill_hook(Some(Box::new(|_b, _p, _m, _s| None)));
         internal_kv_tree(&mut coord, &tree);
         insert_entry(&tree, &(100..104).collect::<Vec<u32>>(), coord.pool_mut().alloc_n(2).unwrap(), false);
 
+        // A declined internal demote does not end the drain
+        // (`evict_one_lru_inline_freeing` falls back to the LRU leaf and last
+        // drops the node's own entry), so the internal node's blocks count:
+        // an admission count of 0 here serialised busy admission once the
+        // pool filled with mid-prefill chained entries on a host-tier server.
         let count = coord.fa_evictable_blocks(&[]);
-        assert_eq!(count, 0, "a declined internal demote can stop the drain: count nothing");
+        assert_eq!(count, 10);
         let t = std::sync::Arc::clone(&tree);
         let freed = drain_freed(&mut coord, &t);
-        assert!(freed >= count);
-        // Since 0c7499700 (merged with #94) a declined internal demote no
-        // longer ends the drain: `evict_one_lru_inline_freeing` falls back to
-        // the LRU leaf and last drops the node's own entry, so every block
-        // is freed. The count stays 0 here, a lower bound (never an over-count).
-        assert_eq!(freed, 10, "drain freed {freed} of 10: a declined internal demote must not strand blocks");
+        assert_eq!(freed, count, "drain freed {freed}: count must equal the drain, exact");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn evictable_count_equals_drain_when_offload_demote_accepts_internal_kv() {
+        use laiath_cache::radix::{DiskId, RadixTree, SpillPolicy};
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        // Spill hook accepts every demote: the child leaf survives as an
+        // OnDisk router, the internal node is demoted next; both free their
+        // GPU blocks, so the count equals the drain.
+        let mut t0 = RadixTree::new();
+        t0.set_spill_policy_for_test(SpillPolicy::WriteThrough);
+        let (mut coord, tree) = radix_coord_on(t0, 10);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = Arc::clone(&calls);
+        tree.set_kv_spill_hook(Some(Box::new(move |_b, _p, _m, _s| {
+            Some(DiskId(c2.fetch_add(1, Ordering::Relaxed) as u64 + 1))
+        })));
+        internal_kv_tree(&mut coord, &tree);
+        insert_entry(&tree, &(100..104).collect::<Vec<u32>>(), coord.pool_mut().alloc_n(2).unwrap(), false);
+
+        let count = coord.fa_evictable_blocks(&[]);
+        assert_eq!(count, 10);
+        let freed = drain_freed(&mut coord, &tree);
+        assert_eq!(freed, count, "drain freed {freed}: count must equal the drain, exact");
+        assert!(calls.load(Ordering::Relaxed) >= 3, "every entry offered to the hook");
     }
 
     /// `insert_entry` with one GDN snapshot slot at position `pos`.

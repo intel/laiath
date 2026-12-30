@@ -893,11 +893,16 @@ function fn(name){const i=html.indexOf('function '+name+'(');if(i<0)throw new Er
  return html.slice(i,j+1);}
 class N{constructor(t){this.tag=t;this.children=[];this.attrs={};this.style={};this._t='';this.className='';this.title='';this.parentNode=null;}
  appendChild(c){c.parentNode=this;this.children.push(c);return c;} setAttribute(k,v){this.attrs[k]=String(v);}
+ insertBefore(c,ref){c.parentNode=this;const i=ref?this.children.indexOf(ref):-1;if(i<0)this.children.push(c);else this.children.splice(i,0,c);return c;}
+ addEventListener(){} get classList(){const s=this,L=()=>s.className.split(' ').filter(Boolean);
+  return {add(c){if(!L().includes(c))s.className=(s.className+' '+c).trim();},remove(c){s.className=L().filter(x=>x!==c).join(' ');},
+   contains(c){return L().includes(c);},toggle(c,f){const on=f===undefined?!L().includes(c):!!f;if(on)this.add(c);else this.remove(c);return on;}};}
  get firstChild(){return this.children[0]||null;} get lastChild(){return this.children[this.children.length-1]||null;}
  set textContent(v){this._t=String(v);this.children=[];} get textContent(){return this._t+this.children.map(c=>c.textContent).join('');}}
-const names=['el','val','pfN','pfSg','pfWhyAcc','pfWhyAccInto','pfWhyBlock','pfKoMark','pfOptimizations','pfWorkflow','pfHM','pfNow','pfChain','pfProgress','pfKernels'];
-const ctx={document:{createElement:t=>new N(t),createTextNode:t=>{const n=new N('#');n._t=t;return n;}},String,Number,Math,Object,Array,Date,skewMs:0};
-vm.runInNewContext(names.map(fn).join('\n')+'\n'+names.map(n=>'this.'+n+'='+n+';').join(''),ctx);
+const names=['el','val','pfN','pfSg','pfWhyAcc','pfWhyAccInto','pfWhyBlock','pfKoMark','koIsn','koXs','koCut','koG','koSv','koIcons','koTreeSvg','koSweepBlock','koDash','pfOptimizations','pfWfFull','pfWorkflow','pfHM','pfNow','pfChain','pfProgress','pfKernels'];
+const ctx={document:{createElement:t=>new N(t),createElementNS:(ns,t)=>new N(t),createTextNode:t=>{const n=new N('#');n._t=t;return n;}},String,Number,Math,Object,Array,Date,skewMs:0};
+const koIc=html.match(/var KO_ICONS=\{[^\n]*\};/);if(!koIc)throw new Error('no KO_ICONS');
+vm.runInNewContext('var KO_STEP={};\n'+koIc[0]+'\n'+names.map(fn).join('\n')+'\n'+names.map(n=>'this.'+n+'='+n+';').join(''),ctx);
 let box;
 box=ctx[a.fn](a.pf,a.s||{});
 const out=[];
@@ -1060,6 +1065,40 @@ def test_page_progress():
     assert sum(1 for n in nodes if n['cls'] == 'pf-tbar') == len(pg['points']) == 2
     assert len(re.findall(r'pfWorkflow\(', _PAGE.read_text(encoding='utf-8'))) == 2     # definition + the pfNow call
     print('PERFLEDGER page-progress ok=1')
+
+
+def _run_views(pf):
+    """Run ids with a full view on the page (Now Panel `#perf-workflow` holding `#perf-ko-kernel`, or a
+    `details.ko-run` block holding a kernel panel and a kernel roofline card)."""
+    got = []
+    for n in _render('pfProgress', pf) + _render('pfKernels', pf):
+        full = n['id'] == 'perf-workflow' and 'Kernel panel:' in n['text']
+        if full or n['tag'] == 'details' and n['cls'] == 'ko-run':
+            if 'Kernel panel:' in n['text'] and 'Kernel roofline' in n['text']:
+                got += [r for r in ('r-1', 'r-0') if r in n['text']]
+    return sorted(got)
+
+
+def test_page_workflow_run_shown_without_open_round():
+    """The workflow run with no open tuning round (Now Panel shows one line) still gets its per-run block; with an open
+    tuning round its full view is in the Now Panel and pfKernels leaves it out. A run rendered nowhere fails."""
+    pg, steps = _prog()
+    kv = {'present': False, 'reason': 'kv absent'}
+    runs = [dict(run_id=rid, kernel='k-' + rid, attempts=[], kernel_roofline={}, kernel_view=kv) for rid in ('r-1', 'r-0')]
+    wf = {'present': True, 'current': 'summary', 'run_id': 'r-1', 'tries': 2, 'budget_used': 2, 'budget_max': 10,
+          'kept': 1, 'dropped': 1, 'kernel_view': kv}
+    idle = {'open_round': None, 'idle': 'Loop undetermined', 'in_flight': [], 'ideas': [], 'chain': None, 'chain_reason': 'x'}
+    pf = {'progress': pg, 'steps': steps, 'workflow': wf, 'metrics': [], 'inprogress': idle,
+          'kernels': {'present': True, 'runs': runs}}
+    assert _run_views(pf) == ['r-0', 'r-1']
+    blocks = [n for n in _render('pfKernels', pf) if n['tag'] == 'details' and n['cls'] == 'ko-run']
+    assert 'r-1' in blocks[0]['text'] and len(blocks) == 2
+    tu = {'best_speedup': 1.2, 'run_id': 'r-1', 'kernel': 'k-r-1', 'attempts': [], 'kernel_view': kv}
+    op = dict(idle, open_round={'n': 2, 'metric': 'decode_4k', 'tuning': tu})
+    assert _run_views(dict(pf, inprogress=op)) == ['r-0', 'r-1']
+    assert ['r-0' in n['text'] for n in _render('pfKernels', dict(pf, inprogress=op))
+            if n['tag'] == 'details' and n['cls'] == 'ko-run'] == [True]
+    print('PERFLEDGER workflow-run-shown ok=1')
 
 
 # ---- I15 (WP-PERF-NOW): the Now panel, plan.md section 26.6 ----
@@ -1246,7 +1285,11 @@ def test_page_now_chain_zero_cells(monkeypatch):
 
 
 def _ko_page_data(finished=False, absent=False):
-    att = {'node': 1, 'change': 'chg', 'speedup': 1.149, 'kept': True,
+    # verdict / best_then as perf_view._ko_tree writes them for a first kept attempt with a speedup (new best)
+    # budget_written*: the run-written budget perf_view now adds per attempt (the Budget card shows it)
+    att = {'node': 1, 'change': 'chg', 'speedup': 1.149, 'kept': True, 'budget_used': 1,
+           'budget_written': 1, 'budget_written_src': '24_design_agent_input.json', 'budget_written_reason': None,
+           'verdict': 'new_best', 'verdict_text': 'new best', 'best_then': 0,
            'support': {'ok': True, 'cases': [{'name': 'gate_up', 'ok': True, 'latency_ms': 0.203, 'baseline_ms': 0.197,
                                               'status': 'slower_warn'}], 'missing': ['down']}}
     tu = dict(run_id='r8', kernel='kern', host='h1', launched_at='2026-12-12T05:32:00Z', for_round=True,
@@ -1263,6 +1306,21 @@ def _ko_page_data(finished=False, absent=False):
                   loop_back=None if finished else 'partial credit: 1.149x < target 1.2x', attempts=[att], agent=None)
     wf = dict(present=not absent, stages=stages, notes=notes, current='engine')
     return tu, wf, att
+
+
+def _ko_cards(nodes):
+    # the cards of the dashboard (div.ko-card; svg and the contract cards use other classes)
+    return [n for n in nodes if 'ko-card' in n['cls'].split() and 'perf-workflow' in n['anc']]
+
+
+def _ko_absent(nodes):
+    # cards collapsed into the dim absent strip: span.ko-na carrying data-card (the card title)
+    return [n['attrs']['data-card'] for n in nodes if n['attrs'].get('data-card') and 'perf-workflow' in n['anc']]
+
+
+def _ko_sn(nodes):
+    # tree rows of the dashboard: svg g.ko-sn, the class list is an attribute (svg has no className)
+    return [n['attrs']['class'].split() for n in nodes if n['tag'] == 'g' and 'ko-sn' in n['attrs'].get('class', '').split()]
 
 
 def _ko_page(monkeypatch, finished=False, absent=False):
@@ -1283,12 +1341,19 @@ def test_page_ko_running(monkeypatch):
     chips = [n for n in nodes if n['cls'].startswith('ko-chip')]
     act = [n for n in chips if 'active' in n['cls'].split()]
     assert len(strips) == 1 and len(chips) == 8 and len(act) == 1 and 'since' in act[0]['text']
-    kpis = [n for n in nodes if n['cls'] == 'ko-k']
-    assert len(kpis) == 3, kpis
-    score = ' '.join(n['text'] for n in kpis)
-    assert all(x in score for x in ('1 / 10', '1.15x', '1.20x', 'short by 0.05x', '1 kept')), score
-    blocks = [n for n in nodes if n['tag'] == 'i' and 'perf-workflow' in n['anc']]
-    assert len(blocks) == 10 and sum(1 for n in blocks if n['cls'] == 'k') == 1, [n['cls'] for n in blocks]
+    cards = _ko_cards(nodes)
+    heads = ['Time per call', 'Speedup vs node 0', 'Kernel roofline', 'Budget', 'HW', 'Stall reasons', 'Asm', 'Measurement:']
+    slots = [c['text'] for c in cards] + _ko_absent(nodes)      # a card with no value collapses into the absent strip
+    assert len(slots) == 8 and all(any(t.startswith(h) for t in slots) for h in heads), slots
+    score = ' '.join(c['text'] for c in cards)
+    assert all(x in score for x in ('1 / 10', '1.15x')), score      # attempt budget used / max, best speedup of step 1
+    scrub = [n for n in nodes if n['tag'] == 'input' and n['cls'] == 'ko-scrub' and 'perf-workflow' in n['anc']]
+    assert len(scrub) == 1                                                            # one attempt scrubber per run
+    assert len([n for n in nodes if n['cls'] == 'ko-bud']) == 1                       # budget bar (one <i> inside)
+    sn = _ko_sn(nodes)
+    assert len(sn) == 1 and 'kept' in sn[0], sn                                       # one tree row for the one attempt, kept
+    more = [n for n in nodes if n['tag'] == 'details' and n['cls'] == 'ko-more']
+    assert len(more) == 1 and 'open' not in more[0]['attrs'] and more[0]['text'].startswith('more: stages, attempts')
     row = next(n for n in nodes if n['cls'] == 'ko-att')
     assert row['text'].startswith('#1chg') and 'kept' in row['text']
     assert any(n['cls'] == 'ko-g bad' for n in nodes)                                 # guard 1/2 ok with a slower_warn case
@@ -1300,8 +1365,8 @@ def test_page_ko_running(monkeypatch):
 def test_page_ko_finished_and_absent(monkeypatch):
     nodes, _ = _ko_page(monkeypatch, finished=True)
     head = next(n for n in nodes if n['cls'] == 'ko-head')['text']
-    score = ' '.join(n['text'] for n in nodes if n['cls'] == 'ko-k')
-    assert 'finished' in head and 'not met' in score, (head, score)
+    score = ' '.join(c['text'] for c in _ko_cards(nodes))
+    assert 'finished' in head and '1.15x' in score, (head, score)      # head says finished; the speedup card keeps the best value
     nodes, _ = _ko_page(monkeypatch, absent=True)
     assert not [n for n in nodes if n['cls'] == 'ko-strip']
     assert 'results not copied back yet' in next(n for n in nodes if n['id'] == 'perf-workflow')['text']
@@ -1342,24 +1407,24 @@ def test_page_ko_loop_box_labels_and_progress(monkeypatch):
                      'Add toengine', 'Summary'], chips
     loop = next(n for n in nodes if n['cls'] == 'ko-loop')
     assert 'repeat per attempt · now attempt 3 / 8' in loop['text'] and '↺ next attempt' in loop['text']
-    sec = next(n for n in nodes if n['cls'] == 'ko-sec' and n['text'].startswith('Run progress'))
-    assert 'budget used 31 %' in sec['text'] and 'max 8 attempts' in sec['text'] and 'complete' not in sec['text'], sec['text']
-    pr = next(n for n in nodes if n['cls'] == 'ko-prog')
-    assert pr['tag'] == 'div'
+    bud = next(c for c in _ko_cards(nodes) if c['text'].startswith('Budget'))
+    assert bud['text'].startswith('Budget1 / 8') and 'complete' not in bud['text'], bud['text']   # attempts of the data / budget_max
+    assert any(n['tag'] == 'div' and n['cls'] == 'ko-bud' for n in nodes)
     run_seg = [n for n in nodes if n['cls'].startswith('ko-seg')]
     assert run_seg
 
 
 def test_page_ko_progress_early_end_and_missing(monkeypatch):
     nodes = _ko_loop_page(monkeypatch, tries=3, kept=2, dropped=1, finished=True, met=True)
-    sec = next(n for n in nodes if n['cls'] == 'ko-sec' and n['text'].startswith('Run progress'))
-    assert 'target met, ended early' in sec['text'], sec['text']
-    assert any(n['cls'] == 'ko-prog met' for n in nodes)
+    bud = next(c for c in _ko_cards(nodes) if c['text'].startswith('Budget'))
+    assert bud['text'].startswith('Budget1 / 8'), bud['text']
     loop = next(n for n in nodes if n['cls'] == 'ko-loop')
     assert '3 attempts used / 8' in loop['text'], loop['text']
     nodes = _ko_loop_page(monkeypatch, budget_max=None)
-    sec = next(n for n in nodes if n['cls'] == 'ko-sec' and n['text'].startswith('Run progress'))
-    assert 'Run progress: -' in sec['text'] and 'budget_max' in sec['text'], sec['text']
+    bud = next(c for c in _ko_cards(nodes) if c['text'].startswith('Budget'))
+    assert bud['text'].startswith('Budget1 / —'), bud['text']                      # no cap: a dim dash, never an inferred value
+    na = [n for n in nodes if n['cls'] == 'ko-na' and 'budget_max' in n['title']]
+    assert na and any(n['tag'] == 'li' and 'budget_max' in n['text'] for n in nodes)   # the reason is in the data-gaps list
 
 
 def test_page_ko_title_kernel_chip_and_max_width(monkeypatch):
@@ -1372,16 +1437,32 @@ def test_page_ko_title_kernel_chip_and_max_width(monkeypatch):
     assert next(n for n in nodes if n['cls'] == 'ko-hr')['text'].startswith('run r8 · h1')
     page = _PAGE.read_text(encoding='utf-8')
     assert '#perf-workflow{max-width:1100px}' in page and '.pf-stepper{display:flex;margin:10px 0 4px;max-width:1100px}' in page
+    assert '#perf-workflow.ko-wide{max-width:none}' in page          # the dashboard box lifts the cap
+    assert 'ko-wide' in next(n for n in nodes if n['id'] == 'perf-workflow')['cls'].split()
+
+
+def test_page_ko_asm_kernels_only_rows(monkeypatch):
+    # an asm block whose totals are null and whose spill_fill is null, with per-kernel rows, shows the rows
+    _git(monkeypatch)
+    root, td, rounds = _fx(_records_main())
+    ip = _ip(root, td, rounds, _metrics())
+    tu, wf, att = _ko_page_data()
+    asm = {'dpas_count': None, 'send_count': None, 'mov_count': None, 'spill_fill': None,
+           'kernels': [{'name': 'k1', 'dpas_count': 2, 'send_count': 3, 'mov_count': 4}]}
+    tu['attempts'] = [dict(att, hw={'xve': None, 'stalls': None, 'asm': asm})]
+    ip['open_round']['tuning'] = tu
+    nodes = _render('pfProgress', {'inprogress': ip, 'metrics': _metrics(), 'steps': [], 'progress': None, 'workflow': wf})
+    c = next(x for x in _ko_cards(nodes) if x['text'].startswith('Asm'))
+    assert 'k1' in c['text'] and '2/3/4' in c['text'], c['text']
 
 
 def test_page_ko_polish_budget_guard_unmeasured(monkeypatch):
     nodes = _ko_loop_page(monkeypatch)            # tries 3, kept 1, dropped 1, stage write, budget_max 8
-    k2 = next(n for n in nodes if n['cls'] == 'ko-k' and n['text'].startswith('Attempt budget'))
-    assert k2['text'].startswith('Attempt budget2 / 8 used') and '1 running' in k2['text'], k2['text']
+    k2 = next(c for c in _ko_cards(nodes) if c['text'].startswith('Budget'))
+    assert k2['text'].startswith('Budget1 / 8') and 'micro 1 · macro 0' in k2['text'], k2['text']   # attempts in the data / cap
     chip = next(n for n in nodes if n['cls'] == 'ko-chip active')
     assert 'attempt #1' in chip['text'] and 'used' not in chip['text'], chip['text']
-    nowk = next(n for n in nodes if n['cls'] == 'ko-k' and n['text'].startswith('Now'))
-    assert 'used' not in nowk['text']
+    assert not any(n['cls'] == 'ko-k' for n in nodes)                 # the old KPI row is gone
 
 
 def test_page_ko_guard_colour_and_not_measured(monkeypatch):
@@ -1410,22 +1491,26 @@ def test_page_ko_no_result_attempt_counts_finished(monkeypatch):
     ip = _ip(root, td, rounds, _metrics())
     tu, wf, att = _ko_page_data()
     tu.update(budget_max=10)
-    tu['attempts'] = [dict(att, node=1, kept=True), dict(att, node=2, kept=False), dict(att, node=3, kept=True),
-                      dict(att, node=4, kept=None, speedup=None, support=None), dict(att, node=5, kept=None, speedup=None, support=None)]
+    nxt = "the run writes budget_used only in the next node's design input; none after node 5"
+    tu['attempts'] = [dict(att, node=1, kept=True, budget_used=1), dict(att, node=2, kept=False, budget_used=2, budget_written=2),
+                      dict(att, node=3, kept=True, budget_used=3, budget_written=3),
+                      dict(att, node=4, kept=None, speedup=None, support=None, budget_used=4, budget_written=4),
+                      dict(att, node=5, kept=None, speedup=None, support=None, budget_used=5, budget_written=None,
+                           budget_written_src=None, budget_written_reason=nxt)]
     wf.update(tries=5, kept=2, dropped=1)           # node 4 has no verify verdict, node 5 is the running one
     wf['stages'] = {k: 'pending' for k in perf_view._WF_STAGES}
     wf['stages'].update(accept='done', reference='done', propose='done', write='active')
     ip['open_round']['tuning'] = tu
     nodes = _render('pfProgress', {'inprogress': ip, 'metrics': _metrics(), 'steps': [], 'progress': None, 'workflow': wf})
-    k2 = next(n for n in nodes if n['cls'] == 'ko-k' and n['text'].startswith('Attempt budget'))
-    assert k2['text'].startswith('Attempt budget4 / 10 used') and '2 kept · 1 dropped · 1 no result · 1 running' in k2['text'], k2['text']
-    blocks = [n['cls'] for n in nodes if n['tag'] == 'i' and 'perf-workflow' in n['anc']]
-    assert blocks[:5] == ['k', 'k', 'd', 'n', 'a'] and blocks.count('n') == 1, blocks
+    k2 = next(c for c in _ko_cards(nodes) if c['text'].startswith('Budget'))
+    # node 5 is running: no next design input yet, so the run has written no budget after it (dash, reason as title)
+    assert k2['text'].startswith('Budget— / 10') and 'micro 5 · macro 0' in k2['text'], k2['text']
+    sn = [c[1] for c in _ko_sn(nodes)]                                  # one tree row per attempt: kept, drop, or no result (nr)
+    assert sn == ['kept', 'drop', 'kept', 'nr', 'nr'], sn
     loop = next(n for n in nodes if n['cls'] == 'ko-loop')
     assert 'now attempt 5 / 10' in loop['text'], loop['text']
-    sec = next(n for n in nodes if n['cls'] == 'ko-sec' and n['text'].startswith('Run progress'))
-    assert 'budget used 45 %' in sec['text'], sec['text']             # (4 finished + 2/4) / 10
-    assert not [n for n in nodes if n['cls'] == 'ko-more'] and 'earlier attempt' not in ' '.join(n['text'] for n in nodes)
+    assert 'earlier attempt' not in ' '.join(n['text'] for n in nodes)
+    assert len([n for n in nodes if n['tag'] == 'details' and n['cls'] == 'ko-more']) == 1     # attempts list sits in one collapsed block
     assert len([n for n in nodes if n['cls'] == 'ko-att']) == 5          # every attempt of the data is listed
 
 

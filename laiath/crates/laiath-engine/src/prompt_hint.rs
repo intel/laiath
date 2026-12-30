@@ -341,7 +341,10 @@ pub(crate) fn vision_block_ends(
 }
 
 /// KV block budget for pinned prefixes: the env value when it parses, else
-/// `min(pool/4, pool - max(1, max_concurrent) * ctx_blocks)`.
+/// `min(pool/4, pool - n * ctx_blocks)` with `n` the full-length sessions the pool can
+/// hold at once (`max(1, max_concurrent)`, at most `pool / ctx_blocks`). Reserving more
+/// sessions than the pool holds protects nothing and left no budget (2 x 256K on 4544
+/// blocks gave 0, so no pin ever fit); now the pins fit next to one full-length session.
 pub(crate) fn pin_kv_budget_blocks(
     pool_blocks: usize,
     max_concurrent: usize,
@@ -351,7 +354,8 @@ pub(crate) fn pin_kv_budget_blocks(
     if let Some(v) = env.and_then(|s| s.trim().parse::<usize>().ok()) {
         return v;
     }
-    (pool_blocks / 4).min(pool_blocks.saturating_sub(max_concurrent.max(1) * ctx_blocks))
+    let n = max_concurrent.max(1).min(pool_blocks / ctx_blocks.max(1));
+    (pool_blocks / 4).min(pool_blocks.saturating_sub(n * ctx_blocks))
 }
 
 /// Hints are ignored when the model has no GDN state to pin, has sliding-window
@@ -1456,6 +1460,11 @@ mod tests {
         assert_eq!(pin_kv_budget_blocks(200, 0, 128, None), 50);
         assert_eq!(pin_kv_budget_blocks(340, 2, 136, Some("77")), 77);
         assert_eq!(pin_kv_budget_blocks(340, 2, 136, Some("x")), 68);
+        // The pool holds fewer full-length sessions than max_concurrent: reserve what fits.
+        assert_eq!(pin_kv_budget_blocks(4544, 2, 4096, None), 448);
+        assert_eq!(pin_kv_budget_blocks(300, 4, 136, None), 28);
+        // Not even one full-length session fits: pool/4.
+        assert_eq!(pin_kv_budget_blocks(1000, 2, 2000, None), 250);
     }
 
     const GEMMA4: &str = include_str!("../../laiath-model/src/testdata/gemma4_26b_chat_template.jinja");

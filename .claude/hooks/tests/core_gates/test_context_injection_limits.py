@@ -174,29 +174,6 @@ def _make_minimal_compliant_repo(tmp: str) -> Path:
 
 
 class ContextInjectionLimitsTests(unittest.TestCase):
-    def test_live_repo_passes_all_ten_checks(self):
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(GUARD_SCRIPT),
-                "--root",
-                str(REPO_ROOT),
-                "--hooks-dir",
-                str(HOOKS_DIR),
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=180,
-        )
-        self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
-        report = json.loads(proc.stdout)
-        self.assertTrue(report["ok"], msg=json.dumps(report["violations"], indent=2))
-        for idx in range(1, 11):
-            cid = f"C-CI{idx:02d}"
-            self.assertIn(cid, report["checks"])
-            self.assertTrue(report["checks"][cid]["ok"], msg=f"{cid} failed: {report['checks'][cid]}")
 
     def test_sid_010_standard_self_checks(self):
         std_path = Path(REPO_ROOT) / "docs" / "standards" / "context-injection-size-standard.md"

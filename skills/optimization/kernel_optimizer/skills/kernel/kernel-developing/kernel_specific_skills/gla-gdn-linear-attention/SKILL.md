@@ -216,4 +216,8 @@ a reduction-fanout question like role 3.
 
 ## Common Pitfalls & Platform-Observed Evidence
 
+Decode-side negative (Qwen4 GDN verify rows, B70, 2026-12-23): reading the in-projection weights in **one** pass
+for both halves (`GDN_K2ONE`) was bitwise but 2.4x slower: the second pass already hit L3, and the one-pass form
+halved the thread count and spilled. Check the second pass's L3 hit rate before fusing passes.
+
 The 13 common GLA/GDN pitfalls and BMG/Xe2 platform-observed decode, recurrent, chunked, scalar sub-dword gather/scatter, and prefetch measurements live in [`references/pitfalls-and-platform-evidence.md`](references/pitfalls-and-platform-evidence.md).

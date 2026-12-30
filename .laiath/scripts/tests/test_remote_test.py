@@ -207,6 +207,28 @@ def test_container_tar_list_roots_and_task_dir(tmp_path, monkeypatch):
         remote_test.container_tar_list(tmp_path, "../outside")
 
 
+def test_task_dir_through_tasks_symlink(tmp_path, monkeypatch):
+    """A linked worktree's `.laiath/tasks` is a symlink to the main checkout's task store: the task files ship under
+    their repo-relative names; any other link out of the repo is still refused."""
+    repo, store = tmp_path / "wt", tmp_path / "main-tasks"
+    _w(store, "t/validation-testset.yaml")
+    _w(store, "t/scenarios/a.sh")
+    _w(tmp_path, "elsewhere/x.txt")
+    (repo / ".laiath").mkdir(parents=True)
+    try:
+        os.symlink(store, repo / ".laiath" / "tasks", target_is_directory=True)
+        os.symlink(tmp_path / "elsewhere", repo / "other", target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"no symlink support: {e}")
+    _stub_git(monkeypatch, [])
+    names = remote_test.container_tar_list(repo, ".laiath/tasks/t")
+    assert ".laiath/tasks/t/validation-testset.yaml" in names and ".laiath/tasks/t/scenarios/a.sh" in names
+    assert remote_test.task_dir_path(repo, ".laiath/tasks/t") == repo.resolve() / ".laiath" / "tasks" / "t"
+    for bad in ("other", ".laiath/tasks/../../other", ".laiath/tasks/../../../elsewhere"):
+        with pytest.raises(ValueError):
+            remote_test.task_dir_path(repo, bad)
+
+
 def test_task_dir_lock_files_not_shipped(tmp_path, monkeypatch):
     """HG-012: host OS lock files of the task dir never ship (a held one is unreadable on Windows: the box join's
     sync held `.box-sync.<box>.lock` and the ship died `[Errno 13]`); base mode filters the same way."""

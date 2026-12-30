@@ -2985,3 +2985,95 @@ def test_concurrent_steps_full_wave_matches_its_own_n():
     assert ok and "PERF_CONC n=2 waves=1 valid=1" in summ and "steps_full=1" in summ, summ
     _, summ, ok = drv.conc_report(4, [dict(w)], [(j2, 5.0)])
     assert not ok and "steps_full=0" in summ, summ
+
+
+# ---- --steps-source spec-done: steps_full from the batched speculative SPEC-DONE lines ----
+def _done(rid, batch=2):
+    return f"SPEC-DONE req={rid} path=dflash2 finish=length tokens=64 drafted=40 accepted=30 batch={batch}"
+
+
+def test_spec_done_steps_full_table():
+    f = lambda timed: drv.steps_full_spec_done(timed, ["perf1", "perf2"], 10.0, 30.0, 0.2, 2)  # noqa: E731
+    a, b = (_done("perf1"), 31.0), (_done("perf2"), 32.0)
+    assert f([a, b])
+    assert not f([a, (_done("perf2", 1), 32.0)])              # one member never shared a verify round
+    assert not f([a, (_done("perf2", 20), 32.0)])             # batch=20 is not batch=2
+    assert not f([a, b, b])                                   # two lines for one member
+    assert not f([a])                                         # a member is missing
+    assert not f([a, (_done("perf2"), 29.0)])                 # received inside [w0, w1 - guard]
+    assert f([a, (_done("perf2"), 29.995)])                   # received after w1 - guard
+    assert f([a, (_done("perf2"), None)])                     # no receipt time: batch test only
+    assert not f([a, (_done("perf2", 1), None)])
+    assert f([a, b, (_done("perf10", 1), 15.0), (_done("perf1r", 1), 15.0)])  # another request's line is ignored
+    assert not drv.steps_full_spec_done([a, b], [], 10.0, 30.0, 0.2, 2)       # no ids: nothing was shown
+
+
+def _burst_wave(rounds=40):
+    """Two members, one verify round every 30 ms emitting 4 tokens 0.05 ms apart; member 0 finishes first (it is W end)."""
+    recs = []
+    for j in range(2):
+        ev = [100.0 + 0.01 * j + 0.03 * k + 0.00005 * i for k in range(rounds) for i in range(4)]
+        recs.append({"valid": True, "reason": None, "events": ev, "features": {"m5_cycles": rounds}})
+    st = drv.wave_stats(recs)
+    st.update(t_send=99.0, recs=recs, rids=["perf1", "perf2"])
+    return st
+
+
+def test_spec_done_conc_report_burst_stream_uses_a_two_round_guard():
+    w = _burst_wave()
+    assert w["valid"] and w["guard"] < 0.001  # the pooled median gap is inside a burst
+    late = (_done("perf2"), w["w1"] + 0.05)
+    near = [(_done("perf1"), w["w1"] - 0.0005), late]
+    assert not drv.steps_full_spec_done(near, w["rids"], w["w0"], w["w1"], w["guard"], 2)  # control: event-gap guard
+    one = dict(w)
+    lines, summ, ok = drv.conc_report(2, [one], near, source="spec-done")
+    assert ok and one["steps_ok"] and "steps_full=1" in summ, summ
+    assert one["guard"] == pytest.approx(2 * (39 * 0.03 + 0.00015) / 40)
+    assert "steps_full=true" in lines[0] and f"guard_ms={one['guard'] * 1000:.1f} " in lines[0]
+    assert f"steps_guard_ms={one['guard'] * 1000:.1f}" in summ
+    early = [(_done("perf1"), w["w1"] - 0.075), late]  # 2.5 rounds before W end
+    _, summ, ok = drv.conc_report(2, [dict(w)], early, source="spec-done")
+    assert not ok and "steps_full=0" in summ, summ
+
+
+@pytest.mark.parametrize("bad", [{"m5_cycles": 0}, {}])
+def test_spec_done_member_without_round_count_fails(bad):
+    w = _burst_wave()
+    done = [(_done(r), w["w1"] + 0.05) for r in w["rids"]]
+    assert drv.conc_report(2, [dict(w)], done, source="spec-done")[2]
+    w["recs"][1]["features"] = bad
+    _, summ, ok = drv.conc_report(2, [w], done, source="spec-done")
+    assert not ok and "steps_full=0" in summ, summ
+
+
+def test_steps_source_default_inkling_join_unchanged():
+    w = {"valid": True, "agg": 1.0, "window": 20.0, "cover": 1.0, "guard": 0.2, "reason": None,
+         "t_send": 0.0, "w0": 10.0, "w1": 30.0}
+    timed = [(f"{drv.JOIN_PREFIX}rid=a n=2", 5.0), (_done("perf1", 1), 15.0)]
+    a, b = dict(w), dict(w)
+    default = drv.conc_report(2, [a], timed)
+    assert default == drv.conc_report(2, [b], timed, source="inkling2")
+    assert default[2] and "steps_full=1" in default[1] and a["guard"] == 0.2
+
+
+@pytest.mark.parametrize("source,code_want", [("spec-done", 0), ("inkling2", 1)])
+def test_steps_source_driver_smoke(tmp_path, monkeypatch, capsys, source, code_want):
+    _, args = setup_conc(tmp_path, monkeypatch, good_resp)
+    _conc_stream(monkeypatch)
+    base_stream = drv.stream_request
+
+    def stream(url, body):
+        status, resp, ev = base_stream(url, body)
+        resp["laiath_metrics"]["features"] = {"m5_cycles": 16}
+        return status, resp, ev
+
+    monkeypatch.setattr(drv, "stream_request", stream)
+    _conc_server(monkeypatch, extra_lines=[(_done(f"perf{j}", 4), 1100.0) for j in range(1, 5)], join=False)
+    code, lines = run(capsys, args + CONC_ARGS + ["--steps-source", source])
+    assert code == code_want, lines
+    full = 1 if source == "spec-done" else 0
+    assert f"steps_full={full} " in _line(lines, "PERF_CONC n="), lines
+    assert lines.count("PERF_STEPS source=spec-done") == full
+    if full:
+        at = lines.index("PERF_STEPS source=spec-done")
+        assert lines[at + 1].startswith("PERF_CONC wave=0"), lines

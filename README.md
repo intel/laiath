@@ -35,7 +35,6 @@ When a GPU kernel is the bottleneck, the **[kernel loop](skills/optimization/ker
 
 https://github.com/user-attachments/assets/a343547e-1536-4390-a401-fc5e479665eb
 
-
 </details>
 
 ## 🤖 Supported Models
@@ -99,6 +98,20 @@ Test [DSpark](docs/features/dspark-speculative-decoding.md) against the no-draft
 ### Arc Pro B70 · Discrete GPU
 
 <details>
+<summary><strong>Qwen4-35B-A3B</strong> · <code>307.9&nbsp;tok/s</code> · DFlash2 · vision</summary>
+
+Run a 35B MoE with its experts spread over VRAM, host RAM and SSD (3-tier offload).
+
+- **Recommended setup** — Arc Pro B70, `UD-Q4_K_M` (about 35.2 GB), [DFlash2](docs/features/dflash-speculative-decoding.md#12-qwen4-35b-a3b-arch-qwen4moe-target).
+- **Capabilities** — Text and vision, prefix reuse, multi-session batching, MoE expert offload.
+- **Architecture** — MoE (256 experts, 8 active), hybrid GDN and full attention.
+- **3-tier expert offload** — Arc Pro B50 (16 GB): 57.7 tok/s with MTP, 92.9% VRAM hit rate, 79.3% of the bandwidth roofline ([details](docs/features/moe-expert-ssd-offload.md#125-three-tier-offload-results-on-arc-pro-b50-and-b70)).
+
+[Hugging Face](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/UD-Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF/tree/665334bb323f5d8132b7589111c5e794695a14a1/UD-Q4_K_M) · [Run guide](docs/getting-started/try-the-engine.md)
+
+</details>
+
+<details>
 <summary><strong>Qwen3.8-27B</strong> · <code>77.6&nbsp;tok/s</code> · DFlash2 · vision</summary>
 
 Compare four speculative decoding methods on one dense model.
@@ -128,7 +141,7 @@ Use the smallest download to test a single text session.
 <details>
 <summary>How we measured decode speed</summary>
 
-Each rate is the best single-session decode speed from one run of the [perf sweep](workloads/tests_e2e/test_perf_sweep.py) over its 1K–8K prompts (about 600–6,500 prompt tokens), at temperature 0, with the decoding mode shown, on engine commit `dad88ad04`. Your speed will vary with prompt length, concurrency, and workload.
+Each rate is the best single-session decode speed from one run of the [perf sweep](workloads/tests_e2e/test_perf_sweep.py) over its 1K–8K prompts (about 600–6,500 prompt tokens), at temperature 0, with the decoding mode shown, on engine commit `dad88ad04`. The Qwen4-35B-A3B rate is measured differently: the average over the 1K–32K prompts at engine commit `0e5f91d41`. Your speed will vary with prompt length, concurrency, and workload.
 
 Plan memory for the KV cache (`--max-ctx` × `--max-concurrent`) and scratch pools on top of the GGUF weights; `/laiath:memory-formula` computes the budget. Per-model roofline reports are in [`docs/models/`](docs/models/).
 

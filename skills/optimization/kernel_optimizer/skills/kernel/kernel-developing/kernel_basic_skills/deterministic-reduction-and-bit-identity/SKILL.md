@@ -50,6 +50,13 @@ rows are added into the output in **ascending expert order**, by whichever WG fi
   code, I-cache); a persistent 64-WG grid with deferred release was 1436 µs; 128 WGs deadlock
   (not all resident at 256 GRF).
 
+- **Hang risk (superseded as a default, LAIATH #360):** this kernel's predecessor spin hung the
+  B70 in MTP serving after long prefills (~80% of 32K runs; 0/200 with the kernel off). The
+  progress argument ("a smaller ticket is resident, so it finishes") fails when something outside
+  the kernel stalls that WG. Prefer a separate combine or a last-arriver ticket (no waits); at
+  prefill m = 4096 the last-arriver form was bitwise but slower, because the rows left L3 before
+  the last arriver read them (`moe-prefill-gguf-grouped/references/long-prompt-round-2.md` §3).
+
 Decode-side ticket and hand-off primitives: `kernel_specific_skills/megakernel-decode`
 (`references/resident-grid-and-handoffs.md`).
 

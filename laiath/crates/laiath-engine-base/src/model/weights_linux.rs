@@ -77,6 +77,24 @@ pub fn advise_willneed_range(ptr: *const u8, len: usize) -> std::io::Result<()> 
     if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
+/// q4m_dec G: MADV_POPULATE_READ on `[ptr, ptr + len)` (page-aligned outward): map every page of a read-only file
+/// mapping now (read from the page cache or the file), so later reads take no page faults. Blocking.
+pub fn populate_read_range(ptr: *const u8, len: usize) -> std::io::Result<()> {
+    unsafe extern "C" {
+        fn madvise(addr: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
+    }
+    const MADV_POPULATE_READ: i32 = 22;
+    if len == 0 {
+        return Ok(());
+    }
+    const PAGE: usize = 4096;
+    let start = (ptr as usize) & !(PAGE - 1);
+    let end = ((ptr as usize).saturating_add(len).saturating_add(PAGE - 1)) & !(PAGE - 1);
+    // SAFETY: POPULATE_READ only faults pages in (read access); it does not modify the mapping's contents.
+    let rc = unsafe { madvise(start as *mut std::ffi::c_void, end - start, MADV_POPULATE_READ) };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 /// Advise MADV_RANDOM on `[start, start + len)` of `mmap` (read-ahead off for sparse row gathers, e.g. the
 /// qwen4exp PLE table). Safe API: `Advice::Random` never discards pages. Errors (including a range past
 /// the end of the mapping) are returned to the caller.

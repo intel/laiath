@@ -24,6 +24,8 @@ ring = { workspace = true }
 regex = "1"
 minijinja = { version = "2.21", features = ["json", "preserve_order"] }
 minijinja-contrib = { version = "2.21", features = ["pycompat"] }
+# `strftime_now` chat-template global (HF `datetime.now().strftime`); already in the lock via laiath-api.
+chrono = "0.4"
 # `vision_preprocess` (Phase 1 of the vision-enablement plan) decodes raw
 # request image bytes via the `image` crate's builtin decoders (zune-jpeg
 # for JPEG, matching the module's doc comment). Not previously declared

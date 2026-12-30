@@ -191,8 +191,17 @@ features:
           workload: '*'
         claimed_delivery_level: proposed
         audit_status: pending
+      # DFlash2 spec on Muse-Glimmer 1.5 30B (MuseGlimmer arch, IQ3_XXS), solo, B70 (b70-dgfx): drafter block 2..16, verify width 2..block (default 3),
+      # greedy requests only; see dflash-speculative-decoding.md section 14. No measured result is claimed here.
+      - scope:
+          model: "Muse-Glimmer 1.5 30B (MuseGlimmer, DFlash2 drafter, solo spec)"
+          quant: IQ3_XXS
+          workload: '*'
+        claimed_delivery_level: proposed
+        audit_status: pending
     evidence:
       code_refs:
+        - laiath/crates/laiath-engine-base/src/model/forward/muse_glimmer/verify.rs
         - laiath/crates/laiath-engine-base/src/model/drafts/dflash.rs
         - laiath/crates/laiath-engine-base/src/model/weights_dflash.rs
         - laiath/crates/laiath-engine-base/src/spec_decode/dflash.rs
@@ -209,6 +218,9 @@ features:
         - laiath/crates/laiath-engine-base/src/model/config.rs
         - laiath/crates/laiath-api/src/bin/laiath-api.rs
       tests:
+        - laiath/crates/laiath-engine-base/tests/muse_glimmer_verify_parity.rs
+        - laiath/crates/laiath-kernels/tests/gpu_muse_glimmer_verify_rows_test.rs
+        - laiath/crates/laiath-kernels/tests/gpu_muse_glimmer_verify_attn_test.rs
         - laiath/crates/laiath-core/tests/e2e_dflash_test.rs
         - laiath/crates/laiath-core/tests/dflash_forward_test.rs
         - laiath/crates/laiath-core/tests/dflash_weights_load_test.rs
@@ -268,8 +280,6 @@ features:
     next_gate: "Land acceptance-length gates and a measured WL decode tok/s number for the DSpark and DFlash2 paths"
     known_gaps:
       - "DFlash1 (Qwen3-8B) is not wired to the engine; library/bench only"
-      - "DFlash2 admission does not test temperature"
-      - "DSpark and the DFlash2 bypass do not stream or check cancel mid-loop"
       - "No measured WL decode tok/s number for the DFlash paths"
       - "Qwen4Moe batched DFlash2 (4 sessions) is below the 60% roofline goal on code4K (~37%) and wl8K (~40-43%); only prose3K reaches it (61-67%, varies with the adaptive verify width)"
       - "engine-base lib tests filtered by dflash abort under default parallel threads (double free; also on origin/main); pass with --test-threads=1"
@@ -303,8 +313,8 @@ features:
         - docs/models/minicpm5-15b-a25b/minicpm5-15b-a25b.requirements.md
     next_gate: "Record a benchmark run to promote from implemented to benchmarked"
     known_gaps:
-      - "Greedy-only, single session; no dedicated Prometheus metrics (only RFeatureTrace.m5_*)"
-      - "minicpm5: admitted arch beside qwen35/qwen35moe; logprobs requests go to AR; speed-up and accept_mean not measured yet"
+      - "Single session; no dedicated Prometheus metrics (only RFeatureTrace.m5_*)"
+      - "minicpm5: admitted arch beside qwen35/qwen35moe; sampled and logprobs serving not run on this model; speed-up and accept_mean not measured yet"
     last_audited: null
   - feature_id: gemma4-mtp-speculative-decoding
     feature_name: Gemma 4 MTP Speculative Decoding
@@ -443,7 +453,7 @@ features:
     known_gaps:
       - "Behaviour at MTP pool overflow is unspecified"
       - "max_new_tokens can possibly be overshot by a speculative round"
-      - "Sampling parameters are ignored under MTP"
+      - "With no free MTP slot a sampled or logprobs request is routed to AR with a SPEC-ROUTE line (speculative-request-kind-routing)"
     last_audited: null
 
   - feature_id: multi-lora
@@ -491,7 +501,7 @@ features:
         - laiath/crates/laiath-runtime/src/scheduler.rs::prio_queue_orders_by_level_then_arrival
         - laiath/crates/laiath-runtime/src/scheduler.rs::prio_slot_pressure_preempts_worst_victim
         - laiath/crates/laiath-engine/src/state.rs::park_plan_orders_publish_before_release
-        - "Product tests: state::preempt_tests::s2_gemma4_standalone_gate_flag_off_equals_pre_change, s2_gemma4_standalone_gate_skip_rule, s2_preempt_publish_allowed_rules, s2_spec_publish_ok_rule, s2_park_plan_spec_order, s2_spec_kind_of_order, s2_dspine_pool_park_resume_taken, s2_resume_relookup_allowed, dropkv_gate::tests::dflash2_force_scheduler_priority_input"
+        - "Product tests: state::preempt_tests::s2_gemma4_standalone_gate_oracle, s2_gemma4_standalone_gate_skip_rule, s2_preempt_publish_allowed_rules, s2_spec_publish_ok_rule, s2_park_plan_spec_order, s2_spec_kind_of_order, s2_dspine_pool_park_resume_taken, s2_resume_relookup_allowed, dropkv_gate::tests::dflash2_force_scheduler_priority_input"
         - "Product tests: state::preempt_tests::s3_q4m_acquire_at_open, s3_q4m_insert_skip_park, s3_q4m_spec_label, s3_kv_trigger_fires, s3_spec_kind_q4m_sched_str, nsf_spec_take_fail_errors_kinds"
       metrics:
         - laiath_scheduler_preemptions_total
@@ -576,7 +586,7 @@ features:
           model: Qwen4-35B-A3B
           quant: UD-Q4_K_M
           workload: '*'
-        # Image and video validated on the PTL 32 GB box (section 12 of the spec); batch image leg not run.
+        # Image and video validated on the PTL 32 GB box; batch decode verified at 2 to 4 slots (max-ctx 4096; 4 slots also at 8192; MTP-on 4 slots at 8192 and 12288 with prefill chunk 1024 and pool cushion 1). MTP speculation on image and video and DFlash2 on image and video at max-concurrent 1 are measured (outcomes in docs/models/qwen4-35b-a3b/qwen4-35b-a3b.vision.md).
         claimed_delivery_level: implemented
         audit_status: pending
     evidence:
@@ -596,6 +606,7 @@ features:
         - laiath/crates/laiath-kernels/tests/pytorch_reference_test.rs
         - laiath/crates/laiath-model/src/gguf.rs
         - laiath/crates/laiath-engine/src/state.rs
+        - workloads/modelenable/vision/q4v_matrix.py
       metrics:
         - vit_cache_hit_total
         - vit_cache_miss_total
@@ -612,8 +623,8 @@ features:
       - "Anthropic source.type: file (Files-API reference) is not implemented; only base64/url are wired"
       - "video: frame-list input on the AR path (S1); spec and batch paths route video to AR until S2/S3 (spec drafts: video_route_ar reason=spec_path_unverified; multi-session servers: reason=batched_decode_unverified, video decodes solo); ffmpeg mp4 entry is a later phase"
       - "smart_resize panics on an aspect ratio above 200 on the driver thread (UNVERIFIED end-to-end)"
-      - "mrope_position_delta after a radix hit on an image prefix is 0 (UNVERIFIED correctness)"
-      - "Qwen4-35B-A3B: the batch (multi-slot) image route is proven by a unit test only; the end-to-end leg needs a box of at least 40 GB (a 4-slot server does not fit on the 32 GB box)"
+      - "mrope_position_delta after a radix hit on an image prefix: verified for Qwen4-35B-A3B (after an image or video radix hit the decode positions are correct and the output equals the cold output, end to end on the 32 GB box by workloads/modelenable/vision/q4v_matrix.py); still unverified for Qwen3.6"
+      - "Qwen4-35B-A3B coverage measured on the PTL 32 GB box (workloads/modelenable/vision/q4v_matrix.py, catalog rows q4v_*): MTP speculation on image and video requests at max-concurrent 1 (route=spec, replies equal or near-tie to AR); DFlash2 on image and video at max-concurrent 1 with --no-mtp (route=spec); multi-slot MTP on text at 2, 3 and 4 slots (equal to solo); 8 and 16 frame videos equal the AR reference; batch at max-concurrent 2 and 3, and 4 slots at max-ctx 8192, equal solo; MTP-on 4 slots at max-ctx 8192 and 12288 equal solo only with prefill chunk 1024 and LAIATH_POOL_CUSHION=1 (default knobs run the host out of memory); DFlash2 acceptance histogram captured (text accept_len_mean 2.370 in one run, 2.526 in the image and video runs). Still not speculation: multi-slot DFlash2 on the iGPU (routes to AR, DF2-ROUTE route=ar); image or video requests at max-concurrent above 1 (solo AR route); a request that asks for logprobs on an image stays AR. Qwen3.6 vision regression sweep: not run, the Qwen3.6 MTP and DFlash2 inputs are missing on the box (inconclusive)"
       - "Qwen3.8-27B + DFlash2 mid-image chunk-boundary radix replay: covered by a new unit test (state.rs), not yet exercised by a live-GPU e2e run at time of this entry."
     last_audited: null
 
@@ -858,6 +869,65 @@ features:
       - "No spec doc; no shipped code"
     last_audited: null
 
+  - feature_id: speculative-request-kind-routing
+    feature_name: Speculative Decoding Request-Kind Routing to AR
+    category: performance
+    spec: docs/features/speculative-request-kind-routing.md
+    owner: null
+    tracking_issue: 375
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/mod.rs
+        - laiath/crates/laiath-engine-base/src/model/config.rs
+        - laiath/crates/laiath-engine-base/src/model/mtp_qwen4moe_policy.rs
+        - laiath/crates/laiath-engine/src/state.rs
+        - laiath/crates/laiath-sampling/src/lib.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/verify_rows.rs
+        - laiath/crates/laiath-engine-base/src/spec_decode/dflash2.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/gemma4/verify.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/gemma4/batched_decode.rs
+        - laiath/crates/laiath-engine/src/state/driver/q4m_df2_round.rs
+      tests:
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs::spec_decode::request_kind::tests::request_kind_table
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs::spec_decode::request_kind::tests::spec_route_line_reason_table
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs::spec_decode::request_kind::tests::dflash2_kind_reason_table
+        - laiath/crates/laiath-engine-base/src/model/config.rs::dspark_kind_reason_table
+        - laiath/crates/laiath-engine/src/state.rs::dflash2_line_other_ok_table
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::sample_row_is_ar_top_p_arm
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::sampled_accept_equals_ar_stream
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::sampled_accept_first_token_equals_ar_draw
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::row_logprobs_is_ar_block
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::accepted_bonus_table
+        - laiath/crates/laiath-sampling/src/lib.rs::spec_accept_tests::sampled_accept_cap_rows
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs::spec_decode::request_kind::tests::spec_solo_kind_reason_table
+        - laiath/crates/laiath-engine-base/src/spec_decode/request_kind.rs::spec_decode::request_kind::tests::spec_done_line_format
+        - laiath/crates/laiath-engine-base/src/spec_decode/verify_rows.rs::spec_decode::verify_rows::tests::rows_written_guard_table
+        - laiath/crates/laiath-engine-base/src/spec_decode/verify_rows.rs::spec_decode::verify_rows::tests::greedy_row_src_table
+        - "V34 spec_batch.py and spec_speedup.py selftests and docs state (task testset)"
+        - "V35 SPEC-DONE batch line, Qwen MTP scheduler kind table, device rows bounds (task testset)"
+        - "V36 Qwen3.8-27B DFlash2 scheduler canary: co-batched replies equal alone ones (task testset, spec_batch.py)"
+        - "V37 Qwen3.8-27B DFlash2 scheduler full: greedy, logprobs, sampled, stop strings, cut, stream (task testset, spec_batch.py)"
+        - "V38 Qwen3.6-35B-A3B MTP scheduler: three request kinds co-batched (task testset, spec_batch.py)"
+        - "V39 Qwen3.8-27B embedded-MTP scheduler: co-batched replies, logprobs, stop strings (task testset, spec_batch.py)"
+        - "V40 Gemma4 26B-A4B MTP scheduler: three request kinds co-batched (task testset, spec_batch.py)"
+        - "V41 Qwen4-35B-A3B batched DFlash2: co-batched replies equal alone ones, sampled, logprobs, stop strings (task testset, spec_batch.py)"
+        - "V43 Qwen3.8-27B embedded MTP speculative decode tok/s above AR (task testset)"
+      metrics: []
+      log_markers:
+        - SPEC-ROUTE
+        - SPEC-DONE
+      benchmarks: []
+      model_docs: []
+    next_gate: "Measure the throughput effect of serving sampled and logprobs requests on the speculative paths (issue 375)"
+    known_gaps:
+      - "A Qwen4Moe DFlash2 request with an EOS mask, and on an integrated GPU a sampled or logprobs one, is routed to AR"
+      - "A routed request on a DFlash2 or DSpark server started without radix gets no prefix cache"
+      - "Flash-Next (Qwen4Exp) has no speculative path"
+    last_audited: null
+
   - feature_id: xgrammar-integration
     feature_name: Grammar-Constrained Decoding (llguidance, crate laiath-grammar)
     category: performance
@@ -1092,6 +1162,31 @@ features:
       - "Every drop-percentage number in the doc is confidence: projected"
     last_audited: null
 
+  - feature_id: qwen4moe-offload-prefill-ondemand-experts
+    feature_name: Qwen4 MoE Offload On-Demand Experts for Short Prefill Chunks
+    category: memory
+    spec: docs/features/qwen4moe-offload-prefill-ondemand-experts.md
+    owner: null
+    tracking_issue: null
+    claimed_delivery_level: implemented
+    audit_status: pending
+    evidence:
+      code_refs:
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe.rs
+        - laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_offload.rs
+      tests:
+        - "laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe_stage.rs (ondemand_prefill_matches_staged_per_band)"
+        - "laiath/crates/laiath-engine-base/src/model/forward/qwen4moe_moe.rs (prefill_ondemand_knob_parse)"
+      metrics: []
+      log_markers:
+        - "KERNEL-TIER op=q4m_prefill_moe"
+      benchmarks: []
+      model_docs: []
+    next_gate: "Record a committed time-to-first-token and decode tok/s measurement for short prompts with the knob on and off"
+    known_gaps:
+      - "The default chunk threshold comes from a cost estimate, not from a measured crossover"
+    last_audited: null
+
   - feature_id: qwen4exp-mtp
     feature_name: MTP speculative decode on qwen4exp (Qwen3.8-Flash-Next IQ2_XS)
     category: performance
@@ -1304,15 +1399,17 @@ features:
         - laiath/crates/laiath-kernels/tests/q2_0_kernel_test.rs
         - laiath/crates/laiath-kernels/tests/gpu_iq2_family_test.rs
         - laiath/crates/laiath-kernels/tests/gpu_iq4_xs_gemm_test.rs
+        - laiath/crates/laiath-kernels/tests/pytorch_reference_test.rs  # IQ3_XXS (type 18) cases at the muse-glimmer shapes
       metrics: []
       log_markers:
         - KERNEL-TIER
       benchmarks: []
-      model_docs: []
+      model_docs:
+        - docs/models/muse-glimmer/muse-glimmer.requirements.md
     next_gate: "Throughput measurement (decode and prefill targets unmet per the port)"
     known_gaps:
       - "No end-to-end test set is recorded for this port"
-      - "Quality session: no measured magnitude recorded"
+      - "IQ3_XXS (type 18) measured on Muse-Glimmer 1.5 30B vs the BF16 reference: kl_mean 0.0188569, top-1 0.981618, perplexity ratio 1.01319 (docs/models/muse-glimmer/muse-glimmer.requirements.md section 6); other IQ types: no measured magnitude recorded"
     last_audited: null
 
   - feature_id: quant-q4-k-m

@@ -440,7 +440,7 @@ def _valid_pause_hit(payload, role):
             sid = payload.get("session_id")
             append_event(_root(payload),
                          {"event_name": "valid_pause.hit", "timestamp": time.time(), "session_id": sid if isinstance(sid, str) else "",
-                          "hook": NAME, "role": role, "kind": p.kind})
+                          "hook": NAME, "role": role, "kind": p.kind, **(getattr(p, "extra", None) or {})})
         except Exception:
             pass
         return True

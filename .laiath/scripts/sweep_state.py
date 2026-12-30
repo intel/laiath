@@ -128,7 +128,7 @@ def box_env(name: str) -> str:
 
 
 def dispatch_note(repo_root, prompt: str) -> str:
-    """Advisory for an execution-agent (`runner` or `executor`) dispatch that starts a sweep while the task's gpu-target lists more boxes than the
+    """Advisory for an execution-agent (`runner`) dispatch that starts a sweep while the task's gpu-target lists more boxes than the
     prompt covers and those boxes run no job: one `MULTIBOX-DISPATCH` line per idle box with its execution-agent command.
     '' when nothing applies. Never raises."""
     try:

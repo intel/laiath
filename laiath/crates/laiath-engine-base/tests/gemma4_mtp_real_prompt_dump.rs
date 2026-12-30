@@ -51,7 +51,7 @@ fn main_gguf() -> String {
     laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf")
 }
 fn mtp_gguf() -> String {
-    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-MTP.gguf")
+    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/mtp-gemma-4-26B-A4B-it.gguf")
 }
 const DUMP_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.laiath/tmp/laiath_mtp_real");
 
@@ -486,6 +486,7 @@ fn gemma4_mtp_real_prompt_dump() {
         bytes: main_embed_bytes,
         dtype: main_embed_dtype,
         hidden: weights.hidden_size,
+        device_soa: None,
     };
 
     let prev_token = *prompt_ids.last().unwrap();

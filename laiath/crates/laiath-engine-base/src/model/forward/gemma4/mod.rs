@@ -50,6 +50,7 @@ pub mod prefill;
 pub mod decode;
 pub mod verify;
 pub mod batched_decode;
+pub(crate) mod rows;
 
 // Flat re-exports preserve the legacy `crate::model::forward_gemma4::<fn>`
 // call paths used by forward_qwen.rs's dispatch shims and by forward.rs's
@@ -70,6 +71,7 @@ pub use prefill::{
 };
 pub use decode::decode_step_gemma4;
 pub use verify::{verify_seq_gemma4, batched_verify_n_sessions_m_gemma4};
+pub use verify::{verify_seq_gemma4_rows, batched_verify_n_sessions_m_gemma4_rows, VerifyRowsOut, VerifyRowsWant};
 pub use batched_decode::{batched_decode_n_sessions_gemma4, batched_verify_n_m_gemma4};
 
 /// oneDNN dense-projection primitive cache in
@@ -136,9 +138,28 @@ fn effective_prefill_chunk_size() -> usize {
 /// path. Returns `m` unchanged when bucketing is disabled
 /// (`LAIATH_GEMMA4_PREFILL_M_BUCKET=0`) or `m <= 64`.
 pub(crate) fn prefill_dense_m_bucket(m: usize) -> usize {
-    if m <= 64 || !gemma4_prefill_m_bucket_enabled() {
+    // Inside a Gemma 4 batched verify / draft (G4BatchScope) no oneDNN arm runs
+    // and the scratch holds exactly the batch's own rows: no bucketing.
+    if m <= 64 || !gemma4_prefill_m_bucket_enabled() || crate::model::utils::in_g4_batch_scope() {
         return m;
     }
     let bucketed = m.div_ceil(PREFILL_M_BUCKET) * PREFILL_M_BUCKET;
     bucketed.min(effective_prefill_chunk_size().max(m))
+}
+
+#[cfg(test)]
+mod m_bucket_tests {
+    use super::prefill_dense_m_bucket;
+    use crate::model::utils::G4BatchScope;
+
+    /// Inside a Gemma 4 batched verify / draft the dense dispatch row count is the
+    /// batch's own row count: the verify scratch holds exactly those rows.
+    #[test]
+    fn no_bucketing_inside_g4_batch_scope() {
+        for m in [1usize, 12, 64, 65, 300, 1000] {
+            assert!(prefill_dense_m_bucket(m) >= m);
+            let _g4 = G4BatchScope::enter(true);
+            assert_eq!(prefill_dense_m_bucket(m), m, "m={m}");
+        }
+    }
 }

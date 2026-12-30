@@ -12,7 +12,7 @@ line so the ledger counts every step (plan.md section R3.2).
 
 A Build+ULT stage brief (`WP-BUILD-ULT*.md`) whose ULT row (U1 included, no row is exempt) has `est_min >= 4`
 and no `deferred: main` marker is denied with id `stage-long-row`: scope is fixed at dispatch, so main splits
-such a row into its own `executor` item and marks it `deferred: main` (docs/harness/executor-vs-runner.md).
+such a row into its own `runner` item and marks it `deferred: main` (docs/harness/executor-vs-runner.md).
 
 Decision table: plan.md section R2.3. Fails open (exit 0) on any error.
 
@@ -265,7 +265,7 @@ def _graph_command(root, graph_path, exp_id):
 
 
 def _check_c6b(prompt, root, cur_task_dir):
-    """Deny a headless AD-HOC/exp- runner/executor prompt whose command duplicates a testset case command."""
+    """Deny a headless AD-HOC/exp- runner prompt whose command duplicates a testset case command."""
     cands, task_dir = [], None
     for span in re.findall(r"`([^`]+)`", prompt):
         cands.extend(_segments(span))
@@ -285,12 +285,12 @@ def _check_c6b(prompt, root, cur_task_dir):
         cmd = ((c.get("run") or {}).get("cmd")) if isinstance(c, dict) else None
         if isinstance(cmd, str) and cands & set(_segments(cmd)):
             if c.get("new") is True:
-                _deny("adhoc-dup-new", "This AD-HOC/exp- runner/executor command duplicates validation case %s (a segment of its run.cmd)."
+                _deny("adhoc-dup-new", "This AD-HOC/exp- runner command duplicates validation case %s (a segment of its run.cmd)."
                       % c.get("id"),
                       "once the last implement WP has reported, run it through the tool so it is recorded: `python "
                       ".laiath/scripts/validation_status.py run %s %s`." % (os.path.basename(td), c.get("id")),
                       "Case %s is `new: true` (it lands with implement): do not run it before implement." % c.get("id"))
-            _deny("adhoc-dup", "This AD-HOC/exp- runner/executor command duplicates validation case %s (a segment of its run.cmd)."
+            _deny("adhoc-dup", "This AD-HOC/exp- runner command duplicates validation case %s (a segment of its run.cmd)."
                   % c.get("id"),
                   "run it through the tool so it is recorded: `python .laiath/scripts/validation_status.py "
                   "run %s %s`." % (os.path.basename(td), c.get("id")),
@@ -331,7 +331,7 @@ def _wp_list(case):
 
 
 def _check_head_run(prompt, root, cur_task_dir, ledger):
-    """Deny a runner/executor prompt that starts HEAD validation while a plan WP implement item is unfinished, or while a
+    """Deny a runner prompt that starts HEAD validation while a plan WP implement item is unfinished, or while a
     tier0 case's WP is not registered yet (plan.md K1, C-GATE)."""
     try:
         dirs = _task_dirs(prompt, root)
@@ -384,8 +384,8 @@ def _check_head_run(prompt, root, cur_task_dir, ledger):
               "it with `%s` (no `AD-HOC-SWEEP:` line). Or use `FIX-VERIFY: <case ids>`." % prep_cmd)
     _deny("head-run-wp-open", "HEAD validation starts after the last implement WP reports; unfinished plan WP implement item(s): %s."
           % ", ".join(wp_ids),
-          "reduce the runner/executor prompt to what it may carry before then (DETAIL), or finish the WP.",
-          "Before that, a runner/executor prompt may only carry: "
+          "reduce the runner prompt to what it may carry before then (DETAIL), or finish the WP.",
+          "Before that, a runner prompt may only carry: "
           "`validation_status.py probe <task>`; `run <task> <id> --at-base` (one line each); `%s` for `tier: prep` "
           "cases; a debug-graph experiment (`exp-<id>` + the `debug-graph*.json` path); or a fix-loop prompt with a "
           "line `FIX-VERIFY: <case ids>`. For an abandoned WP: `python .laiath/scripts/subtasks.py set tN cancelled "
@@ -426,7 +426,7 @@ def _decide_subtask(agent, prompt, subtasks, root="", cur_task_dir=None):
         graph_ok = GRAPH_EXP_RE.search(prompt) and GRAPH_JSON_RE.search(prompt)
         if agent in ("runner", "executor") and "validation_status.py" not in prompt and not ADHOC_RE.search(prompt) \
                 and not graph_ok:
-            _deny("runner-no-tool", "Headless runner/executor validation must go through the tool: no `validation_status.py` "
+            _deny("runner-no-tool", "Headless runner validation must go through the tool: no `validation_status.py` "
                   "reference in the prompt.",
                   "put `python .laiath/scripts/validation_status.py impact <task> --target <ids>` then `run <task> <id>` per case "
                   "in the prompt.",
@@ -480,7 +480,7 @@ def _check_stage_long_rows(b, text):
     if bad:
         _deny("stage-long-row", "Stage brief %s has ULT row(s) %s expected at %g minutes or more and not marked `deferred: main`."
               % (b, " ".join(bad), LONG_ROW_MIN),
-              "split each such row (a build or suite row too) into its own `executor` item that main registers and dispatches, and mark the row "
+              "split each such row (a build or suite row too) into its own `runner` item that main registers and dispatches, and mark the row "
               "`deferred: main` in the brief (rule: docs/harness/executor-vs-runner.md section 12); then repeat the dispatch.")
 
 
@@ -859,8 +859,8 @@ def _check_open_ids(task, tdir, ra, ra_only):
                      ".laiath/tasks/%s --verify --only plan`)." % task)
     if unrun:
         reasons.append("Task %s: runtime-assumption checks never ran: %s (RT-OPEN <id> unrun)." % (task, ", ".join(unrun)))
-        hints.append("Dispatch `executor` (a run at or above the executor threshold, see docs/harness/waiting-time-playbook.md) or `runner` for `python .laiath/scripts/validation_status.py ra .laiath/tasks/%s` before "
-                     "implement (its own runner/executor dispatch)." % task)
+        hints.append("Dispatch `runner` for `python .laiath/scripts/validation_status.py ra .laiath/tasks/%s` before "
+                     "implement (its own runner dispatch)." % task)
     if ra_plan:
         reasons.append("Task %s: runtime assumptions failed or inconclusive with no plan disposition in `Red-team "
                        "disposition`: %s (RT-OPEN <id> plan)." % (task, ", ".join(ra_plan)))
@@ -1554,7 +1554,7 @@ def _decide(data):
     if agent in ("runner", "executor"):
         _check_runner_class(agent, ti)
         if not SCOPE_LINE_RE.search(ti.get("prompt") or ""):
-            scope_warn = ("dispatch-gate note: this %s prompt has no `SCOPE:` line (for example `SCOPE: no command at or above the executor threshold`); "
+            scope_warn = ("dispatch-gate note: this %s prompt has no `SCOPE:` line (for example `SCOPE: no command at or above the long-run threshold`); "
                           "add one so the run's bound is fixed at dispatch (docs/harness/executor-vs-runner.md section 12)." % agent)
     if agent not in ("implement", "debug") and not (headless and agent in SUBTASK_AGENTS):
         _emit_context(scope_warn)

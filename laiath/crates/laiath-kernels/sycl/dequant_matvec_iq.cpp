@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-// IQ4_XS (ggml 23), IQ4_NL (ggml 20) and IQ3_S (ggml 21) dequant kernels
+// IQ4_XS (ggml 23), IQ4_NL (ggml 20), IQ3_S (ggml 21) and IQ3_XXS (ggml 18) dequant kernels
 // (task 11-10-qwen38-flash-next-iq2xs-s1-quality, plan.md s7 row K3).
 //
 // existing-entry-considered: the Q4_K/Q5_K/Q6_K matvec entries in
@@ -27,6 +27,18 @@
 // Layout source: laiath-model/src/dequant_ref.rs (C-DEQ oracle, transcribed
 // from llama.cpp ggml-common.h / ggml-quants.c); the IQ3_S grid below is the
 // same 512-entry table, copied mechanically from that file.
+//
+// IQ3_XXS (ggml 18, 98 bytes per 256 weights: fp16 d, 64 B grid indices into
+// the 256-entry IQ3_XXS grid, 32 B of 4-byte scale+sign words) is a variant of
+// the same entries, not a new kernel family (reuse before new): every launcher
+// here takes the format as a template parameter, so 18 adds an `IqFmt` value,
+// its grid table, one `iq_decode16` arm and the dtype cases of the dispatch
+// switches. Its lane mapping equals IQ3_S (lane owns 16 contiguous weights of
+// one 32-weight unit). The 7-bit sign index expands to ggml `ksigns_iq2xs`,
+// which is `k | parity(k) << 7`, computed with popcount instead of a table.
+// Layout source: llama.cpp ggml-common.h `block_iq3_xxs` / `iq3xxs_grid` and
+// ggml-quants.c `dequantize_row_iq3_xxs`; the grid was checked equal to the
+// gguf-py `quants.IQ3_XXS` grid.
 
 #include <sycl/sycl.hpp>
 #include <sycl/ext/oneapi/bfloat16.hpp>
@@ -36,6 +48,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <type_traits>
 #include "ffi.h"
 
@@ -45,16 +58,31 @@ namespace {
 
 using bf16 = sycl::ext::oneapi::bfloat16;
 
-enum class IqFmt : int { IQ4_NL = 20, IQ3_S = 21, IQ4_XS = 23 };
+enum class IqFmt : int { IQ3_XXS = 18, IQ4_NL = 20, IQ3_S = 21, IQ4_XS = 23 };
 
 constexpr int IQ_SG = 16;          // sub-group size (lanes per row)
 constexpr int IQ_STEP_ELEMS = 256; // weights per sub-group step
-constexpr int IQ_GRID_N = 512;     // IQ3_S grid entries
+constexpr int IQ_GRID_N = 512;     // IQ3_S grid entries (largest grid)
+constexpr int IQ_XXS_GRID_N = 256; // IQ3_XXS grid entries
 
 template<IqFmt F> struct IqTraits;
+template<> struct IqTraits<IqFmt::IQ3_XXS> { static constexpr int BE = 256; static constexpr int BB = 98;  };
 template<> struct IqTraits<IqFmt::IQ4_NL> { static constexpr int BE = 32;  static constexpr int BB = 18;  };
 template<> struct IqTraits<IqFmt::IQ3_S>  { static constexpr int BE = 256; static constexpr int BB = 110; };
 template<> struct IqTraits<IqFmt::IQ4_XS> { static constexpr int BE = 256; static constexpr int BB = 136; };
+
+// SLM grid entries a format needs (0: no grid). Every kernel static_asserts
+// that its work-group size divides this, so the fill copies a whole number of
+// entries per work-item.
+template<IqFmt F>
+constexpr int iq_grid_entries() {
+    return F == IqFmt::IQ3_S ? IQ_GRID_N : (F == IqFmt::IQ3_XXS ? IQ_XXS_GRID_N : 0);
+}
+// SLM accessor size (a zero-size local accessor is avoided).
+template<IqFmt F>
+constexpr size_t iq_grid_slm_n() {
+    return iq_grid_entries<F>() > 0 ? (size_t)iq_grid_entries<F>() : 1;
+}
 
 constexpr int8_t IQ_KVALUES_IQ4NL[16] = {
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
@@ -127,6 +155,42 @@ constexpr uint32_t IQ_IQ3S_GRID[IQ_GRID_N] = {
     0x0f090307u, 0x0f090501u, 0x0f090b01u, 0x0f0b0505u, 0x0f0b0905u, 0x0f0d0105u, 0x0f0d0703u, 0x0f0f0101u,
 };
 
+// IQ3_XXS grid (llama.cpp ggml-common.h `iq3xxs_grid`, 256 x 4 bytes of {4..62}).
+constexpr uint32_t IQ_IQ3XXS_GRID[IQ_XXS_GRID_N] = {
+    0x04040404u, 0x04040414u, 0x04040424u, 0x04040c0cu, 0x04040c1cu, 0x04040c3eu, 0x04041404u, 0x04041414u,
+    0x04041c0cu, 0x04042414u, 0x04043e1cu, 0x04043e2cu, 0x040c040cu, 0x040c041cu, 0x040c0c04u, 0x040c0c14u,
+    0x040c140cu, 0x040c142cu, 0x040c1c04u, 0x040c1c14u, 0x040c240cu, 0x040c2c24u, 0x040c3e04u, 0x04140404u,
+    0x04140414u, 0x04140424u, 0x04140c0cu, 0x04141404u, 0x04141414u, 0x04141c0cu, 0x04141c1cu, 0x04141c3eu,
+    0x04142c0cu, 0x04142c3eu, 0x04143e2cu, 0x041c040cu, 0x041c043eu, 0x041c0c04u, 0x041c0c14u, 0x041c142cu,
+    0x041c3e04u, 0x04240c1cu, 0x04241c3eu, 0x04242424u, 0x04242c3eu, 0x04243e1cu, 0x04243e2cu, 0x042c040cu,
+    0x042c043eu, 0x042c1c14u, 0x042c2c14u, 0x04341c2cu, 0x04343424u, 0x043e0c04u, 0x043e0c24u, 0x043e0c34u,
+    0x043e241cu, 0x043e340cu, 0x0c04040cu, 0x0c04041cu, 0x0c040c04u, 0x0c040c14u, 0x0c04140cu, 0x0c04141cu,
+    0x0c041c04u, 0x0c041c14u, 0x0c041c24u, 0x0c04243eu, 0x0c042c04u, 0x0c0c0404u, 0x0c0c0414u, 0x0c0c0c0cu,
+    0x0c0c1404u, 0x0c0c1414u, 0x0c14040cu, 0x0c14041cu, 0x0c140c04u, 0x0c140c14u, 0x0c14140cu, 0x0c141c04u,
+    0x0c143e14u, 0x0c1c0404u, 0x0c1c0414u, 0x0c1c1404u, 0x0c1c1c0cu, 0x0c1c2434u, 0x0c1c3434u, 0x0c24040cu,
+    0x0c24042cu, 0x0c242c04u, 0x0c2c1404u, 0x0c2c1424u, 0x0c2c2434u, 0x0c2c3e0cu, 0x0c34042cu, 0x0c3e1414u,
+    0x0c3e2404u, 0x14040404u, 0x14040414u, 0x14040c0cu, 0x14040c1cu, 0x14041404u, 0x14041414u, 0x14041434u,
+    0x14041c0cu, 0x14042414u, 0x140c040cu, 0x140c041cu, 0x140c042cu, 0x140c0c04u, 0x140c0c14u, 0x140c140cu,
+    0x140c1c04u, 0x140c341cu, 0x140c343eu, 0x140c3e04u, 0x14140404u, 0x14140414u, 0x14140c0cu, 0x14140c3eu,
+    0x14141404u, 0x14141414u, 0x14141c3eu, 0x14142404u, 0x14142c2cu, 0x141c040cu, 0x141c0c04u, 0x141c0c24u,
+    0x141c3e04u, 0x141c3e24u, 0x14241c2cu, 0x14242c1cu, 0x142c041cu, 0x142c143eu, 0x142c240cu, 0x142c3e24u,
+    0x143e040cu, 0x143e041cu, 0x143e0c34u, 0x143e242cu, 0x1c04040cu, 0x1c040c04u, 0x1c040c14u, 0x1c04140cu,
+    0x1c04141cu, 0x1c042c04u, 0x1c04342cu, 0x1c043e14u, 0x1c0c0404u, 0x1c0c0414u, 0x1c0c1404u, 0x1c0c1c0cu,
+    0x1c0c2424u, 0x1c0c2434u, 0x1c14040cu, 0x1c14041cu, 0x1c140c04u, 0x1c14142cu, 0x1c142c14u, 0x1c143e14u,
+    0x1c1c0c0cu, 0x1c1c1c1cu, 0x1c241c04u, 0x1c24243eu, 0x1c243e14u, 0x1c2c0404u, 0x1c2c0434u, 0x1c2c1414u,
+    0x1c2c2c2cu, 0x1c340c24u, 0x1c341c34u, 0x1c34341cu, 0x1c3e1c1cu, 0x1c3e3404u, 0x24040424u, 0x24040c3eu,
+    0x24041c2cu, 0x24041c3eu, 0x24042c1cu, 0x24042c3eu, 0x240c3e24u, 0x24141404u, 0x24141c3eu, 0x24142404u,
+    0x24143404u, 0x24143434u, 0x241c043eu, 0x241c242cu, 0x24240424u, 0x24242c0cu, 0x24243424u, 0x242c142cu,
+    0x242c241cu, 0x242c3e04u, 0x243e042cu, 0x243e0c04u, 0x243e0c14u, 0x243e1c04u, 0x2c040c14u, 0x2c04240cu,
+    0x2c043e04u, 0x2c0c0404u, 0x2c0c0434u, 0x2c0c1434u, 0x2c0c2c2cu, 0x2c140c24u, 0x2c141c14u, 0x2c143e14u,
+    0x2c1c0414u, 0x2c1c2c1cu, 0x2c240c04u, 0x2c24141cu, 0x2c24143eu, 0x2c243e14u, 0x2c2c0414u, 0x2c2c1c0cu,
+    0x2c342c04u, 0x2c3e1424u, 0x2c3e2414u, 0x34041424u, 0x34042424u, 0x34042434u, 0x34043424u, 0x340c140cu,
+    0x340c340cu, 0x34140c3eu, 0x34143424u, 0x341c1c04u, 0x341c1c34u, 0x34242424u, 0x342c042cu, 0x342c2c14u,
+    0x34341c1cu, 0x343e041cu, 0x343e140cu, 0x3e04041cu, 0x3e04042cu, 0x3e04043eu, 0x3e040c04u, 0x3e041c14u,
+    0x3e042c14u, 0x3e0c1434u, 0x3e0c2404u, 0x3e140c14u, 0x3e14242cu, 0x3e142c14u, 0x3e1c0404u, 0x3e1c0c2cu,
+    0x3e1c1c1cu, 0x3e1c3404u, 0x3e24140cu, 0x3e24240cu, 0x3e2c0404u, 0x3e2c0414u, 0x3e2c1424u, 0x3e341c04u,
+};
+
 inline float iq_ld_f16(const uint8_t* p) {
     uint16_t u = (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
     return (float)sycl::bit_cast<sycl::half>(u);
@@ -143,7 +207,7 @@ inline int iq_steps(int ncols) {
     return (ncols + IQ_STEP_ELEMS - 1) / IQ_STEP_ELEMS;
 }
 
-// Copy the codebook tables into SLM. WG must divide the IQ3_S grid so every
+// Copy the codebook tables into SLM. WG must divide the format's grid so every
 // work-item copies the same number of entries (static_assert at the kernel).
 template<IqFmt F, int WG>
 inline void iq_fill_tables(int lid, float* kv, uint32_t* grid) {
@@ -151,6 +215,9 @@ inline void iq_fill_tables(int lid, float* kv, uint32_t* grid) {
     if constexpr (F == IqFmt::IQ3_S) {
 #pragma unroll
         for (int i = 0; i < IQ_GRID_N / WG; ++i) grid[i * WG + lid] = IQ_IQ3S_GRID[i * WG + lid];
+    } else if constexpr (F == IqFmt::IQ3_XXS) {
+#pragma unroll
+        for (int i = 0; i < IQ_XXS_GRID_N / WG; ++i) grid[i * WG + lid] = IQ_IQ3XXS_GRID[i * WG + lid];
     }
 }
 
@@ -197,6 +264,36 @@ inline bool iq_decode16(const uint8_t* row, int ncols, int step, int lane,
         c0 = b * 32 + j0;
         c1 = c0 + 16;
         return true;
+    } else if constexpr (F == IqFmt::IQ3_XXS) {
+        // Block: d (2 B) | qs[64] grid indices, 8 per 32-weight unit | 8 x u32 scale+sign words.
+        // Word bits: 4 x 7-bit sign indices (one per 8 weights), top 4 bits the unit scale.
+        // Same arithmetic order as ggml dequantize_row_iq3_xxs (bit-identical f32 weights).
+        const uint8_t* blk = row + (size_t)step * IqTraits<F>::BB;
+        const float d = iq_ld_f16(blk);
+        const int u = lane >> 1;          // 32-weight unit ib32
+        const uint8_t* ss = blk + 66 + 4 * u;
+        const uint32_t aux = (uint32_t)ss[0] | ((uint32_t)ss[1] << 8) | ((uint32_t)ss[2] << 16) | ((uint32_t)ss[3] << 24);
+        const float db = d * (0.5f + (float)(aux >> 28)) * 0.5f;
+        const uint8_t* qs = blk + 2 + 8 * u;
+        const int lbase = (lane & 1) * 2;
+#pragma unroll
+        for (int k = 0; k < 2; ++k) {
+            const int l = lbase + k;
+            const uint32_t s7 = (aux >> (7 * l)) & 127u;
+            const uint32_t sg = s7 | ((sycl::popcount(s7) & 1u) << 7);   // ksigns_iq2xs[s7]
+            const uint32_t g1 = grid[qs[2 * l]];
+            const uint32_t g2 = grid[qs[2 * l + 1]];
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const float va = db * (float)((g1 >> (8 * j)) & 0xffu);
+                const float vc = db * (float)((g2 >> (8 * j)) & 0xffu);
+                w[k * 8 + j]     = ((sg >> j) & 1u)       ? -va : va;
+                w[k * 8 + 4 + j] = ((sg >> (j + 4)) & 1u) ? -vc : vc;
+            }
+        }
+        c0 = step * IQ_STEP_ELEMS + u * 32 + (lane & 1) * 16;
+        c1 = c0 + 8;
+        return true;
     } else {  // IQ3_S
         const uint8_t* blk = row + (size_t)step * IqTraits<F>::BB;
         const float d = iq_ld_f16(blk);
@@ -239,8 +336,8 @@ inline bool iq_decode16(const uint8_t* row, int ncols, int step, int lane,
 template<IqFmt F, int ROWS>
 struct IqGemvKernel {
     static constexpr int WG = ROWS * IQ_SG;
-    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0,
-                  "IqGemvKernel: work-group size ROWS*16 must divide the 512-entry IQ3_S grid");
+    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0 && iq_grid_entries<F>() % WG == 0,
+                  "IqGemvKernel: work-group size ROWS*16 must divide the IQ3_S (512) and IQ3_XXS (256) grids");
 
     const uint8_t* w;
     const float* x;
@@ -396,8 +493,8 @@ constexpr int IQ_MROW_MAX = 8;  // largest m of one launch (verify uses <= 5)
 template<IqFmt F, int ROWS, int M>
 struct IqGemvMKernel {
     static constexpr int WG = ROWS * IQ_SG;
-    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0,
-                  "IqGemvMKernel: work-group size ROWS*16 must divide the 512-entry IQ3_S grid");
+    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0 && iq_grid_entries<F>() % WG == 0,
+                  "IqGemvMKernel: work-group size ROWS*16 must divide the IQ3_S (512) and IQ3_XXS (256) grids");
     static_assert(M >= 2 && M <= IQ_MROW_MAX, "IqGemvMKernel: M rows must be in 2..IQ_MROW_MAX (m = 1 is the decode GEMV)");
 
     const uint8_t* w;
@@ -858,6 +955,267 @@ void launch(sycl::queue& q, const void* w, const float* x, float* y, int nrows, 
 }  // namespace iq4xs_m4_esimd
 
 // ---------------------------------------------------------------------------
+// IQ3_XXS decode GEMV, ESIMD row-range body (kernel_optimizer round mg-s1p-r1, node 4:
+// persistent row-range WGs, fp32 VS=4 grid gather, signs on the ALU, pre-permuted x).
+//
+// Work mapping: one work-group of KT = ncols / 512 threads owns `rpw` consecutive rows (a multiple of
+// CHUNK); thread t owns the block pair t (columns [512 t, 512 t + 512)) of every row of the range. Per row a
+// thread loads its 196 B as two 128-B block loads at byte 0 and byte 68 of the pair (the second ends exactly
+// at the end of the pair, so the last thread of the last row reads no byte past the row), decodes both blocks
+// with one slm_gather<float, 256, 4> each over the IQ3_XXS grid pre-converted to fp32 in SLM (256 x 4 floats,
+// 4 KB), applies the signs as a sign-bit xor (sign index sg = s7 | parity(s7) << 7, ggml `ksigns_iq2xs`) and
+// sums against its x slice, permuted once into the SoA order of the gather return. The 64-lane partial is
+// reduced in-thread and stored to SLM at (row of chunk, t); at every chunk end (CHUNK rows) a barrier makes the
+// partials visible and threads t, t + KT, ... sum row j over the KT threads in a fixed order and store y.
+// Partials alternate between two SLM buffers by chunk parity; the barrier of chunk c + 1 orders the reads of
+// chunk c before the writes of chunk c + 2 to the same buffer. Rows past nrows read the clamped row nrows - 1
+// and are never stored. No atomics: the sum order of a row depends only on ncols, never on rpw or the device,
+// so the result is run-to-run deterministic and the same for every launch geometry.
+// Shapes: ncols / 256 even and ncols / 512 <= KTP, w and x 4-byte aligned (`ok`); every other shape keeps
+// IqGemvKernel<IQ3_XXS>. fp32 throughout; only the summation order differs from IqGemvKernel.
+// ---------------------------------------------------------------------------
+namespace iq3xxs_rr_esimd {
+using namespace sycl::ext::intel::esimd;
+
+constexpr int KTP = 64;               // max threads per WG along K (block pairs per row)
+constexpr uint32_t SLM_GRID = 0;      // fp32 grid: 256 entries x 4 floats
+constexpr uint32_t SLM_PART = 4096;   // partial buffers start after the grid
+
+template <int CHUNK>
+constexpr uint32_t bufb() { return (uint32_t)(CHUNK * KTP + 64) * 4u; }  // CHUNK rows x KTS floats + 64 slack
+
+// Quarter C of the grid: 64 entries, 4 weight bytes each, stored as floats.
+template <int C>
+ESIMD_INLINE void fill_grid() {
+    simd<uint32_t, 64> g;
+#pragma unroll
+    for (int j = 0; j < 64; ++j) g[j] = IQ_IQ3XXS_GRID[C * 64 + j];
+    simd<float, 256> o;
+#pragma unroll
+    for (int k = 0; k < 4; ++k) o.template select<64, 4>(k) = convert<float>((g >> (8 * k)) & 0xffu);
+#pragma unroll
+    for (int q = 0; q < 4; ++q)
+        slm_block_store<float, 64>(SLM_GRID + C * 1024 + q * 256, o.template select<64, 1>(64 * q));
+}
+
+struct Consts {
+    simd<uint32_t, 64> hs;   // 28 - 4 * (lane & 1): moves nibble h of the sign byte to bits 28..31
+    simd<uint32_t, 32> sh;   // 7 * (j & 3): shift of the j-th 7-bit sign index in its unit word
+};
+
+// One 98 B block: D = dword view of the loaded data, OB = u16 index of d inside D.
+template <int OB>
+ESIMD_INLINE void blk(simd<float, 64>& acc, simd<uint32_t, 32>& D, simd<float, 512>& xr, int boff, const Consts& c) {
+    simd<uint16_t, 64> S = D.template bit_cast_view<uint16_t>();
+    simd<uint8_t, 64> qb = S.template select<32, 1>(OB + 1).template bit_cast_view<uint8_t>();
+    simd<uint32_t, 64> goff = convert<uint32_t>(qb);
+
+    simd<uint16_t, 8> aeh = S.template select<8, 2>(OB + 33);
+    simd<uint16_t, 8> aoh = S.template select<8, 2>(OB + 34);
+    simd<uint32_t, 8> aux = convert<uint32_t>(aeh) | (convert<uint32_t>(aoh) << 16);
+
+    simd<sycl::half, 64> Sh = D.template bit_cast_view<sycl::half>();
+    simd<sycl::half, 1> dh = Sh.template select<1, 1>(OB);
+    simd<float, 8> dd = convert<float>(dh).template replicate_w<8, 1>(0);
+    simd<float, 8> dbv = (convert<float>(aux >> 28) + 0.5f) * dd * 0.5f;
+    simd<float, 64> db64 = dbv.template replicate_vs_w_hs<8, 1, 8, 0>(0);
+
+    // sign byte of the 32 sign indices (index j = 4 * unit + l)
+    simd<uint32_t, 32> aux32 = aux.template replicate_vs_w_hs<8, 1, 4, 0>(0);
+    simd<uint32_t, 32> s7 = (aux32 >> c.sh) & 127u;
+    simd<uint32_t, 32> sg = s7 | ((cbit(s7) & 1u) << 7);
+    simd<uint32_t, 64> u = sg.template replicate_vs_w_hs<32, 1, 2, 0>(0) << c.hs;
+
+    goff <<= 4;
+    simd<float, 256> G = slm_gather<float, 256, 4>(goff);  // SoA: G[k][lane] = weight byte 4 * lane + k
+    simd<float, 64> t;
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        simd<uint32_t, 64> m = (u << (3 - k)) & 0x80000000u;
+        simd<uint32_t, 64> gk = G.template select<64, 1>(64 * k).template bit_cast_view<uint32_t>();
+        simd<uint32_t, 64> wi = gk ^ m;
+        simd<float, 64> wk = wi.template bit_cast_view<float>();
+        simd<float, 64> xs = xr.template select<64, 1>(boff + 64 * k);
+        if (k == 0) t = wk * xs;
+        else t += wk * xs;
+    }
+    acc += t * db64;
+}
+
+template <int ROWS>
+struct Slot {
+    simd<uint32_t, 32> a[ROWS];
+    simd<uint32_t, 32> b[ROWS];
+};
+
+// Rows of ring item `itn` (ROWS rows each) start at row0 + itn * ROWS; rows past nrows clamp to the last row.
+template <int ROWS>
+ESIMD_INLINE void issue(Slot<ROWS>& s, int itn, const uint8_t* wp, int row0, int nr1, size_t rowbytes) {
+#pragma unroll
+    for (int r = 0; r < ROWS; ++r) {
+        int row = row0 + itn * ROWS + r;
+        row = row < nr1 ? row : nr1;
+        const uint32_t* p = (const uint32_t*)(wp + (size_t)row * rowbytes);
+        s.a[r] = block_load<uint32_t, 32>(p);        // bytes [0, 128) of the block pair
+        s.b[r] = block_load<uint32_t, 32>(p + 17);   // bytes [68, 196): ends at the end of the pair
+    }
+}
+
+// itc = ring item inside the chunk; partial (row j of the chunk, thread t) lives at buf + (j * KTS + t) * 4.
+template <int ROWS>
+ESIMD_INLINE void compute(Slot<ROWS>& s, int itc, uint32_t buf, int KTS, simd<float, 512>& xr, const Consts& cs, int t) {
+#pragma unroll
+    for (int r = 0; r < ROWS; ++r) {
+        simd<float, 64> acc = 0.f;
+        blk<0>(acc, s.a[r], xr, 0, cs);      // block 2t: d at byte 0 of the first load
+        blk<15>(acc, s.b[r], xr, 256, cs);   // block 2t + 1: d at byte 98 = byte 30 of the second load
+        float p = reduce<float>(acc, std::plus<>());
+        slm_scalar_store<float>(buf + (uint32_t)((itc * ROWS + r) * KTS + t) * 4u, p);
+    }
+}
+
+template <int ROWS, int CHUNK>
+struct Iq3XxsRrKernel {
+    static constexpr int ITC = CHUNK / ROWS;  // ring items per chunk
+    static constexpr int PPC = ITC / 2;       // slot pairs per chunk
+    static_assert(ROWS >= 1 && CHUNK % (2 * ROWS) == 0 && PPC >= 2 && (PPC & (PPC - 1)) == 0,
+                  "Iq3XxsRrKernel: CHUNK / ROWS must be an even power-of-two count of >= 4 ring items");
+    static constexpr uint32_t BUFB = bufb<CHUNK>();
+    static constexpr uint32_t SLM_TOTAL = SLM_PART + 2 * BUFB;
+
+    const uint8_t* w;
+    const float* x;
+    float* y;
+    int nrows;
+    int rpw;  // rows per WG (multiple of CHUNK)
+    size_t rowbytes;
+
+    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL {
+        slm_init<SLM_TOTAL>();
+        const int t = (int)it.get_local_id(0);
+        const int KT = (int)it.get_local_range(0);
+        const int KTS = (KT + 3) & ~3;
+        const int row0 = (int)it.get_group(0) * rpw;
+        const int nr1 = nrows - 1;
+        const int nit = rpw / ROWS;
+        const int P = nit >> 1;  // rpw % CHUNK == 0, so P is a whole number of chunks of PPC pairs
+        const uint8_t* wp = w + (size_t)t * 196;
+
+        Slot<ROWS> sA, sB;
+        issue<ROWS>(sA, 0, wp, row0, nr1, rowbytes);  // first DRAM loads do not wait for the table
+
+        for (int c = t; c < 4; c += KT) {
+            switch (c) {
+                case 0: fill_grid<0>(); break;
+                case 1: fill_grid<1>(); break;
+                case 2: fill_grid<2>(); break;
+                default: fill_grid<3>(); break;
+            }
+        }
+
+        Consts cs;
+        {
+            simd<uint32_t, 64> e(0, 1);
+            cs.hs = 28 - 4 * (e & 1);
+            simd<uint32_t, 32> j(0, 1);
+            cs.sh = (j & 3) * 7;
+        }
+
+        // x slice of this thread (columns [512 t, 512 t + 512), t < KT = ncols / 512), permuted once into the
+        // SoA order of the grid gather: xr[b * 256 + k * 64 + i] = x[512 t + 256 b + 4 i + k].
+        simd<float, 512> xr;
+        {
+            const float* xp = x + (size_t)t * 512;
+#pragma unroll
+            for (int b = 0; b < 2; ++b) {
+                simd<float, 256> xb;
+#pragma unroll
+                for (int q = 0; q < 4; ++q)
+                    xb.template select<64, 1>(64 * q) = block_load<float, 64>(xp + b * 256 + 64 * q);
+#pragma unroll
+                for (int k = 0; k < 4; ++k)
+                    xr.template select<64, 1>(b * 256 + 64 * k) = xb.template select<64, 4>(k);
+            }
+        }
+        simd<uint32_t, 64> lane(0, 1);
+        simd_mask<64> live = lane < (uint32_t)KT;
+
+        barrier();  // grid table visible
+
+        // Ring of two slots: the loads of item n + 1 are in flight while item n is computed.
+        compute<ROWS>(sA, 0, SLM_PART, KTS, xr, cs, t);
+        issue<ROWS>(sB, 1, wp, row0, nr1, rowbytes);
+        issue<ROWS>(sA, 2, wp, row0, nr1, rowbytes);
+        compute<ROWS>(sB, 1, SLM_PART, KTS, xr, cs, t);
+        for (int p = 1; p < P; ++p) {
+            const int c = p / PPC;
+            const int pp = p & (PPC - 1);
+            const uint32_t buf = SLM_PART + (uint32_t)(c & 1) * BUFB;
+            const int itn = 2 * p;
+            issue<ROWS>(sB, itn + 1, wp, row0, nr1, rowbytes);
+            compute<ROWS>(sA, 2 * pp, buf, KTS, xr, cs, t);
+            if (itn + 2 < nit) issue<ROWS>(sA, itn + 2, wp, row0, nr1, rowbytes);
+            compute<ROWS>(sB, 2 * pp + 1, buf, KTS, xr, cs, t);
+            if (pp == PPC - 1) {
+                // chunk end: partials of CHUNK rows complete; the next slot's loads are already in flight
+                fence<memory_kind::local>();
+                barrier();
+                const int rb = row0 + c * CHUNK;
+                for (int j = t; j < CHUNK; j += KT) {
+                    // 64 floats from row j's first partial; lanes >= KT belong to the next row (or slack): masked
+                    simd<float, 64> v = slm_block_load<float, 64>(buf + (uint32_t)(j * KTS) * 4u);
+                    simd<float, 64> v2 = merge(v, simd<float, 64>(0.f), live);
+                    float sum = reduce<float>(v2, std::plus<>());
+                    if (rb + j < nrows) block_store<float, 1>(y + rb + j, simd<float, 1>(sum));
+                }
+            }
+        }
+    }
+};
+
+constexpr int ROWS = 1;    // rows per ring item (kernel_optimizer best config)
+constexpr int CHUNK = 16;  // rows per deferred reduction
+
+// Shapes this body serves: an even block count with at most KTP block pairs, 4-byte aligned w and x.
+inline bool ok(const void* w, const float* x, int ncols) {
+    const int nblk = ncols / 256;
+    return nblk % 2 == 0 && nblk / 2 <= KTP && ((uintptr_t)w & 3u) == 0 && ((uintptr_t)x & 3u) == 0;
+}
+
+// Resident threads of the device, read once (the process uses one queue): WGs per Xe core x cores.
+struct DevShape { int cores; int thr_per_core; };
+inline DevShape dev_shape(const sycl::device& dev) {
+    int eus = 256, eu_per_core = 8, thr_per_eu = 8;
+    if (dev.has(sycl::aspect::ext_intel_gpu_eu_count) && dev.has(sycl::aspect::ext_intel_gpu_eu_count_per_subslice) &&
+        dev.has(sycl::aspect::ext_intel_gpu_hw_threads_per_eu)) {
+        eus = (int)dev.get_info<sycl::ext::intel::info::device::gpu_eu_count>();
+        eu_per_core = (int)dev.get_info<sycl::ext::intel::info::device::gpu_eu_count_per_subslice>();
+        thr_per_eu = (int)dev.get_info<sycl::ext::intel::info::device::gpu_hw_threads_per_eu>();
+    }
+    if (eu_per_core < 1) eu_per_core = 8;
+    if (thr_per_eu < 1) thr_per_eu = 8;
+    return DevShape{eus / eu_per_core > 0 ? eus / eu_per_core : 1, eu_per_core * thr_per_eu};
+}
+
+// Precondition: ok(w, x, ncols), nrows > 0. rpw only sizes the grid; it never changes a row's sum order.
+inline void launch(sycl::queue& q, const void* w, const float* x, float* y, int nrows, int ncols) {
+    static const DevShape ds = dev_shape(q.get_device());
+    const int KT = ncols / 512;
+    const int per_core = ds.thr_per_core / KT > 0 ? ds.thr_per_core / KT : 1;
+    const long maxwg = (long)per_core * ds.cores;
+    long rpw = ((long)nrows + maxwg - 1) / maxwg;
+    rpw = (rpw + CHUNK - 1) / CHUNK * CHUNK;
+    const size_t nwg = ((size_t)nrows + (size_t)rpw - 1) / (size_t)rpw;
+    const size_t rowbytes = (size_t)(ncols / 256) * 98;
+    q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>(nwg * KT, KT),
+                       Iq3XxsRrKernel<ROWS, CHUNK>{(const uint8_t*)w, x, y, nrows, (int)rpw, rowbytes});
+    });
+}
+
+}  // namespace iq3xxs_rr_esimd
+
+// ---------------------------------------------------------------------------
 // Dequant rows to OutT (bf16 for the prefill GEMM staging, f32 for the embed
 // gather). Output row r = source row ids[r] (or r when ids == nullptr);
 // an out-of-range id writes zeros instead of reading out of bounds.
@@ -865,8 +1223,8 @@ void launch(sycl::queue& q, const void* w, const float* x, float* y, int nrows, 
 template<IqFmt F, typename OutT, int ROWS>
 struct IqDequantKernel {
     static constexpr int WG = ROWS * IQ_SG;
-    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0,
-                  "IqDequantKernel: work-group size ROWS*16 must divide the 512-entry IQ3_S grid");
+    static_assert(ROWS >= 1 && WG <= IQ_GRID_N && IQ_GRID_N % WG == 0 && iq_grid_entries<F>() % WG == 0,
+                  "IqDequantKernel: work-group size ROWS*16 must divide the IQ3_S (512) and IQ3_XXS (256) grids");
 
     const uint8_t* w;
     const int32_t* ids;
@@ -900,7 +1258,7 @@ struct IqDequantKernel {
                 c0 = b * 32 + (lane & 1) * 8; c1 = c0 + 16;
             } else if constexpr (F == IqFmt::IQ4_XS) {
                 c0 = s * IQ_STEP_ELEMS + (lane >> 1) * 32 + (lane & 1) * 8; c1 = c0 + 16;
-            } else {
+            } else {  // IQ3_S and IQ3_XXS share the lane mapping
                 c0 = s * IQ_STEP_ELEMS + (lane >> 1) * 32 + (lane & 1) * 16; c1 = c0 + 8;
             }
 #pragma unroll
@@ -1010,7 +1368,7 @@ inline bool iq_shape_ok(int dtype, int nrows, int ncols) {
     if (nrows <= 0 || ncols <= 0) return false;
     switch (dtype) {
         case 20: return ncols % 32 == 0;
-        case 21: case 23: return ncols % 256 == 0;
+        case 18: case 21: case 23: return ncols % 256 == 0;
         default: return false;
     }
 }
@@ -1062,9 +1420,18 @@ void iq_launch_gemv(sycl::queue& q, const void* w, const float* x, float* y, int
         if (pick == 1) { iq4xs_launch_gemv_kd5d<1>(q, w, x, y, nrows, ncols); return; }
         if (pick == 2) { iq4xs_launch_gemv_kd5d<2>(q, w, x, y, nrows, ncols); return; }
     }
+    if constexpr (F == IqFmt::IQ3_XXS) {
+        // ESIMD row-range body where its shape rule holds, IqGemvKernel otherwise; one-shot KERNEL-TIER line per tier.
+        const bool rr = iq3xxs_rr_esimd::ok(w, x, ncols);
+        static std::atomic<bool> logged[2];
+        if (!logged[rr ? 1 : 0].exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[laiath] KERNEL-TIER op=iq3xxs_gemv tier=%s nrows=%d ncols=%d\n",
+                         rr ? "esimd_rr" : "base reason=shape_or_align", nrows, ncols);
+        if (rr) { iq3xxs_rr_esimd::launch(q, w, x, y, nrows, ncols); return; }
+    }
     constexpr int WG = IqGemvKernel<F, IQ_ROWS>::WG;
     const size_t groups = (size_t)(nrows + IQ_ROWS - 1) / IQ_ROWS;
-    const size_t grid_n = (F == IqFmt::IQ3_S) ? IQ_GRID_N : 1;
+    const size_t grid_n = iq_grid_slm_n<F>();
     q.submit([&](sycl::handler& h) {
         sycl::local_accessor<float, 1> kv(sycl::range<1>(16), h);
         sycl::local_accessor<uint32_t, 1> gr(sycl::range<1>(grid_n), h);
@@ -1161,9 +1528,18 @@ void iq_launch_gemv_m(sycl::queue& q, const void* w, const float* x, float* y, i
             return;
         }
     }
+    if constexpr (F == IqFmt::IQ3_XXS) {
+        // Row t must stay bit-identical to the decode entry on input row t: where the decode entry takes the ESIMD
+        // row-range body (same shape rule; x + t * ncols keeps the alignment of x), run that body once per row.
+        if (iq3xxs_rr_esimd::ok(w, x, ncols)) {
+            for (int t = 0; t < M; ++t)
+                iq3xxs_rr_esimd::launch(q, w, x + (size_t)t * ncols, y + (size_t)t * nrows, nrows, ncols);
+            return;
+        }
+    }
     using K = IqGemvMKernel<F, IQ_ROWS, M>;
     const size_t groups = (size_t)(nrows + IQ_ROWS - 1) / IQ_ROWS;
-    const size_t grid_n = (F == IqFmt::IQ3_S) ? IQ_GRID_N : 1;
+    const size_t grid_n = iq_grid_slm_n<F>();
     q.submit([&](sycl::handler& h) {
         sycl::local_accessor<float, 1> kv(sycl::range<1>(16), h);
         sycl::local_accessor<uint32_t, 1> gr(sycl::range<1>(grid_n), h);
@@ -1193,7 +1569,7 @@ void iq_launch_dequant(sycl::queue& q, const void* w, const int32_t* ids, OutT* 
     const int nsteps = iq_steps<F>(ncols);
     const size_t items = (size_t)nrows_out * (size_t)nsteps * IQ_SG;
     const size_t global = (items + WG - 1) / WG * WG;
-    const size_t grid_n = (F == IqFmt::IQ3_S) ? IQ_GRID_N : 1;
+    const size_t grid_n = iq_grid_slm_n<F>();
     q.submit([&](sycl::handler& h) {
         sycl::local_accessor<float, 1> kv(sycl::range<1>(16), h);
         sycl::local_accessor<uint32_t, 1> gr(sycl::range<1>(grid_n), h);
@@ -1207,6 +1583,7 @@ template<typename OutT>
 int iq_dequant_dispatch(sycl::queue& q, int dtype, const void* packed, const int32_t* ids,
                         OutT* out, int nrows_out, int nrows_src, int ncols) {
     switch (dtype) {
+        case 18: iq_launch_dequant<IqFmt::IQ3_XXS, OutT>(q, packed, ids, out, nrows_out, nrows_src, ncols); return 0;
         case 20: iq_launch_dequant<IqFmt::IQ4_NL, OutT>(q, packed, ids, out, nrows_out, nrows_src, ncols); return 0;
         case 21: iq_launch_dequant<IqFmt::IQ3_S,  OutT>(q, packed, ids, out, nrows_out, nrows_src, ncols); return 0;
         case 23: iq_launch_dequant<IqFmt::IQ4_XS, OutT>(q, packed, ids, out, nrows_out, nrows_src, ncols); return 0;
@@ -1223,6 +1600,8 @@ template struct IqXsGemvKernel<3, 6>;
 // KD2: M = 9 exceeds IQ_MROW_MAX and M = 1 is the decode GEMV (both static_asserts fire).
 template struct IqGemvMKernel<IqFmt::IQ4_XS, IQ_ROWS, 9>;
 template struct IqGemvMKernel<IqFmt::IQ3_S, IQ_ROWS, 1>;
+// IQ3_XXS: ROWS = 32 gives WG = 512, which does not divide the 256-entry IQ3_XXS grid (per-format assert fires).
+template struct IqDequantKernel<IqFmt::IQ3_XXS, float, 32>;
 // IQ4_XS m-row KD-5d: M = 1 is the decode GEMV, M = 9 exceeds IQ_MROW_MAX, R = 3 is not 1 or 2, SGS = 6 is not a power of two.
 template struct IqXsGemvMKernel<1, 1, 8>;
 template struct IqXsGemvMKernel<9, 1, 8>;
@@ -1236,6 +1615,9 @@ template struct IqXsGemvMLeanKernel<4, 1, 6>;
 template struct iq4xs_m4_esimd::IqXsM4EsimdKernel<1, 8, 0>;
 template struct iq4xs_m4_esimd::IqXsM4EsimdKernel<6, 8, 0>;
 template struct iq4xs_m4_esimd::IqXsM4EsimdKernel<2, 8, 1>;
+// IQ3_XXS row-range ESIMD body: CHUNK = 24 is not an even power-of-two count of ring items, CHUNK = 2 has < 4.
+template struct iq3xxs_rr_esimd::Iq3XxsRrKernel<1, 24>;
+template struct iq3xxs_rr_esimd::Iq3XxsRrKernel<1, 2>;
 #endif
 
 }  // namespace
@@ -1273,7 +1655,7 @@ int laiath_iq_dequant_launch(sycl::queue& q, int dtype, const void* packed, cons
         std::fprintf(stderr, "[LAIATH] " name " unknown foreign exception\n"); return -3; \
     }
 
-// Decode matvec entries (QUANT_KERNELS rows 20 / 21 / 23). Return -4 on a
+// Decode matvec entries (QUANT_KERNELS rows 18 / 20 / 21 / 23). Return -4 on a
 // shape the block layout cannot express (ncols not a block multiple).
 extern "C" LAIATH_API
 int laiath_dequant_matvec_iq4_xs(const void* weight, const float* input, float* output, int nrows, int ncols) {
@@ -1302,8 +1684,21 @@ int laiath_dequant_matvec_iq3_s(const void* weight, const float* input, float* o
     IQ_FFI_TRY_END("iq3_s matvec")
 }
 
+// IQ3_XXS (ggml 18) decode matvec. Reuse before new: the IQ3_S entry contract
+// and the shared IqGemvKernel<F> body with F = IQ3_XXS (one more IqFmt arm in
+// iq_decode16), not a new kernel family. Shapes with an even block count (ncols % 512 == 0, ncols <= 32768)
+// take the ESIMD row-range body `iq3xxs_rr_esimd` (speed; same fp32 function, different summation order).
+extern "C" LAIATH_API
+int laiath_dequant_matvec_iq3_xxs(const void* weight, const float* input, float* output, int nrows, int ncols) {
+    if (!iq_shape_ok(18, nrows, ncols)) return -4;
+    IQ_FFI_TRY_BEGIN
+        iq_launch_gemv<IqFmt::IQ3_XXS>(get_queue(), weight, input, output, nrows, ncols);
+        return 0;
+    IQ_FFI_TRY_END("iq3_xxs matvec")
+}
+
 // KD2 m-row decode GEMV: output[m, nrows] = input[m, ncols] x dequant(W)^T for
-// dtype 20 / 21 / 23, 1 <= m <= 8. Row t is bit-identical to the decode entry
+// dtype 18 / 20 / 21 / 23, 1 <= m <= 8. Row t is bit-identical to the decode entry
 // on input row t (m = 1 IS the decode entry). -4 on a bad dtype / shape / m.
 extern "C" LAIATH_API
 int laiath_dequant_matvec_iq_m(int dtype, const void* weight, const float* input, float* output,
@@ -1315,6 +1710,7 @@ int laiath_dequant_matvec_iq_m(int dtype, const void* weight, const float* input
         if (m > 1 && !logged.exchange(true, std::memory_order_relaxed))
             std::fprintf(stderr, "[laiath] KERNEL-TIER op=iq_gemv_mrow tier=fast\n");
         switch (dtype) {
+            case 18: iq_launch_gemv_mrow<IqFmt::IQ3_XXS>(q, weight, input, output, m, nrows, ncols); return 0;
             case 20: iq_launch_gemv_mrow<IqFmt::IQ4_NL>(q, weight, input, output, m, nrows, ncols); return 0;
             case 21: iq_launch_gemv_mrow<IqFmt::IQ3_S>(q, weight, input, output, m, nrows, ncols); return 0;
             case 23: iq_launch_gemv_mrow<IqFmt::IQ4_XS>(q, weight, input, output, m, nrows, ncols); return 0;

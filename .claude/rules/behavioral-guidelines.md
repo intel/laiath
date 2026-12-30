@@ -107,3 +107,11 @@ Before recording a known gap as a follow-up, check whether tools and budget to c
 - Dispatch prompts for writer agents that write durable text cite this section.
 
 ## 12. Neutral values: `docs/harness/open-source-parity-playbook.md`
+
+## 13. Commit subject format
+
+**Every commit subject and PR title reads `type(scope): description`.** Write it before the first `git commit`, `git commit --amend`, rebase reword or `gh pr create`; the same rule is in `.laiath/workflow.md` (Commit message) and `docs/harness/pr-creation-playbook.md` (Title).
+
+- `type` is lowercase and one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`; `scope` names the area (a crate, model or tool), for example `fix(qwen4-vision): ...`.
+- The subject is words only (§11), in the imperative or plain past, with no trailing period. The PR title stays under 72 characters; a commit subject stays under 100.
+- A rebase or cherry-pick keeps the old subject, so re-check the subjects of a branch (`git log --format=%s <base>..HEAD`) before the first push and before `gh pr create`.

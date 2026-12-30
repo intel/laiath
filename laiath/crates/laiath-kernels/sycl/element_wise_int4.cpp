@@ -2645,6 +2645,9 @@ int laiath_kv_write_pos_bf16_paged_m(
 // The per-session arrays are DEVICE arrays of u64 (pointers, pos, n_blocks).
 // OOB: a row whose page >= nblk_arr[s] (or pos < 0) is skipped on device; the
 // host checks the same bound before the call and returns an error instead.
+// Since the Gemma 4 ragged form was added this entry forwards to
+// laiath_kv_write_pos_bf16_paged_m_nsess_ragged with null m_valid / skip_row0
+// arrays: same ND-range, same per-element store, same bytes.
 extern "C" LAIATH_API
 int laiath_kv_write_pos_bf16_paged_m_nsess(
     const uint64_t* k_pool_arr,
@@ -2659,22 +2662,76 @@ int laiath_kv_write_pos_bf16_paged_m_nsess(
     const float*    k_src,
     const float*    v_src)
 {
-    using sycl::ext::oneapi::bfloat16;
-    if (m <= 0 || n_sessions <= 0) return 0;
+    return laiath_kv_write_pos_bf16_paged_m_nsess_ragged(
+        k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr, nullptr, nullptr,
+        n_sessions, page_size, kv_stride, m, k_src, v_src);
+}
+
+// ---------------------------------------------------------------------------
+// Gemma 4 batched speculative path: ragged N-session K/V write and device row
+// gathers. Every entry has a `<name>_items(<same args>)` host query that
+// returns the global work-item count of the ND-range the entry submits; both
+// read the same geometry helper, so the count is the launched one.
+// Loop axes: none. Sessions, rows, K/V plane and lanes are ND-range dimensions.
+// ---------------------------------------------------------------------------
+
+// Geometry of the ragged write. Returns 0 (launch, g0 x g1 global), 1 (no-op)
+// or a negative rc (bad args; same codes as the pre-ragged entry).
+static int kvw_nsess_ragged_geom(const uint64_t* k_pool_arr, const uint64_t* v_pool_arr,
+                                 const uint64_t* bt_arr, const uint64_t* pos_arr,
+                                 const uint64_t* nblk_arr, int n_sessions, int page_size,
+                                 int kv_stride, int mx, const float* k_src, const float* v_src,
+                                 size_t& g0, size_t& g1, int& block)
+{
+    block = 256;
+    g0 = g1 = 0;
+    if (mx <= 0 || n_sessions <= 0) return 1;
     if (page_size <= 0 || kv_stride <= 0) return -2;
     if (!k_pool_arr || !v_pool_arr || !bt_arr || !pos_arr || !nblk_arr || !k_src || !v_src) return -3;
+    g0 = (size_t)n_sessions * (size_t)mx * 2;                       // (s, j, plane)
+    g1 = ((size_t)kv_stride + (size_t)block - 1) / (size_t)block * (size_t)block;
+    return 0;
+}
+
+// Ragged N-session paged K+V write (one launch). Session s owns source rows
+// [s*mx, s*mx + mx) of k_src / v_src ([n_sessions*mx, kv_stride] f32,
+// session-major padded rows). Row j of session s is written at pos_arr[s] + j
+// only when j < m_valid_arr[s] and not (j == 0 and skip_row0_arr[s] != 0).
+// m_valid_arr / skip_row0_arr are DEVICE u64 arrays of n_sessions, each
+// nullable: null m_valid = all mx rows, null skip_row0 = no skip. Per element
+// the store is laiath_kv_write_pos_bf16_paged_m_nsess's (kv_paged_nsess.h), so
+// a written row has the same bytes; a skipped row leaves the pool untouched.
+// OOB: as the pre-ragged entry (page >= nblk_arr[s] or pos < 0 -> skipped).
+extern "C" LAIATH_API
+int laiath_kv_write_pos_bf16_paged_m_nsess_ragged(
+    const uint64_t* k_pool_arr,
+    const uint64_t* v_pool_arr,
+    const uint64_t* bt_arr,
+    const uint64_t* pos_arr,
+    const uint64_t* nblk_arr,
+    const uint64_t* m_valid_arr,
+    const uint64_t* skip_row0_arr,
+    int             n_sessions,
+    int             page_size,
+    int             kv_stride,
+    int             mx,
+    const float*    k_src,
+    const float*    v_src)
+{
+    size_t g0, g1;
+    int block;
+    const int grc = kvw_nsess_ragged_geom(k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr,
+                                          n_sessions, page_size, kv_stride, mx, k_src, v_src,
+                                          g0, g1, block);
+    if (grc != 0) return grc > 0 ? 0 : grc;
     try {
         auto& q = get_queue();
-        constexpr int block = 256;
-        const int grid_single = (kv_stride + block - 1) / block * block;
         const int page_size_c = page_size;
         const int kv_stride_c = kv_stride;
-        const int m_c = m;
+        const int m_c = mx;
         q.submit([&](sycl::handler& h) {
             h.parallel_for(
-                sycl::nd_range<2>(
-                    sycl::range<2>((size_t)n_sessions * (size_t)m * 2, (size_t)grid_single),
-                    sycl::range<2>(1, block)),
+                sycl::nd_range<2>(sycl::range<2>(g0, g1), sycl::range<2>(1, (size_t)block)),
                 [=](sycl::nd_item<2> item) {
                     const int r = (int)item.get_global_id(0);   // (s, t, plane)
                     const int i = (int)item.get_global_id(1);
@@ -2683,6 +2740,10 @@ int laiath_kv_write_pos_bf16_paged_m_nsess(
                     const int st    = r >> 1;                    // s * m + t
                     const int s     = st / m_c;
                     const int t     = st - s * m_c;
+                    // Ragged rows: padding rows (t >= m_valid[s]) and the seed
+                    // row (t == 0 with skip_row0[s]) are never written.
+                    if (m_valid_arr && (unsigned long long)t >= (unsigned long long)m_valid_arr[s]) return;
+                    if (skip_row0_arr && t == 0 && skip_row0_arr[s] != 0) return;
                     // Slot address + bf16 conversion shared with
                     // laiath_rope_neox_mrope_qk_kvw (kv_paged_nsess.h).
                     size_t row;
@@ -2694,15 +2755,243 @@ int laiath_kv_write_pos_bf16_paged_m_nsess(
         });
         return 0;
     } catch (const sycl::exception& e) {
-        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess error: %s\n", e.what());
+        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess_ragged error: %s\n", e.what());
         return -1;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess error: %s\n", e.what());
+        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess_ragged error: %s\n", e.what());
         return -2;
     } catch (...) {
-        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess unknown foreign exception\n");
+        std::fprintf(stderr, "[LAIATH] kv_write_pos_bf16_paged_m_nsess_ragged unknown foreign exception\n");
         return -3;
     }
+}
+
+extern "C" LAIATH_API
+int64_t laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(
+    const uint64_t* k_pool_arr, const uint64_t* v_pool_arr, const uint64_t* bt_arr,
+    const uint64_t* pos_arr, const uint64_t* nblk_arr, const uint64_t* m_valid_arr,
+    const uint64_t* skip_row0_arr, int n_sessions, int page_size, int kv_stride, int mx,
+    const float* k_src, const float* v_src)
+{
+    (void)m_valid_arr; (void)skip_row0_arr;
+    size_t g0, g1;
+    int block;
+    const int grc = kvw_nsess_ragged_geom(k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr,
+                                          n_sessions, page_size, kv_stride, mx, k_src, v_src,
+                                          g0, g1, block);
+    if (grc != 0) return grc > 0 ? 0 : (int64_t)grc;
+    return (int64_t)(g0 * g1);
+}
+
+// f16 bits -> f32, exact for every f16 (subnormals decoded in software so no
+// device FTZ applies). Same decode as laiath_kg1_iq4xs::f16_bits_to_f32.
+static inline float g4k2_f16_bits_to_f32(uint32_t h)
+{
+    const uint32_t sign = (h & 0x8000u) << 16;
+    const uint32_t exp = (h >> 10) & 0x1f;
+    const uint32_t mant = h & 0x3ff;
+    if (exp == 0) {
+        const float v = (float)mant * (1.0f / 16777216.0f);  // 2^-24, exact
+        return sign ? -v : v;
+    }
+    if (exp == 31) return sycl::bit_cast<float>(sign | 0x7f800000u | (mant << 13));
+    return sycl::bit_cast<float>(sign | ((exp + 112u) << 23) | (mant << 13));
+}
+
+// Geometry of the Q8_0 row gathers: one 32-lane work-group per (row, block).
+static int g4k2_q8_gather_geom(const void* a, const void* b, const int32_t* ids, int n_rows,
+                               int cols, int vocab, const float* dst, int dst_ld, int dst_col0,
+                               size_t& g0, size_t& g1)
+{
+    g0 = g1 = 0;
+    if (!a || !b || !ids || !dst) return -4;
+    if (n_rows < 0 || cols <= 0 || cols % 32 != 0 || vocab <= 0 || dst_col0 < 0
+        || dst_ld < dst_col0 + cols) return -4;
+    if (n_rows == 0) return 1;
+    g0 = (size_t)n_rows;
+    g1 = (size_t)cols;            // (cols / 32) work-groups of 32 lanes per row
+    return 0;
+}
+
+// Shared launch of the two Q8_0 layouts. AOS: `a` = packed 34-byte blocks
+// (f16 d + 32 i8), `b` unused (== a). SOA (split_q8_to_soa): `a` = f16 scales
+// [rows * cols/32], `b` = i8 values [rows * cols]. Per element
+// dst = (float(d) * float(q)) * scale: d*q is exact in f32 (11-bit x 8-bit),
+// so it equals the host's f32(f64(q) * f64(d)) and then `*= scale` in f32.
+// An id outside [0, vocab) writes quiet NaN over the row (IQ4_XS gather rule).
+template <bool SOA>
+static int g4k2_q8_gather_launch(const char* name, const void* a, const void* b,
+                                 const int32_t* ids, int n_rows, int cols, int vocab, float scale,
+                                 float* dst, int dst_ld, int dst_col0)
+{
+    size_t g0, g1;
+    const int grc = g4k2_q8_gather_geom(a, b, ids, n_rows, cols, vocab, dst, dst_ld, dst_col0, g0, g1);
+    if (grc != 0) return grc > 0 ? 0 : grc;
+    try {
+        auto& q = get_queue();
+        const uint8_t* pa = reinterpret_cast<const uint8_t*>(a);
+        const uint8_t* pb = reinterpret_cast<const uint8_t*>(b);
+        const size_t nblk = (size_t)cols / 32;
+        const size_t ld = (size_t)dst_ld;
+        const size_t col0 = (size_t)dst_col0;
+        q.submit([&](sycl::handler& h) {
+            h.parallel_for(
+                sycl::nd_range<2>(sycl::range<2>(g0, g1), sycl::range<2>(1, 32)),
+                [=](sycl::nd_item<2> item) {
+                    const size_t r = item.get_global_id(0);
+                    const size_t c = item.get_global_id(1);
+                    float* out = dst + r * ld + col0 + c;
+                    const int id = ids[r];
+                    if (id < 0 || id >= vocab) {
+                        *out = sycl::bit_cast<float>(0x7fc00000u);
+                        return;
+                    }
+                    const size_t blk = (size_t)id * nblk + c / 32;
+                    const size_t lane = c & 31;
+                    uint32_t dbits;
+                    int8_t qv;
+                    if constexpr (SOA) {
+                        dbits = (uint32_t)pa[blk * 2] | ((uint32_t)pa[blk * 2 + 1] << 8);
+                        qv = (int8_t)pb[blk * 32 + lane];
+                    } else {
+                        const uint8_t* bp = pa + blk * 34;
+                        dbits = (uint32_t)bp[0] | ((uint32_t)bp[1] << 8);
+                        qv = (int8_t)bp[2 + lane];
+                    }
+                    const float dq = g4k2_f16_bits_to_f32(dbits) * (float)qv;
+                    *out = dq * scale;
+                });
+        });
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] %s error: %s\n", name, e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] %s error: %s\n", name, e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] %s unknown foreign exception\n", name);
+        return -3;
+    }
+}
+
+// Q8_0 (packed AOS table, e.g. the gemma4-assistant draft `token_embd` on
+// device) row gather: dst[r * dst_ld + dst_col0 + c] = dequant(table row
+// ids[r])[c] * scale, f32. ids: DEVICE int32 [n_rows]. -4 on bad args.
+extern "C" LAIATH_API
+int laiath_gather_rows_q8_0_scaled_f32(const uint8_t* table_q8_0, const int32_t* ids, int n_rows,
+                                       int cols, int vocab, float scale, float* dst, int dst_ld,
+                                       int dst_col0)
+{
+    return g4k2_q8_gather_launch<false>("gather_rows_q8_0_scaled_f32", table_q8_0, table_q8_0, ids,
+                                        n_rows, cols, vocab, scale, dst, dst_ld, dst_col0);
+}
+
+extern "C" LAIATH_API
+int64_t laiath_gather_rows_q8_0_scaled_f32_items(const uint8_t* table_q8_0, const int32_t* ids,
+                                                 int n_rows, int cols, int vocab, float scale,
+                                                 float* dst, int dst_ld, int dst_col0)
+{
+    (void)scale;
+    size_t g0, g1;
+    const int grc = g4k2_q8_gather_geom(table_q8_0, table_q8_0, ids, n_rows, cols, vocab, dst,
+                                        dst_ld, dst_col0, g0, g1);
+    if (grc != 0) return grc > 0 ? 0 : (int64_t)grc;
+    return (int64_t)(g0 * g1);
+}
+
+// Same gather over the SOA split Q8_0 layout (weights.rs split_q8_to_soa: the
+// tied Gemma 4 LM head `output_soa` = (scales f16, values i8)), so the target
+// `token_embd` is read from the device copy the LM head already holds.
+extern "C" LAIATH_API
+int laiath_gather_rows_q8_0_soa_scaled_f32(const uint8_t* scales_f16, const uint8_t* qs_i8,
+                                           const int32_t* ids, int n_rows, int cols, int vocab,
+                                           float scale, float* dst, int dst_ld, int dst_col0)
+{
+    return g4k2_q8_gather_launch<true>("gather_rows_q8_0_soa_scaled_f32", scales_f16, qs_i8, ids,
+                                       n_rows, cols, vocab, scale, dst, dst_ld, dst_col0);
+}
+
+extern "C" LAIATH_API
+int64_t laiath_gather_rows_q8_0_soa_scaled_f32_items(const uint8_t* scales_f16,
+                                                     const uint8_t* qs_i8, const int32_t* ids,
+                                                     int n_rows, int cols, int vocab, float scale,
+                                                     float* dst, int dst_ld, int dst_col0)
+{
+    (void)scale;
+    size_t g0, g1;
+    const int grc = g4k2_q8_gather_geom(scales_f16, qs_i8, ids, n_rows, cols, vocab, dst, dst_ld,
+                                        dst_col0, g0, g1);
+    if (grc != 0) return grc > 0 ? 0 : (int64_t)grc;
+    return (int64_t)(g0 * g1);
+}
+
+// Geometry of the strided f32 row gather: n_rows x round_up(cols, 256) lanes.
+static int g4k2_f32_gather_geom(const float* src, int src_ld, int n_rows, int cols,
+                                const float* dst, int dst_ld, int dst_col0,
+                                size_t& g0, size_t& g1, int& block)
+{
+    block = 256;
+    g0 = g1 = 0;
+    if (!src || !dst) return -4;
+    if (n_rows < 0 || cols <= 0 || src_ld < cols || dst_col0 < 0 || dst_ld < dst_col0 + cols) return -4;
+    if (n_rows == 0) return 1;
+    g0 = (size_t)n_rows;
+    g1 = ((size_t)cols + (size_t)block - 1) / (size_t)block * (size_t)block;
+    return 0;
+}
+
+// Plain f32 row copy: dst[r * dst_ld + dst_col0 + c] = src[row * src_ld + c],
+// row = idx_or_null ? idx_or_null[r] : r (DEVICE int32 [n_rows]; the caller
+// guarantees every index is a valid source row). -4 on bad args.
+extern "C" LAIATH_API
+int laiath_gather_rows_f32_strided(const float* src, int src_ld, const int32_t* idx_or_null,
+                                   int n_rows, int cols, float* dst, int dst_ld, int dst_col0)
+{
+    size_t g0, g1;
+    int block;
+    const int grc = g4k2_f32_gather_geom(src, src_ld, n_rows, cols, dst, dst_ld, dst_col0, g0, g1, block);
+    if (grc != 0) return grc > 0 ? 0 : grc;
+    try {
+        auto& q = get_queue();
+        const size_t sld = (size_t)src_ld;
+        const size_t dld = (size_t)dst_ld;
+        const size_t col0 = (size_t)dst_col0;
+        const size_t ncols = (size_t)cols;
+        q.submit([&](sycl::handler& h) {
+            h.parallel_for(
+                sycl::nd_range<2>(sycl::range<2>(g0, g1), sycl::range<2>(1, (size_t)block)),
+                [=](sycl::nd_item<2> item) {
+                    const size_t r = item.get_global_id(0);
+                    const size_t c = item.get_global_id(1);
+                    if (c >= ncols) return;
+                    const size_t sr = idx_or_null ? (size_t)idx_or_null[r] : r;
+                    dst[r * dld + col0 + c] = src[sr * sld + c];
+                });
+        });
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] gather_rows_f32_strided error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] gather_rows_f32_strided error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] gather_rows_f32_strided unknown foreign exception\n");
+        return -3;
+    }
+}
+
+extern "C" LAIATH_API
+int64_t laiath_gather_rows_f32_strided_items(const float* src, int src_ld, const int32_t* idx_or_null,
+                                             int n_rows, int cols, float* dst, int dst_ld, int dst_col0)
+{
+    (void)idx_or_null;
+    size_t g0, g1;
+    int block;
+    const int grc = g4k2_f32_gather_geom(src, src_ld, n_rows, cols, dst, dst_ld, dst_col0, g0, g1, block);
+    if (grc != 0) return grc > 0 ? 0 : (int64_t)grc;
+    return (int64_t)(g0 * g1);
 }
 
 // Paged-KV gather → contiguous bf16 [n_kv, seq_k, head_dim] head-major layout.
@@ -4277,15 +4566,24 @@ int laiath_topk_rows_k16(
         uint64_t* sk_all = d_key;
         float*    sv_all = d_val;
         const int nn = n;
-        const int clen = (n + NCH - 1) / NCH;
+        // q4m_dec D (12-22): on a dGPU, m * 32 phase-1 WGs of 256 lanes overflow one wave once m >= 5 on B70 (128
+        // co-resident WGs = max_compute_units / 2): measured m=4 88 us -> m=5 156 us (2 waves). Shrink the chunk
+        // count so phase 1 stays one wave (fewer, longer chunks). The output is unchanged bit for bit: the top-16
+        // under the strict (value desc, index asc) order is unique for any chunking. iGPU keeps NCH = 32.
+        static const int wg_slots = [&] {
+            if (laiath_gpu_is_integrated() != 0) return 0;
+            return (int)q.get_device().get_info<sycl::info::device::max_compute_units>() / 2;
+        }();
+        const int nch = (wg_slots > 0 && m * NCH > wg_slots) ? std::max(1, wg_slots / m) : NCH;
+        const int clen = (n + nch - 1) / nch;
 
         q.submit([&](sycl::handler& h) {
             h.parallel_for<laiath_argmax_kernels::topk_rows_k16_phase1>(
-                sycl::nd_range<1>(static_cast<size_t>(m) * NCH * WG, WG),
+                sycl::nd_range<1>(static_cast<size_t>(m) * nch * WG, WG),
                 [=](sycl::nd_item<1> item) {
                     const int gwg = item.get_group(0);
-                    const int row = gwg / NCH;
-                    const int ch  = gwg % NCH;
+                    const int row = gwg / nch;
+                    const int ch  = gwg % nch;
                     const int tid = item.get_local_id(0);
                     const float* rl = logits + static_cast<size_t>(row) * nn;
                     const int c0 = ch * clen;
@@ -4333,11 +4631,11 @@ int laiath_topk_rows_k16(
 
         q.submit([&](sycl::handler& h) {
             h.parallel_for<laiath_argmax_kernels::topk_rows_k16_phase2>(
-                sycl::nd_range<1>(static_cast<size_t>(m) * NCH * K, NCH * K),
+                sycl::nd_range<1>(static_cast<size_t>(m) * nch * K, nch * K),
                 [=](sycl::nd_item<1> item) {
                     const int row = item.get_group(0);
                     const int tid = item.get_local_id(0);
-                    const size_t slot = static_cast<size_t>(row) * NCH * K + tid;
+                    const size_t slot = static_cast<size_t>(row) * nch * K + tid;
                     uint64_t key = sk_all[slot];
                     const float val = (key != 0) ? sv_all[slot] : 0.0f;
                     for (int j = 0; j < K; j++) {
@@ -5231,8 +5529,15 @@ int laiath_moe_fused_int4(
 //   expert_counts:  [n_experts] i32 (transient counter, reused as write_pos)
 //
 // Limitation: n_experts <= 256 (single-WG Hillis-Steele scan).
-extern "C" LAIATH_API
-int laiath_moe_bucket_topk(
+//
+// Global sizes of the five submits, shared by the launch and by
+// laiath_moe_bucket_topk_active_items (C-ITEMS): passes 1 and 4 cover
+// n_experts rounded up to 256, passes 2 and 5 cover M*K rounded up to 256,
+// pass 3 is one 256-lane work-group.
+static inline int moe_bucket_experts_grid(int n_experts) { return ((n_experts + 255) / 256) * 256; }
+static inline int moe_bucket_pairs_grid(int M, int K) { return (M * K + 255) / 256 * 256; }
+
+static int moe_bucket_topk_impl(
     const int*    topk_idx,
     const float*  topk_wgt,
     int*          flat_tokidx,
@@ -5241,20 +5546,21 @@ int laiath_moe_bucket_topk(
     float*        inv_wgt,
     int*          expert_offset,
     int*          expert_counts,
-    // Optional: when non-null, also write expert_indices_per_row[pos] = e
-    // (the expert assigned to gathered row `pos`). NULL skips this write.
-    // Used by Gemma 4's batched MoE which feeds expert_indices to the
-    // per-batch fused-gate-up-geglu kernel.
     int*          expert_indices_per_row,
+    int*          active_experts,
+    int*          active_count,
     int M, int K, int n_experts)
 {
     if (M <= 0 || K <= 0 || n_experts <= 0 || n_experts > 256) return -1;
     try {
         auto& q = get_queue();
+        // Uniform for the whole launch: the active-list scan (and its
+        // barriers) runs only when a caller asked for one of its outputs.
+        const bool want_active = (active_experts != nullptr) || (active_count != nullptr);
 
         // Pass 1: clear expert_counts.
         q.submit([&](sycl::handler& h) {
-            int total = ((n_experts + 255) / 256) * 256;
+            int total = moe_bucket_experts_grid(n_experts);
             h.parallel_for(sycl::nd_range<1>(total, 256),
                 [=](sycl::nd_item<1> it) {
                     int i = (int)it.get_global_id(0);
@@ -5264,8 +5570,7 @@ int laiath_moe_bucket_topk(
 
         // Pass 2: histogram via atomic_ref.
         {
-            int total = M * K;
-            int grid = (total + 255) / 256 * 256;
+            int grid = moe_bucket_pairs_grid(M, K);
             q.submit([&](sycl::handler& h) {
                 h.parallel_for(sycl::nd_range<1>(grid, 256),
                     [=](sycl::nd_item<1> it) {
@@ -5286,6 +5591,8 @@ int laiath_moe_bucket_topk(
         // Pass 3: single-WG exclusive scan over expert_counts → expert_offset.
         q.submit([&](sycl::handler& h) {
             sycl::local_accessor<int, 1> slm(256, h);
+            // Active-list scan buffer (1 int when the scan is off).
+            sycl::local_accessor<int, 1> slm_act(want_active ? 256 : 1, h);
             h.parallel_for(
                 sycl::nd_range<1>(256, 256),
                 [=](sycl::nd_item<1> it) {
@@ -5301,12 +5608,30 @@ int laiath_moe_bucket_topk(
                     }
                     if (tid == 0) expert_offset[0] = 0;
                     if (tid < n_experts) expert_offset[tid + 1] = slm[tid];
+                    if (want_active) {
+                        // Second Hillis-Steele scan, over the hit flags
+                        // (count > 0; 0 past n_experts): the inclusive sum at
+                        // a hit expert e is its 1-based slot, so the active
+                        // list comes out in ascending e; lane 255 holds the
+                        // number of hit experts.
+                        int f = (v > 0) ? 1 : 0;
+                        slm_act[tid] = f;
+                        it.barrier(sycl::access::fence_space::local_space);
+                        for (int off = 1; off < 256; off <<= 1) {
+                            int t = (tid >= off) ? slm_act[tid - off] : 0;
+                            it.barrier(sycl::access::fence_space::local_space);
+                            slm_act[tid] += t;
+                            it.barrier(sycl::access::fence_space::local_space);
+                        }
+                        if (f != 0 && active_experts != nullptr) active_experts[slm_act[tid] - 1] = tid;
+                        if (tid == 255 && active_count != nullptr) active_count[0] = slm_act[255];
+                    }
                 });
         });
 
         // Pass 4: reset write counters (reuse expert_counts).
         q.submit([&](sycl::handler& h) {
-            int total = ((n_experts + 255) / 256) * 256;
+            int total = moe_bucket_experts_grid(n_experts);
             h.parallel_for(sycl::nd_range<1>(total, 256),
                 [=](sycl::nd_item<1> it) {
                     int i = (int)it.get_global_id(0);
@@ -5316,8 +5641,7 @@ int laiath_moe_bucket_topk(
 
         // Pass 5: scatter.
         {
-            int total = M * K;
-            int grid = (total + 255) / 256 * 256;
+            int grid = moe_bucket_pairs_grid(M, K);
             q.submit([&](sycl::handler& h) {
                 h.parallel_for(sycl::nd_range<1>(grid, 256),
                     [=](sycl::nd_item<1> it) {
@@ -5357,4 +5681,63 @@ int laiath_moe_bucket_topk(
         std::fprintf(stderr, "[LAIATH] moe_bucket_topk unknown foreign exception\n");
         return -3;
     }
+}
+
+extern "C" LAIATH_API
+int laiath_moe_bucket_topk(
+    const int*    topk_idx,
+    const float*  topk_wgt,
+    int*          flat_tokidx,
+    float*        flat_wgt,
+    int*          inv_perm,
+    float*        inv_wgt,
+    int*          expert_offset,
+    int*          expert_counts,
+    // Optional: when non-null, also write expert_indices_per_row[pos] = e
+    // (the expert assigned to gathered row `pos`). NULL skips this write.
+    // Used by Gemma 4's batched MoE which feeds expert_indices to the
+    // per-batch fused-gate-up-geglu kernel.
+    int*          expert_indices_per_row,
+    int M, int K, int n_experts)
+{
+    return moe_bucket_topk_impl(topk_idx, topk_wgt, flat_tokidx, flat_wgt, inv_perm, inv_wgt,
+                                expert_offset, expert_counts, expert_indices_per_row,
+                                nullptr, nullptr, M, K, n_experts);
+}
+
+// laiath_moe_bucket_topk plus the device list of hit experts, for the Gemma 4
+// grouped MoE (slot s of the grouped kernels serves expert active_experts[s]
+// and exits when s >= active_count[0]).
+//   active_experts: [n_experts] i32, nullable; slots [0, active_count) get the
+//                   experts with count > 0 in ascending expert id.
+//   active_count:   [1] i32, nullable; number of experts with count > 0.
+// Rationale: this extends the existing single-work-group pass 3 (the counts
+// are already in SLM there) by two nullable outputs and a second scan over the
+// hit flags; it adds no launch (same five submits) and no host read. The old
+// entry forwards here with both null, so the prefill callers run the same
+// kernels with the same outputs.
+extern "C" LAIATH_API
+int laiath_moe_bucket_topk_active(
+    const int* topk_idx, const float* topk_wgt,
+    int* flat_tokidx, float* flat_wgt,
+    int* inv_perm, float* inv_wgt,
+    int* expert_offset, int* expert_counts,
+    int* expert_indices_per_row,
+    int* active_experts, int* active_count,
+    int M, int K, int n_experts)
+{
+    return moe_bucket_topk_impl(topk_idx, topk_wgt, flat_tokidx, flat_wgt, inv_perm, inv_wgt,
+                                expert_offset, expert_counts, expert_indices_per_row,
+                                active_experts, active_count, M, K, n_experts);
+}
+
+// Total global work-items of the five submits of laiath_moe_bucket_topk(_active)
+// (C-ITEMS): 2 x round256(n_experts) + 2 x round256(M*K) + 256; -1 on the
+// arguments the launch refuses.
+extern "C" LAIATH_API
+int64_t laiath_moe_bucket_topk_active_items(int M, int K, int n_experts)
+{
+    if (M <= 0 || K <= 0 || n_experts <= 0 || n_experts > 256) return -1;
+    return 2 * (int64_t)moe_bucket_experts_grid(n_experts)
+         + 2 * (int64_t)moe_bucket_pairs_grid(M, K) + 256;
 }

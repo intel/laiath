@@ -23,9 +23,11 @@
 
 use anyhow::{anyhow, Result};
 
-use laiath_kernels::gpu::{DeviceBuffer, GpuDevice};
+use laiath_kernels::gpu::{DeviceBuffer, DeviceView, GpuDevice};
 
+use super::super::forward::gemma4::rows::{g4_call_tag, g4_sess_pack, G4SessRow};
 use super::super::mtp_gemma4::{Gemma4MtpLayerKind, MtpHeadWeightsGemma4Soa};
+use super::super::utils::{G4BatchScope, RowInvariantMultiM};
 
 // ---------------------------------------------------------------------------
 // Side-channel into MAIN's paged K/V pool
@@ -179,6 +181,16 @@ impl MtpScratchBuffersGemma4 {
 // Batched-N scratch (Phase 3 — weight-amortized draft over N sessions)
 // ---------------------------------------------------------------------------
 
+/// Fewest rows a weight matvec of the batched draft launches with.
+/// `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` hands m == 1 to the seq=1
+/// kernel, whose K split and partial-sum order differ from the m >= 2 kernel at
+/// the draft's wide shapes (ncols 5632 and 8192), so a session drafted alone
+/// would not get the bits it gets beside other sessions (plan contract
+/// C-ROWINV). A one-session call therefore launches two rows; the second row
+/// is padding whose output is never read.
+#[cfg(feature = "sycl")]
+const BF16IN_M_MIN_ROWS: usize = 2;
+
 /// Working buffers for `batched_mtp_draft_step_gemma4_n_sessions`, sized for
 /// `n` sessions stacked row-major (`[n, dim]`). One instance is lazily built
 /// per `n` value and reused across draft rounds (allocation only on first use
@@ -186,7 +198,8 @@ impl MtpScratchBuffersGemma4 {
 /// (which stays the authoritative N=1 / verify-reference buffer set).
 ///
 /// All weight matvecs run through `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m`
-/// at `m = n`, so their inputs are bf16 (`*const u16`) and outputs f32.
+/// at `m = max(n, BF16IN_M_MIN_ROWS)`, so their inputs are bf16 (`*const u16`)
+/// and outputs f32.
 #[cfg(feature = "sycl")]
 pub struct MtpBatchedScratchGemma4 {
     /// Number of stacked sessions this buffer set is sized for.
@@ -220,14 +233,23 @@ pub struct MtpBatchedScratchGemma4 {
     /// Per-session positions `[n]` i32 (RoPE indexes positions[row]).
     pub positions: DeviceBuffer<i32>,
 
-    /// Host staging for the `[n, 2*backbone]` concat upload.
-    pub concat_host: Vec<f32>,
-    /// Host staging for one dequantized embedding row `[hidden]` (per session).
-    pub embed_host: Vec<f32>,
-    /// Host staging for one Q8_0 row of token_embd (= hidden/32*34 bytes).
-    pub embed_row_q8: Vec<u8>,
+    /// `[2n]` i32 of one draft step: token ids, then prev-hidden row indices.
+    pub ids_rows: DeviceBuffer<i32>,
+    /// Stacked host prev-hidden rows `[n, backbone]` (draft 0).
+    pub prev_hidden: DeviceBuffer<f32>,
+    /// Output of `mtp_post_projection_batched`, `[n, backbone]`.
+    pub post_proj: DeviceBuffer<f32>,
+    /// Rows of `scratch` that hold draft-0 hidden states (0: none).
+    d0_hidden_rows: usize,
+    /// Valid rows of `post_proj` (0: none).
+    post_proj_rows: usize,
+    /// Packed per-session SDP device arrays (layout of `g4_sess_pack`).
+    pub sess_words: DeviceBuffer<u64>,
 
-    /// SDP partials (per-session reuse — SDP runs one session at a time).
+    /// Host staging for the `prev_hidden` upload.
+    pub prev_host: Vec<f32>,
+
+    /// SDP partials of the N-session SDP (grow-only).
     pub sdp_part_out: DeviceBuffer<f32>,
     pub sdp_part_max: DeviceBuffer<f32>,
     pub sdp_part_lse: DeviceBuffer<f32>,
@@ -256,29 +278,37 @@ impl MtpBatchedScratchGemma4 {
         let sdp_part_scalar_n = c.n_heads * max_chunks;
         let concat_dim = 2 * c.backbone_hidden;
         let q_dim = c.n_heads * max_head_dim;
+        // Matvec inputs and outputs hold at least the launch rows of the
+        // weight matvecs (see `BF16IN_M_MIN_ROWS`).
+        let mm = n.max(BF16IN_M_MIN_ROWS);
 
         Ok(Self {
             n,
             concat_in: gpu.alloc::<f32>(n * concat_dim)?,
-            concat_in_bf16: gpu.alloc::<u16>(n * concat_dim)?,
-            hidden: gpu.alloc::<f32>(n * c.hidden)?,
+            concat_in_bf16: gpu.alloc::<u16>(mm * concat_dim)?,
+            hidden: gpu.alloc::<f32>(mm * c.hidden)?,
             scratch: gpu.alloc::<f32>(n * c.hidden)?,
-            scratch_bf16: gpu.alloc::<u16>(n * c.hidden)?,
-            q: gpu.alloc::<f32>(n * q_dim)?,
+            scratch_bf16: gpu.alloc::<u16>(mm * c.hidden)?,
+            q: gpu.alloc::<f32>(mm * q_dim)?,
             attn_out: gpu.alloc::<f32>(n * q_dim)?,
-            attn_out_bf16: gpu.alloc::<u16>(n * q_dim)?,
-            attn_out_proj: gpu.alloc::<f32>(n * c.hidden)?,
-            mlp_gate: gpu.alloc::<f32>(n * c.intermediate)?,
-            mlp_up: gpu.alloc::<f32>(n * c.intermediate)?,
+            attn_out_bf16: gpu.alloc::<u16>(mm * q_dim)?,
+            attn_out_proj: gpu.alloc::<f32>(mm * c.hidden)?,
+            mlp_gate: gpu.alloc::<f32>(mm * c.intermediate)?,
+            mlp_up: gpu.alloc::<f32>(mm * c.intermediate)?,
             mlp_act: gpu.alloc::<f32>(n * c.intermediate)?,
-            mlp_act_bf16: gpu.alloc::<u16>(n * c.intermediate)?,
-            mlp_down: gpu.alloc::<f32>(n * c.hidden)?,
-            logits: gpu.alloc::<f32>(n * c.vocab)?,
+            mlp_act_bf16: gpu.alloc::<u16>(mm * c.intermediate)?,
+            mlp_down: gpu.alloc::<f32>(mm * c.hidden)?,
+            logits: gpu.alloc::<f32>(mm * c.vocab)?,
             argmax_out: gpu.alloc::<i32>(n)?,
             positions: gpu.alloc::<i32>(n)?,
-            concat_host: vec![0.0f32; n * concat_dim],
-            embed_host: vec![0.0f32; c.hidden],
-            embed_row_q8: vec![0u8; (c.hidden / 32) * 34],
+            ids_rows: gpu.alloc::<i32>(2 * n)?,
+            prev_hidden: gpu.alloc::<f32>(n * c.backbone_hidden)?,
+            post_proj: gpu.alloc::<f32>(n * c.backbone_hidden)?,
+            d0_hidden_rows: 0,
+            post_proj_rows: 0,
+            // Two attention ranks (SWA, FA): 3 words per rank and 5 more per session.
+            sess_words: gpu.alloc::<u64>(11 * n)?,
+            prev_host: vec![0.0f32; n * c.backbone_hidden],
             sdp_part_out: gpu.alloc::<f32>(sdp_part_out_n)?,
             sdp_part_max: gpu.alloc::<f32>(sdp_part_scalar_n)?,
             sdp_part_lse: gpu.alloc::<f32>(sdp_part_scalar_n)?,
@@ -326,6 +356,9 @@ pub enum Gemma4MtpEmbedSource<'a> {
         dtype: u32,
         /// Backbone hidden width (= 2816 for Gemma 4 26B-A4B-it).
         hidden: usize,
+        /// Device `(scales, values)` of the same Q8_0 table (the target's
+        /// `output_soa`, tied head). Required by the batched draft.
+        device_soa: Option<(&'a DeviceView<u8>, &'a DeviceView<u8>)>,
     },
 }
 
@@ -536,7 +569,7 @@ pub fn mtp_draft_step_gemma4_soa_with_embed(
             for x in buf.embed_host.iter_mut() { *x *= scale; }
             buf.embed_host.clone()
         }
-        Gemma4MtpEmbedSource::MainEmbed { bytes, dtype, hidden } => {
+        Gemma4MtpEmbedSource::MainEmbed { bytes, dtype, hidden, .. } => {
             anyhow::ensure!(
                 hidden == bh,
                 "MainEmbed.hidden {} != backbone_hidden {}", hidden, bh,
@@ -1104,12 +1137,23 @@ pub fn mtp_post_projection_host(
 // Batched-N draft step (Phase 3 — weight-amortized over N sessions)
 // ---------------------------------------------------------------------------
 
+/// Where the `prev_hidden` half of one session's concat input comes from. All
+/// inputs of one batched call carry the same variant.
+#[cfg(feature = "sycl")]
+#[derive(Clone, Copy)]
+pub enum Gemma4DraftPrevHidden<'a> {
+    /// Host row of width `backbone_hidden` (draft 0).
+    Host(&'a [f32]),
+    /// Row of the scratch's post-projection buffer (chained draft).
+    PostProjection { row: usize },
+}
+
 /// Per-session inputs for one batched draft step. Mirrors the scalar args of
 /// `mtp_draft_step_gemma4_soa_with_embed` (one entry per stacked session).
 #[cfg(feature = "sycl")]
 pub struct Gemma4BatchedDraftInput<'a> {
-    /// Backbone-sized (`backbone_hidden`) prev hidden seeding this draft.
-    pub prev_hidden: &'a [f32],
+    /// Backbone-sized prev hidden seeding this draft.
+    pub prev_hidden: Gemma4DraftPrevHidden<'a>,
     /// Previous (committed / chained) token id for the embed lookup.
     pub prev_token_id: u32,
     /// Absolute draft position (RoPE position for this round).
@@ -1121,64 +1165,185 @@ pub struct Gemma4BatchedDraftInput<'a> {
     pub side_channel: &'a MtpMainKvSideChannel,
 }
 
-/// Run one MTP draft step over N sessions in a single weight-amortized pass.
+/// Map the scratch's draft-0 hidden rows `[n, hidden]` through
+/// `post_projection` into its post-projection buffer `[n, backbone]`, in one
+/// launch. The rows are those left by the last draft-0 call on `scratch`.
+#[cfg(feature = "sycl")]
+pub fn mtp_post_projection_batched(
+    mtp: &MtpHeadWeightsGemma4Soa,
+    _gpu: &GpuDevice,
+    scratch: &mut MtpBatchedScratchGemma4,
+    n: usize,
+) -> Result<()> {
+    anyhow::ensure!(
+        n >= 1 && n <= scratch.d0_hidden_rows,
+        "mtp_post_projection_batched: n={n}, scratch holds {} draft-0 rows", scratch.d0_hidden_rows,
+    );
+    let c = &mtp.config;
+    let _g4 = G4BatchScope::enter(true);
+    let _fwd = laiath_kernels::trace::FwdScope::new(&g4_call_tag("postproj", &[("b", n)]));
+    scratch.post_proj_rows = 0;
+    let (scales, values) = &mtp.post_projection_soa;
+    let rc = unsafe {
+        laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(
+            scales.as_ptr(), values.as_ptr(),
+            scratch.scratch.as_ptr(), scratch.post_proj.as_mut_ptr(),
+            c.backbone_hidden as i32, c.hidden as i32, n as i32,
+        )
+    };
+    if rc != 0 { return Err(anyhow!("batched post_projection rc={rc}")); }
+    scratch.post_proj_rows = n;
+    Ok(())
+}
+
+/// Run one MTP draft step over N sessions in one pass: every launch carries all
+/// sessions, with no per-session launch, copy or host embed.
 ///
 /// Numerically equivalent (up to bf16 rounding) to calling
-/// `mtp_draft_step_gemma4_soa_with_embed` once per session. Every Q8_0 weight
-/// matvec runs ONCE per stage at `m = n` rows via
-/// `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` (SOA + bf16 input), so the
-/// shared MTP-head weights load once instead of N times. The ONLY per-session
-/// GPU work is the cross-attention SDP (each session reads its own FROZEN main
-/// KV side-channel); embed lookup is a per-session host gather. RoPE batches via
-/// the per-session positions array.
+/// `mtp_draft_step_gemma4_soa_with_embed` once per session. The committed token
+/// is always the MAIN model's argmax, so drift here only moves the accept rate.
 ///
-/// DE-RISKING (plan.md "Task #6 KEY DE-RISKING"): the committed token is ALWAYS
-/// the MAIN model's argmax, never the draft — so bf16/SOA numerical drift in
-/// this path can only move the ACCEPT RATE (TPS), never emitted-token
-/// correctness. The f32-AOS single-session path stays authoritative for the
-/// N=1 / verify-equivalence reference.
+/// `inputs.len()` may be below `buf.n` (a chained draft over a subset reuses the
+/// draft-0 scratch and its post-projection buffer).
 ///
 /// Returns one `MtpDraftResultGemma4` per session, in input order. `hidden_state`
-/// is always populated (needed for K>=2 chaining via `mtp_post_projection_host`).
+/// is always populated.
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn batched_mtp_draft_step_gemma4_n_sessions(
     mtp: &MtpHeadWeightsGemma4Soa,
     inputs: &[Gemma4BatchedDraftInput<'_>],
     buf: &mut MtpBatchedScratchGemma4,
-    _gpu: &GpuDevice,
+    gpu: &GpuDevice,
     embed_source: Gemma4MtpEmbedSource<'_>,
 ) -> Result<Vec<MtpDraftResultGemma4>> {
+    use laiath_kernels::attention as sdp;
     use laiath_kernels::elementwise::{
         laiath_esimd_add, laiath_esimd_geglu, laiath_esimd_logit_softcap,
         laiath_esimd_mul_scalar, laiath_esimd_rms_norm, laiath_rope_neox,
-        laiath_rope_neox_proportional,
+        laiath_rope_neox_proportional, laiath_zero,
     };
     use laiath_kernels::elementwise_q4_0::{
         laiath_argmax_f32_m, laiath_esimd_f32_to_bf16_copy,
     };
     use laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m;
+    use laiath_kernels::dequant_q4_0::{
+        laiath_gather_rows_f32_strided, laiath_gather_rows_q8_0_soa_scaled_f32,
+    };
 
     let c = &mtp.config;
     let n = inputs.len();
-    anyhow::ensure!(n >= 1, "batched draft: n must be >= 1");
-    anyhow::ensure!(n == buf.n, "batched draft: scratch sized for {} != n={}", buf.n, n);
     anyhow::ensure!(
-        n <= 15,
-        "batched draft: n={} exceeds _soa_bf16in_m m<=15 cap", n,
+        (1..=64).contains(&n),
+        "batched draft: n={n} sessions, served range is 1..=64",
     );
+    anyhow::ensure!(n <= buf.n, "batched draft: scratch sized for {} < n={}", buf.n, n);
 
     let h_mtp = c.hidden;
     let bh = c.backbone_hidden;
     let eps = c.rms_eps;
     let concat_dim = 2 * bh;
+    let max_head_dim = c.head_dim_fa.max(c.head_dim_swa);
 
-    for inp in inputs {
+    let chained = matches!(inputs[0].prev_hidden, Gemma4DraftPrevHidden::PostProjection { .. });
+    let mut ids_rows = vec![0i32; 2 * n];
+    for (s, inp) in inputs.iter().enumerate() {
+        ids_rows[s] = inp.prev_token_id as i32;
+        ids_rows[n + s] = match inp.prev_hidden {
+            Gemma4DraftPrevHidden::Host(row) if !chained => {
+                anyhow::ensure!(
+                    row.len() == bh,
+                    "batched draft: prev_hidden len {} != backbone_hidden {}", row.len(), bh,
+                );
+                buf.prev_host[s * bh..(s + 1) * bh].copy_from_slice(row);
+                s as i32
+            }
+            Gemma4DraftPrevHidden::PostProjection { row } if chained => {
+                anyhow::ensure!(
+                    row < buf.post_proj_rows,
+                    "batched draft: post-projection row {row} of {}", buf.post_proj_rows,
+                );
+                row as i32
+            }
+            _ => return Err(anyhow!("batched draft: inputs mix prev_hidden sources")),
+        };
+    }
+
+    // Embedding table of the gather: (scales, values, row width, scale).
+    let (emb_scales, emb_values, emb_width, emb_scale) = match embed_source {
+        Gemma4MtpEmbedSource::MtpTied => {
+            let (s, v) = &mtp.token_embd_soa;
+            (s, v, h_mtp, (h_mtp as f32).sqrt())
+        }
+        Gemma4MtpEmbedSource::MainEmbed { dtype, hidden, device_soa, .. } => {
+            anyhow::ensure!(hidden == bh,
+                "MainEmbed.hidden {} != backbone_hidden {}", hidden, bh);
+            if let Some(why) = super::super::utils::g4_embed_refusal(dtype, false, device_soa.is_some()) {
+                return Err(anyhow!("batched draft: MainEmbed: {why} (dtype={dtype})"));
+            }
+            let (s, v) = device_soa.ok_or_else(|| anyhow!("batched draft: MainEmbed without device_soa"))?;
+            (s, v, bh, (bh as f32).sqrt())
+        }
+    };
+    let emb_vocab = emb_values.len() / emb_width;
+
+    // Session arrays of the N-session SDP: rank 0 = sliding window, rank 1 = full.
+    let page_size = inputs[0].side_channel.page_size;
+    let mut sessions = Vec::with_capacity(n);
+    for (s, inp) in inputs.iter().enumerate() {
+        let sc = inp.side_channel;
         anyhow::ensure!(
-            inp.prev_hidden.len() == bh,
-            "batched draft: prev_hidden len {} != backbone_hidden {}",
-            inp.prev_hidden.len(), bh,
+            sc.page_size == page_size && page_size > 0,
+            "batched draft: session {s} page_size {} != {page_size}", sc.page_size,
         );
+        let kv_len0 = inp.kv_seq_k.unwrap_or(inp.draft_pos + 1);
+        anyhow::ensure!(
+            kv_len0 >= 1 && kv_len0 <= inp.draft_pos + 1,
+            "batched draft: kv_seq_k {} must be in [1, draft_pos+1={}]", kv_len0, inp.draft_pos + 1,
+        );
+        sessions.push(G4SessRow {
+            pools: vec![
+                [sc.swa_k_pool as u64, sc.swa_v_pool as u64, sc.swa_block_table_dev as u64],
+                [sc.fa_k_pool as u64, sc.fa_v_pool as u64, sc.fa_block_table_dev as u64],
+            ],
+            pos0: inp.draft_pos,
+            kv_len0,
+            m_valid: 1,
+            skip_row0: false,
+            nblk: sc.blocks_per_session.max(0) as usize,
+        });
+    }
+    let packed = g4_sess_pack(&sessions, page_size as usize)?;
+    let layout = packed.layout;
+    let n_i32 = n as i32;
+    // Rows of every weight matvec launch (`BF16IN_M_MIN_ROWS`; the scratch
+    // holds them); rows >= n are padding.
+    let mm = n.max(BF16IN_M_MIN_ROWS) as i32;
+    let max_end = packed.max_end as i32;
+
+    let _g4 = G4BatchScope::enter(true);
+    let _row_invariant = RowInvariantMultiM::enter();
+    let step = usize::from(chained);
+    let _fwd = laiath_kernels::trace::FwdScope::new(&g4_call_tag("draft", &[("b", n), ("k", step)]));
+
+    buf.d0_hidden_rows = 0;
+    if !chained {
+        buf.post_proj_rows = 0;
+    }
+
+    // Grow the SDP partials before the first launch. Window 0 has the most
+    // chunk slots, so this size covers every layer.
+    let slots = sdp::laiath_esimd_gemma4_sdp_paged_nsess_part_slots(n_i32, 1, max_end, 0, c.n_heads as i32);
+    anyhow::ensure!(slots > 0, "batched draft: no SDP partial slots for n={n} max_end={max_end}");
+    let slots = slots as usize;
+    if buf.sdp_part_out.len() < slots * max_head_dim
+        || buf.sdp_part_max.len() < slots
+        || buf.sdp_part_lse.len() < slots
+    {
+        let cap = slots.next_multiple_of(1024);
+        buf.sdp_part_out = gpu.alloc::<f32>(cap * max_head_dim)?;
+        buf.sdp_part_max = gpu.alloc::<f32>(cap)?;
+        buf.sdp_part_lse = gpu.alloc::<f32>(cap)?;
     }
 
     // Helper: stage a `[n, ncols]` f32 slab into a bf16 slab (FF-2: the f32
@@ -1193,55 +1358,48 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
     };
 
     // -----------------------------------------------------------------
-    // 1. Per-session embed lookup (host gather) + assemble the stacked
-    //    concat input `[n, 2*backbone]` in `concat_host`.
-    //    Layout per row: [embed_padded(BH) || prev_hidden(BH)] (HF order).
+    // 1. Concat input `[n, 2*backbone]` on device, per row
+    //    [embed_padded(BH) || prev_hidden(BH)] (HF order).
     // -----------------------------------------------------------------
-    for (s, inp) in inputs.iter().enumerate() {
-        let embed_for_concat: Vec<f32> = match embed_source {
-            Gemma4MtpEmbedSource::MtpTied => {
-                let blocks_per_row = h_mtp / 32;
-                let bytes_per_row = blocks_per_row * 34;
-                debug_assert_eq!(buf.embed_row_q8.len(), bytes_per_row);
-                let src_ptr = unsafe {
-                    mtp.token_embd.as_ptr().add((inp.prev_token_id as usize) * bytes_per_row)
-                };
-                let rc = laiath_kernels::gpu::raw_memcpy_d2h(
-                    buf.embed_row_q8.as_mut_ptr(), src_ptr, bytes_per_row,
-                );
-                if rc != 0 {
-                    return Err(anyhow!("batched draft embed-row D->H failed (rc={rc})"));
-                }
-                dequant_q8_0_row_host(&buf.embed_row_q8, &mut buf.embed_host);
-                let scale = (h_mtp as f32).sqrt();
-                for x in buf.embed_host.iter_mut() { *x *= scale; }
-                buf.embed_host.clone()
-            }
-            Gemma4MtpEmbedSource::MainEmbed { bytes, dtype, hidden } => {
-                anyhow::ensure!(hidden == bh,
-                    "MainEmbed.hidden {} != backbone_hidden {}", hidden, bh);
-                let mut row = super::super::utils::embed_lookup(
-                    bytes, dtype, &[inp.prev_token_id], hidden,
-                )?;
-                let scale = (hidden as f32).sqrt();
-                for x in row.iter_mut() { *x *= scale; }
-                row
-            }
-        };
-        let row_w = embed_for_concat.len();
-        let base = s * concat_dim;
-        buf.concat_host[base..base + row_w].copy_from_slice(&embed_for_concat);
-        for x in buf.concat_host[base + row_w..base + bh].iter_mut() { *x = 0.0; }
-        buf.concat_host[base + bh..base + bh + inp.prev_hidden.len()]
-            .copy_from_slice(inp.prev_hidden);
-    }
-    buf.concat_in.copy_from_host(&buf.concat_host)
-        .map_err(|e| anyhow!("batched concat upload failed: {e:?}"))?;
-
-    // Per-session RoPE positions.
+    buf.ids_rows.copy_from_host(&ids_rows)
+        .map_err(|e| anyhow!("batched ids/rows upload failed: {e:?}"))?;
+    let ids_ptr = buf.ids_rows.as_ptr();
+    // SAFETY: `ids_rows` holds at least 2n elements.
+    let rows_ptr = unsafe { ids_ptr.add(n) };
+    let prev_src = if chained {
+        buf.post_proj.as_ptr()
+    } else {
+        buf.prev_hidden.copy_from_host(&buf.prev_host[..n * bh])
+            .map_err(|e| anyhow!("batched prev_hidden upload failed: {e:?}"))?;
+        buf.prev_hidden.as_ptr()
+    };
+    // Per-session RoPE positions and SDP arrays.
     let positions: Vec<i32> = inputs.iter().map(|i| i.draft_pos as i32).collect();
     buf.positions.copy_from_host(&positions)
         .map_err(|e| anyhow!("batched positions upload failed: {e:?}"))?;
+    buf.sess_words.copy_from_host(&packed.words)
+        .map_err(|e| anyhow!("batched session arrays upload failed: {e:?}"))?;
+
+    // A narrower embedding row leaves [emb_width, BH) of the first half zero.
+    if emb_width < bh {
+        let rc = unsafe { laiath_zero(buf.concat_in.as_mut_ptr(), (n * concat_dim) as i32) };
+        if rc != 0 { return Err(anyhow!("batched concat zero rc={rc}")); }
+    }
+    let rc = unsafe {
+        laiath_gather_rows_q8_0_soa_scaled_f32(
+            emb_scales.as_ptr(), emb_values.as_ptr(), ids_ptr,
+            n_i32, emb_width as i32, emb_vocab as i32,
+            emb_scale, buf.concat_in.as_mut_ptr(), concat_dim as i32, 0,
+        )
+    };
+    if rc != 0 { return Err(anyhow!("batched embed gather rc={rc}")); }
+    let rc = unsafe {
+        laiath_gather_rows_f32_strided(
+            prev_src, bh as i32, rows_ptr, n_i32, bh as i32,
+            buf.concat_in.as_mut_ptr(), concat_dim as i32, bh as i32,
+        )
+    };
+    if rc != 0 { return Err(anyhow!("batched prev_hidden gather rc={rc}")); }
 
     // -----------------------------------------------------------------
     // 2. pre_projection: [n, 2*backbone] -> [n, hidden], m=n.
@@ -1252,7 +1410,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
         laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
             pp_scales.as_ptr(), pp_values.as_ptr(),
             buf.concat_in_bf16.as_ptr(), buf.hidden.as_mut_ptr(),
-            h_mtp as i32, concat_dim as i32, n as i32,
+            h_mtp as i32, concat_dim as i32, mm,
         )
     };
     if rc != 0 { return Err(anyhow!("batched pre_projection rc={rc}")); }
@@ -1281,7 +1439,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
             laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
                 q_scales.as_ptr(), q_values.as_ptr(),
                 buf.scratch_bf16.as_ptr(), buf.q.as_mut_ptr(),
-                q_dim as i32, h_mtp as i32, n as i32,
+                q_dim as i32, h_mtp as i32, mm,
             )
         };
         if rc != 0 { return Err(anyhow!("batched L{li} Q proj rc={rc}")); }
@@ -1324,50 +1482,37 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
         };
         if rc != 0 { return Err(anyhow!("batched L{li} RoPE rc={rc}")); }
 
-        // (f) SDP cross-attention — PER SESSION (each reads its own main-KV
-        //     side-channel / block-table / seq_k). Writes into row s's slice
-        //     of attn_out. Serialized through the in-order queue, so the
-        //     shared SDP partials are safe to reuse across the loop.
-        for (s, inp) in inputs.iter().enumerate() {
-            let seq_k_eff = inp.kv_seq_k.unwrap_or(inp.draft_pos + 1);
-            debug_assert!(
-                seq_k_eff >= 1 && seq_k_eff <= inp.draft_pos + 1,
-                "kv_seq_k {} must be in [1, draft_pos+1={}]",
-                seq_k_eff, inp.draft_pos + 1,
-            );
-            let pos_start_eff = seq_k_eff - 1;
-            let paged = inp.side_channel;
-            let (k_pool, v_pool, bt, fa_rank, window_len) = match layer.kind {
-                Gemma4MtpLayerKind::SlidingWindow => (
-                    paged.swa_k_pool, paged.swa_v_pool,
-                    paged.swa_block_table_dev, paged.swa_fa_rank,
-                    c.sliding_window as i32,
-                ),
-                Gemma4MtpLayerKind::FullAttention => (
-                    paged.fa_k_pool, paged.fa_v_pool,
-                    paged.fa_block_table_dev, paged.fa_fa_rank,
-                    0i32,
-                ),
-            };
-            let q_off = s * q_dim;
-            super::super::layers::attention::fa_decode_sdp_with_paging(
-                unsafe { buf.q.as_ptr().add(q_off) },
-                std::ptr::null(), std::ptr::null(),
-                std::ptr::null(), std::ptr::null(),
-                unsafe { buf.attn_out.as_mut_ptr().add(q_off) },
-                buf.sdp_part_out.as_mut_ptr(),
-                buf.sdp_part_max.as_mut_ptr(),
+        // (f) SDP cross-attention, all sessions in one phase-1 and one merge
+        //     launch (read only: the draft writes no K/V).
+        let (rank, window) = match layer.kind {
+            Gemma4MtpLayerKind::SlidingWindow => (0usize, c.sliding_window as i32),
+            Gemma4MtpLayerKind::FullAttention => (1usize, 0i32),
+        };
+        // SAFETY: every `G4SessLayout` offset lies inside the `words()` uploaded.
+        let arr = |offset: usize| unsafe { buf.sess_words.as_ptr().add(offset) };
+        let (k_pools, v_pools, tables) =
+            (arr(layout.k_pool(rank)), arr(layout.v_pool(rank)), arr(layout.bt(rank)));
+        let (kv_len0, m_valid, nblk) =
+            (arr(layout.kv_len0()), arr(layout.m_valid()), arr(layout.nblk()));
+        let rc = unsafe {
+            sdp::laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+                buf.q.as_ptr(),
+                buf.sdp_part_out.as_mut_ptr(), buf.sdp_part_max.as_mut_ptr(),
                 buf.sdp_part_lse.as_mut_ptr(),
-                /* kv_is_bf16 */ true,
-                /* seq_q */ 1,
-                /* seq_k */ seq_k_eff,
-                c.n_heads, n_kv, head_dim,
-                /* scale */ 1.0f32,
-                /* pos_start */ pos_start_eff,
-                k_pool, v_pool, bt,
-                paged.page_size, fa_rank, window_len,
-            )?;
-        }
+                k_pools, v_pools, tables, kv_len0, m_valid, nblk,
+                n_i32, 1, max_end, page_size, window,
+                c.n_heads as i32, n_kv as i32, head_dim as i32, 1.0,
+            )
+        };
+        if rc != 0 { return Err(anyhow!("batched L{li} SDP rc={rc}")); }
+        let rc = unsafe {
+            sdp::laiath_esimd_gemma4_sdp_paged_nsess_merge(
+                buf.sdp_part_out.as_ptr(), buf.sdp_part_max.as_ptr(), buf.sdp_part_lse.as_ptr(),
+                buf.attn_out.as_mut_ptr(), kv_len0, m_valid,
+                n_i32, 1, max_end, window, c.n_heads as i32, head_dim as i32,
+            )
+        };
+        if rc != 0 { return Err(anyhow!("batched L{li} SDP merge rc={rc}")); }
 
         // (g) O-projection: attn_out -> attn_out_proj [n, hidden], m=n.
         stage_bf16(&buf.attn_out, &buf.attn_out_bf16, q_dim)?;
@@ -1376,7 +1521,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
             laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
                 o_scales.as_ptr(), o_values.as_ptr(),
                 buf.attn_out_bf16.as_ptr(), buf.attn_out_proj.as_mut_ptr(),
-                h_mtp as i32, q_dim as i32, n as i32,
+                h_mtp as i32, q_dim as i32, mm,
             )
         };
         if rc != 0 { return Err(anyhow!("batched L{li} O proj rc={rc}")); }
@@ -1415,7 +1560,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
             laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
                 g_scales.as_ptr(), g_values.as_ptr(),
                 buf.scratch_bf16.as_ptr(), buf.mlp_gate.as_mut_ptr(),
-                c.intermediate as i32, h_mtp as i32, n as i32,
+                c.intermediate as i32, h_mtp as i32, mm,
             )
         };
         if rc != 0 { return Err(anyhow!("batched L{li} ffn_gate rc={rc}")); }
@@ -1424,7 +1569,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
             laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
                 u_scales.as_ptr(), u_values.as_ptr(),
                 buf.scratch_bf16.as_ptr(), buf.mlp_up.as_mut_ptr(),
-                c.intermediate as i32, h_mtp as i32, n as i32,
+                c.intermediate as i32, h_mtp as i32, mm,
             )
         };
         if rc != 0 { return Err(anyhow!("batched L{li} ffn_up rc={rc}")); }
@@ -1446,7 +1591,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
             laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
                 d_scales.as_ptr(), d_values.as_ptr(),
                 buf.mlp_act_bf16.as_ptr(), buf.mlp_down.as_mut_ptr(),
-                h_mtp as i32, c.intermediate as i32, n as i32,
+                h_mtp as i32, c.intermediate as i32, mm,
             )
         };
         if rc != 0 { return Err(anyhow!("batched L{li} ffn_down rc={rc}")); }
@@ -1497,7 +1642,7 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
         laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
             te_scales.as_ptr(), te_values.as_ptr(),
             buf.scratch_bf16.as_ptr(), buf.logits.as_mut_ptr(),
-            c.vocab as i32, h_mtp as i32, n as i32,
+            c.vocab as i32, h_mtp as i32, mm,
         )
     };
     if rc != 0 { return Err(anyhow!("batched lm_head rc={rc}")); }
@@ -1530,6 +1675,10 @@ pub fn batched_mtp_draft_step_gemma4_n_sessions(
     let mut hidden_host = vec![0.0f32; n * h_mtp];
     buf.scratch.copy_to_host(&mut hidden_host)
         .map_err(|e| anyhow!("batched output_norm D->H failed: {e:?}"))?;
+
+    if !chained {
+        buf.d0_hidden_rows = n;
+    }
 
     let mut out = Vec::with_capacity(n);
     for s in 0..n {

@@ -52,6 +52,9 @@ round for starting an op (here 2–3 ms per 4K); below it, write the estimate do
 
 ## 5. Reuse first, then KO
 
+Check the prefill mandatory items first (`laiath-optimization-mandatory-items.md`, PF-1..PF-8, and SD-6 when the
+model runs speculative decode): each one is a symptom + remedy ladder with its typical G and measured gain.
+
 Run the reuse levels G0–G7 of `laiath-kernel-reuse-levels.md` per op (`kernel-perf-optimization`
 Step 0b), with the re-visit each perf round. Ops that go to KO carry a contract with the real m,
 real weights, formats and op family; KO's index routes them

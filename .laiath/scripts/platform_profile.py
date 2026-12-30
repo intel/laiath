@@ -17,7 +17,18 @@ target). Any other os exits 2 `unsupported-os-op`.
 
 Exit: 0 ok; 1 untrusted / fingerprint mismatch / confirm refused; 2 environment error;
 3 probe output parse failure. --input-dir replays recorded probe output (no exes, no lock,
-no sampler): bw_probe.txt, xmx_probe_runs.txt, checker_log.txt, smbios.json (memory, driver, device).
+no sampler): bw_probe.txt, xmx_probe_runs.txt, checker_log.txt, smbios.json (memory, driver, device), and when
+present xmx_formats.txt / probe_override.json (a probe-override measure).
+
+Probe overrides (linux): a device whose default probes do not reach its peaks (e.g. a part that needs paired DPAS,
+or whose copy probe is not its read ceiling) is listed in the internal overlay
+.laiath/scripts/platform_probe_overrides.json (or --probe-overrides FILE): {"overrides": [{"id",
+"pci_device_ids", "lock_mhz", "build_flags", "bw": {"src", "args"}, "xmx": {"src", "args", "case"},
+"formats": {name: [args...]}, "int8_peak_x"}]}. When the fingerprint pci id matches, those probes are staged, built
+and run instead (their best `RESULT` line is the run value), each extra format (int8, fp8, fp4, xve_fp16, ...) is
+measured once after the XMX runs (xmx.formats_tflops; int8 also as xmx.int8_sustained_tflops), the default lock is
+lock_mhz clamped to RP0, and int8_peak_x (int8 / bf16 when no int8 is measured) is recorded for roofline_basis.py.
+Absent overlay (open-source tree): the default probes, unchanged.
 """
 from __future__ import annotations
 
@@ -56,6 +67,7 @@ CARD_HELP = "linux: drm card N (needed when several cards have freq0)"
 HEADLESS_CONFIRMER = "headless-auto"
 
 SCHEMA_ID = "laiath.platform-profile/v1"
+OVERRIDES_REL = ".laiath/scripts/platform_probe_overrides.json"  # optional local overlay file
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_PLATFORMS_DIR = REPO / ".laiath" / "platforms"
 
@@ -77,6 +89,43 @@ def parse_bw(text: str) -> dict:
 
 def parse_xmx(text: str) -> list[float]:
     return _floats("XMX_PROBE_TFLOPS", text)
+
+
+_RESULT = re.compile(r"^RESULT\s+(\S+).*?([0-9]+(?:\.[0-9]+)?)\s+(?:TFLOPS|TOPS|GB/s)\s*$", re.M)
+
+
+def parse_result_max(text: str, case=None):
+    """Best value of the `RESULT <name> ... <v> TFLOPS|GB/s` lines (override probes), only `case` when given; None if none."""
+    vals = [float(v) for n, v in _RESULT.findall(text or "") if case is None or n == case]
+    return max(vals) if vals else None
+
+
+def load_probe_overrides(path=None) -> tuple:
+    """-> (overrides list, source path or None). Default: the internal overlay; absent -> ([], None)."""
+    p = Path(path) if path else REPO / "embargo" / OVERRIDES_REL
+    if not p.is_file():
+        if path:
+            raise EnvError("probe overrides file not found: %s" % p)
+        return [], None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        ovs = list(data["overrides"])
+        for o in ovs:
+            o["pci_device_ids"] = [str(x).lower().replace("0x", "") for x in o["pci_device_ids"]]
+            for k in ("bw", "xmx"):
+                if not o[k].get("src", "").endswith(".cpp"):
+                    raise ValueError("%s.src must be a .cpp under the kernel_optimizer tools" % k)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise EnvError("probe overrides unreadable: %s: %s" % (p, e))
+    return ovs, p
+
+
+def probe_override_for(pci_id, overrides):
+    """The override whose pci_device_ids holds the device part of `pci_id` ("8086:xxxx"), else None."""
+    if not pci_id:
+        return None
+    dev = str(pci_id).lower().split(":")[-1].replace("0x", "").strip()
+    return next((o for o in overrides if dev in o["pci_device_ids"]), None)
 
 
 def parse_samples(text: str) -> dict:
@@ -332,21 +381,22 @@ def query_device(a, tgt, os_name=None):
 STAGE_FILES = ("lock_freq.sh", "bw_probe/bw_probe.cpp", "bw_probe/build.sh", "xmx_probe/xmx_probe.cpp", "xmx_probe/build.sh")
 
 
-def stage_tools(tgt, scratch) -> str:
-    """Push exactly STAGE_FILES from REPO/TOOLS_REL into <scratch> on the target (posix paths); -> scratch."""
+def stage_tools(tgt, scratch, files=None) -> str:
+    """Push exactly `files` (default STAGE_FILES) from REPO/TOOLS_REL into <scratch> on the target (posix paths)."""
+    files = STAGE_FILES if files is None else files
     scratch = str(scratch).replace("\\", "/").rstrip("/")
     src_root = "%s/%s" % (REPO.as_posix(), TOOLS_REL)
-    for rel in STAGE_FILES:
+    for rel in files:
         if not Path("%s/%s" % (src_root, rel)).is_file():
             raise EnvError("kernel_optimizer tools missing: %s "
                            "(restore skills/optimization/kernel_optimizer from git)" % rel)
-    dirs = sorted({scratch} | {"%s/%s" % (scratch, rel.rsplit("/", 1)[0]) for rel in STAGE_FILES if "/" in rel})
+    dirs = sorted({scratch} | {"%s/%s" % (scratch, rel.rsplit("/", 1)[0]) for rel in files if "/" in rel})
     rc, _, err = tgt.run(["mkdir", "-p", *dirs], timeout=60)
     if rc != 0:
         raise EnvError("could not create %s on the target (rc=%s): %s" % (scratch, rc, (err or "").strip()[-200:]))
-    for rel in STAGE_FILES:
+    for rel in files:
         tgt.put("%s/%s" % (src_root, rel), "%s/%s" % (scratch, rel))
-    shs = ["%s/%s" % (scratch, rel) for rel in STAGE_FILES if rel.endswith(".sh")]
+    shs = ["%s/%s" % (scratch, rel) for rel in files if rel.endswith(".sh")]
     rc, _, err = tgt.run(["sed", "-i", "s/\\r$//", *shs], timeout=60)
     if rc != 0:
         raise EnvError("CR strip of the staged .sh failed (rc=%s): %s" % (rc, (err or "").strip()[-200:]))
@@ -371,6 +421,19 @@ def build_probe(tgt, name, aot_device=None) -> dict:
     if rc != 0:
         raise EnvError("%s build failed (rc=%s): %s" % (name, rc, ((err or "") + (out or "")).strip()[-300:]))
     return {"mode": "jit", "device": None, "icpx": icpx}
+
+
+def build_override_probe(tgt, src_rel, flags) -> tuple:
+    """Build <tools>/<src_rel> -> <same dir>/<stem>.exe with icpx + the override's build flags. -> (exe, build info)."""
+    tools = tgt.tmp("tools")
+    src = "%s/%s" % (tools, src_rel)
+    exe = src[:-len(".cpp")] + ".exe"
+    rc, out, err = tgt.run(["icpx", "--version"], timeout=60)
+    icpx = (out or "").strip().splitlines()[0] if rc == 0 and (out or "").strip() else None
+    rc, out, err = tgt.run(["icpx", src, "-o", exe, *flags], timeout=1800)
+    if rc != 0:
+        raise EnvError("%s build failed (rc=%s): %s" % (src_rel, rc, ((err or "") + (out or "")).strip()[-300:]))
+    return exe, {"mode": "override", "flags": list(flags), "icpx": icpx}
 
 
 # ---------- measure ----------
@@ -416,20 +479,34 @@ def _live_linux(a, tgt, runs, entry, smbios, driver, fp) -> dict:
     freq0 = pl.find_freq_dir(tgt, getattr(a, "card", None))
     card = int(re.search(r"/card(\d+)/", freq0).group(1))
     fr = pl.read_freq(tgt, freq0)
-    lock_mhz = pl.pick_lock_mhz(a.lock_mhz, fr["rp0"], fr["rpe"])
+    ovs, ov_src = load_probe_overrides(getattr(a, "probe_overrides", None))
+    ov = probe_override_for(fp.get("pci_id"), ovs)
+    if ov is not None and a.lock_mhz is None and ov.get("lock_mhz"):
+        lock_mhz = pl.pick_lock_mhz(None, fr["rp0"], fr["rpe"], default=min(int(ov["lock_mhz"]), fr["rp0"]))
+    else:
+        lock_mhz = pl.pick_lock_mhz(a.lock_mhz, fr["rp0"], fr["rpe"])
     if a.lock_clock and (fr["min"], fr["max"]) != (fr["rpe"], fr["rp0"]):
         raise EnvError("clock not at default range (%d, %d); expected (%d, %d)"
                        % (fr["min"], fr["max"], fr["rpe"], fr["rp0"]))
     tools = tgt.tmp("tools")
     _phase("stage")
-    stage_tools(tgt, tools)
-    aot = getattr(a, "aot_device", None) or pl.aot_device_from_arch(pl.parse_arch(sycl))
-    _phase("build-start")
-    exes, probes = {}, {}
-    for n in ("bw_probe", "xmx_probe"):
-        build = build_probe(tgt, n, aot)
-        exes[n] = "%s/%s/%s.exe" % (tools, n, n)
-        probes[n] = {"path": "%s/%s/%s.exe" % (TOOLS_REL, n, n), "sha256": tgt.sha256(exes[n]), "build": build}
+    exes, probes, args_of = {}, {}, {"bw_probe": [], "xmx_probe": []}
+    if ov is None:
+        stage_tools(tgt, tools)
+        aot = getattr(a, "aot_device", None) or pl.aot_device_from_arch(pl.parse_arch(sycl))
+        _phase("build-start")
+        for n in ("bw_probe", "xmx_probe"):
+            build = build_probe(tgt, n, aot)
+            exes[n] = "%s/%s/%s.exe" % (tools, n, n)
+            probes[n] = {"path": "%s/%s/%s.exe" % (TOOLS_REL, n, n), "sha256": tgt.sha256(exes[n]), "build": build}
+    else:
+        stage_tools(tgt, tools, ("lock_freq.sh", ov["bw"]["src"], ov["xmx"]["src"]))
+        _phase("build-start")
+        for n, k in (("bw_probe", "bw"), ("xmx_probe", "xmx")):
+            exes[n], build = build_override_probe(tgt, ov[k]["src"], ov.get("build_flags") or ["-fsycl", "-O2"])
+            args_of[n] = [str(x) for x in ov[k].get("args", [])]
+            probes[n] = {"path": "%s/%s" % (TOOLS_REL, ov[k]["src"][:-len(".cpp")] + ".exe"), "args": args_of[n],
+                         "sha256": tgt.sha256(exes[n]), "build": build}
     _phase("build-done")
     script, log, stop = tgt.tmp("sampler.sh"), tgt.tmp("checker.log"), tgt.tmp("checker.stop")
     tgt.write_text(script, pl.SAMPLER_SH)
@@ -437,9 +514,23 @@ def _live_linux(a, tgt, runs, entry, smbios, driver, fp) -> dict:
     raw = {"bw_probe": [], "xmx_probe": []}
     vals = {"bw_probe": [], "xmx_probe": []}
 
+    formats = {}
+    if ov is not None:  # override probes print RESULT lines; the run value is the best one, kept in the replay format
+        canon = {"bw_probe": "BW_PROBE_SUSTAINED_GBPS", "xmx_probe": "XMX_PROBE_TFLOPS"}
+        case = {"bw_probe": None, "xmx_probe": ov["xmx"].get("case")}
+
+        def _canon(name, out):
+            v = parse_result_max(out, case[name])
+            return out if v is None else out + "\n%s=%.3f\n" % (canon[name], v)
+    else:
+        def _canon(name, out):
+            return out
+
     def run_probe(name, parse, miss):
         for i in range(runs + 1):  # run 0 is the discarded warm-up
-            rc, out, err = tgt.run(pl.LINUX_ENV + [exes[name]], cwd=posixpath.dirname(exes[name]), timeout=600)
+            rc, out, err = tgt.run(pl.LINUX_ENV + [exes[name]] + args_of[name], cwd=posixpath.dirname(exes[name]),
+                                   timeout=600)
+            out = _canon(name, out) if rc == 0 else out
             if rc != 0:
                 raise EnvError("%s exited %d: %s" % (name, rc, (err or "").strip()[-200:]))
             for dn in re.findall(r"^\s*Device:\s*(.*?)\s*$", out, re.M):
@@ -481,6 +572,15 @@ def _live_linux(a, tgt, runs, entry, smbios, driver, fp) -> dict:
         xmx_start = _sample_count(log, tgt)  # clock stats cover the XMX phase (its warm-up run included)
         run_probe("xmx_probe", parse_xmx, "xmx_probe: XMX_PROBE_TFLOPS missing")
         xmx_end = _sample_count(log, tgt)
+        if ov is not None and ov.get("formats"):
+            _phase("formats")
+            for fmt, fargs in ov["formats"].items():  # one run each, GPU already warm from the XMX runs
+                rc, out, err = tgt.run(pl.LINUX_ENV + [exes["xmx_probe"]] + [str(x) for x in fargs],
+                                       cwd=posixpath.dirname(exes["xmx_probe"]), timeout=600)
+                v = parse_result_max(out) if rc == 0 else None
+                if v is None:
+                    raise ProbeParseError("xmx_probe format %s: no RESULT line (rc=%s)" % (fmt, rc))
+                formats[fmt] = v
     finally:
         try:
             try:
@@ -514,10 +614,19 @@ def _live_linux(a, tgt, runs, entry, smbios, driver, fp) -> dict:
         lock = {"applied": True, "min_mhz": lock_mhz, "max_mhz": lock_mhz, "original_range": list(cl.original_range),
                 "restored_range": list(cl.restored_range) if cl.restored_range else None,
                 "restore_ok": cl.restore_ok, "sysfs": freq0, "held_at_end": bool(held)}
+    ov_rec = None
+    if ov is not None:
+        ov_rec = {"id": ov.get("id"), "source": str(ov_src.relative_to(REPO)).replace("\\", "/") if ov_src and
+                  str(ov_src).startswith(str(REPO)) else str(ov_src), "int8_peak_x": ov.get("int8_peak_x")}
     if a.raw_dir:
         _write_raw(a.raw_dir, tgt, raw, log_text, entry, smbios, driver, sycl, fr, card)
+        if ov_rec is not None:
+            (Path(a.raw_dir) / "xmx_formats.txt").write_text(
+                "".join("XMX_FORMAT_%s=%.3f\n" % kv for kv in formats.items()), encoding="utf-8")
+            (Path(a.raw_dir) / "probe_override.json").write_text(json.dumps(ov_rec, indent=2), encoding="utf-8")
     return {"bw_runs": vals["bw_probe"], "xmx_runs": vals["xmx_probe"], "probes": probes, "lock": lock, "clock": clock,
-            "restore_failed": cl is not None and not cl.restore_ok, "lock_lost": cl is not None and held is False}
+            "restore_failed": cl is not None and not cl.restore_ok, "lock_lost": cl is not None and held is False,
+            "formats": formats, "override": ov_rec}
 
 
 def _write_raw(raw_dir, tgt, raw, log_text, entry, smbios, driver, sycl, fr, card):
@@ -579,6 +688,7 @@ def _measure(a, tgt, os_name) -> int:
     replay = bool(a.input_dir)
     restore_failed = lock_lost = False
     xmx_start = xmx_end = None  # sample-index window of the XMX phase (live only)
+    formats, ov_rec = {}, None
 
     if replay:
         d = Path(a.input_dir)
@@ -591,11 +701,17 @@ def _measure(a, tgt, os_name) -> int:
         if not xmx_runs:
             raise ProbeParseError("xmx_probe: XMX_PROBE_TFLOPS missing")
         clock.update(parse_samples((d / "checker_log.txt").read_text(encoding="utf-8")))
+        if (d / "xmx_formats.txt").is_file():
+            formats = {m.group(1): float(m.group(2)) for m in re.finditer(
+                r"^XMX_FORMAT_(\S+?)=([0-9.]+)\s*$", (d / "xmx_formats.txt").read_text(encoding="utf-8"), re.M)}
+        if (d / "probe_override.json").is_file():
+            ov_rec = json.loads((d / "probe_override.json").read_text(encoding="utf-8"))
     elif os_name == "linux":
         r = _live_linux(a, tgt, runs, entry, smbios, driver, fp)
         bw_runs, xmx_runs, probes, lock = r["bw_runs"], r["xmx_runs"], r["probes"], r["lock"]
         clock.update(r["clock"])
         restore_failed, lock_lost = r["restore_failed"], r["lock_lost"]
+        formats, ov_rec = r.get("formats") or {}, r.get("override")
     else:
         tools = REPO / TOOLS_REL
         bw_exe, xmx_exe = tools / "bw_probe" / "bw_probe.exe", tools / "xmx_probe" / "xmx_probe.exe"
@@ -674,11 +790,18 @@ def _measure(a, tgt, os_name) -> int:
                 "first_run_note": "run 1 after the bandwidth phase (GPU already warm); not a cold-start peak",
                 "sustained_tflops": statistics.median(last), "sustained_spread": spread(last)},
         "clock": {k: clock.get(k) for k in ("samples", "min_mhz", "median_mhz", "max_mhz", "checker_result")},
+        "probe_override": ov_rec,
         "clock_note": "clock stats cover the XMX phase only; checker_result is informational and does not affect trusted",
         "target": {"os": os_name, "exec_target": tgt.spec()},
         "lock": lock, "probes": probes, "trusted": trusted, "reasons": reasons,
         "confirmed_by": None, "confirmed_at": None,
     }
+    if formats:
+        profile["xmx"]["formats_tflops"] = formats
+        if formats.get("int8"):
+            profile["xmx"]["int8_sustained_tflops"] = formats["int8"]
+    if ov_rec and ov_rec.get("int8_peak_x"):
+        profile["xmx"]["int8_peak_x"] = float(ov_rec["int8_peak_x"])
     _phase("write")
     pdir = Path(a.platforms_dir)
     pdir.mkdir(parents=True, exist_ok=True)
@@ -766,6 +889,8 @@ def main(argv=None, runner=None) -> int:
     m.add_argument("--watchdog-s", type=int, default=1200,
                    help="linux: seconds before the remote watchdog restores the clock range")
     m.add_argument("--raw-dir", help="linux: write the raw probe outputs here in the --input-dir replay format")
+    m.add_argument("--probe-overrides", help="linux: probe-override JSON (default: the internal overlay "
+                                             "%s when present)" % OVERRIDES_REL)
     m.add_argument("--runs", type=int, default=N_RUNS)
     m.add_argument("--sysman")
     common(m)

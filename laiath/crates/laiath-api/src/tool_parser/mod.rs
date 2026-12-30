@@ -29,9 +29,11 @@ pub mod gemma4;
 pub mod invoke_tool_json;
 pub mod minicpm5_xml;
 pub mod qwen_xml;
+pub mod recipient_header;
 pub use gemma4::Gemma4ToolCallParser;
 pub use invoke_tool_json::InvokeToolJsonParser;
 pub use minicpm5_xml::MiniCpm5XmlToolCallParser;
+pub use recipient_header::RecipientHeaderParser;
 pub use qwen_xml::{build_tool_schemas, FeedOutput, QwenXmlToolCallParser, StreamingFeedOutput};
 
 /// New OpenAI tool-call id: `call_` + a random v4 UUID (32 hex chars).
@@ -57,9 +59,9 @@ pub struct FinishOutput {
 }
 
 /// True when the arch's tool calls use the Qwen `<tool_call>` XML envelope
-/// (and its grammar-constrained `tool_choice` extras); false for gemma4 and inkling2_loop.
+/// (and its grammar-constrained `tool_choice` extras); false for gemma4, inkling2_loop and muse-glimmer.
 pub fn uses_qwen_envelope(arch: &str) -> bool {
-    !matches!(arch, "gemma4" | "inkling2_loop")
+    !matches!(arch, "gemma4" | "inkling2_loop" | "muse-glimmer")
 }
 
 /// Parsed tool call from model output

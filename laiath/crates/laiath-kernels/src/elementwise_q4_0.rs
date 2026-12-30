@@ -54,6 +54,16 @@ mod raw {
         /// any `ncols > 0` / `nrows >= 1`; fixes the decode `nrows=1` single-thread
         /// reduction anti-pattern.
         pub fn laiath_esimd_rms_norm_mt(x: *const f32, weight: *const f32, dst: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32;
+        /// Muse-Glimmer decode RMSNorm (f32 in/out), only `nrows == 1`, `ncols == 6656` with `x`,
+        /// `weight` and `dst` 16-byte aligned; anything else returns -1 and launches nothing (the caller
+        /// then runs `laiath_esimd_rms_norm_mt`). One 16-thread work-group, `x` read once, fixed
+        /// reduction order: bit-exact run to run, summation order differs from `laiath_esimd_rms_norm_mt`.
+        /// `dst` may alias `x`; `dst` must not overlap `weight`.
+        pub fn laiath_muse_glimmer_rms_norm_f32_6656(x: *const f32, weight: *const f32, dst: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32;
+        /// Muse-Glimmer verify RMSNorm (f32 in/out), `nrows >= 1` rows of width 6656 with `x`, `weight` and `dst`
+        /// 16-byte aligned; anything else returns -1 and launches nothing. Row r is bit-identical to
+        /// `laiath_muse_glimmer_rms_norm_f32_6656` on row r. `dst` may alias `x`; `dst` must not overlap `weight`.
+        pub fn laiath_muse_glimmer_verify_rms_norm_f32_6656(x: *const f32, weight: *const f32, dst: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32;
         /// Fused residual-add + RMSNorm (f32 in/out): one launch for
         ///   hidden[i] += addend[i] (stored back);
         ///   normed[i] = hidden[i] * rms_inv * weight[i].
@@ -105,6 +115,19 @@ mod raw {
             expert_indices_per_row: *mut i32,
             m: i32, k: i32, n_experts: i32,
         ) -> i32;
+        /// `laiath_moe_bucket_topk` plus the hit-expert list (ascending expert
+        /// id) and its length, written in the same pass 3; both nullable.
+        pub fn laiath_moe_bucket_topk_active(
+            topk_idx: *const i32, topk_wgt: *const f32,
+            flat_tokidx: *mut i32, flat_wgt: *mut f32,
+            inv_perm: *mut i32, inv_wgt: *mut f32,
+            expert_offset: *mut i32, expert_counts: *mut i32,
+            expert_indices_per_row: *mut i32,
+            active_experts: *mut i32, active_count: *mut i32,
+            m: i32, k: i32, n_experts: i32,
+        ) -> i32;
+        /// Total global work-items of the bucket launches (C-ITEMS).
+        pub fn laiath_moe_bucket_topk_active_items(m: i32, k: i32, n_experts: i32) -> i64;
         /// Gemma 4 routing: softmax over ALL n experts → top-k by weight →
         /// renormalize → optional `per_expert_scale` fold.
         ///
@@ -227,6 +250,13 @@ mod raw {
         /// n_blocks. Rows of session s are src rows [s*m, s*m+m). A row past
         /// n_blocks is skipped on device (the caller checks the bound first).
         pub fn laiath_kv_write_pos_bf16_paged_m_nsess(k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64, pos_arr: *const u64, nblk_arr: *const u64, n_sessions: i32, page_size: i32, kv_stride: i32, m: i32, k_src: *const f32, v_src: *const f32) -> i32;
+        /// Ragged form of `laiath_kv_write_pos_bf16_paged_m_nsess` (Gemma 4 batched verify / draft).
+        /// `m_valid_arr` / `skip_row0_arr`: nullable device u64 arrays of `n_sessions`; row j of session s
+        /// (source row `s*mx + j`) is written at `pos[s] + j` only when `j < m_valid[s]` and not
+        /// (`j == 0` and `skip_row0[s] != 0`). Null = all `mx` rows / no skip.
+        pub fn laiath_kv_write_pos_bf16_paged_m_nsess_ragged(k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64, pos_arr: *const u64, nblk_arr: *const u64, m_valid_arr: *const u64, skip_row0_arr: *const u64, n_sessions: i32, page_size: i32, kv_stride: i32, mx: i32, k_src: *const f32, v_src: *const f32) -> i32;
+        /// Global work-item count the ragged write submits for these args (0 = no launch, < 0 = bad args).
+        pub fn laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64, pos_arr: *const u64, nblk_arr: *const u64, m_valid_arr: *const u64, skip_row0_arr: *const u64, n_sessions: i32, page_size: i32, kv_stride: i32, mx: i32, k_src: *const f32, v_src: *const f32) -> i64;
         /// Paged-KV gather: read `kv_pool` for absolute positions `[0, seq_k)`
         /// (each row resolved via `block_table` + `fa_layer_rank`) and write a
         /// contiguous bf16 head-major buffer `dst_htd_bf16[n_kv, seq_k, head_dim]`.
@@ -298,6 +328,9 @@ mod raw {
         /// `sycl/markov_pruned_argmax.cpp` / ffi.h for the contract.
         pub fn laiath_markov_pruned_argmax(base_row: *const f32, w2_bf16: *const u16, w2_bound: *const f32, h_bf16: *const u16, vocab: i32, rank: i32, bound_kind: i32, cap: i32, out_id: *mut i32, scratch: *mut u8) -> i32;
         pub fn laiath_markov_pruned_scratch_bytes(vocab: i32, cap: i32) -> usize;
+        /// Full-vocabulary sampled draw of m logits rows; see `sycl/sample_rows.cpp` / ffi.h.
+        pub fn laiath_sample_rows(logits: *const f32, work: *mut f32, n: i32, m: i32, params: *const u32, inv_t: f32, top_p: f32, top_k: i32, out: *mut u32, scratch: *mut u8) -> i32;
+        pub fn laiath_sample_rows_scratch_bytes(n: i32, m: i32) -> usize;
         pub fn laiath_conv1d_decode_silu_bf16(state: *const u16, input: *const u16, weight: *const f32, output: *mut u16, new_state: *mut u16, channels: i32) -> i32;
         /// Mega-fuse Stage 1: conv1d_decode_silu + QKV split + GQA expand.
         /// Replaces 3 kernel launches (conv1d + 2 qkv_split_expand lambdas)
@@ -890,6 +923,38 @@ pub unsafe fn laiath_esimd_rms_norm_mt(x: *const f32, weight: *const f32, dst: *
 #[cfg(feature = "sycl")]
 #[inline]
 #[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_rms_norm_f32_6656(x: *const f32, weight: *const f32, dst: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_rms_norm_f32_6656(x, weight, dst, nrows, ncols, eps) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_rms_norm_f32_6656(x, weight, dst, nrows, ncols, eps) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols} eps={eps}");
+    crate::trace::record("laiath_muse_glimmer_rms_norm_f32_6656", "f32", "f32", &shape, t0, dur);
+    rc
+}
+
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_rms_norm_f32_6656(x: *const f32, weight: *const f32, dst: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_rms_norm_f32_6656(x, weight, dst, nrows, ncols, eps) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_rms_norm_f32_6656(x, weight, dst, nrows, ncols, eps) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols} eps={eps}");
+    crate::trace::record("laiath_muse_glimmer_verify_rms_norm_f32_6656", "f32", "f32", &shape, t0, dur);
+    rc
+}
+
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
 pub unsafe fn laiath_esimd_fused_add_rms_norm_f32(hidden: *mut f32, addend: *const f32, weight: *const f32, normed: *mut f32, nrows: i32, ncols: i32, eps: f32) -> i32 {
     if !crate::trace::enabled() {
         return unsafe { raw::laiath_esimd_fused_add_rms_norm_f32(hidden, addend, weight, normed, nrows, ncols, eps) };
@@ -1235,14 +1300,69 @@ pub unsafe fn laiath_moe_bucket_topk(
     expert_indices_per_row: *mut i32,
     m: i32, k: i32, n_experts: i32,
 ) -> i32 {
-    unsafe {
+    let call = || unsafe {
         raw::laiath_moe_bucket_topk(
             topk_idx, topk_wgt, flat_tokidx, flat_wgt,
             inv_perm, inv_wgt, expert_offset, expert_counts,
             expert_indices_per_row,
             m, k, n_experts,
         )
+    };
+    if !crate::trace::enabled() {
+        return call();
     }
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe { raw::laiath_moe_bucket_topk_active_items(m, k, n_experts) };
+    crate::trace::record("laiath_moe_bucket_topk", "i32,f32", "i32,f32", &format!("n=1 m={m} gi={gi}"), t0, dur);
+    rc
+}
+
+/// `laiath_moe_bucket_topk` plus the device list of hit experts for the
+/// Gemma 4 grouped MoE: `active_experts[0..active_count[0])` holds the experts
+/// with at least one routed pair in ascending expert id; both outputs are
+/// nullable (null = not written). Same five launches as the old entry, no host
+/// read. Records one trace event per call (`n=1 m=<M> gi=<items>`).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_moe_bucket_topk_active(
+    topk_idx: *const i32, topk_wgt: *const f32,
+    flat_tokidx: *mut i32, flat_wgt: *mut f32,
+    inv_perm: *mut i32, inv_wgt: *mut f32,
+    expert_offset: *mut i32, expert_counts: *mut i32,
+    expert_indices_per_row: *mut i32,
+    active_experts: *mut i32, active_count: *mut i32,
+    m: i32, k: i32, n_experts: i32,
+) -> i32 {
+    let call = || unsafe {
+        raw::laiath_moe_bucket_topk_active(
+            topk_idx, topk_wgt, flat_tokidx, flat_wgt,
+            inv_perm, inv_wgt, expert_offset, expert_counts,
+            expert_indices_per_row, active_experts, active_count,
+            m, k, n_experts,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe { raw::laiath_moe_bucket_topk_active_items(m, k, n_experts) };
+    crate::trace::record("laiath_moe_bucket_topk_active", "i32,f32", "i32,f32", &format!("n=1 m={m} gi={gi}"), t0, dur);
+    rc
+}
+
+/// Total global work-items of the bucket launches:
+/// `2*round256(n_experts) + 2*round256(m*k) + 256` (-1 on refused arguments).
+#[cfg(feature = "sycl")]
+#[inline]
+pub fn laiath_moe_bucket_topk_active_items(m: i32, k: i32, n_experts: i32) -> i64 {
+    unsafe { raw::laiath_moe_bucket_topk_active_items(m, k, n_experts) }
 }
 
 /// Gemma 4 routing kernel — see raw decl above.
@@ -1919,6 +2039,34 @@ pub unsafe fn laiath_kv_write_pos_bf16_paged_m_nsess(k_pool_arr: *const u64, v_p
     rc
 }
 
+/// Ragged N-session paged K+V write (one launch, Gemma 4 batched speculative path). Trace shape
+/// `n=<sessions> m=<mx> gi=<items>`, `gi` from the C++ `_items` query of the same geometry.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_kv_write_pos_bf16_paged_m_nsess_ragged(k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64, pos_arr: *const u64, nblk_arr: *const u64, m_valid_arr: *const u64, skip_row0_arr: *const u64, n_sessions: i32, page_size: i32, kv_stride: i32, mx: i32, k_src: *const f32, v_src: *const f32) -> i32 {
+    let call = || unsafe { raw::laiath_kv_write_pos_bf16_paged_m_nsess_ragged(k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr, m_valid_arr, skip_row0_arr, n_sessions, page_size, kv_stride, mx, k_src, v_src) };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe { raw::laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr, m_valid_arr, skip_row0_arr, n_sessions, page_size, kv_stride, mx, k_src, v_src) };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_sessions} m={mx} gi={gi}");
+    crate::trace::record("laiath_kv_write_pos_bf16_paged_m_nsess_ragged", "f32,u64", "u16", &shape, t0, dur);
+    rc
+}
+
+/// Global work-item count `laiath_kv_write_pos_bf16_paged_m_nsess_ragged` submits for the same args
+/// (0 = no launch, negative = the entry's bad-args rc). Host query, no device work.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64, pos_arr: *const u64, nblk_arr: *const u64, m_valid_arr: *const u64, skip_row0_arr: *const u64, n_sessions: i32, page_size: i32, kv_stride: i32, mx: i32, k_src: *const f32, v_src: *const f32) -> i64 {
+    unsafe { raw::laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(k_pool_arr, v_pool_arr, bt_arr, pos_arr, nblk_arr, m_valid_arr, skip_row0_arr, n_sessions, page_size, kv_stride, mx, k_src, v_src) }
+}
+
     /// Paged-KV gather: read `kv_pool` for absolute positions `[0, seq_k)` and
     /// write contiguous bf16 head-major `dst_htd_bf16[n_kv, seq_k, head_dim]`.
 #[cfg(feature = "sycl")]
@@ -2345,6 +2493,55 @@ pub unsafe fn laiath_markov_pruned_argmax(base_row: *const f32, w2_bf16: *const 
     let shape = format!("vocab={vocab} rank={rank} bound_kind={bound_kind} cap={cap}");
     crate::trace::record("laiath_markov_pruned_argmax", "f32,u16", "i32", &shape, t0, dur);
     rc
+}
+
+/// Full-vocabulary sampled draw of `m` rows of `n` logits: per row the token the host sampler (temperature, top_k,
+/// top_p, one uniform) returns for the same edited row. `work` (`m * n`) receives each row after its edits; `params`
+/// is `rand[m] | off[m + 1] | ids[E] | sub[E]` (u32 words, f32 bits for rand and sub); `out` (`2 * m`) is the token
+/// and the edited logit bits of each row. `work` may be `logits` (cast) when no row has an edit: the rows are then
+/// read in place. `scratch` is [`laiath_sample_rows_scratch_bytes`] device bytes. All device pointers, in-order
+/// queue, no host sync. See `sycl/sample_rows.cpp`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_sample_rows(logits: *const f32, work: *mut f32, n: i32, m: i32, params: *const u32, inv_t: f32, top_p: f32, top_k: i32, out: *mut u32, scratch: *mut u8) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_sample_rows(logits, work, n, m, params, inv_t, top_p, top_k, out, scratch) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_sample_rows(logits, work, n, m, params, inv_t, top_p, top_k, out, scratch) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n} m={m} top_p={top_p} top_k={top_k}");
+    crate::trace::record("laiath_sample_rows", "f32", "u32", &shape, t0, dur);
+    rc
+}
+
+/// Scratch size in bytes for [`laiath_sample_rows`] (host-only, no GPU work).
+#[cfg(feature = "sycl")]
+#[inline]
+pub fn laiath_sample_rows_scratch_bytes(n: i32, m: i32) -> usize {
+    unsafe { raw::laiath_sample_rows_scratch_bytes(n, m) }
+}
+
+/// The `params` words of [`laiath_sample_rows`] for `rand.len()` rows: `rand[i]` is row `i`'s uniform in [0, 1),
+/// `edits[i]` its `(id, sub)` pairs (ids unique within a row; `sub = f32::INFINITY` masks the id to `-inf`, any other
+/// value is subtracted from the logit). `edits.len()` must equal `rand.len()`.
+pub fn sample_rows_params(rand: &[f32], edits: &[Vec<(u32, f32)>]) -> Vec<u32> {
+    assert_eq!(rand.len(), edits.len(), "sample_rows_params: one edit list per row");
+    let m = rand.len();
+    let total: usize = edits.iter().map(Vec::len).sum();
+    let mut words = Vec::with_capacity(m + m + 1 + 2 * total);
+    words.extend(rand.iter().map(|r| r.to_bits()));
+    let mut at = 0u32;
+    words.push(0);
+    for row in edits {
+        at += row.len() as u32;
+        words.push(at);
+    }
+    words.extend(edits.iter().flatten().map(|&(id, _)| id));
+    words.extend(edits.iter().flatten().map(|&(_, sub)| sub.to_bits()));
+    words
 }
 
 /// Scratch size in bytes for `laiath_markov_pruned_argmax` (host-only, no GPU work).

@@ -72,7 +72,8 @@ mod load {
 
     /// Load a q/k projection with its rows un-permuted, routed to the arena
     /// its dtype selects (same routing as `LayerLoader::load_quant_split`).
-    fn load_unpermuted(
+    /// Also used by the muse-glimmer loader (its GGUF converter permutes q/k the same way).
+    pub(in crate::model) fn load_unpermuted(
         ld: &LayerLoader,
         file: &mut File,
         arena: &mut DeviceArena,
@@ -170,6 +171,8 @@ mod load {
 
 #[cfg(feature = "sycl")]
 pub(in crate::model) use load::load_llama_layer;
+#[cfg(feature = "sycl")]
+pub(in crate::model) use load::load_unpermuted;
 
 #[cfg(test)]
 mod tests {

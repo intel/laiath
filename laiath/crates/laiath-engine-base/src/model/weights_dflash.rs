@@ -381,7 +381,9 @@ impl DFlashConfig {
             .get("dflash.target_layers")
             .and_then(|v| v.as_u32_array());
         let target_layer_ids: Option<Vec<usize>> = raw_target_layers.as_ref().map(|raw| {
-            let corrected: Vec<usize> = raw.iter().map(|&v| (v as usize).saturating_sub(1)).collect();
+            let raw_us: Vec<usize> = raw.iter().map(|&v| v as usize).collect();
+            let tap_raw = laiath_diag::diag_env!("LAIATH_DFLASH2_TAP_RAW").map(|v| v == "1").unwrap_or(false);
+            let corrected = dflash2_tap_ids(&raw_us, tap_raw);
             eprintln!(
                 "[dflash2] target_layer_ids: raw_gguf={:?} corrected(il)={:?}",
                 raw, corrected,
@@ -1502,7 +1504,7 @@ impl DFlashWeights {
             // kernels, so a batched ragged row equals the solo verify row (Rule 9). Idempotent; the engine already
             // requested it at start when `--dflash2-draft` is set.
             #[cfg(feature = "sycl")]
-            if w.selector_hidden_proj.is_some() {
+            if w.selector_hidden_proj.is_some() && !laiath_kernels::qwen4moe::q4m_solo_relaxed_verify() {
                 laiath_kernels::qwen4moe::q4m_request_exact_verify();
             }
             return Ok(w);
@@ -2525,12 +2527,36 @@ fn load_layer_gguf_dflash2(
 // Unit tests (pure, no GPU) — integration tests in tests/ directory.
 // ---------------------------------------------------------------------------
 
+/// DFlash2 tap rule: the GGUF `dflash.target_layers` values minus one (`saturating_sub(1)`), because the reference
+/// reads HF `hidden_states` with offset 1; `tap_raw` (diagnostics knob `LAIATH_DFLASH2_TAP_RAW=1`) keeps them as is.
+pub fn dflash2_tap_ids(raw: &[usize], tap_raw: bool) -> Vec<usize> {
+    if tap_raw {
+        raw.to_vec()
+    } else {
+        raw.iter().map(|&v| v.saturating_sub(1)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // `laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md` wl="ALL" rationale: feature-isolated unit tests for M3-batching
     // (`laiath/crates/laiath-test-macros/docs/canonical-workload-strategy.md` §P1 + `laiath/crates/laiath-test-macros/docs/marker-vocabulary-spec.md` §6.6 Case-B convention; feature= set per test).
 
     use super::build_target_layer_ids;
+
+    /// Tap rule: minus one by default (0 saturates), raw with the knob; positive control: the two differ.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M3-batching", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_tap_ids_minus_one_and_raw() {
+        let raw = [0usize, 3, 10, 20];
+        assert_eq!(super::dflash2_tap_ids(&raw, false), vec![0, 2, 9, 19]);
+        assert_eq!(super::dflash2_tap_ids(&raw, true), raw.to_vec());
+        assert_ne!(super::dflash2_tap_ids(&raw, false), super::dflash2_tap_ids(&raw, true));
+    }
 
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",

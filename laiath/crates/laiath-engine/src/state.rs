@@ -1005,6 +1005,13 @@ pub(crate) fn q4e_publish_protected(
     protected
 }
 
+/// Blocks of the matched path the request already owns through `from_radix_hit` (`[0, reuse)`; q4e has
+/// `reuse == snap_pos`, the q4m solo route can have `reuse > snap_pos`).
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn q4_release_shared_blocks(reuse: usize, snap_pos: usize, page: usize) -> usize {
+    reuse.max(snap_pos) / page
+}
+
 /// The outcome the q4e MTP route sends on a failure: `Error` (not `Length`), so `/v1/chat/completions` (which maps
 /// only the finish variant) and `/v1/completions` both report `"error"` (RT-145).
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
@@ -1057,7 +1064,7 @@ pub(crate) fn q4e_pool_line(
 #[cfg(test)]
 mod mtp_radix_decide_tests {
     use super::{
-        mtp_radix_decide, q4e_fail_outcome, q4e_pool_line, q4e_publish_protected, MtpRadixArm, MtpRadixIn, MtpRadixOut, MtpRadixReason as R,
+        mtp_radix_decide, q4_release_shared_blocks, q4e_fail_outcome, q4e_pool_line, q4e_publish_protected, MtpRadixArm, MtpRadixIn, MtpRadixOut, MtpRadixReason as R,
         MtpRadixRoute as T,
     };
     use laiath_cache::radix::{MatchResult, PrefixEntry, PrefixMeta, RadixTree, ResourceKind};
@@ -1130,6 +1137,20 @@ mod mtp_radix_decide_tests {
         judgment="deterministic-assert",
     )]
     #[test]
+    fn q4m_early_unlock_shared_extent() {
+        // The request owns `[0, reuse)` through `from_radix_hit`; the extent is reuse.max(snap) / page.
+        assert_eq!(q4_release_shared_blocks(448, 405, 64), 7);
+        assert_eq!(q4_release_shared_blocks(384, 384, 64), 6);
+        // q4e shape: reuse 0 (or == snap), the extent is snap / page.
+        assert_eq!(q4_release_shared_blocks(0, 405, 64), 6);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
     fn q4m_arm_table() {
         let q4m = MtpRadixArm::Q4M;
         let yes = |_p: usize| true;
@@ -1160,6 +1181,12 @@ mod mtp_radix_decide_tests {
         let t = Arc::new(RadixTree::new());
         let m = t.match_prefix_and_lock(&toks(100));
         assert_eq!(decide(q4m, &m, 100, &yes, true), out(T::Cold, R::Miss, 0, false, 0, false));
+        t.unlock(&m);
+        // (f) exact repeat of a 405-token prompt: the entry (prompt + decode, 532 tokens) holds the prompt-end rung 384,
+        // the chunk end 405 and the decode end 532; the repeat matches 405 = P, the rung 384 is below P -> hit, head exact.
+        let (t, m) = matched(532, true, &[384, 405, 532], 405);
+        assert_eq!(m.matched_len, 405);
+        assert_eq!(decide(q4m, &m, 405, &yes, true), out(T::Hit, R::Hit, 384, true, 384, false));
         t.unlock(&m);
     }
 
@@ -2078,8 +2105,8 @@ mod snap_pos_guard_tests {
     #[test]
     fn dflash2_cap_inactive_passes_matched_through_unchanged() {
         // Not a DFlash2 scheduler-acquired slot (or flag off) — no capping.
-        assert_eq!(dflash2_snap_pos_matched_cap(false, Some(2048), 15360, 16384), 15360);
-        assert_eq!(dflash2_snap_pos_matched_cap(false, None, 15360, 16384), 15360);
+        assert_eq!(dflash2_snap_pos_matched_cap(false, false, Some(2048), 15360, 16384), 15360);
+        assert_eq!(dflash2_snap_pos_matched_cap(false, false, None, 15360, 16384), 15360);
     }
 
     #[laiath_test_macros::laiath_test(
@@ -2093,7 +2120,7 @@ mod snap_pos_guard_tests {
         // matched=15360 exceeds the cap, so it's clamped down to 14337 (the
         // largest boundary pick_replay_snap_pos may then select is <= this).
         assert_eq!(
-            dflash2_snap_pos_matched_cap(true, Some(2048), 15360, 16384),
+            dflash2_snap_pos_matched_cap(true, false, Some(2048), 15360, 16384),
             14337,
         );
     }
@@ -2110,7 +2137,7 @@ mod snap_pos_guard_tests {
         // qualifying snap (pos>0 required) -> None. This is the "no benefit
         // at short context" finding implemented as graceful degradation, not
         // a panic/crash.
-        let capped = dflash2_snap_pos_matched_cap(true, Some(2048), 999, 1000);
+        let capped = dflash2_snap_pos_matched_cap(true, false, Some(2048), 999, 1000);
         assert_eq!(capped, 0);
         let snaps = [0usize, 256, 512];
         assert_eq!(pick_replay_snap_pos(snaps.iter(), capped, 1000, |_| true), None);
@@ -2126,9 +2153,9 @@ mod snap_pos_guard_tests {
         // Active DFlash2 slot but the draft declares no sliding_window
         // (None) or a degenerate window (w<=1) -> no reuse possible from
         // row 0, cap collapses matched to 0.
-        assert_eq!(dflash2_snap_pos_matched_cap(true, None, 15360, 16384), 0);
-        assert_eq!(dflash2_snap_pos_matched_cap(true, Some(1), 15360, 16384), 0);
-        assert_eq!(dflash2_snap_pos_matched_cap(true, Some(0), 15360, 16384), 0);
+        assert_eq!(dflash2_snap_pos_matched_cap(true, false, None, 15360, 16384), 0);
+        assert_eq!(dflash2_snap_pos_matched_cap(true, false, Some(1), 15360, 16384), 0);
+        assert_eq!(dflash2_snap_pos_matched_cap(true, false, Some(0), 15360, 16384), 0);
     }
 
     #[laiath_test_macros::laiath_test(
@@ -2144,7 +2171,7 @@ mod snap_pos_guard_tests {
         // snapshot ever qualifies. prompt_len=2450, w=2048 ->
         // cap = 2450 - 2047 = 403; matched=2400 exceeds the cap so it's
         // clamped to 403.
-        let capped = dflash2_snap_pos_matched_cap(true, Some(2048), 2400, 2450);
+        let capped = dflash2_snap_pos_matched_cap(true, false, Some(2048), 2400, 2450);
         assert_eq!(capped, 403);
         // Candidate snapshot positions at the 1024-stride cadence: none
         // qualify because 403 < 1024 (pick_replay_snap_pos requires
@@ -2155,6 +2182,137 @@ mod snap_pos_guard_tests {
         // cases above.
         let snaps = [1024usize, 2048];
         assert_eq!(pick_replay_snap_pos(snaps.iter(), capped, 2450, |_| true), None);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_cap_floor_eligible_returns_matched() {
+        assert_eq!(dflash2_snap_pos_matched_cap(true, true, Some(2048), 999, 1000), 999);
+        assert_eq!(dflash2_snap_pos_matched_cap(true, true, Some(2048), 2400, 2450), 2400);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_short_prompt_floor_rows() {
+        use super::dflash2_short_prompt_floor as p;
+        use laiath_engine_base::model::config::ModelArch;
+        assert!(p(ModelArch::Qwen4Moe, Some(true)));
+        assert!(!p(ModelArch::Qwen35Dense, Some(false)));
+        assert!(!p(ModelArch::Qwen35Dense, Some(true)));
+        assert!(!p(ModelArch::Qwen4Moe, Some(false)));
+        assert!(!p(ModelArch::Qwen4Moe, None));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn q4_sched_short_prompt_rung_rows() {
+        use super::q4_sched_short_prompt_rung as r;
+        assert_eq!(r(true, 573, 568, 4096, 64), Some(512));
+        assert_eq!(r(true, 130, 128, 4096, 64), Some(128));
+        assert_eq!(r(true, 129, 127, 4096, 64), None);
+        assert_eq!(r(true, 4097, 4090, 4096, 64), None);
+        assert_eq!(r(true, 573, 568, 4096, 0), None);
+        assert_eq!(r(false, 573, 568, 4096, 64), None);
+        assert_eq!(r(true, 1, 1, 4096, 64), None);
+        for (p, per) in [(573usize, 568usize), (130, 128), (1000, 900), (4096, 4090)] {
+            if let Some(x) = r(true, p, per, 4096, 64) {
+                assert!(x % 64 == 0 && x <= per && x + 2 <= p);
+            }
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn sched_route_label_rows() {
+        use super::sched_route_label as l;
+        assert_eq!(l(true, true, Some(0), true, true), "dspine");
+        assert_eq!(l(false, true, Some(0), false, false), "sched_dflash2");
+        assert_eq!(l(false, false, Some(0), false, false), "batch_ar");
+        assert_eq!(l(false, false, Some(2), false, false), "batch_mtp");
+        assert_eq!(l(false, false, None, true, false), "sched_q4m_mtp");
+        assert_eq!(l(false, false, None, false, true), "sched_mtp");
+        assert_eq!(l(false, false, None, false, false), "sched_ar");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn q4_sched_short_rung_eligible_rows() {
+        use super::q4_sched_short_rung_eligible as e;
+        use laiath_engine_base::model::config::ModelArch as A;
+        assert!(e(A::Qwen4Moe, true, false, false, None));
+        assert!(e(A::Qwen4Moe, true, false, true, Some(true)));
+        assert!(!e(A::Qwen4Moe, false, false, false, None));
+        assert!(!e(A::Qwen4Moe, true, true, false, None));
+        assert!(!e(A::Qwen4Moe, true, false, true, Some(false)));
+        assert!(!e(A::Qwen4Moe, true, false, true, None));
+        assert!(!e(A::Qwen35Dense, true, false, false, None));
+        assert!(!e(A::Qwen35Moe, true, false, false, None));
+        assert!(!e(A::Qwen4Exp, true, false, false, None));
+    }
+
+    // The refcount path (rung pinned for the request's life, released at publish) is only reachable end to end, so
+    // this tests the extracted decision: a rung is chosen (and so protected / released at publish) only under the
+    // predicate with capture on and radix not opted out; the publish keeps it exactly once.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_solo_rung_refcount_decision() {
+        use super::dflash2_solo_prompt_end_rung as r;
+        use super::q4e_publish_protected;
+        let rp = laiath_engine_base::model::mtp_qwen4moe_policy::q4e_prompt_end_rung(300);
+        assert!(rp > 0 && rp < 300, "rung {rp}");
+        assert_eq!(r(true, true, false, 300), Some(rp));
+        // positive control: dropping each gate in turn removes the rung
+        assert_eq!(r(false, true, false, 300), None);
+        assert_eq!(r(true, false, false, 300), None);
+        assert_eq!(r(true, true, true, 300), None);
+        // the protected rung survives the publish cap once, and a rung equal to a pin is not counted twice
+        let kept = q4e_publish_protected(&[rp, 256], 300, None, 1, Some(rp));
+        assert_eq!(kept.iter().filter(|&&p| p == rp).count(), 1);
+        let none = q4e_publish_protected(&[rp, 256], 300, None, 1, None);
+        assert!(none.iter().filter(|&&p| p == rp).count() <= 1);
+        // the cut: a chunk spanning r(P) ends at r(P)
+        let cut = laiath_engine_base::model::mtp_qwen4moe_policy::q4m_prefill_chunk_end(0, 2048, 300, Some(rp));
+        assert_eq!(cut, rp);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_solo_hit_tier_fields() {
+        use super::{dflash2_solo_reuse_fields as f, ReuseSrc};
+        let d = Some(ReuseSrc::Device);
+        assert_eq!(f(true, 256, d, d, 256), (4, 4, 256));
+        // miss under the predicate: tiers 0
+        assert_eq!(f(true, 0, None, None, 0), (0, 0, 0));
+        // non-eligible arch keeps tier 0 and the snap-pos matched count
+        assert_eq!(f(false, 256, d, d, 999), (0, 0, 256));
     }
 
     #[laiath_test_macros::laiath_test(
@@ -2247,22 +2405,26 @@ mod snap_pos_guard_tests {
 /// 018-3b Gap 3b: cap `matched` for a DFlash2 scheduler-acquired slot with
 /// `LAIATH_DFLASH2_RADIX=1` active, so the KV-reuse boundary
 /// `pick_replay_snap_pos` picks from never lands inside the draft's
-/// sliding-attention window — reusing target KV for rows the draft's window
-/// still needs to read fresh would corrupt its GDN state via
-/// double-consumption. `active` is false for every non-DFlash2 request (and
+/// sliding-attention window. The draft has no GDN state; the cap keeps the
+/// replay base inside the kernel window bound (rows below the base have no
+/// thc source). `active` is false for every non-DFlash2 request (and
 /// for a DFlash2 request when the flag is off / this isn't a
 /// scheduler-acquired slot), in which case `matched` passes through
-/// unchanged. Hoisted next to `pick_replay_snap_pos` (same "pure decision-core,
+/// unchanged. `floor_eligible` (`dflash2_short_prompt_floor`: Qwen4Moe with a
+/// causal drafter) lifts the cap too: that path seeds the draft ctx with
+/// `seed_radix_replay_floor`, which pins `win_floor` so the window start is
+/// translated by the host. Hoisted next to `pick_replay_snap_pos` (same "pure decision-core,
 /// host-testable without sycl" rationale as that function and
 /// `derive_fa_snap_pos`).
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
 pub(crate) fn dflash2_snap_pos_matched_cap(
     active: bool,
+    floor_eligible: bool,
     sliding_window: Option<usize>,
     matched: usize,
     prompt_len: usize,
 ) -> usize {
-    if !active {
+    if !active || floor_eligible {
         return matched;
     }
     match sliding_window {
@@ -2281,6 +2443,112 @@ pub(crate) fn dflash2_solo_radix_arch(arch: laiath_engine_base::model::config::M
         laiath_engine_base::model::config::ModelArch::Qwen4Moe
             | laiath_engine_base::model::config::ModelArch::Qwen35Dense
     )
+}
+
+/// Qwen4Moe with a causal drafter reuses radix below the draft window: the cap is lifted and the draft ctx is
+/// seeded with `seed_radix_replay_floor`. Every other target keeps the cap and the plain seed.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn dflash2_short_prompt_floor(
+    arch: laiath_engine_base::model::config::ModelArch,
+    drafter_is_causal: Option<bool>,
+) -> bool {
+    matches!(arch, laiath_engine_base::model::config::ModelArch::Qwen4Moe) && drafter_is_causal == Some(true)
+}
+
+/// Route predicate of the Qwen4 scheduler single-chunk rung: Qwen4Moe with radix on, no DSpine slot, and (when the
+/// slot is a batched DFlash2 slot) the short-prompt floor predicate. Every other arch gets `false`.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn q4_sched_short_rung_eligible(
+    arch: laiath_engine_base::model::config::ModelArch,
+    radix_on: bool,
+    dspine: bool,
+    df2_slot: bool,
+    drafter_is_causal: Option<bool>,
+) -> bool {
+    matches!(arch, laiath_engine_base::model::config::ModelArch::Qwen4Moe)
+        && radix_on
+        && !dspine
+        && (!df2_slot || dflash2_short_prompt_floor(arch, drafter_is_causal))
+}
+
+/// Diagnostic (`LAIATH_ROUTE_TRACE=1`, debug-trace, diagnostics build): per-request `route_decision` /
+/// `route_radix_match` events. Off (and free) in a default build.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn route_trace_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_ROUTE_TRACE").map(|v| v == "1").unwrap_or(false))
+}
+
+/// Label of the scheduler route a request is placed on (first match wins); printed by `route_decision`.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn sched_route_label(
+    dspine: bool,
+    df2_sched: bool,
+    q4m_k: Option<usize>,
+    q4m_sched_mtp: bool,
+    qwen_sched_mtp: bool,
+) -> &'static str {
+    if dspine {
+        "dspine"
+    } else if df2_sched {
+        "sched_dflash2"
+    } else if q4m_k == Some(0) {
+        "batch_ar"
+    } else if q4m_k.is_some() {
+        "batch_mtp"
+    } else if q4m_sched_mtp {
+        "sched_q4m_mtp"
+    } else if qwen_sched_mtp {
+        "sched_mtp"
+    } else {
+        "sched_ar"
+    }
+}
+
+/// Page-aligned rung `r < prompt_len` at which a single-chunk Qwen4 scheduler prompt is cut so its GDN snapshot
+/// survives the persist cap: a short repeat then hits the radix tree on the scheduler routes. Multi-chunk prompts
+/// (already snapshotted at chunk ends) and every other arch are unchanged (`None`).
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn q4_sched_short_prompt_rung(
+    eligible: bool,
+    prompt_len: usize,
+    persist_len: usize,
+    chunk: usize,
+    page: usize,
+) -> Option<usize> {
+    if !eligible || page == 0 || prompt_len < 2 || prompt_len > chunk {
+        return None;
+    }
+    let r = page * (persist_len.min(prompt_len - 2) / page);
+    (r > 64 && r < prompt_len).then_some(r)
+}
+
+/// Prompt-end rung r(P) of the DFlash2 solo route: only under the short-prompt floor predicate, with the prefix tree
+/// in use and radix not opted out, and only when the policy gives a rung (`> 0`). Every other request gets none.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn dflash2_solo_prompt_end_rung(floor_eligible: bool, capturing: bool, opt_out: bool, prompt_len: usize) -> Option<usize> {
+    if !floor_eligible || !capturing || opt_out {
+        return None;
+    }
+    let rp = laiath_engine_base::model::mtp_qwen4moe_policy::q4e_prompt_end_rung(prompt_len);
+    (rp > 0).then_some(rp)
+}
+
+/// `(m1_hit_tier, m1_state_tier, m2_radix_kv_matched_tokens)` of the DFlash2 solo outcome. Under the floor
+/// predicate the tiers come from `reuse_trace_fields`; other targets keep tiers 0 and the matched count `snap_pos`.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn dflash2_solo_reuse_fields(
+    floor_eligible: bool,
+    snap_pos: usize,
+    kv_src: Option<ReuseSrc>,
+    state_src: Option<ReuseSrc>,
+    kv_matched: usize,
+) -> (u8, u8, u32) {
+    if floor_eligible {
+        reuse_trace_fields(if snap_pos > 0 { Some(snap_pos) } else { None }, kv_src, state_src, kv_matched)
+    } else {
+        (0, 0, snap_pos as u32)
+    }
 }
 
 /// A DFlash2 request goes to the scheduler (not the N=1 solo bypass) with radix on only for a target whose
@@ -2464,6 +2732,93 @@ mod think_close_draft_cap_tests {
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
 pub(crate) fn batched_draft_cap(k0: usize, think_cap: usize, max_tokens_left: usize) -> usize {
     k0.min(think_cap).min(max_tokens_left.saturating_sub(1))
+}
+
+/// Session indices of the two passes of one batched Gemma 4 MTP draft step:
+/// draft 0 runs over every session, draft 1 over those with `spec_k == 2`.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn draft_step_subsets(spec_ks: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    let all = (0..spec_ks.len()).collect();
+    let second = spec_ks.iter().enumerate().filter(|&(_, &k)| k == 2).map(|(i, _)| i).collect();
+    (all, second)
+}
+
+/// Draft list of a Gemma 4 speculative tick: the scheduler's draft list plus
+/// every verified id that is neither completed nor already listed. Returns the
+/// list and the number of ids appended.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn g4_draft_ids_with_resync(
+    draft: &[laiath_cache::cache::ReqId],
+    verified: &[laiath_cache::cache::ReqId],
+    done: &[laiath_cache::cache::ReqId],
+) -> (Vec<laiath_cache::cache::ReqId>, usize) {
+    let mut ids = draft.to_vec();
+    for &rid in verified {
+        if !done.contains(&rid) && !ids.contains(&rid) {
+            ids.push(rid);
+        }
+    }
+    let appended = ids.len() - draft.len();
+    (ids, appended)
+}
+
+/// Ends a request of a failed batched Gemma 4 MTP step as an error. The first recorded cause stays.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+fn g4_mark_failed(
+    finish_reason: &mut laiath_engine_abi::RFinishReasonVariant,
+    error_detail: &mut Option<String>,
+    detail: &str,
+) {
+    if error_detail.is_none() {
+        *finish_reason = laiath_engine_abi::RFinishReasonVariant::Error;
+        *error_detail = Some(detail.to_string());
+    }
+}
+
+#[cfg(test)]
+mod g4_draft_dispatch_tests {
+    use super::{draft_step_subsets, g4_draft_ids_with_resync, g4_mark_failed};
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn gemma4_failed_batched_step_sets_finish_reason_error() {
+        use laiath_engine_abi::RFinishReasonVariant as V;
+        for step in ["gemma4_sched_draft_batched", "gemma4_sched_verify_batched"] {
+            let (mut finish, mut detail) = (V::Length, None);
+            g4_mark_failed(&mut finish, &mut detail, &format!("{step}: boom"));
+            assert!(matches!(finish, V::Error), "{step}");
+            g4_mark_failed(&mut finish, &mut detail, "later");
+            assert_eq!(detail, Some(format!("{step}: boom")));
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn draft_step_subsets_table() {
+        assert_eq!(draft_step_subsets(&[2, 1, 2, 2]), (vec![0, 1, 2, 3], vec![0, 2, 3]));
+        assert_eq!(draft_step_subsets(&[2, 2, 2]), (vec![0, 1, 2], vec![0, 1, 2]));
+        assert_eq!(draft_step_subsets(&[1, 1]), (vec![0, 1], Vec::new()));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn g4_draft_ids_with_resync_table() {
+        assert_eq!(g4_draft_ids_with_resync(&[4], &[1, 2, 3], &[]), (vec![4, 1, 2, 3], 3));
+        assert_eq!(g4_draft_ids_with_resync(&[], &[1, 2], &[2]), (vec![1], 1));
+        assert_eq!(g4_draft_ids_with_resync(&[1, 4], &[1, 2], &[]), (vec![1, 4, 2], 1));
+    }
 }
 
 /// C-ECHO: route lines and cumulative counts of the rotated batched paths (rotated models only).
@@ -4707,7 +5062,9 @@ pub(crate) fn reuse_trace_fields(
 /// Why a request with MTP loaded runs plain AR (log-only; first match wins).
 /// Mirrors the scheduler-MTP / legacy-bypass gates in `driver`. With priority scheduling on, a
 /// Qwen MTP request takes its set at its first prefill action, so no open-time reason applies.
+/// `request_kind` is the `sampling` / `logprobs` reason of a request MTP does not serve.
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mtp_fallback_reason(
     needs_grammar: bool,
     req_disable_mtp: bool,
@@ -4716,9 +5073,12 @@ pub(crate) fn mtp_fallback_reason(
     pool_size_gt1: bool,
     no_scratch: bool,
     scheduler_disabled_env: bool,
+    request_kind: Option<&'static str>,
 ) -> &'static str {
     if scheduler_disabled_env {
         "scheduler_disabled_env"
+    } else if let Some(reason) = request_kind {
+        reason
     } else if needs_grammar {
         "needs_grammar"
     } else if req_disable_mtp {
@@ -4752,17 +5112,19 @@ pub(crate) struct LegacyMtpBypassGate {
     pub images_within_cap: bool,
     /// `--priority-scheduling` (`Scheduler::priority_scheduling`).
     pub priority_on: bool,
-    /// The request had a scheduler MTP route (`use_scheduler_mtp`), acquired or not.
+    /// The server has a scheduler MTP route for this request, whatever the request's kind, acquired or not.
     pub use_scheduler_mtp: bool,
     /// A Qwen4Moe request carrying an image or video (C-C): it decodes solo on AR, never on the legacy
     /// Qwen3.6 MTP host (its draft/verify has no `pos + mrope_position_delta`).
     pub q4m_visual: bool,
+    /// The bypass serves the request's kind (`spec_solo_kind_reason` of `QwenMtpLegacy` gives no reason).
+    pub request_kind_ok: bool,
 }
 
 /// True when the request takes the legacy blocking MTP bypass. With priority scheduling on and a
 /// scheduler MTP route, the bypass is skipped so the request queues by level as plain AR instead
 /// of running ahead of the queue inside `handle_open`. Flag off it is
-/// the pre-change condition.
+/// the pre-change condition, plus the request-kind term.
 /// Reuse-before-new: the existing gate was an inline condition with no helper to extend; the struct
 /// keeps the call site readable and lets the ULT compare against the pre-change condition.
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
@@ -4771,6 +5133,7 @@ pub(crate) fn legacy_mtp_bypass_taken(g: LegacyMtpBypassGate) -> bool {
         && g.mtp_scratch && !g.needs_grammar && !g.req_disable_mtp && !g.is_oscar_kv
         && g.pool_size_le1 && g.images_within_cap && !g.q4m_visual
         && !(g.priority_on && g.use_scheduler_mtp)
+        && g.request_kind_ok
 }
 
 /// Inputs of the scheduler MTP route gate (`use_scheduler_mtp` in `handle_open`).
@@ -4815,23 +5178,118 @@ pub(crate) struct Gemma4StandaloneGate {
     pub needs_grammar: bool,
     pub req_disable_mtp: bool,
     pub is_oscar_kv: bool,
-    pub priority_on: bool,
-    pub scheduler_gemma4_mtp_enabled: bool,
-    /// `mtp_gemma4_pool.is_some()` (built only when max_concurrent >= 2).
-    pub pool_present: bool,
+    /// `state.mtp_mode.pool_size() <= 1`: single-session mode, no Gemma 4 MTP pool.
+    pub pool_size_le1: bool,
+    /// `state.max_concurrent <= 1`.
+    pub single_concurrency: bool,
+    /// The bypass serves the request's kind ([`gemma4_standalone_kind_ok`]).
+    pub request_kind_ok: bool,
 }
 
-/// True when the request takes the Gemma4 MTP standalone bypass. With priority scheduling on, a
-/// scheduler Gemma4 MTP route and a pool, the bypass is skipped so the request queues by level as
-/// plain AR; without a pool (max_concurrent 1) the bypass stays. Flag off it is the pre-change
-/// inline condition.
+/// Kind term of the standalone gate: a request the scheduler arm takes too (`kind_none`) passes, and any other one
+/// passes only at max_concurrent 1 (no pool), where this path serves its kind (`solo_none`). With a pool the
+/// blocking standalone path must not take a request the scheduler declined for its kind.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn gemma4_standalone_kind_ok(kind_none: bool, pool_present: bool, solo_none: bool) -> bool {
+    kind_none || (!pool_present && solo_none)
+}
+
+/// Pure core of `slot_spec_sampling`: the sampler parameters (`None` = greedy) and logprobs count of a scheduler
+/// slot; `None` = greedy without logprobs, which carries no sampling state.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+fn spec_samp_parts(
+    topp: Option<&laiath_sampling::SamplingParams>,
+    want_logprobs: bool,
+    top_logprobs_k: u8,
+) -> Option<(Option<laiath_sampling::SamplingParams>, Option<usize>)> {
+    let logprobs = want_logprobs.then_some(top_logprobs_k as usize);
+    (topp.is_some() || logprobs.is_some()).then(|| (topp.copied(), logprobs))
+}
+
+#[cfg(test)]
+mod spec_samp_parts_tests {
+    use super::spec_samp_parts;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn spec_samp_parts_table() {
+        let p = laiath_sampling::SamplingParams {
+            temperature: 0.7,
+            top_p: 0.9,
+            top_k: 40,
+            presence_penalty: 0.5,
+            frequency_penalty: 0.25,
+        };
+        // (sampled, want_logprobs, top_logprobs_k, expected (sampled, logprobs))
+        let rows = [
+            (false, false, 0, None),
+            (false, false, 3, None),
+            (false, true, 3, Some((false, Some(3)))),
+            (false, true, 0, Some((false, Some(0)))),
+            (true, false, 0, Some((true, None))),
+            (true, false, 3, Some((true, None))),
+            (true, true, 3, Some((true, Some(3)))),
+        ];
+        for (sampled, want, k, expect) in rows {
+            let got = spec_samp_parts(sampled.then_some(&p), want, k);
+            let shape = got.map(|(params, lp)| (params.is_some(), lp));
+            assert_eq!(shape, expect, "sampled={sampled} logprobs={want} k={k}");
+            if let Some((Some(q), _)) = got {
+                assert_eq!(
+                    (q.temperature, q.top_p, q.top_k, q.presence_penalty, q.frequency_penalty),
+                    (p.temperature, p.top_p, p.top_k, p.presence_penalty, p.frequency_penalty),
+                );
+            }
+        }
+    }
+}
+
+/// True when the request takes the Gemma4 MTP standalone bypass. The standalone loop is the
+/// single-session path only: it needs both `pool_size <= 1` and `max_concurrent <= 1`, so several
+/// sessions never run one standalone loop each. Otherwise a request without a slot (pool full above
+/// 64 sessions, deferred take under priority, pool allocation failed, or `LAIATH_MTP_MODE=single`
+/// with several sessions) is a plain AR scheduler slot. The request-kind term applies on top.
 /// Reuse-before-new: the existing gate was an inline condition with no helper to extend; the struct
-/// keeps the call site readable and lets the ULT compare against the pre-change condition.
+/// keeps the call site readable and lets the ULT compare against an oracle.
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
 pub(crate) fn gemma4_standalone_taken(g: Gemma4StandaloneGate) -> bool {
     !g.acquired && g.weights && g.scratch && !g.needs_grammar && !g.req_disable_mtp
         && !g.is_oscar_kv
-        && !(g.priority_on && g.scheduler_gemma4_mtp_enabled && g.pool_present)
+        && g.pool_size_le1
+        && g.single_concurrency
+        && g.request_kind_ok
+}
+
+/// True when the visual part of a request does not keep it off the solo DFlash2 bypass: a text request, or a Qwen4Moe
+/// image/video request (`q4m_visual`) at `max_concurrent == 1` (the bypass prefills the visual prompt through the
+/// vision prefill and carries the M-RoPE delta). Video on any other arch, and any visual request at
+/// `max_concurrent > 1`, stay off the bypass.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn dflash2_acquired_visual_gate(has_video: bool, q4m_visual: bool, max_concurrent: usize) -> bool {
+    if q4m_visual {
+        return max_concurrent == 1;
+    }
+    !has_video
+}
+
+/// True when nothing but the request kind could keep a request off DFlash2, i.e. when a `SPEC-ROUTE` line is due for
+/// an unserved kind. The `qwen4moe && (max_concurrent > 1 || force_scheduler)` term is the negation of the `in_scope`
+/// condition of `q4m_df2_round::Admit::begin` (that request prints `DF2-ROUTE` instead); it is restated here because
+/// `in_scope` is private to that module and the function returns a route, not a bool.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn dflash2_line_other_ok(
+    has_video: bool,
+    needs_grammar: bool,
+    disable_mtp: bool,
+    qwen4moe: bool,
+    max_concurrent: usize,
+    force_scheduler: bool,
+) -> bool {
+    !has_video && !needs_grammar && !disable_mtp && !(qwen4moe && (max_concurrent > 1 || force_scheduler))
 }
 
 /// Which speculative state a request holds at a park.
@@ -5321,16 +5779,20 @@ mod mtp_fallback_reason_tests {
     )]
     #[test]
     fn mtp_fallback_reason_rows() {
-        assert_eq!(r(false, false, false, false, false, false, true), "scheduler_disabled_env");
-        assert_eq!(r(true, false, false, false, false, false, false), "needs_grammar");
-        assert_eq!(r(false, true, false, false, false, false, false), "request_disabled_mtp");
-        assert_eq!(r(false, false, true, false, false, false, false), "oscar_kv");
-        assert_eq!(r(false, false, false, true, false, false, false), "images_over_cap");
-        assert_eq!(r(false, false, false, false, false, true, false), "no_scratch");
-        assert_eq!(r(false, false, false, false, true, false, false), "pool_exhausted_or_concurrent");
-        assert_eq!(r(false, false, false, false, false, false, false), "none");
+        assert_eq!(r(false, false, false, false, false, false, true, None), "scheduler_disabled_env");
+        assert_eq!(r(true, false, false, false, false, false, false, None), "needs_grammar");
+        assert_eq!(r(false, true, false, false, false, false, false, None), "request_disabled_mtp");
+        assert_eq!(r(false, false, true, false, false, false, false, None), "oscar_kv");
+        assert_eq!(r(false, false, false, true, false, false, false, None), "images_over_cap");
+        assert_eq!(r(false, false, false, false, false, true, false, None), "no_scratch");
+        assert_eq!(r(false, false, false, false, true, false, false, None), "pool_exhausted_or_concurrent");
+        assert_eq!(r(false, false, false, false, false, false, false, None), "none");
         // first match wins
-        assert_eq!(r(true, true, true, true, true, true, true), "scheduler_disabled_env");
+        assert_eq!(r(true, true, true, true, true, true, true, None), "scheduler_disabled_env");
+        // the request kind comes right after the env switch
+        assert_eq!(r(false, false, false, false, false, false, false, Some("sampling")), "sampling");
+        assert_eq!(r(true, true, true, true, true, true, false, Some("logprobs")), "logprobs");
+        assert_eq!(r(false, false, false, false, false, false, true, Some("sampling")), "scheduler_disabled_env");
     }
 }
 
@@ -5407,6 +5869,29 @@ mod video_route_tests {
         judgment="deterministic-assert",
     )]
     #[test]
+    fn video_ar_route_mtp_greedy_open() {
+        use laiath_engine_base::model::mtp_qwen4moe_policy::{q4m_mtp_route, Q4mRoute};
+        // max_concurrent 1: a greedy Qwen4 video request (frames spliced as images) takes the solo MTP route and
+        // logs no AR reason (the Qwen MTP head is not a `draft_spec_configured` input).
+        assert!(reasons(true, false, 1).is_empty());
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, true, false, 6, 0), Ok(Q4mRoute::Solo));
+        // max_concurrent above 1: the video row keeps the AR route on both the engine gate and the Qwen4 policy.
+        for mc in [2usize, 3, 4] {
+            assert_eq!(reasons(true, false, mc), vec!["batched_decode_unverified"], "mc {mc}");
+            assert_eq!(q4m_mtp_route(true, mc, false, false, false, false, true, false, 6, 0), Err("images"), "mc {mc}");
+        }
+        // Positive control: a sampled video request stays AR even at max_concurrent 1.
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, false, false, 6, 0), Err("sampling"));
+        // The video slot never joins the co-batched decode.
+        assert!(video_slot_decode_ineligible(true, true));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
     fn video_route_decode_partition_predicate() {
         assert!(video_slot_decode_ineligible(true, false));
         assert!(!video_slot_decode_ineligible(false, false));
@@ -5422,21 +5907,27 @@ mod video_route_tests {
     #[test]
     fn q4m_image_routes_solo_ar() {
         use laiath_engine_base::model::mtp_qwen4moe_policy::{q4m_mtp_route, Q4mRoute};
-        // (1) the Qwen4Moe MTP route declines an image request on every server shape; a text request
-        // on the same shape still takes MTP (positive control).
+        // (1) the Qwen4Moe MTP route opens a greedy image request only on the solo shape (max_concurrent 1) and
+        // declines it above one slot; a text request on every shape still takes MTP (positive control).
         // args: head, max_concurrent, batch_engine, priority_on, grammar, disable_mtp, greedy, logprobs, n_images, eos_min
         for (max_c, batch) in [(1usize, false), (4, true), (4, false)] {
             let with_img = q4m_mtp_route(true, max_c, batch, false, false, false, true, false, 1, 0);
-            assert_eq!(with_img.err(), Some("images"), "max_c={max_c} batch={batch}");
+            if max_c == 1 {
+                assert_eq!(with_img, Ok(Q4mRoute::Solo), "max_c={max_c} batch={batch}");
+            } else {
+                assert_eq!(with_img.err(), Some("images"), "max_c={max_c} batch={batch}");
+            }
             let text = q4m_mtp_route(true, max_c, batch, false, false, false, true, false, 0, 0);
             assert!(matches!(text, Ok(Q4mRoute::Solo | Q4mRoute::Batch | Q4mRoute::Scheduler)), "{text:?}");
         }
+        // a logprobs image request stays AR even at max_concurrent 1
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, true, true, 1, 0).err(), Some("logprobs"));
         // (2) the legacy bypass is not taken for a Qwen4Moe visual request (control: taken without it).
         let g = |q4m_visual| LegacyMtpBypassGate {
             has_video: false, scheduler_mtp_acquired: false, q4m_sched_acquired: false, mtp_weights: true,
             mtp_scratch: true, needs_grammar: false, req_disable_mtp: false, is_oscar_kv: false,
             pool_size_le1: true, images_within_cap: true, priority_on: false, use_scheduler_mtp: false,
-            q4m_visual,
+            q4m_visual, request_kind_ok: true,
         };
         assert!(legacy_mtp_bypass_taken(g(false)));
         assert!(!legacy_mtp_bypass_taken(g(true)));
@@ -5730,6 +6221,7 @@ mod preempt_tests {
                 priority_on,
                 use_scheduler_mtp: bits & 1024 != 0,
                 q4m_visual: false,
+                request_kind_ok: true,
             }
         }
         // oracle: base cd5dd94a7 state.rs:11478-11487, operands substituted per WP-S1q9c item 6
@@ -5776,7 +6268,31 @@ mod preempt_tests {
             priority_on,
             use_scheduler_mtp: true,
             q4m_visual: false,
+            request_kind_ok: true,
         };
+        // a kind the bypass does not serve never takes it, whatever the other inputs say
+        let mut g = eligible(false);
+        g.request_kind_ok = false;
+        assert!(!legacy_mtp_bypass_taken(g));
+        // sampled, logprobs and stop-string requests: the gate's kind term comes from `spec_solo_kind_reason`;
+        // they take the bypass in single-user mode only
+        use laiath_engine_base::spec_decode::request_kind::{spec_solo_kind_reason, SpecSoloPath};
+        for (greedy, logprobs, stops) in
+            [(false, false, false), (true, true, false), (false, true, false), (true, false, true)]
+        {
+            for pool_size_le1 in [true, false] {
+                let mut g = eligible(false);
+                g.request_kind_ok =
+                    spec_solo_kind_reason(SpecSoloPath::QwenMtpLegacy, greedy, logprobs, stops, 0).is_none();
+                g.pool_size_le1 = pool_size_le1;
+                g.use_scheduler_mtp = false;
+                assert_eq!(
+                    legacy_mtp_bypass_taken(g),
+                    pool_size_le1,
+                    "greedy={greedy} logprobs={logprobs} stops={stops} pool_size_le1={pool_size_le1}"
+                );
+            }
+        }
         // flag on + scheduler route + set held -> skipped
         assert!(!legacy_mtp_bypass_taken(eligible(true)));
         // flag off + same -> bypass
@@ -5794,6 +6310,26 @@ mod preempt_tests {
         let mut g = eligible(true);
         g.scheduler_mtp_acquired = true;
         assert!(!legacy_mtp_bypass_taken(g));
+
+        // Scheduler gate kind term: at pool size 1 with priority off a sampled request is not the scheduler arm's
+        // and takes the bypass; at pool size 2 the term holds for every kind.
+        use laiath_engine_base::spec_decode::request_kind::qwen_mtp_sched_kind_ok;
+        assert!(!qwen_mtp_sched_kind_ok(false, false, false), "sampled, pool size 1, priority off");
+        let mut g = eligible(false);
+        g.use_scheduler_mtp = true;
+        g.request_kind_ok =
+            spec_solo_kind_reason(SpecSoloPath::QwenMtpLegacy, false, false, false, 0).is_none();
+        assert!(legacy_mtp_bypass_taken(g), "sampled, pool size 1 takes the bypass");
+        for kind_none in [true, false] {
+            assert!(qwen_mtp_sched_kind_ok(kind_none, true, false), "pool size 2, kind_none={kind_none}");
+        }
+        // Priority on at pool size 1: the bypass is skipped for a sampled request, so the scheduler arm must take
+        // it (else it decodes as plain AR).
+        let mut g = eligible(true);
+        g.request_kind_ok =
+            spec_solo_kind_reason(SpecSoloPath::QwenMtpLegacy, false, false, false, 0).is_none();
+        assert!(!legacy_mtp_bypass_taken(g), "sampled, priority on: bypass skipped");
+        assert!(qwen_mtp_sched_kind_ok(false, false, true), "sampled, pool size 1, priority on: scheduler arm");
     }
 
     #[laiath_test_macros::laiath_test(
@@ -6184,7 +6720,7 @@ mod preempt_tests {
             // (c) flag on: the other reasons are unchanged.
             assert_eq!(dspine_open_decision(true, false, true, false, 0.0, slot_free), DspineOpen::Ar("grammar"));
             assert_eq!(dspine_open_decision(true, false, false, true, 0.0, slot_free), DspineOpen::Ar("disable_mtp"));
-            assert_eq!(dspine_open_decision(true, false, false, false, 0.7, slot_free), DspineOpen::Ar("sampled"));
+            assert_eq!(dspine_open_decision(true, false, false, false, 0.7, slot_free), DspineOpen::Deferred);
             assert_eq!(dspine_open_decision(true, true, false, false, 0.0, slot_free), DspineOpen::Ar("video_unverified"));
         }
     }
@@ -6319,8 +6855,8 @@ mod preempt_tests {
         judgment="deterministic-assert",
     )]
     #[test]
-    fn s2_gemma4_standalone_gate_flag_off_equals_pre_change() {
-        fn gate(bits: u32, priority_on: bool) -> Gemma4StandaloneGate {
+    fn s2_gemma4_standalone_gate_oracle() {
+        fn gate(bits: u32) -> Gemma4StandaloneGate {
             Gemma4StandaloneGate {
                 acquired: bits & 1 != 0,
                 weights: bits & 2 != 0,
@@ -6328,12 +6864,12 @@ mod preempt_tests {
                 needs_grammar: bits & 8 != 0,
                 req_disable_mtp: bits & 16 != 0,
                 is_oscar_kv: bits & 32 != 0,
-                priority_on,
-                scheduler_gemma4_mtp_enabled: bits & 64 != 0,
-                pool_present: bits & 128 != 0,
+                pool_size_le1: bits & 64 != 0,
+                single_concurrency: bits & 128 != 0,
+                request_kind_ok: true,
             }
         }
-        // oracle: inline condition at state.rs:11436-11442 (pre-change), operands substituted
+        // oracle: the request-eligibility condition, restricted to single-session mode
         fn head(g: &Gemma4StandaloneGate) -> bool {
             !g.acquired
                 && g.weights
@@ -6344,9 +6880,10 @@ mod preempt_tests {
         }
         let mut taken = 0usize;
         for bits in 0u32..256 {
-            let off = gate(bits, false);
-            assert_eq!(gemma4_standalone_taken(off), head(&off), "flag off bits={bits:#x}");
-            if head(&off) {
+            let g = gate(bits);
+            let expect = head(&g) && g.pool_size_le1 && g.single_concurrency;
+            assert_eq!(gemma4_standalone_taken(g), expect, "bits={bits:#x}");
+            if expect {
                 taken += 1;
             }
         }
@@ -6360,30 +6897,128 @@ mod preempt_tests {
     )]
     #[test]
     fn s2_gemma4_standalone_gate_skip_rule() {
-        let eligible = |priority_on: bool, enabled: bool, pool_present: bool, acquired: bool| {
-            Gemma4StandaloneGate {
-                acquired,
+        let eligible = |pool_size_le1: bool, acquired: bool| Gemma4StandaloneGate {
+            acquired,
+            weights: true,
+            scratch: true,
+            needs_grammar: false,
+            req_disable_mtp: false,
+            is_oscar_kv: false,
+            pool_size_le1,
+            single_concurrency: true,
+            request_kind_ok: true,
+        };
+        // a request whose kind the path does not serve never takes the bypass, whatever the other inputs say
+        let mut g = eligible(true, false);
+        g.request_kind_ok = false;
+        assert!(!gemma4_standalone_taken(g));
+        // Pool size 1 at concurrency 2 (LAIATH_MTP_MODE=single): batched plain AR.
+        assert!(!gemma4_standalone_taken(Gemma4StandaloneGate {
+            single_concurrency: false,
+            ..eligible(true, false)
+        }));
+        // No slot at max_concurrent > 1 (pool full above 64 sessions, or absent): plain AR.
+        assert!(!gemma4_standalone_taken(eligible(false, false)));
+        // Single-session mode: the standalone loop.
+        assert!(gemma4_standalone_taken(eligible(true, false)));
+        // A scheduler slot was acquired.
+        assert!(!gemma4_standalone_taken(eligible(false, true)));
+        assert!(!gemma4_standalone_taken(eligible(true, true)));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn gemma4_standalone_kind_ok_table() {
+        // (kind_none, pool_present, solo_none, ok)
+        let table = [
+            (true, false, true, true),
+            (true, true, true, true),
+            (true, false, false, true),
+            (true, true, false, true),
+            // sampled or logprobs: served only without a pool
+            (false, false, true, true),
+            (false, true, true, false),
+            (false, false, false, false),
+            (false, true, false, false),
+        ];
+        for (kind_none, pool, solo_none, ok) in table {
+            let got = gemma4_standalone_kind_ok(kind_none, pool, solo_none);
+            assert_eq!(got, ok, "kind_none={kind_none} pool={pool} solo_none={solo_none}");
+        }
+        // Through the gate: a sampled request without a pool is taken; with a pool and no scheduler slot it is not.
+        let taken = |pool: bool| {
+            gemma4_standalone_taken(Gemma4StandaloneGate {
+                acquired: false,
                 weights: true,
                 scratch: true,
                 needs_grammar: false,
                 req_disable_mtp: false,
                 is_oscar_kv: false,
-                priority_on,
-                scheduler_gemma4_mtp_enabled: enabled,
-                pool_present,
-            }
+                pool_size_le1: !pool,
+                single_concurrency: !pool,
+                request_kind_ok: gemma4_standalone_kind_ok(false, pool, true),
+            })
         };
-        for bits in 0u32..16 {
-            let (p, e, pp, a) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
-            let expect = !a && !(p && e && pp);
-            assert_eq!(gemma4_standalone_taken(eligible(p, e, pp, a)), expect, "bits={bits:#x}");
+        assert!(taken(false));
+        assert!(!taken(true));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_acquired_visual_gate() {
+        // (has_video, q4m_visual, max_concurrent, open)
+        let rows = [
+            (false, false, 1, true),
+            (false, false, 2, true),
+            (false, true, 1, true),
+            (true, true, 1, true),
+            (false, true, 2, false),
+            (true, true, 3, false),
+            (true, false, 1, false),
+        ];
+        for (video, visual, mc, want) in rows {
+            assert_eq!(
+                super::dflash2_acquired_visual_gate(video, visual, mc),
+                want,
+                "video={video} q4m_visual={visual} mc={mc}"
+            );
         }
-        // Flag on, route enabled, pool present, nothing acquired: skipped (AR fallback).
-        assert!(!gemma4_standalone_taken(eligible(true, true, true, false)));
-        // Pool absent (max_concurrent 1): the bypass stays.
-        assert!(gemma4_standalone_taken(eligible(true, true, false, false)));
-        // Flag off: the bypass stays.
-        assert!(gemma4_standalone_taken(eligible(false, true, true, false)));
+        // Positive control: the old gate (`!has_video && !q4m_visual`) refused the Qwen4Moe image row.
+        assert!(!(!false && !true), "old gate shape rejects q4m image at mc 1");
+        assert!(super::dflash2_acquired_visual_gate(false, true, 1));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_line_other_ok_table() {
+        // (has_video, needs_grammar, disable_mtp, qwen4moe, max_concurrent, force_scheduler, ok)
+        let rows = [
+            (false, false, false, false, 1, false, true),
+            (false, false, false, false, 2, false, true),
+            (false, false, false, false, 1, true, true),
+            (false, false, false, true, 1, false, true),
+            (false, false, false, true, 2, false, false),
+            (false, false, false, true, 1, true, false),
+            (true, false, false, false, 1, false, false),
+            (false, true, false, false, 1, false, false),
+            (false, false, true, false, 1, false, false),
+        ];
+        for (video, grammar, disable, q4m, mc, force, want) in rows {
+            let got = dflash2_line_other_ok(video, grammar, disable, q4m, mc, force);
+            assert_eq!(got, want, "video={video} grammar={grammar} disable={disable} q4m={q4m} mc={mc} force={force}");
+        }
     }
 
     #[laiath_test_macros::laiath_test(
@@ -6581,6 +7216,7 @@ pub(crate) mod driver {
     use super::{kv_grow_line, kv_grow_wait_line, kv_trigger_fires};
     use super::{decode_error_detail, prompt_never_fits};
     use super::{batched_draft_cap, rot_echo};
+    use super::{draft_step_subsets, g4_draft_ids_with_resync, g4_mark_failed};
     use super::{
         dflash2_radix_forces_scheduler, dflash2_snap_pos_matched_cap, dflash2_solo_radix_arch,
         q4m_publish_refs_per_block, q4m_radix_hit_reuse, q4m_radix_matched_for_pick,
@@ -6593,7 +7229,7 @@ pub(crate) mod driver {
     use super::{
         preempt_publish_allowed, resume_relookup_allowed, spec_kind_of, spec_publish_ok, SpecKind,
     };
-    use super::{gemma4_standalone_taken, remaining_new_tokens, Gemma4StandaloneGate};
+    use super::{gemma4_standalone_kind_ok, gemma4_standalone_taken, remaining_new_tokens, Gemma4StandaloneGate};
     use super::{q4m_acquire_at_open, q4m_insert_skip, q4m_spec_label};
     use super::{parked_spec_after_park, q4m_sched_defer_at_open, spec_take_due};
     use super::{spec_take_deferred, spec_take_fail_detail, spec_take_fail_errors};
@@ -6608,6 +7244,10 @@ pub(crate) mod driver {
     // the co-batched verify / draft tick and the stop / max_tokens cut. Same child-module reach as `q4m_batch_round`.
     #[cfg(feature = "sycl")]
     mod q4m_df2_round;
+
+    // Route decision, round-error action and prefill tap guard of the solo DFlash2 route of a muse-glimmer target.
+    #[cfg(feature = "sycl")]
+    mod mg_df2_route;
 
     /// NVMe offload GDN restore (pool-redesign §4.1 / §7.2). On a radix hit
     /// where the snapshot at `snap_pos` is NOT resident but WAS spilled to disk
@@ -9644,7 +10284,7 @@ pub(crate) mod driver {
     };
     use laiath_engine_base::model::forward::qwen4moe_batched::batched_decode_n_sessions_qwen4moe;
     use laiath_engine_base::model::generate::{
-        generate_speculative_soa, GenerateConfigSoa,
+        generate_speculative_soa, GenerateConfigSoa, SpecSampling,
     };
     use laiath_engine_base::model::chat_template::{
         compute_last_query_index, render_tool_call_arguments_text, split_think,
@@ -9707,11 +10347,9 @@ pub(crate) mod driver {
     /// FROZEN_KV: there is no MTP-KV pos / rollback (the draft head only READS
     /// main KV). The per-session paged cache lives on `RequestSlot.gpu_cache`;
     /// this struct holds the scalar loop state + the cross-attention
-    /// side-channel + scratch handle.
+    /// side-channel.
     #[cfg(feature = "sycl")]
     struct Gemma4MtpSlotState {
-        /// Pool handle index into `EngineState.mtp_gemma4_pool`.
-        scratch_index: usize,
         /// Current phase in the spec-decode state machine (reuses `SpecPhase`).
         phase: laiath_engine_base::model::mtp_scratch_pool::SpecPhase,
         /// Token fed into the next draft step (last committed/emitted token;
@@ -10097,6 +10735,7 @@ pub(crate) mod driver {
         // exceeds its budget (the only case that can evict). `dropkv_no_publish` mirrors it: the
         // request publishes nothing to radix (mid-prefill publish, chunk snapshot, finalize insert).
         // Deliberately NOT `radix_disabled`, which would also skip the admission match that seeds C-9.
+        // Also set when a failed `restore_gdn` leaves the live GDN state partly restored.
         dropkv: Option<laiath_cache::dropkv::DropKvState>,
         dropkv_no_publish: bool,
         // Per-request `engine.cache_session` handle (Wave C / C4). `Some(_)`
@@ -10206,6 +10845,8 @@ pub(crate) mod driver {
         // an ignored hint), and whether the pin is still to be registered at finalize
         // (false once the matched path already held P and the pin was refreshed).
         hint_p: Option<usize>,
+        // The forced Qwen4 scheduler single-chunk rung whose GDN snapshot the ladder protects; None elsewhere.
+        q4_short_rung: Option<usize>,
         // `engine.prompt_offset_hints` unpinned boundaries: prefill-chunk-grid points this
         // request's snapshot thinning keeps when a chunk ends there (never a chunk or
         // replay end); sorted, without `hint_p`.
@@ -10310,6 +10951,11 @@ pub(crate) mod driver {
         allowed_token_ids: Option<Vec<u32>>,
         // Per-request sampling RNG (xorshift64) seeded from `engine.seed`; 0 = unseeded (thread-local RNG).
         rng_state: u64,
+        /// Client request id (`engine.lineage_request_id`) for the `req=` field of `SPEC-DONE`.
+        lineage_req_id: Option<String>,
+        /// Most sessions of any scheduler-arm verify call that included this request (the `batch=` field of
+        /// `SPEC-DONE`); 0 = not served by a scheduler arm.
+        spec_batch: usize,
     }
 
     /// C-CLAMP K_eff for a warm slot (`Some`) when no offload store is
@@ -10735,6 +11381,12 @@ pub(crate) mod driver {
 
     static DRIVER: OnceLock<DriverRef> = OnceLock::new();
 
+    /// Issue 507: how long the idle driver waits for a command before it
+    /// checks the radix tree's queue of spills deferred from other threads.
+    /// Only used when that deferral is on (discrete GPU); a queued spill runs
+    /// within this bound when no request is in flight.
+    const DEFERRED_DEVICE_OPS_IDLE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+
     pub(crate) struct DriverRef {
         pub(crate) tx: SyncSender<Command>,
         pub(crate) next_req_id: AtomicU64,
@@ -10793,13 +11445,37 @@ pub(crate) mod driver {
         // the slot's GPU buffers after `Done`; process exit waits on it
         // (see `crate::exit_quiesce`).
         let mut active: Option<crate::exit_quiesce::ActiveGuard> = None;
+        // Issue 507: this thread is the only one allowed to issue the radix
+        // spill hooks' GPU copies. On a discrete GPU (deferral set at engine
+        // init) a spill asked for by another thread is queued in the tree and
+        // run here, between ticks, with no coordinator lock held. While idle
+        // the loop waits with a timeout so queued spills do not wait for the
+        // next request.
+        let device_op_rt = state.coord.lock().ok().and_then(|g| g.radix_tree().cloned());
+        if let Some(rt) = device_op_rt.as_ref() {
+            rt.bind_device_op_thread();
+        }
+        let device_op_rt = device_op_rt.filter(|rt| rt.defers_offthread_device_ops());
 
         loop {
             loop {
                 // S4 WP4: a live inkling2 spec job keeps the loop ticking (it has no scheduler slot).
                 let cmd = if slots.is_empty() && !chan_closed && !inkling2_spec_pending() {
                     active = None;
-                    match rx.recv() {
+                    let got = match device_op_rt.as_ref() {
+                        None => rx.recv().map_err(|_| true),
+                        Some(rt) => match rx.recv_timeout(DEFERRED_DEVICE_OPS_IDLE_WAIT) {
+                            Ok(c) => Ok(c),
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                if rt.deferred_device_ops_len() > 0 {
+                                    break;
+                                }
+                                continue;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(true),
+                        },
+                    };
+                    match got {
                         Ok(c) => c,
                         Err(_) => {
                             chan_closed = true;
@@ -10821,6 +11497,15 @@ pub(crate) mod driver {
                     active = Some(crate::exit_quiesce::enter());
                 }
                 handle_open(state, &mut slots, cmd);
+            }
+
+            // Issue 507: run the spills other threads queued (strip, demote,
+            // backup), each re-checked against the node's current state.
+            if let Some(rt) = device_op_rt.as_ref() {
+                if rt.deferred_device_ops_len() > 0 {
+                    let _quiesce = active.is_none().then(crate::exit_quiesce::enter);
+                    rt.drain_deferred_device_ops();
+                }
             }
 
             if chan_closed && slots.is_empty() && !inkling2_spec_pending() {
@@ -11738,8 +12423,18 @@ pub(crate) mod driver {
                             state, &mut slots, &spec_verify_actions, &mut to_complete,
                         );
                         tick_trace("dflash2_verify:exit / dflash2_draft:enter");
+                        // A slot verified this tick is drafted in the same tick (as the DSpine
+                        // arm below), so every live slot is ReadyToVerify at the next
+                        // tick and they share one verify round; without this a slot seeded one
+                        // tick apart verifies on the other parity forever and never co-batches.
+                        let mut df2_draft_ids = spec_draft_actions.clone();
+                        for &rid in &spec_verify_actions {
+                            if !to_complete.contains(&rid) && !df2_draft_ids.contains(&rid) {
+                                df2_draft_ids.push(rid);
+                            }
+                        }
                         step_dflash2_draft(
-                            state, &mut slots, &spec_draft_actions, &mut to_complete,
+                            state, &mut slots, &df2_draft_ids, &mut to_complete,
                         );
                         tick_trace("dflash2_draft:exit");
                     }
@@ -11804,17 +12499,37 @@ pub(crate) mod driver {
             } else if is_gemma4_mtp_engine {
                 #[cfg(feature = "sycl")]
                 {
+                    // Traced tick: every event of the block carries `g4_tick|t=<seq>` between the two markers.
+                    static G4_TICK_SEQ: AtomicU64 = AtomicU64::new(0);
+                    let tick = laiath_kernels::trace::enabled().then(|| {
+                        let t = G4_TICK_SEQ.fetch_add(1, Ordering::Relaxed);
+                        let scope = laiath_kernels::trace::FwdScope::new(&format!("g4_tick|t={t}"));
+                        g4_trace_marker("g4_tick", &format!(
+                            "t={t} listed_v={} listed_d={}",
+                            spec_verify_actions.len(), spec_draft_actions.len(),
+                        ));
+                        (t, scope)
+                    });
                     // Verify first (priority above draft, mirrors Qwen).
                     step_spec_verify_gemma4(
                         state, &mut slots, &spec_verify_actions, &mut to_complete,
                     );
-                    // Then draft for the ReadyToDraft sessions; the new drafts
-                    // are verified next tick (Gemma 4 does NOT chain
-                    // draft+verify in one tick — the chained accept rule needs
-                    // the committed token from the prior verify).
-                    step_spec_draft_gemma4(
-                        state, &mut slots, &spec_draft_actions, &mut to_complete,
+                    // Then draft the listed sessions plus those verified this
+                    // tick (verify-then-draft is chained), so every live session
+                    // is ReadyToVerify at the next tick and they share one
+                    // verify group. The draft-then-verify order inside one tick
+                    // stays forbidden: the accept rule needs the committed token
+                    // of the prior verify.
+                    let (g4_draft_ids, g4_resync) = g4_draft_ids_with_resync(
+                        &spec_draft_actions, &spec_verify_actions, &to_complete,
                     );
+                    step_spec_draft_gemma4(
+                        state, &mut slots, &g4_draft_ids, g4_resync, &mut to_complete,
+                    );
+                    // Last statement of the block, before the scope drops.
+                    if let Some((t, _)) = tick.as_ref() {
+                        g4_trace_marker("g4_tick_end", &format!("t={t}"));
+                    }
                 }
             } else {
             // Execute spec verify (priority above draft per scheduler design).
@@ -13698,8 +14413,12 @@ pub(crate) mod driver {
         let has_video = any_video;
         for reason in crate::state::video_ar_route_reasons(
             has_video,
+            // A Qwen4Moe video at `max_concurrent == 1` takes the solo DFlash2 bypass (`dflash2_acquired_visual_gate`),
+            // so DFlash2 alone is no `spec_path_unverified` there; DSpark and DSpine still route video to AR.
             state.dspark_weights.is_some()
-                || state.dflash2_weights.is_some()
+                || (state.dflash2_weights.is_some()
+                    && !(matches!(state.weights.config.arch_tag(), laiath_engine_base::model::config::ModelArch::Qwen4Moe)
+                        && state.max_concurrent == 1))
                 || state.dspine_weights.is_some(),
             state.max_concurrent,
         ) {
@@ -13711,12 +14430,17 @@ pub(crate) mod driver {
             matches!(state.weights.config.arch_tag(), laiath_engine_base::model::config::ModelArch::Qwen4Moe),
             pending_images.len(),
         );
+        // A visual request prints its positive route marker where the Qwen4Moe MTP decision is made (`route=spec` on
+        // the solo MTP route, `route=ar reason=q4m_image_ar` otherwise); builds without that block print the AR line here.
+        #[cfg(not(feature = "sycl"))]
         if let Some(reason) = q4m_visual {
             eprintln!(
                 "[route] req_id={req_id} route=ar reason={reason} visuals={} video={}",
                 pending_images.len(), has_video as u8,
             );
         }
+        #[cfg_attr(not(feature = "sycl"), allow(unused_variables))]
+        let q4m_visual_reason = q4m_visual;
         let q4m_visual = q4m_visual.is_some();
 
         // S-586 Tier-B conformance hook (default-off — see
@@ -13976,6 +14700,55 @@ pub(crate) mod driver {
             }
         };
 
+        // Request kind (issue 375): `kind` names why a path that accepts greedily and emits no logprobs sends a
+        // sampled or logprobs request to AR. Each AR-routed request prints one `SPEC-ROUTE` line for the loaded path.
+        let req_greedy = request.temperature <= 0.0 || request.top_k == 1;
+        let req_logprobs_kind = extras_get_flag(&request.extras, "engine.logprobs");
+        let kind = laiath_engine_base::spec_decode::request_kind::request_kind_ar_reason(req_greedy, req_logprobs_kind);
+        let req_stop_strings = !request.stop.is_empty() || extras_get_flag(&request.extras, "engine.stop_strings");
+        let dflash2_q4m = state.weights.config.arch_tag() == laiath_engine_base::model::config::ModelArch::Qwen4Moe;
+        let dflash2_eos_min = laiath_engine_base::model::eos_mask::eos_mask_min_tokens_for_model(
+            &state.weights.config.arch_tag(), &state.weights.model_name);
+        let prio_on = state.scheduler.lock().ok().map(|s| s.priority_scheduling()).unwrap_or(false);
+        // Routes N=1 DFlash2 traffic to the scheduler instead of the solo bypass (see the bypass arm below).
+        let dflash2_force_scheduler = crate::dropkv_gate::dflash2_force_scheduler(
+            std::env::var("LAIATH_DFLASH2_FORCE_SCHEDULER").ok().as_deref(),
+            dflash2_radix_forces_scheduler(
+                laiath_engine_base::dflash2_radix_active(),
+                dflash2_solo_radix_arch(state.weights.config.arch_tag()),
+            ),
+            crate::state::dropkv_cfg().is_some(),
+            prio_on
+                && state.weights.config.arch_tag()
+                    != laiath_engine_base::model::config::ModelArch::Qwen4Moe,
+        );
+        // The kind term of the attend-ceiling guard, both DFlash2 arms (solo and scheduler) and the `SPEC-ROUTE` line.
+        // Both serve sampled, logprobs and stop-string requests on every GPU (a Qwen4Moe target refuses an EOS mask).
+        let dflash2_served_kind = {
+            use laiath_engine_base::spec_decode::request_kind::{spec_solo_kind_reason, SpecSoloPath};
+            let (path, eos_min) = if dflash2_q4m {
+                (SpecSoloPath::DFlash2Qwen4Moe, dflash2_eos_min)
+            } else {
+                (SpecSoloPath::DFlash2Qwen35, 0)
+            };
+            spec_solo_kind_reason(path, req_greedy, req_logprobs_kind, req_stop_strings, eos_min)
+        };
+        let spec_route_line = |path: laiath_engine_base::spec_decode::request_kind::SpecArPath,
+                               reason: Option<&'static str>| {
+            if let Some(reason) = reason {
+                if dflash2_q4m {
+                    crate::handle::record_route(req_id, "ar", reason);
+                }
+                let req = extras_get_string(&request.extras, "engine.lineage_request_id")
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| req_id.to_string());
+                laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_route_ar_line(
+                    &req, path, reason,
+                ));
+            }
+        };
+
         // DFlash2 long-context FAST-PATH guard. The FA decode SDP ladder
         // serves `attend_len <= FA_DECODE_MAX_ATTEND_LEN` on its fast tiers
         // for this model's GQA-6 FA shape; past that it silently drops to the
@@ -14000,12 +14773,12 @@ pub(crate) mod driver {
         // not 0). Reject it up front (before paying for a multi-minute
         // prefill) with a descriptive 400 instead.
         //
-        // Gated on the same three conditions as the actual DFlash2 dispatch
-        // (`dflash2_weights.is_some() && !needs_grammar && !req_disable_mtp`)
-        // so this never fires for a request that wouldn't have taken the
-        // DFlash2 path anyway.
+        // Gated on the conditions of the actual DFlash2 dispatch
+        // (`dflash2_weights.is_some() && !needs_grammar && !req_disable_mtp`
+        // and a request kind DFlash2 serves) so this never refuses a request
+        // that is routed to AR for its kind.
         #[cfg(feature = "sycl")]
-        if let Some(width) = (!needs_grammar && !req_disable_mtp)
+        if let Some(width) = (!needs_grammar && !req_disable_mtp && dflash2_served_kind.is_none())
             .then(|| state.dflash2_weights.as_ref().map(|d| d.block_size))
             .flatten()
         {
@@ -14041,7 +14814,11 @@ pub(crate) mod driver {
         // lock is poisoned.
         #[cfg(feature = "sycl")]
         {
-            let dflash2_slot = state.dflash2_weights.is_some() && !needs_grammar && !req_disable_mtp;
+            // A request kind DFlash2 does not serve runs AR on the engine pool, so it is checked.
+            let dflash2_slot = state.dflash2_weights.is_some()
+                && !needs_grammar
+                && !req_disable_mtp
+                && dflash2_served_kind.is_none();
             if !dflash2_slot
                 && !bypass_pools_mode_engine(state)
                 && !super::dropkv_will_evict(prompt_len)
@@ -14077,37 +14854,7 @@ pub(crate) mod driver {
             }
         }
 
-        // DFlash2 sampled-request refusal. The DFlash2 driver is greedy-only and ignores
-        // the request's sampling params, so a request with `temperature > 0` that would
-        // take the DFlash2 path (bypass or scheduler slot: same three-condition gate as
-        // the guard above) is refused with a 400 instead of silently decoding greedy.
-        // A Qwen4Moe target is exempt: its bypass predicate (RT-6, `dflash2_q4m_ok` below) sends a
-        // sampled request to the AR path and it never enters the scheduler DFlash2 arm (C-DISPATCH),
-        // so a sampled request there is served by AR, not refused.
-        #[cfg(feature = "sycl")]
-        if state.dflash2_weights.is_some()
-            && !needs_grammar
-            && !req_disable_mtp
-            && state.weights.config.arch_tag() != laiath_engine_base::model::config::ModelArch::Qwen4Moe
-            && laiath_engine_base::model::config::dflash2_sampling_refused(request.temperature)
-        {
-            let temperature = request.temperature;
-            let detail = format!(
-                "DFlash2 speculative decode is greedy-only; this request has \
-                 temperature={temperature}. Send temperature 0 (or omit it), \
-                 or run without --dflash2-draft."
-            );
-            tracing::error!(
-                event = "admission_rejected_dflash2_sampling",
-                req_id = req_id,
-                temperature = temperature,
-                "rejecting request: DFlash2 does not support sampled decoding (temperature={temperature})",
-            );
-            emit_admission_rejection(&events, detail, prompt_len as u32);
-            return;
-        }
-
-        // DSpine route (C-ROUTE): a greedy, grammar-free request takes a free DSpine pool
+        // DSpine route (C-ROUTE): a grammar-free request (greedy or sampled) takes a free DSpine pool
         // slot (C-POOL, A6: `slot_busy` only when every slot is held, flag off only); everything
         // else is AR with the reason echoed. With priority scheduling on the index is taken at
         // the first prefill action instead (`dspine_deferred`, `parked_spec = Some(Dspine)`), the
@@ -14122,6 +14869,11 @@ pub(crate) mod driver {
             let n_pool = sp.slots.len();
             let slot_free = dspine_pool(n_pool, |p| p.free_count() > 0);
             let prio_on = state.scheduler.lock().ok().map(|s| s.priority_scheduling()).unwrap_or(false);
+            let spec_reason = if laiath_engine_base::model::config::dflash2_sampling_refused(request.temperature) {
+                "sampled"
+            } else {
+                "greedy"
+            };
             let (route_name, reason): (&str, &str) = match dspine_open_decision(
                 prio_on,
                 has_video,
@@ -14136,14 +14888,14 @@ pub(crate) mod driver {
                     match dspine_pool(n_pool, |p| p.try_take()) {
                         Some(idx) => {
                             dspine_slot = Some(DspineSlot { idx, st: None });
-                            ("spec", "greedy")
+                            ("spec", spec_reason)
                         }
                         None => ("ar", "slot_busy"),
                     }
                 }
                 DspineOpen::Deferred => {
                     dspine_deferred = true;
-                    ("spec", "greedy")
+                    ("spec", spec_reason)
                 }
             };
             tracing::info!("DSPINE_ROUTE req={} route={} reason={}", req_id, route_name, reason);
@@ -14189,7 +14941,8 @@ pub(crate) mod driver {
             && std::env::var("LAIATH_OSCAR_FUSED_DECODE").as_deref() == Ok("1");
         // OSCAR blocks MTP unless explicitly opted in (and fused-read enabled).
         let is_oscar_kv = is_oscar_kv && !oscar_mtp_ok;
-        let use_scheduler_mtp = super::scheduler_mtp_route_open(super::SchedulerMtpGate {
+        // The server has a scheduler MTP route for this request, whatever its kind.
+        let scheduler_mtp_route = super::scheduler_mtp_route_open(super::SchedulerMtpGate {
             has_video,
             max_concurrent: state.max_concurrent,
             q4m_visual,
@@ -14200,7 +14953,15 @@ pub(crate) mod driver {
             req_disable_mtp,
             is_oscar_kv,
         });
-        let prio_on = state.scheduler.lock().ok().map(|s| s.priority_scheduling()).unwrap_or(false);
+        // The scheduler arm also serves sampled, logprobs and stop-string requests once it runs more than one
+        // session, or when priority scheduling is on (which skips the legacy bypass for every kind); otherwise
+        // with one session they keep the legacy bypass.
+        let use_scheduler_mtp = scheduler_mtp_route
+            && laiath_engine_base::spec_decode::request_kind::qwen_mtp_sched_kind_ok(
+                kind.is_none(),
+                state.mtp_mode.pool_size() > 1,
+                prio_on,
+            );
         // With priority scheduling on, the set is taken at the first prefill action (`parked_spec`), so a
         // queued request holds no set and a failed take is an `Error` finish, never plain AR.
         #[cfg(feature = "sycl")]
@@ -14243,11 +15004,11 @@ pub(crate) mod driver {
             None
         };
 
-        // Phase 13 — Gemma 4 MTP STANDALONE arm (AC5). Fires ONLY when the
-        // concurrent pool gave no slot (max_concurrent == 1 / pool full /
-        // pool absent). Self-contained run_mtp_speculative_gemma4. When the pool
-        // DID give a slot, fall through to build a Gemma 4 scheduler slot
-        // (mtp_gemma4_state + speculative submit) below.
+        // Phase 13 — Gemma 4 MTP STANDALONE arm (AC5). Fires ONLY in
+        // single-session mode (pool_size <= 1 and max_concurrent <= 1). Self-contained
+        // run_mtp_speculative_gemma4. Otherwise fall through to build a
+        // scheduler slot: a Gemma 4 MTP one (mtp_gemma4_state + speculative
+        // submit) when the pool gave a slot, plain AR when it did not.
         let gemma4_gate = Gemma4StandaloneGate {
             acquired: scheduler_gemma4_acquired.is_some(),
             weights: state.mtp_gemma4_weights.is_some(),
@@ -14255,9 +15016,20 @@ pub(crate) mod driver {
             needs_grammar,
             req_disable_mtp,
             is_oscar_kv,
-            priority_on: prio_on,
-            scheduler_gemma4_mtp_enabled,
-            pool_present: state.mtp_gemma4_pool.is_some(),
+            pool_size_le1: state.mtp_mode.pool_size() <= 1,
+            single_concurrency: state.max_concurrent <= 1,
+            request_kind_ok: gemma4_standalone_kind_ok(
+                kind.is_none(),
+                state.mtp_gemma4_pool.is_some(),
+                laiath_engine_base::spec_decode::request_kind::spec_solo_kind_reason(
+                    laiath_engine_base::spec_decode::request_kind::SpecSoloPath::Gemma4Standalone,
+                    req_greedy,
+                    req_logprobs_kind,
+                    req_stop_strings,
+                    0,
+                )
+                .is_none(),
+            ),
         };
         if gemma4_standalone_taken(gemma4_gate) {
             run_mtp_speculative_gemma4(
@@ -14268,6 +15040,16 @@ pub(crate) mod driver {
             );
             return;
         }
+        // The standalone arm did not take the request. Unless the scheduler arm serves it (which serves every request
+        // kind), name the kind that sent it to AR; a priority-deferred or pool-full request still prints the line.
+        spec_route_line(
+            laiath_engine_base::spec_decode::request_kind::SpecArPath::Gemma4Mtp,
+            laiath_engine_base::spec_decode::request_kind::spec_route_line_reason(
+                state.mtp_gemma4_weights.is_some(),
+                !needs_grammar && !req_disable_mtp && !is_oscar_kv,
+                if scheduler_gemma4_acquired.is_none() && !gemma4_deferred { kind } else { None },
+            ),
+        );
         // S3 WP5 (C-ROUTE): inkling2_loop target with a loaded Inkling draft. Eligible requests run
         // the speculative round loop; every other request takes S1 AR with one route line. No draft
         // loaded: the arm is skipped and nothing is printed.
@@ -14320,7 +15102,8 @@ pub(crate) mod driver {
         // `run_dspark_speculative_qwen`'s doc comment for the full list of
         // deferred integration surface).
         // Routing decision lives in `dspark_route_eligible` (image requests
-        // go to AR as a TEMPORARY guard; sampled requests go to AR).
+        // go to AR as a TEMPORARY guard). Sampled and logprobs requests are served
+        // here, so the greedy-only terms of that shared function get neutral values.
         // This arm runs the Qwen DFlash draft and Qwen verify: an inkling2_loop target with its DSpark
         // Inkling draft never enters it (it spun the GPU without returning, P01); it goes to AR.
         if !state.weights.config.is_inkling2_loop()
@@ -14329,8 +15112,8 @@ pub(crate) mod driver {
             needs_grammar,
             req_disable_mtp,
             !pending_images.is_empty(),
-            request.temperature,
-            extras_get_flag(&request.extras, "engine.logprobs"),
+            0.0,
+            false,
         ) {
             // DSpark radix (plan-radix-dspark.md §3.3): predicate off ->
             // `None`, the driver runs exactly as before.
@@ -14365,38 +15148,47 @@ pub(crate) mod driver {
         // serve as the oracle for the dispatch refactor itself.
         // `--dflash2-radix` / the radix default no longer routes N=1 DFlash2 traffic to the scheduler for a
         // Qwen4Moe or Qwen3.8-27B target: their solo bypass serves radix itself (see
-        // `run_dflash2_speculative_qwen_inner`).
-        let dflash2_force_scheduler = crate::dropkv_gate::dflash2_force_scheduler(
-            std::env::var("LAIATH_DFLASH2_FORCE_SCHEDULER").ok().as_deref(),
-            dflash2_radix_forces_scheduler(
-                laiath_engine_base::dflash2_radix_active(),
-                dflash2_solo_radix_arch(state.weights.config.arch_tag()),
-            ),
-            crate::state::dropkv_cfg().is_some(),
-            prio_on
-                && state.weights.config.arch_tag()
-                    != laiath_engine_base::model::config::ModelArch::Qwen4Moe,
-        );
-        // RT-6: a Qwen4Moe target runs the greedy verify only; a sampled, logprobs or stop-string request goes AR.
-        // The qwen35 predicate is unchanged.
-        let dflash2_q4m_ok = state.weights.config.arch_tag()
-            != laiath_engine_base::model::config::ModelArch::Qwen4Moe
-            || laiath_engine_base::model::mtp_qwen4moe_policy::q4m_dflash2_bypass_ok(
-                request.temperature <= 0.0 || request.top_k == 1,
-                extras_get_flag(&request.extras, "engine.logprobs"),
-                !request.stop.is_empty() || extras_get_flag(&request.extras, "engine.stop_strings"),
-                laiath_engine_base::model::eos_mask::eos_mask_min_tokens_for_model(
-                    &state.weights.config.arch_tag(), &state.weights.model_name),
-            );
-        let dflash2_acquired = if !has_video
-            // C-C: a Qwen4Moe image/video request decodes solo on AR; the DFlash2 bypass has no splice threading.
-            && !q4m_visual
+        // `run_dflash2_speculative_qwen_inner`). `dflash2_force_scheduler` is computed above, before the
+        // request-kind term of the solo arm.
+        // Muse-glimmer target with the drafter loaded: route once (`MG-SPEC-ROUTE`), the solo bypass below only on
+        // `None`. Every other target keeps its predicate (`mg_spec_ok` true). The `scheduler` input is
+        // `dflash2_force_scheduler` above (its priority term is `prio_on` for a muse target: not Qwen4Moe).
+        let mg_route_pre: Option<(usize, Option<&'static str>)> = if state.dflash2_weights.is_some()
+            && state.weights.config.arch_tag() == laiath_engine_base::model::config::ModelArch::MuseGlimmer
+        {
+            let active = state.scheduler.lock().ok().map(|s| s.in_flight_count()).unwrap_or(0);
+            let route_in = mg_df2_route::MgRouteIn {
+                disable_mtp: req_disable_mtp,
+                needs_grammar,
+                images: has_video || q4m_visual || !pending_images.is_empty(),
+                greedy: mg_df2_route::mg_greedy(
+                    request.temperature,
+                    request.top_k as u32,
+                    request.presence_penalty,
+                    request.frequency_penalty,
+                ),
+                logprobs: extras_get_flag(&request.extras, "engine.logprobs"),
+                scheduler: dflash2_force_scheduler,
+                concurrent: mg_df2_route::mg_concurrent(state.max_concurrent, active),
+                // Settled by the scratch acquisition below.
+                pool_full: false,
+            };
+            Some((active, mg_df2_route::mg_df2_route_reason(&route_in)))
+        } else {
+            None
+        };
+        let mg_spec_ok = mg_route_pre.map_or(true, |(_, r)| r.is_none());
+        let dflash2_acquired = if
+            // A Qwen4Moe image/video request takes this solo bypass at max_concurrent == 1 (vision prefill in the
+            // chunk loop); any other video request stays off it.
+            super::dflash2_acquired_visual_gate(has_video, q4m_visual, state.max_concurrent)
             && state.dflash2_weights.is_some()
             && state.max_concurrent == 1
             && !dflash2_force_scheduler
             && !needs_grammar
             && !req_disable_mtp
-            && dflash2_q4m_ok
+            && dflash2_served_kind.is_none()
+            && mg_spec_ok
         {
             // SAFETY: driver thread is the sole consumer of dflash2_scratch.
             let pool = unsafe {
@@ -14407,7 +15199,31 @@ pub(crate) mod driver {
         } else {
             None
         };
+        if let Some((active, pre)) = mg_route_pre {
+            // Exactly one line per request; a free-slot miss is the last reason.
+            let reason = match pre {
+                None if dflash2_acquired.is_none() => Some("pool_full"),
+                r => r,
+            };
+            laiath_engine_base::eprint_line(&format!(
+                "MG-SPEC-ROUTE req={} route={} reason={} active={}",
+                req_id,
+                if reason.is_none() { "spec" } else { "ar" },
+                reason.unwrap_or("ok"),
+                active,
+            ));
+        }
         if let Some(handle) = dflash2_acquired {
+            if dflash2_q4m {
+                crate::handle::record_route(req_id, "spec", "ok");
+            }
+            if super::route_trace_on() {
+                tracing::info!(event = "route_decision", req_id = req_id, arch = ?state.weights.config.arch_tag(),
+                    needs_grammar = needs_grammar,
+                    grammar_kind = extras_get_string(&request.extras, "grammar.kind").unwrap_or("-"),
+                    route = "solo_dflash2", req_disable_radix = ?None::<bool>,
+                    radix_matched = ?None::<usize>, radix_snap_pos = ?None::<usize>, prompt_len = prompt_len);
+            }
             run_dflash2_speculative_qwen(
                 state, req_id, &request, cancel, events, &prompt_ids, prompt_len,
                 max_new_tokens, handle,
@@ -14416,6 +15232,21 @@ pub(crate) mod driver {
             );
             return;
         }
+        spec_route_line(
+            laiath_engine_base::spec_decode::request_kind::SpecArPath::DFlash2,
+            laiath_engine_base::spec_decode::request_kind::spec_route_line_reason(
+                state.dflash2_weights.is_some(),
+                super::dflash2_line_other_ok(
+                    !super::dflash2_acquired_visual_gate(has_video, q4m_visual, state.max_concurrent),
+                    needs_grammar,
+                    req_disable_mtp,
+                    state.weights.config.arch_tag() == laiath_engine_base::model::config::ModelArch::Qwen4Moe,
+                    state.max_concurrent,
+                    dflash2_force_scheduler,
+                ),
+                dflash2_served_kind,
+            ),
+        );
         // S2 WP7 (C-ROUTE): Qwen4Moe-owned MTP bypass. Every Qwen4Moe request prints exactly
         // one `[q4m_mtp] route=...` line (C-LINES); an `Err` code falls through to the AR path below.
         // D13: at max_concurrent > 1 with the batch engine an `Ok` does not bypass the scheduler; it sets `q4m_k`
@@ -14443,7 +15274,10 @@ pub(crate) mod driver {
                 && (q4m_batch_engine || state.q4m_mtp.is_some());
             let q4m_greedy = request.temperature <= 0.0 || request.top_k == 1;
             let q4m_logprobs = extras_get_flag(&request.extras, "engine.logprobs");
-            match laiath_engine_base::model::mtp_qwen4moe_policy::q4m_mtp_route(
+            // A sampled request stays on its MTP route (solo, batch or scheduler): it draws its verify targets from
+            // device rows. A sampled visual request stays AR: the solo vision prefill route is greedy only.
+            let q4m_sampled = pending_images.is_empty();
+            match laiath_engine_base::model::mtp_qwen4moe_policy::q4m_mtp_route_ex(
                 q4m_head,
                 state.max_concurrent,
                 q4m_batch_engine,
@@ -14451,19 +15285,56 @@ pub(crate) mod driver {
                 needs_grammar,
                 req_disable_mtp,
                 q4m_greedy,
+                q4m_sampled,
                 q4m_logprobs,
                 pending_images.len(),
                 q4m_eos_min,
             ) {
                 Ok(laiath_engine_base::model::mtp_qwen4moe_policy::Q4mRoute::Batch) => {
                     eprintln!("[q4m_mtp] route=mtp mode=batch");
-                    q4m_k = Some(laiath_engine_base::model::mtp_qwen4moe_policy::parse_k().unwrap_or(1));
+                    crate::handle::record_route(req_id, "spec", "ok");
+                    q4m_k = Some(laiath_engine_base::model::mtp_qwen4moe_policy::parse_k().unwrap_or_else(|v| {
+                        eprintln!("[q4m_mtp] warn=1 invalid LAIATH_Q4M_MTP_K={v:?} (want 1..=4), this request uses K=1");
+                        1
+                    }));
                 }
                 Ok(laiath_engine_base::model::mtp_qwen4moe_policy::Q4mRoute::Solo) => {
                     eprintln!("[q4m_mtp] route=mtp");
+                    crate::handle::record_route(req_id, "spec", if q4m_visual { "q4m_image_mtp" } else { "ok" });
+                    if q4m_visual {
+                        eprintln!(
+                            "[route] req_id={req_id} route=spec reason=q4m_image_mtp visuals={} video={}",
+                            pending_images.len(), has_video as u8,
+                        );
+                    }
+                    // A greedy request (including `top_k == 1`) runs without a picker.
+                    let q4m_sampler = match Sampling::from_request(&request) {
+                        Sampling::TopP(params) if !q4m_greedy => {
+                            Some(laiath_engine_base::model::mtp_qwen4moe_policy::SampledPicker::new(
+                                params,
+                                Vec::new(),
+                                seed_to_rng_state(request_seed),
+                                laiath_engine_base::model::mtp_qwen4moe_policy::StopMask {
+                                    arch: state.weights.config.arch_tag(),
+                                    model_name: state.weights.model_name.to_string(),
+                                    eos: state.tokenizer.eos_token_id,
+                                    extra: state.tokenizer.extra_stop_tokens(),
+                                },
+                            ))
+                        }
+                        _ => None,
+                    };
+                    if super::route_trace_on() {
+                        tracing::info!(event = "route_decision", req_id = req_id, arch = ?state.weights.config.arch_tag(),
+                            needs_grammar = needs_grammar,
+                            grammar_kind = extras_get_string(&request.extras, "grammar.kind").unwrap_or("-"),
+                            route = "solo_q4m_mtp", req_disable_radix = ?None::<bool>,
+                            radix_matched = ?None::<usize>, radix_snap_pos = ?None::<usize>, prompt_len = prompt_len);
+                    }
                     run_mtp_speculative_qwen4moe(
                         state, req_id, &request, cancel, events, &prompt_ids, prompt_len,
                         max_new_tokens, tokenize_trace,
+                        &pending_images, precomputed_mrope_positions.as_ref(), q4m_sampler,
                     );
                     if laiath_kernels::gpu::q4m_igpu_batch_kernels()
                         && laiath_engine_base::model::forward::qwen4moe_verify_rule::verify_totals().calls > 0
@@ -14472,9 +15343,21 @@ pub(crate) mod driver {
                     }
                     return;
                 }
+                Ok(laiath_engine_base::model::mtp_qwen4moe_policy::Q4mRoute::Scheduler) if q4m_visual => {
+                    // The scheduler MTP route has no vision prefill: a visual row stays on AR.
+                    laiath_engine_base::eprint_line("[q4m_mtp] route=ar reason=images");
+                    crate::handle::record_route(req_id, "ar", "images");
+                    if let Some(reason) = q4m_visual_reason {
+                        eprintln!(
+                            "[route] req_id={req_id} route=ar reason={reason} visuals={} video={}",
+                            pending_images.len(), has_video as u8,
+                        );
+                    }
+                }
                 Ok(laiath_engine_base::model::mtp_qwen4moe_policy::Q4mRoute::Scheduler) => {
                     if q4m_sched_defer_at_open(prio_on, state.max_concurrent, req_prefill_group.is_some()) {
                         eprintln!("[q4m_mtp] route=sched");
+                        crate::handle::record_route(req_id, "spec", "ok");
                         static Q4M_FAMILY_LINE: std::sync::Once = std::sync::Once::new();
                         Q4M_FAMILY_LINE.call_once(|| {
                             let family = if laiath_kernels::gpu::q4m_igpu_batch_kernels() { "igpu" } else { "dgpu" };
@@ -14491,16 +15374,27 @@ pub(crate) mod driver {
                     match acquired {
                         Some(idx) => {
                             eprintln!("[q4m_mtp] route=sched");
+                            crate::handle::record_route(req_id, "spec", "ok");
                             eprintln!("[q4m_cb] admit req={req_id} set={idx}");
                             q4m_sched_acquired = Some(idx);
                         }
-                        None => eprintln!("[q4m_mtp] route=ar reason=no_set"),
+                        None => {
+                            eprintln!("[q4m_mtp] route=ar reason=no_set");
+                            crate::handle::record_route(req_id, "ar", "no_set");
+                        }
                     }
                     }
                 }
                 Err(code) => {
                     // One write_all: a multi-piece eprintln! lets a tracing line land inside the reason field.
                     laiath_engine_base::eprint_line(&format!("[q4m_mtp] route=ar reason={code}"));
+                    crate::handle::record_route(req_id, "ar", code);
+                    if let Some(reason) = q4m_visual_reason {
+                        eprintln!(
+                            "[route] req_id={req_id} route=ar reason={reason} visuals={} video={}",
+                            pending_images.len(), has_video as u8,
+                        );
+                    }
                     // D29: a greedy row the MTP route declined only for `disable_mtp` or
                     // the eos mask still runs the Qwen4Moe M-session forward at N = 1, never the Qwen3.6 host.
                     if q4m_batch_engine
@@ -14558,6 +15452,13 @@ pub(crate) mod driver {
             ) {
                 Ok(()) => {
                     eprintln!("[q4e_mtp] route=mtp");
+                    if super::route_trace_on() {
+                        tracing::info!(event = "route_decision", req_id = req_id, arch = ?state.weights.config.arch_tag(),
+                            needs_grammar = needs_grammar,
+                            grammar_kind = extras_get_string(&request.extras, "grammar.kind").unwrap_or("-"),
+                            route = "solo_q4e_mtp", req_disable_radix = ?None::<bool>,
+                            radix_matched = ?None::<usize>, radix_snap_pos = ?None::<usize>, prompt_len = prompt_len);
+                    }
                     run_mtp_speculative_qwen4exp(
                         state, req_id, &request, cancel, events, &prompt_ids, prompt_len,
                         max_new_tokens, loop_min, tokenize_trace, q4e_sampler,
@@ -14581,8 +15482,18 @@ pub(crate) mod driver {
             pool_size_le1: state.mtp_mode.pool_size() <= 1,
             images_within_cap: pending_images.len() <= MAX_IMAGES_PER_REQUEST,
             priority_on: prio_on,
-            use_scheduler_mtp,
+            // Kind-independent: with priority scheduling on, a sampled or logprobs request must not run
+            // ahead of the queue through the bypass either.
+            use_scheduler_mtp: scheduler_mtp_route,
             q4m_visual,
+            request_kind_ok: laiath_engine_base::spec_decode::request_kind::spec_solo_kind_reason(
+                laiath_engine_base::spec_decode::request_kind::SpecSoloPath::QwenMtpLegacy,
+                req_greedy,
+                req_logprobs_kind,
+                req_stop_strings,
+                0,
+            )
+            .is_none(),
         }) {
             // Legacy blocking MTP path: only used in single-user mode
             // (pool_size <= 1). Under concurrency this would block the
@@ -14642,6 +15553,13 @@ pub(crate) mod driver {
                     false,
                 )
             };
+            if super::route_trace_on() {
+                tracing::info!(event = "route_decision", req_id = req_id, arch = ?state.weights.config.arch_tag(),
+                    needs_grammar = needs_grammar,
+                    grammar_kind = extras_get_string(&request.extras, "grammar.kind").unwrap_or("-"),
+                    route = "solo_mtp", req_disable_radix = ?None::<bool>,
+                    radix_matched = ?None::<usize>, radix_snap_pos = ?None::<usize>, prompt_len = prompt_len);
+            }
             run_mtp_speculative_qwen(
                 state, req_id, &request, cancel, events, &prompt_ids, prompt_len,
                 max_new_tokens, &pending_images, precomputed_mrope_positions.as_ref(),
@@ -14649,6 +15567,20 @@ pub(crate) mod driver {
             );
             return;
         }
+        // The legacy bypass did not take the request: unless the scheduler arm serves it, name the kind that sent it
+        // to AR.
+        spec_route_line(
+            laiath_engine_base::spec_decode::request_kind::SpecArPath::QwenMtp,
+            laiath_engine_base::spec_decode::request_kind::spec_route_line_reason(
+                state.mtp_weights.is_some(),
+                !(has_video && state.max_concurrent > 1)
+                    && !q4m_visual
+                    && !needs_grammar
+                    && !req_disable_mtp
+                    && !is_oscar_kv,
+                kind.filter(|_| scheduler_mtp_acquired.is_none() && !qwen_mtp_deferred),
+            ),
+        );
         if !(has_video && state.max_concurrent > 1)
             && scheduler_mtp_acquired.is_none()
             && !qwen_mtp_deferred
@@ -14666,7 +15598,30 @@ pub(crate) mod driver {
                     state.mtp_mode.pool_size() > 1,
                     state.mtp_scratch.is_none(),
                     !scheduler_mtp_enabled,
+                    kind,
                 ),
+                "MTP loaded but request runs plain AR"
+            );
+        }
+        // The standalone arm returned above, so no slot here means a plain AR scheduler slot.
+        if state.mtp_gemma4_weights.is_some()
+            && !needs_grammar
+            && !req_disable_mtp
+            && !is_oscar_kv
+            && !gemma4_deferred
+            && scheduler_gemma4_acquired.is_none()
+        {
+            let reason = if !scheduler_mtp_enabled {
+                "scheduler_mtp_disabled"
+            } else if state.mtp_gemma4_pool.is_none() {
+                "gemma4_no_pool"
+            } else {
+                "gemma4_pool_exhausted"
+            };
+            tracing::info!(
+                event = "mtp_not_used_ar_fallback",
+                req_id,
+                reason,
                 "MTP loaded but request runs plain AR"
             );
         }
@@ -14721,21 +15676,18 @@ pub(crate) mod driver {
 
         // #512 — per-request streaming logprobs. The API surface forwards
         // `engine.logprobs` ("true"/"false") + `engine.top_logprobs` (Int).
-        // MTP gate (v1): when scheduler MTP is active for this slot there is
-        // no host logits source for accepted draft tokens (verify reads only
-        // on-device argmax ids), so logprobs are disabled with a warning
-        // rather than emitting partial/wrong values. Tracked follow-up: device
-        // top-k readback in the MTP verify path. Tracked as #532.
+        // The Qwen4Moe MTP scheduler arm has no host logits source for accepted
+        // draft tokens (its verify reads only on-device argmax ids), so logprobs
+        // are disabled with a warning there rather than emitting partial/wrong
+        // values. Tracked as #532. The Qwen MTP scheduler arm reads the verify
+        // rows to the host and serves them.
         let req_logprobs = extras_get_flag(&request.extras, "engine.logprobs");
-        let mtp_active = scheduler_mtp_acquired.is_some()
-            || qwen_mtp_deferred
-            || q4m_sched_acquired.is_some()
-            || q4m_sched_deferred;
+        let mtp_active = q4m_sched_acquired.is_some() || q4m_sched_deferred;
         let want_logprobs = req_logprobs && !mtp_active;
         if req_logprobs && mtp_active {
             tracing::warn!(
-                "logprobs requested but MTP is active for this request; \
-                 logprobs disabled (no host logits source on the MTP verify path) (see #532)"
+                "logprobs requested but the Qwen4Moe MTP scheduler arm is active for this request; \
+                 logprobs disabled (no host logits source on its verify path) (see #532)"
             );
         }
         let top_logprobs_k = if want_logprobs {
@@ -14809,9 +15761,9 @@ pub(crate) mod driver {
         // hidden states (silent wrong output, not a crash). Mirrors today's
         // bypass: the Qwen4Moe solo bypass does the same seed + replay itself, see `run_dflash2_speculative_qwen_inner`.
         // 12-11 S2 (C-S2-ROUTE): the refusal of a co-batched qwen4moe DFlash2 request is gone. A Qwen4Moe request on a
-        // `max_concurrent > 1` DFlash2 server is routed here: greedy plain requests take the batched DFlash2 slot below
-        // (with a `Q4mSessState` of `q4m_df2`); sampled / logprobs / stop-string / grammar / eos-mask / image / disabled-MTP
-        // requests and a request that finds no free slot take the AR arm. Either way exactly one `DF2-ROUTE` line
+        // `max_concurrent > 1` DFlash2 server is routed here: a request `Admit::begin` admits takes the batched DFlash2
+        // slot below (with a `Q4mSessState` of `q4m_df2`); a request it refuses (its route reason) and a request that
+        // finds no free slot take the AR arm. Either way exactly one `DF2-ROUTE` line
         // (printed by `Admit::finish` once the slot acquisition below is settled). Never a 4xx for these.
         #[cfg(feature = "sycl")]
         let df2_admit = q4m_df2_round::Admit::begin(
@@ -14828,11 +15780,14 @@ pub(crate) mod driver {
         ) = if !has_video
             && (state.max_concurrent > 1 || dflash2_force_scheduler)
             && state.dflash2_weights.is_some()
+            // A muse-glimmer request that is not routed to the solo spec arm goes AR: the scheduler has no DFlash2
+            // arm for it (batched spec is a later stage).
+            && state.weights.config.arch_tag() != laiath_engine_base::model::config::ModelArch::MuseGlimmer
             && !needs_grammar
             && !req_disable_mtp
-            // S2: the greedy-only verify of a qwen4moe target (`dflash2_q4m_ok` is true for every other arch) and the
-            // route decision of `Admit::begin` (a free `Q4mSessState` for a batched request).
-            && dflash2_q4m_ok
+            // The request kind (the term the solo arm uses) and the route decision of `Admit::begin` (a free
+            // `Q4mSessState` for a batched request).
+            && dflash2_served_kind.is_none()
             && df2_admit.open()
         {
             match acquire_dflash2_sched_slot(state) {
@@ -14908,6 +15863,8 @@ pub(crate) mod driver {
         let req_disable_radix = reason_extra_flag
             || reason_env
             || state.weights.config.prompt_bidirectional
+            // muse-glimmer S1: no radix prefix reuse (same value the load-time `MG-CAPS` line prints).
+            || laiath_engine_base::arch_refuses_radix(&state.weights.config)
             // cb_spec (WP5b): the MTP KV of a qwen4moe scheduler slot is filled by its own prefill chunks; a radix
             // hit or a per-chunk skip would leave rows unfilled.
             || q4m_sched_acquired.is_some()
@@ -15282,16 +16239,22 @@ pub(crate) mod driver {
                             let dflash2_slot_active = laiath_engine_base::dflash2_radix_active()
                                 && dflash2_scheduler_acquired.is_some();
                             // DSpine spec slot (S3 WP4b): same cap, window = the DSpine draft's.
-                            let (cap_active, cap_window) = if dspine_slot.is_some() || dspine_deferred {
-                                (true, laiath_engine_base::draft_reuse_window())
+                            let (cap_active, cap_floor, cap_window) = if dspine_slot.is_some() || dspine_deferred {
+                                (true, false, laiath_engine_base::draft_reuse_window())
                             } else {
                                 (
                                     dflash2_slot_active,
+                                    dflash2_slot_active
+                                        && super::dflash2_short_prompt_floor(
+                                            weights.config.arch_tag(),
+                                            state.dflash2_weights.as_ref().and_then(|d| d.config.is_causal),
+                                        ),
                                     state.dflash2_weights.as_ref().and_then(|d| d.config.sliding_window),
                                 )
                             };
                             let matched_capped = super::dflash2_snap_pos_matched_cap(
                                 cap_active,
+                                cap_floor,
                                 cap_window,
                                 matched,
                                 prompt_len,
@@ -15733,6 +16696,22 @@ pub(crate) mod driver {
         };
 
         let session_slot = slots.len() as u32;
+        // Read before `dspine_slot` moves into the slot (Qwen4 short-prompt rung predicate).
+        let q4_sched_dspine = dspine_slot.is_some() || dspine_deferred;
+        if super::route_trace_on() {
+            tracing::info!(event = "route_decision", req_id = req_id, arch = ?state.weights.config.arch_tag(),
+                needs_grammar = needs_grammar,
+                grammar_kind = extras_get_string(&request.extras, "grammar.kind").unwrap_or("-"),
+                route = super::sched_route_label(
+                    q4_sched_dspine,
+                    dflash2_scheduler_acquired.is_some(),
+                    q4m_slot.as_ref().map(|q| q.k).or(q4m_defer_k),
+                    q4m_sched_acquired.is_some() || q4m_sched_deferred,
+                    scheduler_mtp_acquired.is_some() || qwen_mtp_deferred,
+                ),
+                req_disable_radix = ?Some(req_disable_radix),
+                radix_matched = ?Some(radix_kv_matched), radix_snap_pos = ?radix_snap_pos, prompt_len = prompt_len);
+        }
         let slot = RequestSlot {
             has_video,
             cancel,
@@ -15854,6 +16833,7 @@ pub(crate) mod driver {
             radix_match_unlocked_early,
             radix_match_gdn_depleted,
             hint_p: hint_plan.map(|h| h.p),
+            q4_short_rung: None,
             hint_extra: hint_extra.clone(),
             hint_pin_at_finalize: hint_plan.is_some_and(|h| h.force && !h.swa_only),
             swa_turn_tip,
@@ -15884,6 +16864,15 @@ pub(crate) mod driver {
             warm_guard: q4m_warm_guard,
             allowed_token_ids,
             rng_state: seed_to_rng_state(request_seed),
+            lineage_req_id: extras_get_string(&request.extras, "engine.lineage_request_id")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            // A DFlash2 (either arch) or Qwen MTP scheduler slot is served by that arm from admission on.
+            spec_batch: usize::from(
+                dflash2_scheduler_acquired.is_some()
+                    || scheduler_mtp_acquired.is_some()
+                    || scheduler_gemma4_acquired.is_some(),
+            ),
         };
         slots.insert(req_id, slot);
         #[cfg(feature = "sycl")]
@@ -15952,6 +16941,29 @@ pub(crate) mod driver {
             } else {
                 sched.set_snapshot_boundary(req_id, h.p);
             }
+        } else if req_prefill_group.is_none() && video_boundaries.is_empty() {
+            // Qwen4 scheduler single-chunk prompt: cut once at a page-aligned rung below prompt_len.
+            let eligible = super::q4_sched_short_rung_eligible(
+                state.weights.config.arch_tag(),
+                !req_disable_radix,
+                q4_sched_dspine,
+                dflash2_scheduler_acquired.is_some(),
+                state.dflash2_weights.as_ref().and_then(|d| d.config.is_causal),
+            );
+            let page = state.shared_fa_kv_backing.as_ref().map_or(0, |b| b.page_size);
+            if let Some(r) = super::q4_sched_short_prompt_rung(
+                eligible,
+                prompt_len,
+                radix_persist_len,
+                sched.prefill_chunk_size(),
+                page,
+            ) {
+                sched.set_snapshot_boundary(req_id, r);
+                if let Some(s) = slots.get_mut(&req_id) {
+                    s.q4_short_rung = Some(r);
+                }
+                tracing::info!(event = "q4_sched_short_rung", req_id = req_id, rung = r, prompt_len = prompt_len);
+            }
         }
         if let Some(&p) = video_boundaries.last() {
             tracing::info!(
@@ -15977,7 +16989,7 @@ pub(crate) mod driver {
     /// full request lifecycle inline on the driver thread.
     fn run_mtp_speculative_qwen(
         state: &Arc<EngineState>,
-        _req_id: ReqId,
+        req_id: ReqId,
         request: &REngineRequest,
         cancel: Arc<AtomicBool>,
         events: Sender<RPollOutcome>,
@@ -16064,10 +17076,22 @@ pub(crate) mod driver {
         // Emitter state shared with the DSpark route (`SpecEmitState`).
         let emit_state = SpecEmitState::new(request, tokenizer).with_kv_close("qwen_mtp");
 
-        // The on_token callback streams each token through the events channel.
-        let on_token = |tok: u32, _text: &str| {
-            emit_spec_token(&emit_state, tokenizer, &events, tok);
+        // The on_token callback streams each token through the events channel; `false` = cancel seen.
+        let on_token = |tok: u32, _text: &str, lp: Option<laiath_sampling::RowLogprobs>| -> bool {
+            emit_spec_token(&emit_state, tokenizer, &events, tok, lp);
+            !cancel.load(std::sync::atomic::Ordering::Relaxed)
         };
+        let mut sampling = spec_request_sampling(request).map(|(params, rng, logprobs)| SpecSampling {
+            params,
+            rng,
+            logprobs,
+            stop_mask: laiath_engine_base::spec_decode::dspark::DSparkStopMask {
+                arch_tag: weights.config.arch_tag(),
+                model_name: weights.model_name.clone(),
+                eos: tokenizer.eos_token_id,
+                extra: tokenizer.extra_stop_tokens(),
+            },
+        });
 
         // P2.7-b Row 1 A2: Paged-backend plumbing. All four of {coord,
         // fa_backing, mtp_backing (iff MTP pool built), gdn_pool} are
@@ -16143,11 +17167,14 @@ pub(crate) mod driver {
                 );
                 kv_src = Some(result_kv_src);
                 kv_matched_tokens = result.matched_len;
+                if super::route_trace_on() {
+                    tracing::info!(event = "route_radix_match", req_id = req_id, site = "solo_mtp", matched = result.matched_len);
+                }
                 if let Some(t0) = t_match {
                     let dur_us = t0.elapsed().as_micros() as u64;
                     tracing::info!(
                         event = "radix_prefix_match_duration",
-                        req_id = _req_id,
+                        req_id = req_id,
                         duration_us = dur_us,
                         matched_len = result.matched_len,
                         aligned_matched_len = result.aligned_matched_len,
@@ -16523,6 +17550,7 @@ pub(crate) mod driver {
             on_token,
             |t| emit_state.take_forced_close(t),
             || emit_state.close_draft_cap(),
+            sampling.as_mut(),
         );
         if let Some(cache) = state.vit_output_cache.as_ref() {
             for h in &vit_hashes {
@@ -16537,7 +17565,9 @@ pub(crate) mod driver {
             Ok(stats) => {
                 let reason = {
                     let last_tok = stats.generated.last().copied();
-                    if last_tok.map_or(false, |t| tokenizer.is_eos_like(t)) {
+                    if stats.cancelled {
+                        RFinishReasonVariant::Cancelled
+                    } else if last_tok.map_or(false, |t| tokenizer.is_eos_like(t)) {
                         RFinishReasonVariant::Stop
                     } else {
                         RFinishReasonVariant::Length
@@ -16552,7 +17582,7 @@ pub(crate) mod driver {
                 if stats.rounds_total > 0 {
                     tracing::info!(
                         event = "mtp_step_accept_rate",
-                        req_id = _req_id,
+                        req_id = req_id,
                         rounds_total = stats.rounds_total,
                         rounds_step0_survived = stats.rounds_step0_survived,
                         rounds_step1_survived = stats.rounds_step1_survived,
@@ -16606,10 +17636,10 @@ pub(crate) mod driver {
                 RFinishReasonVariant::Error,
                 RFeatureTrace::default(),
             ),
-            Err(_) => (
-                RFinishReasonVariant::Length,
-                RFeatureTrace::default(),
-            ),
+            Err(e) => {
+                eprintln!("[qwen_mtp] generation failed: {e}");
+                (RFinishReasonVariant::Length, RFeatureTrace::default())
+            }
         };
         let pool_error_detail = match &result {
             Err(e) if is_pool_exhausted(e) => {
@@ -16848,7 +17878,7 @@ pub(crate) mod driver {
                                 // pin P (Force plans only). No coord or node lock is held.
                                 if let Some(h) = hint_plan.filter(|h| h.force) {
                                     register_hint_pin_at_finalize(
-                                        state, &rt_clone, _req_id, h.p, &insert_tokens, hint_p_resident,
+                                        state, &rt_clone, req_id, h.p, &insert_tokens, hint_p_resident,
                                     );
                                 }
                                 // Wave C / C4: best-effort attach to the
@@ -16930,13 +17960,35 @@ pub(crate) mod driver {
             });
         }
 
+        // A failed request was not served.
+        if let Ok(stats) = result.as_ref() {
+            let req = extras_get_string(&request.extras, "engine.lineage_request_id")
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| req_id.to_string());
+            let finish = match finish_reason {
+                RFinishReasonVariant::Cancelled => "cancelled",
+                RFinishReasonVariant::Stop => "stop",
+                _ => "length",
+            };
+            laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line(
+                &req,
+                laiath_engine_base::spec_decode::request_kind::SpecArPath::QwenMtp,
+                finish,
+                emit_state.completion_tokens.get() as usize,
+                stats.total_drafted,
+                stats.total_accepted,
+            ));
+        }
+
         let outcome = ROutcome {
             finish_reason: NonExhaustive::new(finish_reason),
-            error_detail: match pool_error_detail {
-                Some(d) => abi_stable::std_types::ROption::RSome(
+            error_detail: match (pool_error_detail, result.as_ref()) {
+                (Some(d), _) => abi_stable::std_types::ROption::RSome(
                     abi_stable::std_types::RString::from(d),
                 ),
-                None => abi_stable::std_types::ROption::RNone,
+                (None, Err(e)) => abi_stable::std_types::ROption::RSome(RString::from(format!("qwen_mtp: {e}"))),
+                (None, Ok(_)) => abi_stable::std_types::ROption::RNone,
             },
             completion_tokens: emit_state.completion_tokens.get(),
             prompt_tokens: prompt_len as u32,
@@ -17097,15 +18149,26 @@ pub(crate) mod driver {
 
     /// Stream one speculative-decode token (eos-like skip, think split,
     /// UTF-8 boundary buffer, thinking-budget close). Returns true (continue).
+    ///
+    /// With `lp`, a content token is sent as the AR `ContentLogprob` event, even when its text is
+    /// empty. Reasoning, `<think>`, `</think>` and eos-like tokens carry no entry, as on AR.
     fn emit_spec_token(
         st: &SpecEmitState,
         tokenizer: &laiath_engine_base::model::tokenizer::Tokenizer,
         events: &Sender<RPollOutcome>,
         tok: u32,
+        lp: Option<laiath_sampling::RowLogprobs>,
     ) -> bool {
-        emit_spec_token_into(st, tokenizer, tok, &mut |as_reasoning, text| {
-            send_spec_text(events, as_reasoning, text)
-        })
+        let mut sink = |as_reasoning: bool, text: String| send_spec_text(events, as_reasoning, text);
+        match lp {
+            None => emit_spec_token_into(st, tokenizer, tok, &mut sink),
+            Some(lp) => {
+                let lp = TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top };
+                emit_spec_token_core(st, tokenizer, tok, &mut sink, Some(&mut |text, bytes| {
+                    send_content_logprob(tokenizer, events, tok, text, bytes, &lp)
+                }))
+            }
+        }
     }
 
     /// One stream event: Reasoning or Content text.
@@ -17159,6 +18222,18 @@ pub(crate) mod driver {
         tok: u32,
         sink: &mut dyn FnMut(bool, String),
     ) -> bool {
+        emit_spec_token_core(st, tokenizer, tok, sink, None)
+    }
+
+    /// Body of `emit_spec_token_into`. With `content`, a content-regime token goes to it as
+    /// `(text, raw bytes)`, once per token, instead of to `sink`.
+    fn emit_spec_token_core(
+        st: &SpecEmitState,
+        tokenizer: &laiath_engine_base::model::tokenizer::Tokenizer,
+        tok: u32,
+        sink: &mut dyn FnMut(bool, String),
+        content: Option<&mut dyn FnMut(String, Vec<u8>)>,
+    ) -> bool {
         // Do not emit EOS as Content (mirrors non-MTP path behavior).
         if tokenizer.is_eos_like(tok) {
             return true;
@@ -17178,13 +18253,23 @@ pub(crate) mod driver {
             return true;
         }
         let mut buf = st.emit_utf8_buf.borrow_mut();
-        buf.extend_from_slice(&tokenizer.decode_bytes(&[tok]));
-        if let Some(text_str) = emit_flush_valid_prefix(&mut buf) {
-            let as_reasoning = !st.seen_think_end.get();
-            if as_reasoning && st.think_detector.borrow_mut().observe(tok, &text_str) {
+        let tok_bytes = tokenizer.decode_bytes(&[tok]);
+        buf.extend_from_slice(&tok_bytes);
+        let flushed = emit_flush_valid_prefix(&mut buf);
+        // The regime of THIS token: a chunk that ends reasoning is still routed as reasoning.
+        let as_reasoning = !st.seen_think_end.get();
+        if let Some(text) = flushed.as_deref() {
+            if as_reasoning && st.think_detector.borrow_mut().observe(tok, text) {
                 spec_note_think_end(&st.seen_think_end, &st.force_close);
             }
-            sink(as_reasoning, text_str);
+        }
+        match content {
+            Some(content) if !as_reasoning => content(flushed.unwrap_or_default(), tok_bytes),
+            _ => {
+                if let Some(text) = flushed {
+                    sink(as_reasoning, text);
+                }
+            }
         }
         // Budget bookkeeping AFTER classification (mirrors `note_reasoning_token`).
         if !st.seen_think_end.get() {
@@ -17221,11 +18306,8 @@ pub(crate) mod driver {
     //     pool integration (unlike the MTP driver above, which is fully
     //     wired into radix + paged KV). Every request cold-prefills.
     //   - no vision splice threading (`pending_vits` always empty).
-    //   - tokens are streamed AFTER `dspark_generate` returns the whole
-    //     round-loop result, not incrementally per accepted token as the
-    //     round completes — a real latency-visible simplification vs the
-    //     MTP driver's `on_token` callback threaded through the inner loop.
-    //     Flagged as a known gap, not silently accepted.
+    //   - tokens are streamed per round through `dspark_generate`'s
+    //     `on_token` callback.
     // See the ADR's §5.5 change-scope table and this driver's docstring in
     // `laiath-engine-base/src/spec_decode/dspark.rs` for what IS reused
     // verbatim (GpuSessionCache, GpuGdnCheckpoint/rollback_gdn_to_committed,
@@ -17756,16 +18838,19 @@ pub(crate) mod driver {
             return Ok(());
         }
 
-        // The prompt is complete: the first token is the lowest-index argmax of the last prefill row (the AR rule).
+        // The prompt is complete: the first token comes from the last prefill row. A sampled request draws it with its
+        // seed stream; a greedy one keeps the lowest-index argmax (the AR rule).
         anyhow::ensure!(slot.session.pos == prompt_len, "q4m batch seed: pos {} != prompt {prompt_len}", slot.session.pos);
-        let (mut first, mut best_v) = (0u32, f32::NEG_INFINITY);
+        let (mut argmax, mut best_v) = (0u32, f32::NEG_INFINITY);
         for (i, &v) in last_logits.iter().enumerate() {
             if v > best_v {
-                first = i as u32;
+                argmax = i as u32;
                 best_v = v;
             }
         }
-        q.st.pending = first;
+        let (first, _) = sched_first_token(state, slot, &mut last_logits, argmax)?;
+        slot.q4m.as_mut().ok_or_else(|| anyhow::anyhow!("q4m batch seed: req {req_id:?} has no q4m slot"))?.st.pending =
+            first;
         slot.prefill_ms = slot.t_prefill_start.elapsed().as_millis() as u64;
         slot.t_decode_start = Some(Instant::now());
         weights.release_prefill_soa_pipeline();
@@ -17922,6 +19007,9 @@ pub(crate) mod driver {
         out.kv_src = Some(result_kv_src);
         out.kv_matched = result.matched_len;
         let matched = result.matched_len;
+        if super::route_trace_on() {
+            tracing::info!(event = "route_radix_match", site = "q4m_front_end", matched = matched);
+        }
         // Resident GDN positions, plus spilled ones (a spilled snapshot can be selected and restored).
         let positions: Option<Vec<usize>> = result.entry.as_ref().and_then(|entry| {
             if !kv_tier_reusable(entry.meta.tier) {
@@ -18112,7 +19200,7 @@ pub(crate) mod driver {
         if let Some(e) = match_result.entry.as_ref() {
             let page = (e.page_size as usize).max(1);
             if let Some(ids) = e.block_refs.first() {
-                shared.extend(ids.iter().take(radix.snap_pos / page).copied());
+                shared.extend(ids.iter().take(crate::state::q4_release_shared_blocks(radix.reuse, radix.snap_pos, page)).copied());
             }
         }
         let mut chain: std::collections::HashSet<laiath_cache::memory::BlockId> = std::collections::HashSet::new();
@@ -18280,14 +19368,14 @@ pub(crate) mod driver {
         true
     }
 
-    /// S2 WP7: greedy MTP-speculative serving of one Qwen4Moe request (single session, cold path). Modelled on
+    /// S2 WP7: MTP-speculative serving of one Qwen4Moe request (single session, cold path), greedy or with `sampler`. Modelled on
     /// `run_dspark_speculative_qwen`: the emit state, stop set and Done outcome are the same shared code; every
     /// accepted token goes through `on_token` -> `emit_spec_token`, so a stream request gets one chunk per token (D11).
     #[cfg(feature = "sycl")]
     #[allow(clippy::too_many_arguments)]
     fn run_mtp_speculative_qwen4moe(
         state: &Arc<EngineState>,
-        _req_id: ReqId,
+        req_id: ReqId,
         request: &REngineRequest,
         cancel: Arc<AtomicBool>,
         events: Sender<RPollOutcome>,
@@ -18295,6 +19383,11 @@ pub(crate) mod driver {
         prompt_len: usize,
         max_new_tokens: usize,
         tokenize_trace: crate::tokenize_reuse::TokenizeTrace,
+        // A visual request (mc 1, greedy): the splices and the full 3-axis position table built at admission; both
+        // empty / `None` for a text request.
+        pending_images: &[PendingImageSplice],
+        mrope_positions: Option<&[Vec<i32>; 3]>,
+        sampler: Option<laiath_engine_base::model::mtp_qwen4moe_policy::SampledPicker>,
     ) {
         let t_start = Instant::now();
         let _ = events.send(NonExhaustive::new(RPollOutcomeVariant::Event(
@@ -18335,6 +19428,9 @@ pub(crate) mod driver {
             &weights.layer_types, weights.n_kv_heads, weights.head_dim,
             session_ctx, weights.config.gdn_geometry(),
         );
+        // A visual request: the decode/verify/draft rows read `pos + mrope_position_delta`, which the vision prefill
+        // derives from this table (the delta stays 0 without it).
+        session.mrope_positions = mrope_positions.cloned();
         // Radix (plan-lite rev 3): the trunk cache lives on the engine pool when a paged backend exists, and the
         // head rows live in the engine MTP sub-pool (`shared_mtp_kv_backing`) aliased with the trunk blocks.
         let paged = state.shared_fa_kv_backing.is_some() || state.shared_fa_kv_backing_tq.is_some();
@@ -18343,11 +19439,15 @@ pub(crate) mod driver {
             return;
         }
         scratch.carry.set_cap(4 * state.gdn_state_pool.as_ref().map_or(0, |p| p.num_slots() as usize));
-        let radix = if paged {
+        let visual = !pending_images.is_empty();
+        let mut radix = if paged && !visual {
             q4m_mtp_radix_front_end(state, request, prompt_ids, &scratch.carry, super::MtpRadixArm::Q4M, None)
         } else {
+            // A visual prompt prefills cold (the head-KV tap needs `next_pos` 0) and is never published: the
+            // placeholder ids do not identify the image.
             q4m_line(&format!(
-                "[q4m_mtp] radix route=cold reason=unpaged matched=0 snap_pos=0 prompt_len={prompt_len} head=-"
+                "[q4m_mtp] radix route=cold reason={} matched=0 snap_pos=0 prompt_len={prompt_len} head=-",
+                if visual { "images" } else { "unpaged" }
             ));
             Q4mRadix::cold()
         };
@@ -18459,6 +19559,10 @@ pub(crate) mod driver {
         }
         // Chunk-end GDN rungs (D5): same call shape as the AR prefill; none on opt-out or the standalone fallback.
         let (gdn_policy, _gdn_policy_src) = request_gdn_policy(&request.extras);
+        // The head tail copy above was the last read of the matched entry's blocks: unlock the chain now, as the
+        // q4e route does, so a hit does not pin every block of the matched path for the whole request.
+        // A cold route already released the chain in the front end (`release_radix_lock_for_cold_fallback`).
+        let seeded_early = q4e_release_match_early(state, &mut radix, gdn_policy);
         let capture_tree = if paged && radix.match_result.is_some() {
             state.coord.lock().ok().and_then(|g| g.radix_tree().cloned())
         } else {
@@ -18483,6 +19587,19 @@ pub(crate) mod driver {
             if capture_tree.is_some() { Some(&mut decode_cb) } else { None };
         let opt_out = extras_get_flag(&request.extras, "engine.disable_radix")
             || std::env::var("LAIATH_FORCE_DISABLE_RADIX").is_ok();
+        // Prompt-end rung r(P) (the q4e rule): the solo prefill cuts once at r(P) so the chunk-end hooks capture the GDN
+        // snapshot and the carry there, and the publish never drops it; an exact repeat then hits at r(P) < P.
+        let prompt_end_rung = if capture_tree.is_some() && !opt_out {
+            let rp = laiath_engine_base::model::mtp_qwen4moe_policy::q4e_prompt_end_rung(prompt_len);
+            if rp > 0 {
+                gpu_cache.protect_snap_pos = Some(rp);
+                Some(rp)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut committed: Vec<u32> = Vec::new();
         let prefill_chunk_size: usize = state
             .scheduler
@@ -18507,7 +19624,7 @@ pub(crate) mod driver {
             if is_stop(tok) {
                 return true;
             }
-            emit_spec_token(&emit_state, tokenizer, &events, tok)
+            emit_spec_token(&emit_state, tokenizer, &events, tok, None)
         };
         // Carry row h_{s-1} of the rung (head-exact hit only); the shared head pool only on the paged route.
         let carry_row = if radix.head_exact && tail_ok {
@@ -18519,16 +19636,53 @@ pub(crate) mod driver {
             None
         };
         let shared_head = if paged { state.shared_mtp_kv_backing.as_deref() } else { None };
-        let gen_result = laiath_engine_base::model::mtp_qwen4moe::generate_mtp_qwen4moe(
+        let mut computed_embeddings: Vec<(usize, std::sync::Arc<Vec<f32>>)> = Vec::new();
+        let pending_vits: Vec<laiath_engine_base::model::forward::qwen::mrope::PendingVitSplice<'_>> =
+            pending_vits_for_images(state, pending_images, 0, prompt_ids.len())
+                .into_iter()
+                .map(|(_, v)| v)
+                .collect();
+        let vit_hashes: Vec<u128> = dedup_vit_hashes(&pending_vits);
+        // The AR route cuts a visual prefill at every image / video block end; the one-call spec prefill cuts at
+        // the same rows so it computes the same chunk shapes (and near-tie logits) as the AR reference.
+        let vision_cuts: Vec<usize> = crate::prompt_hint::vision_block_ends(
+            pending_images.iter().map(|img| (img.splice_start, img.splice_len)),
+            prompt_ids.len(),
+            0,
+        );
+        let vision = visual.then_some(laiath_engine_base::model::mtp_qwen4moe::Q4mVisionPrefill {
+            pending_vits: &pending_vits,
+            computed_embeddings: &mut computed_embeddings,
+            cuts: &vision_cuts,
+        });
+        let gen_result = laiath_engine_base::model::mtp_qwen4moe::generate_mtp_qwen4moe_vit(
             weights, gpu, &mut gpu_cache, &mut session, prompt_ids, prefill_chunk_size,
             max_new_tokens, k, scratch,
             laiath_engine_base::model::mtp_qwen4moe::Q4mResume {
                 start: snap_pos, carry: carry_row, shared: shared_head, on_chunk_end: chunk_cb_opt,
-                carry_puts: !opt_out, on_decode_end: decode_cb_opt, committed: Some(&mut committed),
+                carry_puts: !opt_out, on_decode_end: decode_cb_opt, committed: Some(&mut committed), sampler,
+                prompt_end_rung,
             },
             &is_stop, &mut on_token, &mut |t| emit_state.take_forced_close(t),
-            &mut || emit_state.close_draft_cap(), logits_dump,
+            &mut || emit_state.close_draft_cap(), logits_dump, vision,
         );
+        // Vision prefix cache: store a freshly computed ViT output and release the reservations of this request.
+        drop(pending_vits);
+        for (idx, emb) in computed_embeddings.drain(..) {
+            if let Some(cache) = state.vit_output_cache.as_ref() {
+                cache.insert(pending_images[idx].image_hash, emb);
+            }
+        }
+        if let Some(cache) = state.vit_output_cache.as_ref() {
+            for h in &vit_hashes {
+                cache.release(*h);
+            }
+        }
+        // Once per speculative request (text too, so a text request after a visual one shows its delta did not
+        // leak): the decode position delta the draft and verify rows used.
+        // One preformatted write: eprintln! with arguments writes in pieces and a tracing line from another thread
+        // can land between them, tearing the line the validation driver parses.
+        eprint!("{}", format!("MTP-POS rid={req_id} delta={}\n", session.mrope_position_delta));
         // C-MSTATS: request-end PLE lines of the MTP route and the loop's PLE counters.
         let (ple_wait_us, replay_rows, replay_misses) = laiath_engine_base::model::mtp_qwen4moe::take_mtp_ple_counters();
         let snap1_rounds = laiath_engine_base::model::mtp_qwen4moe::take_mtp_snap1_rounds();
@@ -18547,6 +19701,7 @@ pub(crate) mod driver {
         // Publish the prompt prefix (D6); every skip releases the pending rungs and the chain lock.
         {
             let skip_reason: Option<&str> = match &gen_result {
+                _ if visual => Some("images"),
                 Err(_) => Some("error"),
                 Ok(stats) => {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed)
@@ -18563,7 +19718,7 @@ pub(crate) mod driver {
             let mut key: Vec<u32> = Vec::with_capacity(prompt_ids.len() + committed.len());
             key.extend_from_slice(prompt_ids);
             key.extend_from_slice(&committed);
-            q4m_mtp_radix_publish(state, opt_out, &key, prompt_len, &mut gpu_cache, &radix, skip_reason, gdn_policy, super::MtpRadixArm::Q4M, true, Vec::new());
+            q4m_mtp_radix_publish(state, opt_out, &key, prompt_len, &mut gpu_cache, &radix, skip_reason, gdn_policy, super::MtpRadixArm::Q4M, true, seeded_early);
         }
         // Request-end prefetch fold on the driver thread (plan §10.1, DA-3 site 3): this route sends its own Done and
         // never reaches the slot finalize, so without it the stats line's `pf_*` totals stay 0 (t813).
@@ -18784,7 +19939,7 @@ pub(crate) mod driver {
             }
         };
         // WP-S1q34b: the ladder cap and the publish never drop the prompt-end rung r(P) (read by the chunk-end capture
-        // and by `q4m_mtp_radix_publish`; the q4m route never sets it).
+        // and by `q4m_mtp_radix_publish`; the q4m MTP solo route sets it too, see `prompt_end_rung` there).
         {
             let rp = laiath_engine_base::model::mtp_qwen4moe_policy::q4e_prompt_end_rung(prompt_len);
             if rp > 0 {
@@ -18851,7 +20006,7 @@ pub(crate) mod driver {
             if is_stop(tok) {
                 return true;
             }
-            emit_spec_token(&emit_state, tokenizer, &events, tok)
+            emit_spec_token(&emit_state, tokenizer, &events, tok, None)
         };
         // Carry row h_{s-1} of the rung (head-exact hit only); `generate_ex` puts the new rungs into `scratch.carry`.
         let carry_row = if radix.head_exact {
@@ -19749,9 +20904,133 @@ pub(crate) mod driver {
         ));
     }
 
+    /// Sampler parameters (`None` = greedy), seeded RNG state and logprobs count of a solo speculative request;
+    /// `None` = greedy without logprobs, which carries no sampling state.
+    fn spec_request_sampling(request: &REngineRequest) -> Option<(Option<SamplingParams>, u64, Option<usize>)> {
+        // Sampled iff the AR sampler class is TopP.
+        let params = match Sampling::from_request(request) {
+            Sampling::Greedy => None,
+            Sampling::TopP(params) => Some(params),
+        };
+        let logprobs_k = extras_get_flag(&request.extras, "engine.logprobs").then(|| {
+            extras_get_int(&request.extras, "engine.top_logprobs").unwrap_or(0).clamp(0, 32) as usize
+        });
+        (params.is_some() || logprobs_k.is_some()).then(|| {
+            let seed = extras_get_int(&request.extras, "engine.seed").map(|v| v as u64);
+            (params, seed_to_rng_state(seed), logprobs_k)
+        })
+    }
+
+    /// Token 0 of a sampled or logprobs DSpark or DFlash2 request, chosen from the host prefill row under the AR first-token
+    /// stop mask: a sampled request draws it (first RNG step), a greedy one keeps `greedy`. Stores its logprob entry
+    /// in `s`. An empty or short row is an error, never a silent greedy token.
+    #[cfg(feature = "sycl")]
+    fn dspark_first_token(
+        s: &mut laiath_engine_base::spec_decode::dspark::DSparkSampling,
+        logits: &[f32],
+        vocab: usize,
+        greedy: u32,
+    ) -> anyhow::Result<u32> {
+        if logits.len() < vocab || vocab == 0 {
+            anyhow::bail!("prefill returned {} logits, the first token needs {vocab}", logits.len());
+        }
+        let mut row = logits[..vocab].to_vec();
+        let masked = s.stop_mask.ids(0);
+        let Some(params) = s.params.as_ref() else {
+            // A masked (eos-like) argmax ends the request and carries no entry.
+            if let Some(k) = s.logprobs.filter(|_| !masked.contains(&greedy)) {
+                laiath_engine_base::model::eos_mask::apply_stop_mask(&mut row, &masked);
+                s.first_logprobs = Some(laiath_sampling::row_logprobs(&row, greedy, k));
+            }
+            return Ok(greedy);
+        };
+        let run = laiath_sampling::sampled_accept(
+            &mut row, vocab, &[], params, &[], &mut s.rng, s.logprobs,
+            &mut |_, row| laiath_engine_base::model::eos_mask::apply_stop_mask(row, &masked),
+        );
+        let Some((_, first)) = run.accepted_bonus() else {
+            anyhow::bail!("sampled first token: no token drawn");
+        };
+        s.first_logprobs = run.logprobs.into_iter().next();
+        Ok(first)
+    }
+
+    /// Sampling state of a scheduler request, read from its slot; `None` = greedy without logprobs. The caller hands
+    /// it back to [`slot_spec_sampling_put`] after drawing, so one RNG stream serves the whole request.
+    fn slot_spec_sampling(
+        state: &EngineState,
+        slot: &RequestSlot,
+    ) -> Option<laiath_engine_base::spec_decode::dspark::DSparkSampling> {
+        let topp = match &slot.sampling {
+            Sampling::Greedy => None,
+            Sampling::TopP(params) => Some(params),
+        };
+        let (params, logprobs) = super::spec_samp_parts(topp, slot.want_logprobs, slot.top_logprobs_k)?;
+        Some(laiath_engine_base::spec_decode::dspark::DSparkSampling {
+            params,
+            rng: slot.rng_state,
+            logprobs,
+            first_logprobs: None,
+            stop_mask: laiath_engine_base::spec_decode::dspark::DSparkStopMask {
+                arch_tag: state.weights.config.arch_tag(),
+                model_name: state.weights.model_name.clone(),
+                eos: state.tokenizer.eos_token_id,
+                extra: state.tokenizer.extra_stop_tokens(),
+            },
+        })
+    }
+
+    /// Writes the RNG state of `s` back to the slot.
+    fn slot_spec_sampling_put(slot: &mut RequestSlot, s: laiath_engine_base::spec_decode::dspark::DSparkSampling) {
+        slot.rng_state = s.rng;
+    }
+
+    /// Token 0 of a scheduler request from the host prefill row, under the AR first-token stop mask: a sampled request
+    /// draws it (one RNG step), a greedy one keeps `argmax`; with logprobs also its entry. A greedy request without
+    /// logprobs does not read `row`. An empty or short row is otherwise an error, never a silent greedy token.
+    #[allow(dead_code)] // called by the scheduler speculative arms
+    fn sched_first_token(
+        state: &EngineState,
+        slot: &mut RequestSlot,
+        row: &mut [f32],
+        argmax: u32,
+    ) -> anyhow::Result<(u32, Option<laiath_sampling::RowLogprobs>)> {
+        let Some(mut s) = slot_spec_sampling(state, slot) else {
+            return Ok((argmax, None));
+        };
+        let vocab = state.weights.vocab_size;
+        if vocab == 0 || row.len() < vocab {
+            anyhow::bail!("prefill returned {} logits, the first token needs {vocab}", row.len());
+        }
+        let row = &mut row[..vocab];
+        let masked = s.stop_mask.ids(slot.generated_history.len());
+        let out = match s.params {
+            None => {
+                // A masked (eos-like) argmax ends the request and carries no entry.
+                let entry = s.logprobs.filter(|_| !masked.contains(&argmax)).map(|k| {
+                    laiath_engine_base::model::eos_mask::apply_stop_mask(row, &masked);
+                    laiath_sampling::row_logprobs(row, argmax, k)
+                });
+                (argmax, entry)
+            }
+            Some(params) => {
+                let run = laiath_sampling::sampled_accept(
+                    row, vocab, &[], &params, &slot.generated_history, &mut s.rng, s.logprobs,
+                    &mut |_, row| laiath_engine_base::model::eos_mask::apply_stop_mask(row, &masked),
+                );
+                let Some((_, first)) = run.accepted_bonus() else {
+                    anyhow::bail!("sampled first token: no token drawn");
+                };
+                (first, run.logprobs.into_iter().next())
+            }
+        };
+        slot_spec_sampling_put(slot, s);
+        Ok(out)
+    }
+
     fn run_dspark_speculative_qwen(
         state: &Arc<EngineState>,
-        _req_id: ReqId,
+        req_id: ReqId,
         request: &REngineRequest,
         cancel: Arc<AtomicBool>,
         events: Sender<RPollOutcome>,
@@ -20040,11 +21319,30 @@ pub(crate) mod driver {
         // prefill SoA pipeline arena before the decode loop (as DFlash2).
         gpu_cache.release_chunked_scratch();
         weights.release_prefill_soa_pipeline();
-        let first_token = prefill.next_token.unwrap_or_else(|| {
+        let greedy_first = prefill.next_token.unwrap_or_else(|| {
             prefill.logits.iter().enumerate()
                 .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
                 .0 as u32
         });
+        let mut sampling = spec_request_sampling(request).map(|(params, rng, logprobs)| {
+            laiath_engine_base::spec_decode::dspark::DSparkSampling {
+                params,
+                rng,
+                logprobs,
+                first_logprobs: None,
+                stop_mask: laiath_engine_base::spec_decode::dspark::DSparkStopMask {
+                    arch_tag: weights.config.arch_tag(),
+                    model_name: weights.model_name.clone(),
+                    eos: eos_token_id,
+                    extra: tokenizer.extra_stop_tokens(),
+                },
+            }
+        });
+        // Token 0 of a sampled or logprobs request comes from the host prefill row, as on AR.
+        let first_token = match sampling.as_mut() {
+            None => Ok(greedy_first),
+            Some(s) => dspark_first_token(s, &prefill.logits, weights.vocab_size, greedy_first),
+        };
 
         let cfg = laiath_engine_base::spec_decode::dspark::DSparkGenerateConfig {
             block_size: state.dspark_block_size,
@@ -20074,7 +21372,7 @@ pub(crate) mod driver {
         // as the AR prefill/decode paths write (ids only: no verify row is kept).
         let logits_dump = laiath_engine_base::model::logits_dump::LogitsDump::from_env();
         let mut n_committed = 0usize;
-        let mut on_token = |tok: u32| -> bool {
+        let mut on_token = |tok: u32, lp: Option<laiath_sampling::RowLogprobs>| -> bool {
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return false;
             }
@@ -20084,13 +21382,13 @@ pub(crate) mod driver {
                 } else {
                     laiath_engine_base::model::logits_dump::Phase::Decode
                 };
-                d.write_row(phase, _req_id, (prompt_len + n_committed).saturating_sub(1), &[], tok);
+                d.write_row(phase, req_id, (prompt_len + n_committed).saturating_sub(1), &[], tok);
             }
             n_committed += 1;
             if is_stop(tok) {
                 return true;
             }
-            emit_spec_token(&emit_state, tokenizer, &events, tok)
+            emit_spec_token(&emit_state, tokenizer, &events, tok, lp)
         };
         let t_decode_start = Instant::now();
         // WP-DR3 (C-DR-SEED): `Some` iff the radix predicate holds. A warm hit carries the
@@ -20109,13 +21407,15 @@ pub(crate) mod driver {
                 pool: state.shared_mtp_kv_backing.clone(),
             }
         });
-        let gen_result = laiath_engine_base::spec_decode::dspark::dspark_generate(
-            weights, draft, prompt_ids, first_token, thc_gpu, &cfg,
-            &is_stop, &mut on_token, &mut |t| emit_state.take_forced_close(t),
-            &mut || emit_state.close_draft_cap(),
-            &mut session, &mut gpu_cache, gdn_pool, dspark_ctx, dspark_round, gpu,
-            draft_seed,
-        );
+        let gen_result = first_token.and_then(|first_token| {
+            laiath_engine_base::spec_decode::dspark::dspark_generate(
+                weights, draft, prompt_ids, first_token, thc_gpu, &cfg,
+                &is_stop, &mut on_token, &mut |t| emit_state.take_forced_close(t),
+                &mut || emit_state.close_draft_cap(),
+                &mut session, &mut gpu_cache, gdn_pool, dspark_ctx, dspark_round, gpu,
+                draft_seed, sampling.as_mut(),
+            )
+        });
 
         let elapsed = t_start.elapsed();
         let ttft_ms = elapsed.as_millis() as u32;
@@ -20159,6 +21459,29 @@ pub(crate) mod driver {
                 );
                 #[cfg(feature = "sycl")]
                 super::mc5_pool_log(state, mc5_pool_base, "dspark");
+                // m5 mapping: drafted = sum(chosen_widths - 1) (anchor excluded),
+                // accepted = sum(acceptance_lengths) - rounds.
+                let drafted: usize = result.chosen_widths.iter().map(|w| w.saturating_sub(1)).sum();
+                let accepted = result.acceptance_lengths.iter().sum::<usize>().saturating_sub(result.rounds);
+                let req = extras_get_string(&request.extras, "engine.lineage_request_id")
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| req_id.to_string());
+                let finish = if result.cancelled {
+                    "cancelled"
+                } else if result.stopped_on.is_some() {
+                    "stop"
+                } else {
+                    "length"
+                };
+                laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line(
+                    &req,
+                    laiath_engine_base::spec_decode::request_kind::SpecArPath::DSpark,
+                    finish,
+                    completion_tokens as usize,
+                    drafted,
+                    accepted,
+                ));
                 let gdn_codes = request_gdn_trace_codes(&request.extras);
                 let outcome = ROutcome {
                     finish_reason: NonExhaustive::new(finish_reason),
@@ -20169,20 +21492,10 @@ pub(crate) mod driver {
                     decode_ms,
                     ttft_ms,
                     histograms: RVec::new(),
-                    // m5 mapping: drafted = sum(chosen_widths - 1) (anchor excluded),
-                    // accepted = sum(acceptance_lengths) below.
                     feature_trace: RFeatureTrace {
                         m5_cycles: result.rounds as u32,
-                        m5_mtp_drafted: result
-                            .chosen_widths
-                            .iter()
-                            .map(|w| w.saturating_sub(1))
-                            .sum::<usize>() as u32,
-                        m5_mtp_accepted: result
-                            .acceptance_lengths
-                            .iter()
-                            .sum::<usize>()
-                            .saturating_sub(result.rounds) as u32,
+                        m5_mtp_drafted: drafted as u32,
+                        m5_mtp_accepted: accepted as u32,
                         // Chunked cold prefill above: real chunk count (plan.md 11.4).
                         prefill_chunk_count: chunks_done,
                         m1_gdn_snapshot_policy: gdn_codes.0,
@@ -20234,7 +21547,7 @@ pub(crate) mod driver {
     // is identical to DSpark's: single-session (`--max-concurrent 1`,
     // enforced at init in `EngineState::from_config`), no scheduler/radix/
     // paged-pool integration, no vision splice threading, tokens streamed
-    // AFTER `dflash2_generate` returns the whole round-loop result. The
+    // per round from the loop's `on_round` hook. The
     // propose-side algorithm differs (target-side calls, GDN rollback, and
     // driver shape are otherwise identical) — see
     // `laiath-engine-base/src/spec_decode/dflash2.rs`'s module doc for
@@ -20282,7 +21595,7 @@ pub(crate) mod driver {
 
     fn run_dflash2_speculative_qwen_inner(
         state: &Arc<EngineState>,
-        _req_id: ReqId,
+        req_id: ReqId,
         request: &REngineRequest,
         cancel: Arc<AtomicBool>,
         events: Sender<RPollOutcome>,
@@ -20298,8 +21611,6 @@ pub(crate) mod driver {
         tokenize_trace: crate::tokenize_reuse::TokenizeTrace,
     ) {
         let t_start = Instant::now();
-        let _ = &cancel; // MVP: no mid-generation cancel check inside the round loop.
-        let _ = request;
 
         let prefill_done = NonExhaustive::new(RPollOutcomeVariant::Event(
             NonExhaustive::new(RTokenEventVariant::PrefillDone {
@@ -20312,6 +21623,8 @@ pub(crate) mod driver {
         let gpu = &state.gpu;
         let tokenizer = &state.tokenizer;
         let eos_token_id = tokenizer.eos_token_id;
+        // A muse-glimmer target: own prefill functions, per-round streaming, AR continuation on a declined verify.
+        let is_mg = weights.config.arch_tag() == laiath_engine_base::model::config::ModelArch::MuseGlimmer;
 
         // SAFETY: same single-driver-thread invariant as `dspark_scratch`
         // above — the driver thread is the sole consumer of `dflash2_scratch`.
@@ -20340,10 +21653,11 @@ pub(crate) mod driver {
         let solo_radix = laiath_engine_base::dflash2_radix_active()
             && dflash2_solo_radix_arch(weights.config.arch_tag());
         let paged = solo_radix && state.shared_fa_kv_backing.is_some();
+        let floor_eligible = super::dflash2_short_prompt_floor(weights.config.arch_tag(), draft.config.is_causal);
         let radix: Q4mRadix = if !solo_radix {
             Q4mRadix::cold()
         } else if paged && pending_images.is_empty() {
-            let solo_cap = dflash2_snap_pos_matched_cap(true, draft.config.sliding_window, prompt_len, prompt_len);
+            let solo_cap = dflash2_snap_pos_matched_cap(true, floor_eligible, draft.config.sliding_window, prompt_len, prompt_len);
             q4m_mtp_radix_front_end(
                 state, request, prompt_ids, &laiath_engine_base::model::mtp_qwen4moe_policy::Q4mCarry::new(), super::MtpRadixArm::DFLASH2_SOLO, Some(solo_cap),
             )
@@ -20366,7 +21680,8 @@ pub(crate) mod driver {
             }
         };
         // Terminal publish of the prompt prefix (key = prompt ids); every skip releases the pending rungs and the
-        // chain lock. No-op when `solo_radix` is false. No cancelled branch: this route has no cancel check.
+        // chain lock. No-op when `solo_radix` is false. A cancelled request publishes as a stopped one does: the key is
+        // the prompt ids, so no state past the cut is kept.
         let no_pending_images = pending_images.is_empty();
         let publish = |gc: &mut GpuSessionCache, skip_reason: Option<&str>| {
             // Only when the front end ran: the unpaged / images routes have no lock and no pending rung.
@@ -20559,13 +21874,20 @@ pub(crate) mod driver {
         let thc_gpu_bytes = (dflash2_chunk_t + width) * n_extract * hidden * std::mem::size_of::<u16>();
         let (live_before_thc, _peak) = laiath_kernels::vram_tracker::snapshot();
         let global_mem_bytes = gpu.global_mem_size() as usize;
-        let safe_ceiling_bytes = std::env::var("LAIATH_SAFE_USM_MB")
-            .ok().and_then(|v| v.parse::<usize>().ok())
+        let env_mb = |name: &str| laiath_engine_base::parse_mb_env(name, std::env::var(name).ok().as_deref());
+        let (safe_mb, headroom_mb) = match (env_mb("LAIATH_SAFE_USM_MB"), env_mb("LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB")) {
+            (Ok(s), Ok(h)) => (s, h),
+            (Err(msg), _) | (_, Err(msg)) => {
+                eprintln!("[dflash2] {msg}");
+                publish(&mut gpu_cache, Some("error"));
+                emit_admission_rejection(&events, msg, prompt_len as u32);
+                return;
+            }
+        };
+        let safe_ceiling_bytes = safe_mb
             .map(|m| m * 1024 * 1024)
             .unwrap_or((global_mem_bytes as f64 * 0.95) as usize);
-        let request_transient_headroom_bytes = std::env::var("LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB")
-            .ok().and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(2048) * 1024 * 1024;
+        let request_transient_headroom_bytes = headroom_mb.unwrap_or(2048) * 1024 * 1024;
         // ADR-018 R5: the headroom term is per-REQUEST-CURRENTLY-PREFILLING,
         // not a flat one-time charge — at N sessions up to N could be
         // prefilling (and therefore holding this untracked transient)
@@ -20668,7 +21990,11 @@ pub(crate) mod driver {
         // R13: after a radix hit the draft ctx starts as if rows [0, snap) were ingested (no thc exists for them);
         // `prompt[snap..]` is replayed below through the thc tap and ingested chunk by chunk.
         if snap_pos > 0 {
-            dflash2_ctx.seed_radix_replay_base(snap_pos);
+            if floor_eligible {
+                dflash2_ctx.seed_radix_replay_floor(snap_pos);
+            } else {
+                dflash2_ctx.seed_radix_replay_base(snap_pos);
+            }
         } else {
             dflash2_ctx.invalidate_ctx_cache();
         }
@@ -20686,8 +22012,39 @@ pub(crate) mod driver {
         // `..RFeatureTrace::default()`, i.e. was reported as 0 for every
         // request no matter how many chunks actually ran.
         let mut chunks_done: u32 = 0;
+        // The AR route cuts a Qwen4Moe visual prefill at every image / video block end; this loop cuts its chunks at the
+        // same rows so token 0 comes from the AR reference's chunk shapes (a video prompt's first token otherwise flips
+        // on a near tie). Empty for a text request.
+        let vision_cuts: Vec<usize> = if weights.config.arch_tag()
+            == laiath_engine_base::model::config::ModelArch::Qwen4Moe
+        {
+            crate::prompt_hint::vision_block_ends(
+                pending_images.iter().map(|img| (img.splice_start, img.splice_len)),
+                prompt_len,
+                0,
+            )
+        } else {
+            Vec::new()
+        };
+        // Prompt-end rung r(P) (short-prompt floor only): the prefill cuts once at r(P) so the chunk-end capture
+        // snapshots the GDN state there and the publish keeps it (`protect_snap_pos`); an exact repeat hits at r(P) < P.
+        // A capture skipped for lack of a GDN slot leaves the request cold.
+        let prompt_end_rung = super::dflash2_solo_prompt_end_rung(floor_eligible, capture_tree.is_some(), opt_out, prompt_len);
+        if let Some(rp) = prompt_end_rung {
+            gpu_cache.protect_snap_pos = Some(rp);
+        }
         while pos < prompt_len {
-            let chunk_end = (pos + dflash2_chunk_t).min(prompt_len);
+            // `cut_chunk_rows` can lengthen a chunk by up to 64 rows past `m_cap` when `m_cap < 129`; the `thc_gpu`
+            // buffer holds `dflash2_chunk_t + width` rows, so the chunk is clamped back to `dflash2_chunk_t`.
+            let chunk_end = pos
+                + laiath_engine_base::model::forward::qwen4moe_prefill::cut_chunk_rows(
+                    pos, prompt_len, dflash2_chunk_t, &vision_cuts,
+                )
+                .min(dflash2_chunk_t);
+            // Prompt-end rung cut on top of the vision cuts (a no-op when `prompt_end_rung` is `None`).
+            let chunk_end = laiath_engine_base::model::mtp_qwen4moe_policy::q4m_prefill_chunk_end(
+                pos, chunk_end - pos, prompt_len, prompt_end_rung,
+            );
             let chunk_ids = &prompt_ids[pos..chunk_end];
             // Local dst_row_start=0 every chunk (ADR-016 Change 5): `thc_gpu`
             // only ever holds THIS chunk's not-yet-ingested rows.
@@ -20715,16 +22072,37 @@ pub(crate) mod driver {
                 == laiath_engine_base::model::config::ModelArch::Qwen4Moe
             {
                 if !pending_vits.is_empty() || !pending_images.is_empty() {
-                    // C-C routing bug: images/video on Qwen4Moe decode solo on AR (reason=q4m_image_ar); the
-                    // DFlash2 chunk loop has no splice/position threading, so never drop the image silently.
-                    Err(anyhow::anyhow!(
-                        "routing bug: a Qwen4Moe request with images/video reached the DFlash2 speculative path \
-                         (must route to solo AR, reason=q4m_image_ar)"
-                    ))
+                    // Visual prompt: vision prefill (sets the M-RoPE delta on the session); the thc tap above
+                    // covers every chunk row, indexed by context position.
+                    laiath_engine_base::model::forward::qwen4moe_prefill::prefill_qwen4moe_vit(
+                        weights, chunk_ids, &mut session, gpu, Some(&mut gpu_cache), pos,
+                        &pending_vits, &mut computed_embeddings,
+                    )
                 } else {
                     laiath_engine_base::model::forward::qwen4moe_prefill::prefill_qwen4moe(
                         weights, chunk_ids, &mut session, gpu, Some(&mut gpu_cache), pos,
                     )
+                }
+            } else if is_mg {
+                if !pending_vits.is_empty() || !pending_images.is_empty() {
+                    // The muse prefill functions take no images; the route sends such a request to AR (reason=images).
+                    Err(anyhow::anyhow!(
+                        "routing bug: a muse-glimmer request with images/video reached the DFlash2 speculative path                          (must route to AR, reason=images)"
+                    ))
+                } else {
+                    // The guard clears the tap target on an error exit as on every other exit (the caller's
+                    // `clear_extract_layers` below stays for the Ok path).
+                    mg_df2_route::mg_prefill_guarded(|| {
+                        if pos == 0 {
+                            laiath_engine_base::model::forward::muse_glimmer::prefill_with_cache_muse_glimmer(
+                                weights, chunk_ids, &mut session, gpu, Some(&mut gpu_cache),
+                            )
+                        } else {
+                            laiath_engine_base::model::forward::muse_glimmer::prefill_from_pos_muse_glimmer(
+                                weights, chunk_ids, &mut session, gpu, Some(&mut gpu_cache), pos,
+                            )
+                        }
+                    })
                 }
             } else if pos == 0 {
                 laiath_engine_base::model::forward::qwen::prefill::prefill_with_cache_qwen(
@@ -20822,11 +22200,45 @@ pub(crate) mod driver {
                 return;
             }
         };
-        let first_token = prefill.next_token.unwrap_or_else(|| {
-            prefill.logits.iter().enumerate()
+        let greedy_first = if is_mg && !prefill.logits.is_empty() {
+            // The AR rule for the first token (`sample_first_decode_token`): host argmax of the post-softcap row with
+            // the generated-index-0 stop mask applied.
+            let mut row = prefill.logits.clone();
+            laiath_engine_base::model::eos_mask::apply_stop_mask(
+                &mut row,
+                &laiath_engine_base::model::eos_mask::masked_stop_ids(
+                    &weights.config.arch_tag(), &weights.model_name, 0, eos_token_id, &tokenizer.extra_stop_tokens(),
+                ),
+            );
+            row.iter().enumerate()
                 .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
                 .0 as u32
-        });
+        } else {
+            prefill.next_token.unwrap_or_else(|| {
+                prefill.logits.iter().enumerate()
+                    .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
+                    .0 as u32
+            })
+        };
+        let mut sampling = spec_request_sampling(request)
+            .map(|(params, rng, logprobs)| laiath_engine_base::spec_decode::dspark::DSparkSampling {
+                params,
+                rng,
+                logprobs,
+                first_logprobs: None,
+                stop_mask: laiath_engine_base::spec_decode::dspark::DSparkStopMask {
+                    arch_tag: weights.config.arch_tag(),
+                    model_name: weights.model_name.clone(),
+                    eos: eos_token_id,
+                    extra: tokenizer.extra_stop_tokens(),
+                },
+            });
+        // Token 0 of a sampled or logprobs request comes from the host prefill row, as on AR.
+        let first = match sampling.as_mut() {
+            None => Ok((greedy_first, None)),
+            Some(s) => dspark_first_token(s, &prefill.logits, weights.vocab_size, greedy_first)
+                .map(|tok| (tok, s.first_logprobs.take())),
+        };
 
         // ADR-018 R5: prefill is fully done — release the chunked-prefill
         // scratch now instead of holding it for the whole request's decode
@@ -20872,7 +22284,7 @@ pub(crate) mod driver {
             .expect("dflash2_shared_scratch must be Some when dflash2_weights is Some (lib.rs invariant)");
         let t_decode_start = Instant::now();
         // AR-equivalent regime (handle_request think_out); computed before the call so the shadow emitter below
-        // (budget counting for the in-loop bonus hook, issue 387) and the post-hoc emitter share it.
+        // (budget counting for the in-loop bonus hook, issue 387) and the client emitter share it.
         let thinking_opt = extras_get_thinking(&request.extras, "engine.thinking");
         let effort_opt = extras_get_string(&request.extras, "engine.reasoning_effort");
         let effort_opt: Option<String> = tokenizer
@@ -20887,10 +22299,28 @@ pub(crate) mod driver {
             effort_off_qwen4,
             || tokenizer.thinking_default_when_unset(),
         );
-        // Shadow emitter: runs the same budget count as the post-hoc emitter, with a no-op sink, so the bonus
-        // hook knows when the forced `</think>` is armed (the real emission happens after generation returns).
+        // Shadow emitter: runs the same budget count as the client emitter, with a no-op sink, so the bonus hook knows
+        // when the forced `</think>` is armed (the hook runs before the round's ids are emitted).
         let shadow = SpecEmitState::with_thinking(request, tokenizer, think_out).with_kv_close("dflash2");
-        emit_spec_token_into(&shadow, tokenizer, first_token, &mut |_, _| {});
+        let mg_emitted = std::cell::Cell::new(0usize);
+        let mg_last = std::cell::Cell::new(0u32);
+        // Every committed token sent to the client (the first token, each round's accepted drafts and bonus, the tail, an AR
+        // continuation; stop id included) gets an index line on the muse route, as the AR and DSpark paths write (ids
+        // only: no verify row is kept).
+        let df2_dump = laiath_engine_base::model::logits_dump::LogitsDump::from_env();
+        let df2_dumped = std::cell::Cell::new(0usize);
+        let dump_tok = |tok: u32| {
+            if let Some(d) = df2_dump {
+                let n = df2_dumped.get();
+                let phase = if n == 0 {
+                    laiath_engine_base::model::logits_dump::Phase::Prefill
+                } else {
+                    laiath_engine_base::model::logits_dump::Phase::Decode
+                };
+                d.write_row(phase, req_id, (prompt_len + n).saturating_sub(1), &[], tok);
+                df2_dumped.set(n + 1);
+            }
+        };
         let mut df2_bonus_hook = |accepted: &[u32], bonus: u32| -> u32 {
             for &t in accepted {
                 emit_spec_token_into(&shadow, tokenizer, t, &mut |_, _| {});
@@ -20901,35 +22331,69 @@ pub(crate) mod driver {
         };
         // Close cap (issue 387, C5): read once per round before the verify; see `spec_close_draft_cap`.
         let cap_fn = || shadow.close_draft_cap();
-        let gen_result = laiath_engine_base::spec_decode::dflash2::dflash2_generate_with_bonus_hook(
-            weights, draft, prompt_ids, first_token, thc_gpu, &cfg, shared_scratch,
-            &mut session, &mut gpu_cache, gdn_pool, dflash2_ctx, dflash2_round, gpu,
-            Some(&mut df2_bonus_hook),
-            shadow.close_id().map(|id| (&cap_fn as &dyn Fn() -> usize, id)),
-        );
+        // Client emitter: token 0 here, then each round's ids as the loop commits them. AR-equivalent regime
+        // (`think_out`), UTF-8 buffering, model-opened `<think>` and thinking budget via the shared spec emitter. The
+        // shadow's `</think>` substitution is in those ids; this emitter arms on the budget (kv_close) and then sees
+        // the injected `</think>` and drops its text.
+        let st = SpecEmitState::with_thinking(request, tokenizer, think_out).with_kv_close("dflash2");
+        let mut ttft_ms = 0u32;
+        let gen_result = first.and_then(|(first_token, first_logprobs)| {
+            emit_spec_token_into(&shadow, tokenizer, first_token, &mut |_, _| {});
+            // Muse-glimmer: `mg_emitted` counts the generated tokens already sent (the first token included) and
+            // `mg_last` is the last committed one, the input of an AR continuation after a declined verify.
+            mg_emitted.set(1);
+            mg_last.set(first_token);
+            if is_mg {
+                dump_tok(first_token);
+            }
+            if max_new_tokens > 0 {
+                emit_spec_token(&st, tokenizer, &events, first_token, first_logprobs);
+            }
+            ttft_ms = t_start.elapsed().as_millis() as u32;
+            // Per-round emission; `false` cancels (read once per round, before the round is sent).
+            let mut on_round = |ids: &[u32], lps: &[Option<laiath_sampling::RowLogprobs>]| -> bool {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
+                for (&tok, lp) in ids.iter().zip(lps) {
+                    if is_mg {
+                        // Clamp at max_tokens: a tail round can commit past the budget; `finalize` truncates the same way.
+                        if mg_emitted.get() >= max_new_tokens {
+                            continue;
+                        }
+                        mg_emitted.set(mg_emitted.get() + 1);
+                        mg_last.set(tok);
+                        dump_tok(tok);
+                    }
+                    emit_spec_token(&st, tokenizer, &events, tok, lp.clone());
+                }
+                true
+            };
+            laiath_engine_base::spec_decode::dflash2::dflash2_generate_with_bonus_hook(
+                weights, draft, prompt_ids, first_token, thc_gpu, &cfg, shared_scratch,
+                &mut session, &mut gpu_cache, gdn_pool, dflash2_ctx, dflash2_round, gpu,
+                Some(&mut df2_bonus_hook),
+                shadow.close_id().map(|id| (&cap_fn as &dyn Fn() -> usize, id)),
+                sampling.as_mut(),
+                Some(&mut on_round),
+            )
+        });
 
         let elapsed = t_start.elapsed();
-        let ttft_ms = elapsed.as_millis() as u32;
         let decode_ms = t_decode_start.elapsed().as_millis() as u32;
 
         match gen_result {
             Ok(result) => {
                 let new_tokens = &result.output_ids[prompt_len.min(result.output_ids.len())..];
-                // AR-equivalent regime (handle_request think_out), UTF-8 buffering,
-                // model-opened `<think>` and thinking budget via the shared spec emitter.
-                // `think_out` was computed before the generate call (the shadow emitter needs it).
-                // The shadow's `</think>` substitution is in `new_tokens`; the post-hoc emitter arms on the
-                // budget (kv_close) and then sees the injected `</think>` and drops its text.
-                let st = SpecEmitState::with_thinking(request, tokenizer, think_out).with_kv_close("dflash2");
-                for &tok in new_tokens {
-                    emit_spec_token(&st, tokenizer, &events, tok);
-                }
+                // Per-round emission already ran through `on_round`; flush the UTF-8 residual before Done.
                 st.flush(&events);
                 let completion_tokens = st.completion_tokens.get();
-                let finish_reason = if new_tokens.last().copied().map_or(false, |t| tokenizer.is_eos_like(t)) {
-                    RFinishReasonVariant::Stop
+                let (finish_reason, finish) = if result.cancelled {
+                    (RFinishReasonVariant::Cancelled, "cancelled")
+                } else if new_tokens.last().copied().map_or(false, |t| tokenizer.is_eos_like(t)) {
+                    (RFinishReasonVariant::Stop, "stop")
                 } else {
-                    RFinishReasonVariant::Length
+                    (RFinishReasonVariant::Length, "length")
                 };
                 // ADR-017 018-3b R11: `mean_accept_len` is now computed
                 // exactly once, by `DFlash2SlotState::finalize` — read it
@@ -20940,6 +22404,15 @@ pub(crate) mod driver {
                     "[dflash2] request done: rounds={} mean_accept_len={mean_accept_len:.3}",
                     result.rounds,
                 );
+                // Once per DFlash2 request, as on the MTP route: the decode position delta the verify rows used.
+                eprint!("{}", format!("MTP-POS rid={req_id} delta={}\n", session.mrope_position_delta));
+                if is_mg {
+                    eprintln!(
+                        "MG-SPEC-DONE req={} rounds={} mean_accept_len={:.3} tokens={} finish={} declined=0",
+                        req_id, result.rounds, mean_accept_len, completion_tokens,
+                        if matches!(finish_reason, RFinishReasonVariant::Stop) { "stop" } else { "length" },
+                    );
+                }
                 // Surface DFlash2's accept-rate telemetry through the same
                 // RFeatureTrace.m5_* fields the MTP paths use, so HTTP
                 // `laiath_metrics.features` carries it (previously always
@@ -20959,8 +22432,22 @@ pub(crate) mod driver {
                 let m5_cycles = result.rounds as u32;
                 let m5_mtp_drafted = (result.rounds * width.saturating_sub(1)) as u32;
                 let m5_mtp_accepted = (total_produced.saturating_sub(result.rounds)) as u32;
+                let req = extras_get_string(&request.extras, "engine.lineage_request_id")
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| req_id.to_string());
+                laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line(
+                    &req,
+                    laiath_engine_base::spec_decode::request_kind::SpecArPath::DFlash2,
+                    finish,
+                    completion_tokens as usize,
+                    m5_mtp_drafted as usize,
+                    m5_mtp_accepted as usize,
+                ));
                 let gdn_codes = request_gdn_trace_codes(&request.extras);
                 publish(&mut gpu_cache, None);
+                let (m1_hit_tier, m1_state_tier, m2_radix_kv_matched_tokens) =
+                    super::dflash2_solo_reuse_fields(floor_eligible, snap_pos, radix.kv_src, radix.state_src, radix.kv_matched);
                 let outcome = ROutcome {
                     finish_reason: NonExhaustive::new(finish_reason),
                     error_detail: abi_stable::std_types::ROption::RNone,
@@ -20985,8 +22472,112 @@ pub(crate) mod driver {
                         prompt_ids_hash: tokenize_trace.prompt_ids_hash,
                         m2_radix_hit: (snap_pos > 0) as u8,
                         m2_radix_matched_tokens: snap_pos as u32,
-                        m2_radix_kv_matched_tokens: snap_pos as u32,
+                        m1_hit_tier,
+                        m1_state_tier,
+                        m2_radix_kv_matched_tokens,
                         m2_radix_replayed_tokens: if snap_pos > 0 { (prompt_len - snap_pos) as u32 } else { 0 },
+                        ..RFeatureTrace::default()
+                    },
+                    cache_events: RVec::new(),
+                    actual_prefill_tokens: prompt_len.saturating_sub(snap_pos) as u32,
+                    session_slot: 0,
+                };
+                let _ = events.send(NonExhaustive::new(RPollOutcomeVariant::Done(outcome)));
+            }
+            Err(e) if is_mg && matches!(
+                mg_df2_route::mg_round_error_action(
+                    laiath_engine_base::spec_decode::dflash2::mg_is_verify_declined(&e).is_some(),
+                ),
+                mg_df2_route::MgRoundErrAction::ContinueAr
+            ) => {
+                // A declined verify (nothing committed by that round): the request continues on the muse AR decode
+                // from `session.pos` and the last committed token, with the same emit state, stop rule, max_tokens
+                // budget and EOS-mask index (generated index = tokens sent so far). Not a second route line.
+                let (op, m, rc) = laiath_engine_base::spec_decode::dflash2::mg_is_verify_declined(&e)
+                    .expect("classified as declined above");
+                eprintln!(
+                    "MG-SPEC-DECLINED req={} op={} m={} rc={} pos={} route=ar",
+                    req_id, op, m, rc, session.pos,
+                );
+                let arch = weights.config.arch_tag();
+                let extra_stop = tokenizer.extra_stop_tokens();
+                let mut tok = mg_last.get();
+                let mut n_sent = mg_emitted.get();
+                let mut stopped = tokenizer.is_eos_like(tok);
+                let mut ar_err: Option<anyhow::Error> = None;
+                while !stopped && n_sent < max_new_tokens {
+                    use laiath_engine_base::model::eos_mask::{apply_stop_mask, device_mask_covers, masked_stop_ids};
+                    let masked = masked_stop_ids(&arch, &weights.model_name, n_sent, eos_token_id, &extra_stop);
+                    let next = if device_mask_covers(&masked, eos_token_id) {
+                        laiath_engine_base::model::forward::qwen::decode::decode_step_fast_ar(
+                            weights, tok, &mut session, gpu, Some(&mut gpu_cache),
+                            eos_token_id, masked.contains(&eos_token_id), false,
+                        ).map(|r| r.next_token)
+                    } else {
+                        laiath_engine_base::model::forward::qwen::decode::decode_step(
+                            weights, tok, &mut session, gpu, Some(&mut gpu_cache), None,
+                        ).map(|mut r| {
+                            apply_stop_mask(&mut r.logits, &masked);
+                            r.logits.iter().enumerate()
+                                .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
+                                .0 as u32
+                        })
+                    };
+                    match next {
+                        Ok(t) => {
+                            let b = shadow.take_forced_close(t);
+                            dump_tok(b);
+                            emit_spec_token_into(&shadow, tokenizer, b, &mut |_, _| {});
+                            emit_spec_token(&st, tokenizer, &events, b, None);
+                            n_sent += 1;
+                            tok = b;
+                            stopped = tokenizer.is_eos_like(b);
+                        }
+                        Err(e2) => {
+                            ar_err = Some(e2);
+                            break;
+                        }
+                    }
+                }
+                st.flush(&events);
+                let completion_tokens = st.completion_tokens.get();
+                let decode_ms = t_decode_start.elapsed().as_millis() as u32;
+                let finish_label = if ar_err.is_some() {
+                    "error"
+                } else if stopped {
+                    "stop"
+                } else {
+                    "length"
+                };
+                let finish_reason = match finish_label {
+                    "error" => RFinishReasonVariant::Error,
+                    "stop" => RFinishReasonVariant::Stop,
+                    _ => RFinishReasonVariant::Length,
+                };
+                eprintln!(
+                    "MG-SPEC-DONE req={} rounds=0 mean_accept_len=0.000 tokens={} finish={} declined=1",
+                    req_id, completion_tokens, finish_label,
+                );
+                publish(&mut gpu_cache, if ar_err.is_some() { Some("error") } else { None });
+                let outcome = ROutcome {
+                    finish_reason: NonExhaustive::new(finish_reason),
+                    error_detail: match ar_err {
+                        Some(e2) => abi_stable::std_types::ROption::RSome(RString::from(
+                            format!("dflash2: muse AR continuation failed: {e2}"),
+                        )),
+                        None => abi_stable::std_types::ROption::RNone,
+                    },
+                    completion_tokens,
+                    prompt_tokens: prompt_len as u32,
+                    prefill_ms,
+                    decode_ms,
+                    ttft_ms,
+                    histograms: RVec::new(),
+                    feature_trace: RFeatureTrace {
+                        prefill_chunk_count: chunks_done,
+                        tokenize_us: tokenize_trace.tokenize_us,
+                        tokenize_reused_tokens: tokenize_trace.reused_tokens,
+                        prompt_ids_hash: tokenize_trace.prompt_ids_hash,
                         ..RFeatureTrace::default()
                     },
                     cache_events: RVec::new(),
@@ -20997,6 +22588,19 @@ pub(crate) mod driver {
             }
             Err(e) => {
                 eprintln!("[dflash2] round loop failed: {e}");
+                // A muse target streamed its accepted tokens per round: flush the pending text and report them.
+                let err_tokens = if is_mg {
+                    shadow.flush(&events);
+                    shadow.completion_tokens.get()
+                } else {
+                    0
+                };
+                if is_mg {
+                    eprintln!(
+                        "MG-SPEC-DONE req={} rounds=0 mean_accept_len=0.000 tokens={} finish=error declined=0",
+                        req_id, err_tokens,
+                    );
+                }
                 publish(&mut gpu_cache, Some("error"));
                 let outcome = ROutcome {
                     // NOT `Length` (#580 `Error` semantics): a failed round is
@@ -21017,7 +22621,7 @@ pub(crate) mod driver {
                             format!("dflash2: round loop failed: {e}")
                         },
                     )),
-                    completion_tokens: 0,
+                    completion_tokens: err_tokens,
                     prompt_tokens: prompt_len as u32,
                     prefill_ms, decode_ms, ttft_ms,
                     histograms: RVec::new(),
@@ -21142,7 +22746,8 @@ pub(crate) mod driver {
         use laiath_engine_base::model::forward::int4::{
             prefill_with_cache_gemma4,
             prefill_from_pos_gemma4,
-            verify_seq_gemma4,
+            verify_seq_gemma4_rows,
+            VerifyRowsWant,
             GpuSessionCache as G4GpuSessionCache,
         };
         use laiath_engine_base::model::drafts::gemma4_mtp::{
@@ -21211,6 +22816,7 @@ pub(crate) mod driver {
                 bytes: main_token_embd_bytes,
                 dtype: main_embed_dtype,
                 hidden: main_hidden,
+                device_soa: state.weights.output_soa.as_ref().map(|(s, v)| (s, v)),
             }
         } else {
             Gemma4MtpEmbedSource::MtpTied
@@ -21256,8 +22862,12 @@ pub(crate) mod driver {
         let reasoning_tokens = std::cell::Cell::new(0u32);
         let budget_warned = std::cell::Cell::new(false);
 
-        // on_token closure: identical shape to run_mtp_speculative_qwen's.
-        let on_token = |tok: u32| {
+        // `Some` for a sampled or logprobs request. A greedy request without logprobs asks for no host rows.
+        let mut sampling = spec_request_sampling(request);
+
+        // on_token closure: identical shape to run_mtp_speculative_qwen's. With `lp`, a content token is sent as
+        // the AR `ContentLogprob` event, even when its text is empty.
+        let on_token = |tok: u32, lp: Option<laiath_sampling::RowLogprobs>| {
             if tokenizer.is_eos_like(tok) {
                 return;
             }
@@ -21267,21 +22877,29 @@ pub(crate) mod driver {
                 return;
             }
             let mut buf = emit_utf8_buf.borrow_mut();
-            buf.extend_from_slice(&tokenizer.decode_bytes(&[tok]));
-            if let Some(text_str) = emit_flush_valid_prefix(&mut buf) {
-                let as_reasoning = !seen_think_end.get();
-                if as_reasoning && think_detector.borrow_mut().observe(tok, &text_str) {
+            let tok_bytes = tokenizer.decode_bytes(&[tok]);
+            buf.extend_from_slice(&tok_bytes);
+            let flushed = emit_flush_valid_prefix(&mut buf);
+            let as_reasoning = !seen_think_end.get();
+            if let Some(text) = flushed.as_deref() {
+                if as_reasoning && think_detector.borrow_mut().observe(tok, text) {
                     seen_think_end.set(true);
                 }
-                let variant = if as_reasoning {
-                    RTokenEventVariant::Reasoning(RString::from(text_str))
-                } else {
-                    RTokenEventVariant::Content(RString::from(text_str))
-                };
-                let event = NonExhaustive::new(RPollOutcomeVariant::Event(
-                    NonExhaustive::new(variant) as RTokenEvent,
-                ));
-                let _ = events.send(event);
+            }
+            match lp {
+                Some(lp) if !as_reasoning => send_content_logprob(
+                    tokenizer,
+                    &events,
+                    tok,
+                    flushed.unwrap_or_default(),
+                    tok_bytes,
+                    &TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
+                ),
+                _ => {
+                    if let Some(text) = flushed {
+                        send_spec_text(&events, as_reasoning, text);
+                    }
+                }
             }
             // `engine.thinking_budget` bookkeeping — placed AFTER this
             // token's reasoning/Content classification so the token that
@@ -21802,10 +23420,26 @@ pub(crate) mod driver {
 
         let mut total_drafted = 0usize;
         let mut total_accepted = 0usize;
+        // Verify rounds (one per completed verify call), reported as `m5_cycles`.
+        let mut verify_rounds: u32 = 0;
         let mut emitted: usize = 0;
         let mut last_emitted_tok: Option<u32> = None;
         // A verify-time KV grow failure ends the request as `Error` + this detail.
         let mut kv_err: Option<String> = None;
+        // Generated ids, for the penalties and the stop mask of a sampled request.
+        let mut history: Vec<u32> = Vec::new();
+        // A sampled or logprobs round that cannot produce its token ends the request with this error.
+        let mut spec_error: Option<String> = None;
+        let vocab = weights.vocab_size;
+        let masked_at = |generated: usize| {
+            laiath_engine_base::model::eos_mask::masked_stop_ids(
+                &weights.config.arch_tag(),
+                &weights.model_name,
+                generated,
+                eos_token_id,
+                &tokenizer.extra_stop_tokens(),
+            )
+        };
 
         // Cancel polling: cheap atomic check between rounds.
         let cancelled_now = || cancel.load(std::sync::atomic::Ordering::Relaxed);
@@ -21841,7 +23475,47 @@ pub(crate) mod driver {
         // bisect: seq_q=1 vs seq_q=M row-0 K/V are bit-identical). So skip the
         // seed K/V write ONLY on round 0.
         let mut first_round = true;
-        'outer: while emitted < max_new_tokens {
+        // Token 0 of a sampled request comes from the prefill row, as on AR (the verify of round 0 attends a
+        // re-computed seed row, and a draw from it would not match AR's). The loop then starts behind it: its K/V is
+        // written by the next verify, like any bonus token. A greedy request, with or without logprobs, takes token 0
+        // from round 0, so asking for logprobs does not change its tokens.
+        let mut done = false;
+        if let Some((Some(params), rng, logprobs_k)) = sampling.as_mut() {
+            if max_new_tokens > 0 && !cancelled_now() {
+                let first = if pre.logits.len() < vocab {
+                    Err(format!("prefill returned {} logits, the first token needs {vocab}", pre.logits.len()))
+                } else {
+                    let mut row = pre.logits[..vocab].to_vec();
+                    let masked = masked_at(0);
+                    let run = laiath_sampling::sampled_accept(
+                        &mut row, vocab, &[], params, &[], rng, *logprobs_k,
+                        &mut |_, row| laiath_engine_base::model::eos_mask::apply_stop_mask(row, &masked),
+                    );
+                    match run.accepted_bonus() {
+                        Some((_, tok)) => Ok((tok, run.logprobs.into_iter().next())),
+                        None => Err("sampled first token: no token drawn".to_string()),
+                    }
+                };
+                match first {
+                    Ok((tok, lp)) => {
+                        on_token(tok, lp);
+                        history.push(tok);
+                        last_emitted_tok = Some(tok);
+                        emitted += 1;
+                        done = is_eos(tok) || emitted >= max_new_tokens;
+                        prev_token = tok;
+                        prev_pos = prompt_len;
+                        first_round = false;
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "Gemma 4 MTP: first token failed");
+                        spec_error = Some(e);
+                        done = true;
+                    }
+                }
+            }
+        }
+        'outer: while !done && emitted < max_new_tokens {
             if cancelled_now() {
                 break;
             }
@@ -21947,7 +23621,7 @@ pub(crate) mod driver {
                 }
                 break;
             }
-            let vres = match verify_seq_gemma4(
+            let (vres, vrows) = match verify_seq_gemma4_rows(
                 weights,
                 &verify_tokens,
                 &mut session,
@@ -21959,6 +23633,9 @@ pub(crate) mod driver {
                 /*mask_eos=*/ false,
                 /*want_hidden=*/ true,
                 /*skip_seed_kv_write=*/ first_round,
+                // Host rows only for greedy logprobs; a sampled round draws from the rows the verify left on the
+                // device (`cache.verify_logits_batch`).
+                if matches!(sampling, Some((None, _, _))) { VerifyRowsWant::HostRows } else { VerifyRowsWant::None },
             ) {
                 Ok(r) => r,
                 Err(e) => {
@@ -21966,6 +23643,7 @@ pub(crate) mod driver {
                     break;
                 }
             };
+            verify_rounds += 1;
             let verify_ids = &vres.next_tokens;
             let verify_hiddens = match vres.hidden_states.as_ref() {
                 Some(h) => h,
@@ -21979,22 +23657,77 @@ pub(crate) mod driver {
             // verify_ids[j] = main-model greedy argmax after consuming
             // verify_tokens[0..=j]. Accept the matching draft prefix; the first
             // mismatch (or the final position, no draft) supplies the bonus.
+            // A sampled request takes both from the draws over the rows instead: each row is drawn as AR draws it,
+            // until a draw differs from its draft.
             let mut accepted = 0usize;
             let mut bonus_token = 0u32;
             let mut bonus_hidden: Vec<f32> = Vec::new();
-            for j in 0..m {
-                let vid = verify_ids[j];
-                if j < k {
-                    if vid == draft_tokens[j] {
-                        accepted += 1;
-                    } else {
-                        bonus_token = vid;
-                        bonus_hidden = verify_hiddens[j].clone();
-                        break;
+            // One logprob entry per kept token of a logprobs request, else empty.
+            let mut lps: Vec<laiath_sampling::RowLogprobs> = Vec::new();
+            let rows = vrows.rows;
+            if matches!(sampling, Some((None, _, _))) && rows.as_ref().map(Vec::len) != Some(m * vocab) {
+                spec_error = Some(format!("verify returned no {m} x {vocab} host rows"));
+                break;
+            }
+            match sampling.as_mut() {
+                Some((Some(params), rng, logprobs_k)) => {
+                    // Drawn on the device over the whole vocabulary (`verify_rows::sampled_draw_device`), each row
+                    // as AR draws it, from the rows the verify wrote (no host copy).
+                    use laiath_engine_base::spec_decode::verify_rows::{sampled_draw_device, written_logits};
+                    let at = history.len();
+                    let masked: Vec<Vec<u32>> = (0..m).map(|i| masked_at(at + i)).collect();
+                    let drawn = written_logits(&cache, vrows.row0, m, vocab).and_then(|dev| {
+                        // SAFETY: `written_logits` checked that the buffer holds rows [row0, row0 + m) of `vocab`.
+                        let rows_ptr = unsafe { dev.as_ptr().add(vrows.row0 * vocab) };
+                        sampled_draw_device(
+                            gpu, rows_ptr, vocab, &draft_tokens, params, rng, *logprobs_k, &history, &masked,
+                        )
+                    });
+                    let (n, bonus, entries) = match drawn {
+                        Ok(d) => d,
+                        Err(e) => {
+                            spec_error = Some(format!("sampled accept: {e:#}"));
+                            break;
+                        }
+                    };
+                    accepted = n;
+                    bonus_token = bonus;
+                    bonus_hidden = verify_hiddens[n].clone();
+                    lps = entries;
+                }
+                greedy => {
+                    for j in 0..m {
+                        let vid = verify_ids[j];
+                        if j < k {
+                            if vid == draft_tokens[j] {
+                                accepted += 1;
+                            } else {
+                                bonus_token = vid;
+                                bonus_hidden = verify_hiddens[j].clone();
+                                break;
+                            }
+                        } else {
+                            bonus_token = vid;
+                            bonus_hidden = verify_hiddens[j].clone();
+                        }
                     }
-                } else {
-                    bonus_token = vid;
-                    bonus_hidden = verify_hiddens[j].clone();
+                    if let (Some((_, _, Some(k_top))), Some(rows)) = (greedy, rows.as_ref()) {
+                        lps = rows
+                            .chunks_exact(vocab)
+                            .zip(&verify_ids[..=accepted])
+                            .map(|(row, &tok)| laiath_sampling::row_logprobs(row, tok, *k_top))
+                            .collect();
+                        // Token 0 keeps round 0's id, but its entry comes from the stop-masked prefill row, as on AR
+                        // and the sampled arm (round 0 re-computes the seed row, which drifts from prefill's).
+                        let masked = masked_at(0);
+                        if first_round && pre.logits.len() >= vocab && !masked.contains(&verify_ids[0]) {
+                            if let Some(first) = lps.first_mut() {
+                                let mut row = pre.logits[..vocab].to_vec();
+                                laiath_engine_base::model::eos_mask::apply_stop_mask(&mut row, &masked);
+                                *first = laiath_sampling::row_logprobs(&row, verify_ids[0], *k_top);
+                            }
+                        }
+                    }
                 }
             }
             let n_committed = accepted + 1;
@@ -22011,7 +23744,8 @@ pub(crate) mod driver {
             let mut stop = false;
             for j in 0..accepted {
                 let tok = draft_tokens[j];
-                on_token(tok);
+                on_token(tok, lps.get(j).cloned());
+                history.push(tok);
                 last_emitted_tok = Some(tok);
                 emitted += 1;
                 total_accepted += 1;
@@ -22022,10 +23756,17 @@ pub(crate) mod driver {
                 // without its KV written yet (next round's verify writes it as
                 // verify_tokens[0]), so it is the KV-exact substitution point
                 // (same site as step_spec_verify_gemma4).
+                // A forced close was not chosen by the model: it carries no logprob entry.
+                let mut bonus_lp = lps.get(accepted).cloned();
                 if let Some(b) = g4_budget.borrow_mut().as_mut() {
+                    let drawn = bonus_token;
                     bonus_token = b.take_forced_close(bonus_token);
+                    if bonus_token != drawn {
+                        bonus_lp = None;
+                    }
                 }
-                on_token(bonus_token);
+                on_token(bonus_token, bonus_lp);
+                history.push(bonus_token);
                 last_emitted_tok = Some(bonus_token);
                 emitted += 1;
                 if is_eos(bonus_token) || emitted >= max_new_tokens { stop = true; }
@@ -22258,8 +23999,10 @@ pub(crate) mod driver {
         }
 
         // Build terminal outcome.
-        let finish_reason = if cancelled {
-            RFinishReasonVariant::Length
+        let finish_reason = if spec_error.is_some() {
+            RFinishReasonVariant::Error
+        } else if cancelled {
+            RFinishReasonVariant::Cancelled
         } else if kv_err.is_some() {
             RFinishReasonVariant::Error
         } else if matches!(last_emitted_tok, Some(t) if tokenizer.is_eos_like(t) || t == 1 || t == 106) {
@@ -22286,6 +24029,7 @@ pub(crate) mod driver {
             pinned_bytes: hf.4,
             m5_mtp_drafted: total_drafted as u32,
             m5_mtp_accepted: total_accepted as u32,
+            m5_cycles: verify_rounds,
             prefill_chunk_count: chunks_done,
             ssd_expert_hits,
             ssd_expert_misses,
@@ -22328,10 +24072,32 @@ pub(crate) mod driver {
             }
         }
 
+        // A failed request was not served.
+        if !matches!(finish_reason, RFinishReasonVariant::Error) {
+            let req = extras_get_string(&request.extras, "engine.lineage_request_id")
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| _req_id.to_string());
+            let finish = match finish_reason {
+                RFinishReasonVariant::Cancelled => "cancelled",
+                RFinishReasonVariant::Stop => "stop",
+                _ => "length",
+            };
+            laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line(
+                &req,
+                laiath_engine_base::spec_decode::request_kind::SpecArPath::Gemma4Mtp,
+                finish,
+                completion_tokens.get() as usize,
+                total_drafted,
+                total_accepted,
+            ));
+        }
+
         let outcome = ROutcome {
             finish_reason: NonExhaustive::new(finish_reason),
-            error_detail: match (cancelled, kv_err) {
-                (false, Some(d)) => abi_stable::std_types::ROption::RSome(RString::from(d)),
+            error_detail: match (spec_error, cancelled, kv_err) {
+                (Some(e), _, _) => abi_stable::std_types::ROption::RSome(RString::from(format!("gemma4_mtp: {e}"))),
+                (None, false, Some(d)) => abi_stable::std_types::ROption::RSome(RString::from(d)),
                 _ => abi_stable::std_types::ROption::RNone,
             },
             completion_tokens: completion_tokens.get(),
@@ -24683,16 +26449,22 @@ pub(crate) mod driver {
                     // DFlash2 sliding-window reuse-boundary cap.
                     let dflash2_slot_active = laiath_engine_base::dflash2_radix_active()
                         && slot.dflash2_scratch_handle.is_some();
-                    let (cap_active, cap_window) = if slot.dspine.is_some() {
-                        (true, laiath_engine_base::draft_reuse_window())
+                    let (cap_active, cap_floor, cap_window) = if slot.dspine.is_some() {
+                        (true, false, laiath_engine_base::draft_reuse_window())
                     } else {
                         (
                             dflash2_slot_active,
+                            dflash2_slot_active
+                                && super::dflash2_short_prompt_floor(
+                                    state.weights.config.arch_tag(),
+                                    state.dflash2_weights.as_ref().and_then(|d| d.config.is_causal),
+                                ),
                             state.dflash2_weights.as_ref().and_then(|d| d.config.sliding_window),
                         )
                     };
                     let matched_capped = super::dflash2_snap_pos_matched_cap(
                         cap_active,
+                        cap_floor,
                         cap_window,
                         result.matched_len,
                         prompt_len_local,
@@ -24991,6 +26763,7 @@ pub(crate) mod driver {
                             slot.eos_token_id,
                             true, // stop_on_eos
                         ));
+                        slot.spec_batch = slot.spec_batch.max(1);
                         true
                     }
                     None => false,
@@ -25005,6 +26778,7 @@ pub(crate) mod driver {
                 match pool.and_then(|p| p.acquire()).map(|h| h.index) {
                     Some(i) => {
                         slot.gemma4_mtp_scratch_index = Some(i);
+                        slot.spec_batch = slot.spec_batch.max(1);
                         true
                     }
                     None => false,
@@ -25545,6 +27319,524 @@ pub(crate) mod driver {
         Ok(r)
     }
 
+    /// Patch R1 table check of the per-chunk radix skip: the session's block table for
+    /// `[0, start_pos)` must equal the entry's block ids for every layer. An empty or absent
+    /// session table is compatible (nothing installed yet); any different id is a refusal.
+    fn radix_skip_table_compatible(
+        session_tables: Option<&Vec<Vec<i32>>>,
+        entry_refs: &[Vec<laiath_cache::memory::BlockId>],
+        start_pos: usize,
+        page_size: usize,
+    ) -> bool {
+        let pre_chunk_block_count = start_pos / page_size;
+        session_tables.map_or(true, |t| {
+            t.iter().enumerate().all(|(li, layer)| {
+                let refs = entry_refs.get(li).unwrap_or(&entry_refs[0]);
+                layer.iter().take(pre_chunk_block_count).enumerate().all(|(idx, &bid)| {
+                    refs.get(idx).copied().map_or(false, |r| r as i32 == bid)
+                })
+            })
+        })
+    }
+
+    /// Plain-value inputs of `chunk1_radix_skip_eligible` (no device or tree access).
+    struct Chunk1SkipInputs {
+        is_final_chunk: bool,
+        radix_disabled: bool,
+        has_swa_rank: bool,
+        radix_match_gdn_depleted: bool,
+        midflight_share_enabled: bool,
+        /// `slot.radix_snap_pos.is_some()` (an admission-time hit already seeded this session).
+        snap_pos_set: bool,
+        /// The admission match carries an entry (a failed hit falls back to cold and stays cold).
+        admission_entry_present: bool,
+        /// `fa_block_tables` is `Some`.
+        fa_tables_present: bool,
+        /// Every layer's block table is empty.
+        fa_tables_all_empty: bool,
+        chunk_end: usize,
+        page_size: usize,
+        turboquant: bool,
+        oscar: bool,
+        dropkv: bool,
+        pending_images: bool,
+        /// The slot drafts (DFlash2 / DSpine ctx ingested from `thc_gpu`; Qwen MTP KV built from prefill
+        /// hidden states, skipped after a share), so a skipped chunk leaves draft state unfilled (R13).
+        /// `chunk_skip_blocks_draft` computes it (false for a floor-eligible DFlash2-only slot).
+        draft_ctx_slot: bool,
+    }
+
+    /// Whether a drafting slot must refuse the per-chunk radix skip (R13: a skipped chunk writes no
+    /// `thc_gpu` rows and builds no MTP KV). DSpine and Qwen MTP always refuse. A DFlash2 slot refuses
+    /// unless `floor_eligible` (`dflash2_short_prompt_floor`): then the skip re-seeds its ctx at the
+    /// chunk end with `seed_radix_replay_floor` (`seed_dflash2_ctx_after_chunk_skip`), the drafter
+    /// window never reads below that row, and the skipped chunk's ingest is suppressed. Target verify
+    /// decides every output token, so this moves only the accept rate, never the output.
+    #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+    fn chunk_skip_blocks_draft(dflash2: bool, dspine: bool, mtp: bool, floor_eligible: bool) -> bool {
+        dspine || mtp || (dflash2 && !floor_eligible)
+    }
+
+    /// `dflash2_short_prompt_floor` for this engine's target and loaded drafter.
+    #[cfg(feature = "sycl")]
+    fn dflash2_floor_eligible(state: &Arc<EngineState>) -> bool {
+        super::dflash2_short_prompt_floor(
+            state.weights.config.arch_tag(),
+            state.dflash2_weights.as_ref().and_then(|d| d.config.is_causal),
+        )
+    }
+
+    /// After a successful per-chunk radix skip on a DFlash2 slot (only reachable when
+    /// `dflash2_floor_eligible`, see `chunk_skip_blocks_draft`): seed the draft ctx as if rows
+    /// `[0, chunk_end)` were ingested, with `win_floor = chunk_end` (same seed as the radix-hit replay
+    /// branch). Returns true when it seeded; the caller then suppresses this chunk's ingest, and the
+    /// next computed chunk ingests from `chunk_end` (its `thc_gpu` local row 0). The final chunk
+    /// always computes, so an ingest precedes the first draft forward (no floor-collapse bail).
+    #[cfg(feature = "sycl")]
+    fn seed_dflash2_ctx_after_chunk_skip(
+        state: &Arc<EngineState>,
+        slot: &RequestSlot,
+        req_id: ReqId,
+        chunk_end: usize,
+    ) -> bool {
+        let Some(scratch_index) = slot.dflash2_scratch_handle else {
+            return false;
+        };
+        // SAFETY: driver thread is the sole consumer of dflash2_scratch.
+        let pool = unsafe {
+            let state_ptr = Arc::as_ptr(state) as *mut EngineState;
+            (*state_ptr).dflash2_scratch.as_mut()
+                .expect("dflash2_scratch must be Some when a slot holds a handle")
+        };
+        let handle = laiath_engine_base::model::drafts::dflash::DFlashScratchHandle {
+            index: scratch_index,
+        };
+        let (ctx, _round) = pool.split_mut(&handle);
+        ctx.seed_radix_replay_floor(chunk_end);
+        laiath_engine_base::eprint_line(&format!(
+            "[dflash2_sched] radix chunk-skip req={req_id} seed floor={chunk_end}"
+        ));
+        true
+    }
+
+    /// Whether chunk 1 (start_pos 0) of a cold session may try the per-chunk radix skip: a sibling
+    /// published the first chunk mid-prefill, so the follower shares its blocks instead of
+    /// allocating its own. Every gate keeps the skip to the case where no side copy of the KV
+    /// exists and no partly filled block is shared; the final chunk always computes (logits).
+    fn chunk1_radix_skip_eligible(i: &Chunk1SkipInputs) -> bool {
+        !i.is_final_chunk
+            && !i.radix_disabled
+            && !i.has_swa_rank
+            && !i.radix_match_gdn_depleted
+            && i.midflight_share_enabled
+            && !i.snap_pos_set
+            && !i.admission_entry_present
+            && i.fa_tables_present
+            && i.fa_tables_all_empty
+            && i.chunk_end > 0
+            && i.page_size > 0
+            && i.chunk_end % i.page_size == 0
+            && !i.turboquant
+            && !i.oscar
+            && !i.dropkv
+            && !i.pending_images
+            && !i.draft_ctx_slot
+    }
+
+    /// Per-chunk radix skip: reuse the KV blocks and the GDN snapshot a sibling session published for
+    /// `[start_pos, chunk_end)`, so this chunk needs no forward pass. Returns `Ok(true)` after the
+    /// bookkeeping (session pos advanced to `chunk_end`, blocks shared, GDN state forked) and `Ok(false)`
+    /// on every refusal (nothing installed, tree lock released, block refs rolled back).
+    /// The caller owns the gates (final chunk, radix disabled, SWA, GDN-depleted, mid-flight share switch).
+    fn try_radix_chunk_skip(
+        state: &Arc<EngineState>,
+        slot: &mut RequestSlot,
+        req_id: ReqId,
+        start_pos: usize,
+        chunk_end: usize,
+    ) -> anyhow::Result<bool> {
+        let weights = &state.weights;
+        let mut share_kv_src: Option<ReuseSrc> = None;
+        let mut share_kv_matched: usize = 0;
+        let skipped = 'skip: {
+            let rt_opt = {
+                let coord_guard = state.coord.lock().expect("coord poisoned");
+                coord_guard.radix_tree().cloned()
+            };
+            let rt = match rt_opt {
+                Some(rt) => rt,
+                None => break 'skip false,
+            };
+            let prompt = &slot.radix_insert_tokens;
+            let result = rt.match_prefix_and_lock(prompt);
+            let matched = result.matched_len;
+
+            // Per-chunk skip REUSES the matched node's resident GPU
+            // KV blocks (inc_ref below + install into fa_block_tables)
+            // and forks its resident GDN snapshot. It is therefore
+            // only valid for a node whose KV is actually on the GPU.
+            // A node whose KV was demoted to disk has `tier == OnDisk`
+            // and an EMPTY `block_refs` (the GPU copy was freed); it
+            // must be restored first (handled by the from_radix_hit /
+            // handle_open OnDisk paths, state.rs:296-314 / 475-490),
+            // never share-reused here. Without this guard an OnDisk
+            // node passes `matched >= chunk_end` + `entry.is_some()`,
+            // then `entry.block_refs[0]` panics (empty Vec index) —
+            // and even guarded, the downstream inc_ref/table-install
+            // would feed all-zero block ids → silent KV corruption.
+            // Mirror the OnDisk guard the other two reuse paths have.
+            //
+            // Wave 4 audit (ADR `docs/architecture/adr-host-kv-tier.md`
+            // §6.3): `Tier::HostResident` entries ALSO have empty
+            // `block_refs` (INV-H1, same as `OnDisk`), so the
+            // `!e.block_refs.is_empty()` half of this check ALREADY
+            // excludes them even though the explicit tier comparison
+            // only names `OnDisk` — confirmed safe as-is, no change
+            // needed. Left the tier comparison narrow (not widened to
+            // `matches!(tier, OnDisk | HostResident)`) since the byte
+            // check is the actually-load-bearing half and is already
+            // tier-agnostic.
+            let entry_reusable = result
+                .entry
+                .as_ref()
+                .is_some_and(|e| {
+                    e.meta.tier != laiath_cache::radix::Tier::OnDisk
+                        && !e.block_refs.is_empty()
+                });
+            if matched < chunk_end || !entry_reusable {
+                rt.unlock(&result);
+                break 'skip false;
+            }
+
+            let entry = result.entry.as_ref().unwrap();
+
+            // Patch R1: refuse the per-chunk skip if this session
+            // already started its own cold prefill with a
+            // DIFFERENT block table prefix. Without this guard
+            // probe1 → probe2 → probe1-rerun would install
+            // probe1's old BlockIds into probe1-rerun's
+            // gpu_cache.fa_block_tables, mixing probe2-overwritten
+            // blocks with probe1-rerun's freshly-allocated
+            // ones — the next chunk's prefill_from_pos then
+            // writes into the wrong physical blocks and decode
+            // reads a stale mixture (garbage tokens).
+            //
+            // The invariant we enforce here mirrors `from_radix_hit`:
+            // entry.block_refs[..pre_chunk_block_count] must EQUAL
+            // gc.fa_block_tables[..][..pre_chunk_block_count] for every
+            // layer. Empty session table is fine (chunk-1 cold
+            // path hasn't installed anything yet); any DIFFERENT
+            // bid is a hard refuse.
+            let table_compatible = {
+                let gc = slot.gpu_cache.as_ref().unwrap();
+                radix_skip_table_compatible(
+                    gc.fa_block_tables.as_ref(),
+                    &entry.block_refs,
+                    start_pos,
+                    gc.page_size,
+                )
+            };
+            if !table_compatible {
+                tracing::warn!(
+                    event = "radix_per_chunk_skip_refused_table_mismatch",
+                    chunk_end = chunk_end,
+                    start_pos = start_pos,
+                );
+                rt.unlock(&result);
+                break 'skip false;
+            }
+
+            // Find GDN snapshot at exactly chunk_end. The snapshot
+            // must match the position precisely because GDN is
+            // recurrent state — a snapshot at pos != chunk_end would
+            // leave session.pos and GDN state misaligned.
+            let snap_for_chunk = entry.gdn_slot_ids.iter()
+                .find(|(p, _)| *p == chunk_end);
+
+            let (_snap_pos, snap_slot) = match snap_for_chunk {
+                Some(&(p, s)) => (p, s),
+                None => {
+                    rt.unlock(&result);
+                    break 'skip false;
+                }
+            };
+
+            // Share KV blocks for [start_pos..chunk_end] range
+            let gc = slot.gpu_cache.as_mut().unwrap();
+            let page_size = gc.page_size;
+            let block_start = start_pos / page_size;
+            let block_end = (chunk_end + page_size - 1) / page_size;
+
+            // Inc_ref the blocks we're sharing
+            let inc_ok = {
+                let mut coord_guard = state.coord.lock().expect("coord poisoned");
+                let pool = coord_guard.pool_mut();
+                let mut ok = true;
+                let mut acquired: Vec<laiath_cache::memory::BlockId> = Vec::new();
+                for layer_refs in entry.block_refs.iter() {
+                    for idx in block_start..block_end.min(layer_refs.len()) {
+                        if let Err(_) = pool.inc_ref(layer_refs[idx]) {
+                            ok = false;
+                            break;
+                        }
+                        acquired.push(layer_refs[idx]);
+                    }
+                    if !ok {
+                        // Rollback
+                        for &bid in &acquired {
+                            let _ = pool.free(bid);
+                        }
+                        break;
+                    }
+                }
+                ok
+            };
+
+            if !inc_ok {
+                rt.unlock(&result);
+                break 'skip false;
+            }
+
+            // Install shared block ids into fa_block_tables
+            if let Some(ref mut fa_tables) = gc.fa_block_tables {
+                for (fa_idx, layer) in fa_tables.iter_mut().enumerate() {
+                    let refs = entry.block_refs.get(fa_idx)
+                        .unwrap_or(&entry.block_refs[0]);
+                    while layer.len() < block_end {
+                        let bid = refs.get(layer.len())
+                            .copied().unwrap_or(0) as i32;
+                        layer.push(bid);
+                    }
+                }
+                // Upload to device
+                if let Some(fa_dev) = gc.fa_block_tables_dev.as_mut() {
+                    if let Some(fa_tables) = gc.fa_block_tables.as_ref() {
+                        for (rank, host_table) in fa_tables.iter().enumerate() {
+                            let _ = fa_dev[rank].copy_from_host(host_table);
+                        }
+                    }
+                }
+            }
+
+            // Fork GDN snapshot into session's live GDN buffers
+            if let Some(ref pool) = state.gdn_state_pool {
+                let mut gdn_il_idx = 0usize;
+                for (_il, lt) in weights.layer_types.iter().enumerate() {
+                    if matches!(lt, laiath_engine_base::model::weights::LayerType::Gdn) {
+                        let state_bytes = (gc.gdn_states[gdn_il_idx].len()
+                            * std::mem::size_of::<f32>()) as i64;
+                        let conv_bytes = (gc.gdn_conv_states[gdn_il_idx].len()
+                            * std::mem::size_of::<f32>()) as i64;
+                        // Pool slot and gc are both GPU buffers (`gpu.alloc`): d2d, never
+                        // the h2d bounce, which CPU-reads shared USM (#507 libze deadlock).
+                        let (rc_s, rc_c) = unsafe {
+                            (
+                                laiath_kernels::gpu::laiath_gpu_memcpy_d2d(
+                                    gc.gdn_states[gdn_il_idx].as_mut_ptr() as *mut u8,
+                                    pool.gdn_state_ptr(gdn_il_idx, snap_slot) as *const u8,
+                                    state_bytes,
+                                ),
+                                laiath_kernels::gpu::laiath_gpu_memcpy_d2d(
+                                    gc.gdn_conv_states[gdn_il_idx].as_mut_ptr() as *mut u8,
+                                    pool.gdn_conv_state_ptr(gdn_il_idx, snap_slot) as *const u8,
+                                    conv_bytes,
+                                ),
+                            )
+                        };
+                        if rc_s != 0 || rc_c != 0 {
+                            rt.unlock(&result);
+                            return Err(anyhow::anyhow!(
+                                "radix GDN snapshot fork d2d failed (gdn layer {gdn_il_idx}, rc state={rc_s} conv={rc_c})"
+                            ));
+                        }
+                        gdn_il_idx += 1;
+                    }
+                }
+            }
+
+            // Advance session pos to chunk_end (KV blocks shared,
+            // GDN state forked from snapshot at >= chunk_end).
+            slot.session.pos = chunk_end;
+
+            share_kv_src =
+                result.entry.as_ref().map(|e| reuse_src_of_tier(e.meta.tier));
+            share_kv_matched = matched;
+            rt.unlock(&result);
+            true
+        };
+        if !skipped {
+            return Ok(false);
+        }
+        tracing::info!(
+            event = "radix_per_chunk_skip",
+            req_id = ?req_id,
+            start_pos = start_pos,
+            chunk_end = chunk_end,
+            matched = share_kv_matched,
+        );
+        // Mark MTP KV as obtained via sharing (ADR-12 index-aliased).
+        if let Some(ref mut ms) = slot.mtp_state {
+            ms.mtp_kv_from_shared = true;
+        }
+        // Track for m2_radix_hit telemetry at finalize.
+        slot.radix_snap_pos = Some(chunk_end);
+        slot.kv_src = share_kv_src;
+        // The shared GDN snapshot is a resident tree slot that
+        // is forked (Device); `reusable` requires block_refs.
+        slot.state_src = Some(ReuseSrc::Device);
+        slot.radix_kv_matched_tokens =
+            slot.radix_kv_matched_tokens.max(share_kv_matched);
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    mod chunk1_skip_tests {
+        use super::{chunk1_radix_skip_eligible, radix_skip_table_compatible, Chunk1SkipInputs};
+
+        fn ok_inputs() -> Chunk1SkipInputs {
+            Chunk1SkipInputs {
+                is_final_chunk: false,
+                radix_disabled: false,
+                has_swa_rank: false,
+                radix_match_gdn_depleted: false,
+                midflight_share_enabled: true,
+                snap_pos_set: false,
+                admission_entry_present: false,
+                fa_tables_present: true,
+                fa_tables_all_empty: true,
+                chunk_end: 256,
+                page_size: 256,
+                turboquant: false,
+                oscar: false,
+                dropkv: false,
+                pending_images: false,
+                draft_ctx_slot: false,
+            }
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk1_skip_refuses_draft_ctx_slot() {
+            let mut i = ok_inputs();
+            i.draft_ctx_slot = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "draft ctx slot (DFlash2 / DSpine)");
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk_skip_draft_gate_lifts_only_for_floor_dflash2() {
+            use super::chunk_skip_blocks_draft as blocks;
+            // (dflash2, dspine, mtp, floor_eligible)
+            assert!(!blocks(false, false, false, false), "plain AR slot skips");
+            assert!(!blocks(true, false, false, true), "floor-eligible DFlash2 skips (ctx re-seeded)");
+            assert!(blocks(true, false, false, false), "DFlash2 without the floor keeps R13 refusal");
+            assert!(blocks(false, true, false, true), "DSpine always refuses");
+            assert!(blocks(false, false, true, true), "Qwen MTP always refuses");
+            assert!(blocks(true, true, false, true), "DFlash2 + DSpine refuses");
+            assert!(blocks(true, false, true, true), "DFlash2 + MTP refuses");
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk1_skip_all_gates_pass() {
+            assert!(chunk1_radix_skip_eligible(&ok_inputs()));
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk1_skip_refuses_each_gate() {
+            let mut i = ok_inputs();
+            i.is_final_chunk = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "final chunk");
+            let mut i = ok_inputs();
+            i.admission_entry_present = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "admission entry");
+            let mut i = ok_inputs();
+            i.snap_pos_set = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "snap pos set");
+            let mut i = ok_inputs();
+            i.fa_tables_all_empty = false;
+            assert!(!chunk1_radix_skip_eligible(&i), "non-empty table");
+            let mut i = ok_inputs();
+            i.fa_tables_present = false;
+            assert!(!chunk1_radix_skip_eligible(&i), "no tables");
+            let mut i = ok_inputs();
+            i.chunk_end = 300;
+            assert!(!chunk1_radix_skip_eligible(&i), "not page aligned");
+            let mut i = ok_inputs();
+            i.chunk_end = 0;
+            assert!(!chunk1_radix_skip_eligible(&i), "empty chunk");
+            let mut i = ok_inputs();
+            i.midflight_share_enabled = false;
+            assert!(!chunk1_radix_skip_eligible(&i), "midflight share off");
+            let mut i = ok_inputs();
+            i.radix_disabled = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "radix disabled");
+            let mut i = ok_inputs();
+            i.has_swa_rank = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "swa rank");
+            let mut i = ok_inputs();
+            i.radix_match_gdn_depleted = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "gdn depleted");
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk1_skip_refuses_side_copy_caches_and_images() {
+            let mut i = ok_inputs();
+            i.turboquant = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "turboquant");
+            let mut i = ok_inputs();
+            i.oscar = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "oscar");
+            let mut i = ok_inputs();
+            i.dropkv = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "dropkv");
+            let mut i = ok_inputs();
+            i.pending_images = true;
+            assert!(!chunk1_radix_skip_eligible(&i), "pending images");
+        }
+
+        #[laiath_test_macros::laiath_test(
+            wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+            model="model-agnostic", feature="none", exe="none", api="none",
+            judgment="deterministic-assert",
+        )]
+        #[test]
+        fn chunk1_skip_table_predicate_patch_r1() {
+            let entry: Vec<Vec<u32>> = vec![vec![7, 8], vec![9, 10]];
+            // Empty session table at start_pos 0: compatible.
+            let empty: Vec<Vec<i32>> = vec![vec![], vec![]];
+            assert!(radix_skip_table_compatible(Some(&empty), &entry, 0, 256));
+            // Own fresh block ids at start_pos 256: not the entry's, so refused.
+            let own: Vec<Vec<i32>> = vec![vec![1], vec![2]];
+            assert!(!radix_skip_table_compatible(Some(&own), &entry, 256, 256));
+            // The entry's own ids are compatible.
+            let shared: Vec<Vec<i32>> = vec![vec![7], vec![9]];
+            assert!(radix_skip_table_compatible(Some(&shared), &entry, 256, 256));
+        }
+    }
+
     fn run_prefill_chunk(
         state: &Arc<EngineState>,
         slots: &mut HashMap<ReqId, RequestSlot>,
@@ -25746,6 +28038,11 @@ pub(crate) mod driver {
         // Same for a DSpine spec slot (S3 WP4b): the replay arm ingests per window.
         #[cfg(feature = "sycl")]
         let mut dspine_radix_replay_ingested = false;
+        // Set when a per-chunk radix skip re-seeded a floor-eligible DFlash2 ctx at the chunk end
+        // (`seed_dflash2_ctx_after_chunk_skip`): the skipped chunk wrote no `thc_gpu` rows, so the
+        // post-chunk ingest below must not run for it.
+        #[cfg(feature = "sycl")]
+        let mut dflash2_chunk_skip_seeded = false;
         let result = if replay == GroupReplay::Finish {
             finish_group_replay(state, slot)
         } else if use_paged {
@@ -26432,7 +28729,16 @@ pub(crate) mod driver {
                             // matched-chain lock is released before the tail alloc: the alloc may
                             // then evict the matched chain's other blocks instead of Defer-looping.
                             // The latch makes finalize and the error arms skip a second unlock.
-                            if state.weights.config.is_inkling2_loop() && !slot.radix_match_unlocked_early {
+                            // Same at max_concurrent > 1 with reuse_matched_len == snap_pos (the
+                            // R2R private-replay branch above): the session refs [0, snap_pos)
+                            // itself, its GDN slot is a fork and its rungs are seeded, so the
+                            // locked chain past snap_pos is a duplicate of the private replay
+                            // blocks. Kept locked to finalize it exhausted the KV pool under
+                            // DFlash2 concurrent verify (720 blocks, four ~7.4k-token hits).
+                            let private_replay = state.max_concurrent > 1 && reuse_matched_len <= snap_pos;
+                            if (state.weights.config.is_inkling2_loop() || private_replay)
+                                && !slot.radix_match_unlocked_early
+                            {
                                 if let Some(ref mr) = slot.radix_match {
                                     if release_radix_lock_for_cold_fallback(state, mr) {
                                         slot.radix_match_unlocked_early = true;
@@ -26544,7 +28850,14 @@ pub(crate) mod driver {
                                     index: scratch_index,
                                 };
                                 let (ctx, _round) = pool.split_mut(&handle);
-                                ctx.seed_radix_replay_base(replay_start);
+                                if super::dflash2_short_prompt_floor(
+                                    state.weights.config.arch_tag(),
+                                    state.dflash2_weights.as_ref().and_then(|d| d.config.is_causal),
+                                ) {
+                                    ctx.seed_radix_replay_floor(replay_start);
+                                } else {
+                                    ctx.seed_radix_replay_base(replay_start);
+                                }
                             }
                             // DSpine spec slot (S3 WP4b): same ctx-base seed; the replayed
                             // window rows are ingested per window below (C-ECHO DSPINE_RADIX).
@@ -27068,226 +29381,31 @@ pub(crate) mod driver {
                     // miss on every chunk.
                     // Reuse-tier reporting: real tier + matched length of the
                     // shared entry (DA-6: not hard-coded to Device).
-                    let mut share_kv_src: Option<ReuseSrc> = None;
-                    let mut share_kv_matched: usize = 0;
+                    // A DSpine / Qwen MTP slot never skips a chunk: its draft state reads `thc_gpu` rows a
+                    // skipped chunk would not write (R13, see the note near `state.rs:15169`), and the MTP KV
+                    // build is skipped after a skip (`mtp_kv_from_shared`). A DFlash2 slot skips only when
+                    // `dflash2_short_prompt_floor` holds: its ctx is then re-seeded at `chunk_end` with a
+                    // floor and this chunk's ingest is suppressed (`chunk_skip_blocks_draft`).
+                    #[cfg(feature = "sycl")]
+                    let draft_ctx_slot = chunk_skip_blocks_draft(
+                        slot.dflash2_scratch_handle.is_some(),
+                        slot.dspine.is_some(),
+                        slot.mtp_state.is_some(),
+                        dflash2_floor_eligible(state),
+                    );
+                    #[cfg(not(feature = "sycl"))]
+                    let draft_ctx_slot = slot.mtp_state.is_some();
                     let skipped = if is_final_chunk || slot.radix_disabled || has_swa_rank
-                        || slot.radix_match_gdn_depleted
-                        || !super::radix_midflight_share_enabled() { false } else { 'skip: {
-                        let rt_opt = {
-                            let coord_guard = state.coord.lock().expect("coord poisoned");
-                            coord_guard.radix_tree().cloned()
-                        };
-                        let rt = match rt_opt {
-                            Some(rt) => rt,
-                            None => break 'skip false,
-                        };
-                        let prompt = &slot.radix_insert_tokens;
-                        let result = rt.match_prefix_and_lock(prompt);
-                        let matched = result.matched_len;
-
-                        // Per-chunk skip REUSES the matched node's resident GPU
-                        // KV blocks (inc_ref below + install into fa_block_tables)
-                        // and forks its resident GDN snapshot. It is therefore
-                        // only valid for a node whose KV is actually on the GPU.
-                        // A node whose KV was demoted to disk has `tier == OnDisk`
-                        // and an EMPTY `block_refs` (the GPU copy was freed); it
-                        // must be restored first (handled by the from_radix_hit /
-                        // handle_open OnDisk paths, state.rs:296-314 / 475-490),
-                        // never share-reused here. Without this guard an OnDisk
-                        // node passes `matched >= chunk_end` + `entry.is_some()`,
-                        // then `entry.block_refs[0]` panics (empty Vec index) —
-                        // and even guarded, the downstream inc_ref/table-install
-                        // would feed all-zero block ids → silent KV corruption.
-                        // Mirror the OnDisk guard the other two reuse paths have.
-                        //
-                        // Wave 4 audit (ADR `docs/architecture/adr-host-kv-tier.md`
-                        // §6.3): `Tier::HostResident` entries ALSO have empty
-                        // `block_refs` (INV-H1, same as `OnDisk`), so the
-                        // `!e.block_refs.is_empty()` half of this check ALREADY
-                        // excludes them even though the explicit tier comparison
-                        // only names `OnDisk` — confirmed safe as-is, no change
-                        // needed. Left the tier comparison narrow (not widened to
-                        // `matches!(tier, OnDisk | HostResident)`) since the byte
-                        // check is the actually-load-bearing half and is already
-                        // tier-agnostic.
-                        let entry_reusable = result
-                            .entry
-                            .as_ref()
-                            .is_some_and(|e| {
-                                e.meta.tier != laiath_cache::radix::Tier::OnDisk
-                                    && !e.block_refs.is_empty()
-                            });
-                        if matched < chunk_end || !entry_reusable {
-                            rt.unlock(&result);
-                            break 'skip false;
-                        }
-
-                        let entry = result.entry.as_ref().unwrap();
-
-                        // Patch R1: refuse the per-chunk skip if this session
-                        // already started its own cold prefill with a
-                        // DIFFERENT block table prefix. Without this guard
-                        // probe1 → probe2 → probe1-rerun would install
-                        // probe1's old BlockIds into probe1-rerun's
-                        // gpu_cache.fa_block_tables, mixing probe2-overwritten
-                        // blocks with probe1-rerun's freshly-allocated
-                        // ones — the next chunk's prefill_from_pos then
-                        // writes into the wrong physical blocks and decode
-                        // reads a stale mixture (garbage tokens).
-                        //
-                        // The invariant we enforce here mirrors `from_radix_hit`:
-                        // entry.block_refs[..pre_chunk_block_count] must EQUAL
-                        // gc.fa_block_tables[..][..pre_chunk_block_count] for every
-                        // layer. Empty session table is fine (chunk-1 cold
-                        // path hasn't installed anything yet); any DIFFERENT
-                        // bid is a hard refuse.
-                        let table_compatible = {
-                            let gc = slot.gpu_cache.as_ref().unwrap();
-                            let pre_chunk_block_count = start_pos / gc.page_size;
-                            gc.fa_block_tables.as_ref().map_or(true, |t| {
-                                t.iter().enumerate().all(|(li, layer)| {
-                                    let refs = entry.block_refs.get(li)
-                                        .unwrap_or(&entry.block_refs[0]);
-                                    layer.iter().take(pre_chunk_block_count).enumerate()
-                                        .all(|(idx, &bid)| {
-                                            refs.get(idx).copied()
-                                                .map_or(false, |r| r as i32 == bid)
-                                        })
-                                })
-                            })
-                        };
-                        if !table_compatible {
-                            tracing::warn!(
-                                event = "radix_per_chunk_skip_refused_table_mismatch",
-                                chunk_end = chunk_end,
-                                start_pos = start_pos,
-                            );
-                            rt.unlock(&result);
-                            break 'skip false;
-                        }
-
-                        // Find GDN snapshot at exactly chunk_end. The snapshot
-                        // must match the position precisely because GDN is
-                        // recurrent state — a snapshot at pos != chunk_end would
-                        // leave session.pos and GDN state misaligned.
-                        let snap_for_chunk = entry.gdn_slot_ids.iter()
-                            .find(|(p, _)| *p == chunk_end);
-
-                        let (_snap_pos, snap_slot) = match snap_for_chunk {
-                            Some(&(p, s)) => (p, s),
-                            None => {
-                                rt.unlock(&result);
-                                break 'skip false;
-                            }
-                        };
-
-                        // Share KV blocks for [start_pos..chunk_end] range
-                        let gc = slot.gpu_cache.as_mut().unwrap();
-                        let page_size = gc.page_size;
-                        let block_start = start_pos / page_size;
-                        let block_end = (chunk_end + page_size - 1) / page_size;
-
-                        // Inc_ref the blocks we're sharing
-                        let inc_ok = {
-                            let mut coord_guard = state.coord.lock().expect("coord poisoned");
-                            let pool = coord_guard.pool_mut();
-                            let mut ok = true;
-                            let mut acquired: Vec<laiath_cache::memory::BlockId> = Vec::new();
-                            for layer_refs in entry.block_refs.iter() {
-                                for idx in block_start..block_end.min(layer_refs.len()) {
-                                    if let Err(_) = pool.inc_ref(layer_refs[idx]) {
-                                        ok = false;
-                                        break;
-                                    }
-                                    acquired.push(layer_refs[idx]);
-                                }
-                                if !ok {
-                                    // Rollback
-                                    for &bid in &acquired {
-                                        let _ = pool.free(bid);
-                                    }
-                                    break;
-                                }
-                            }
-                            ok
-                        };
-
-                        if !inc_ok {
-                            rt.unlock(&result);
-                            break 'skip false;
-                        }
-
-                        // Install shared block ids into fa_block_tables
-                        if let Some(ref mut fa_tables) = gc.fa_block_tables {
-                            for (fa_idx, layer) in fa_tables.iter_mut().enumerate() {
-                                let refs = entry.block_refs.get(fa_idx)
-                                    .unwrap_or(&entry.block_refs[0]);
-                                while layer.len() < block_end {
-                                    let bid = refs.get(layer.len())
-                                        .copied().unwrap_or(0) as i32;
-                                    layer.push(bid);
-                                }
-                            }
-                            // Upload to device
-                            if let Some(fa_dev) = gc.fa_block_tables_dev.as_mut() {
-                                if let Some(fa_tables) = gc.fa_block_tables.as_ref() {
-                                    for (rank, host_table) in fa_tables.iter().enumerate() {
-                                        let _ = fa_dev[rank].copy_from_host(host_table);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Fork GDN snapshot into session's live GDN buffers
-                        if let Some(ref pool) = state.gdn_state_pool {
-                            let mut gdn_il_idx = 0usize;
-                            for (_il, lt) in weights.layer_types.iter().enumerate() {
-                                if matches!(lt, laiath_engine_base::model::weights::LayerType::Gdn) {
-                                    let state_bytes = (gc.gdn_states[gdn_il_idx].len()
-                                        * std::mem::size_of::<f32>()) as i64;
-                                    let conv_bytes = (gc.gdn_conv_states[gdn_il_idx].len()
-                                        * std::mem::size_of::<f32>()) as i64;
-                                    unsafe {
-                                        laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                                            gc.gdn_states[gdn_il_idx].as_mut_ptr() as *mut u8,
-                                            pool.gdn_state_ptr(gdn_il_idx, snap_slot) as *const u8,
-                                            state_bytes,
-                                        );
-                                        laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                                            gc.gdn_conv_states[gdn_il_idx].as_mut_ptr() as *mut u8,
-                                            pool.gdn_conv_state_ptr(gdn_il_idx, snap_slot) as *const u8,
-                                            conv_bytes,
-                                        );
-                                    }
-                                    gdn_il_idx += 1;
-                                }
-                            }
-                        }
-
-                        // Advance session pos to chunk_end (KV blocks shared,
-                        // GDN state forked from snapshot at >= chunk_end).
-                        slot.session.pos = chunk_end;
-
-                        share_kv_src =
-                            result.entry.as_ref().map(|e| reuse_src_of_tier(e.meta.tier));
-                        share_kv_matched = matched;
-                        rt.unlock(&result);
-                        true
-                    } };
+                        || slot.radix_match_gdn_depleted || draft_ctx_slot
+                        || !super::radix_midflight_share_enabled() { false } else {
+                        try_radix_chunk_skip(state, slot, req_id, start_pos, chunk_end)?
+                    };
 
                     if skipped {
-                        // Mark MTP KV as obtained via sharing (ADR-12 index-aliased).
-                        if let Some(ref mut ms) = slot.mtp_state {
-                            ms.mtp_kv_from_shared = true;
+                        #[cfg(feature = "sycl")]
+                        if seed_dflash2_ctx_after_chunk_skip(state, slot, req_id, chunk_end) {
+                            dflash2_chunk_skip_seeded = true;
                         }
-                        // Track for m2_radix_hit telemetry at finalize.
-                        slot.radix_snap_pos = Some(chunk_end);
-                        slot.kv_src = share_kv_src;
-                        // The shared GDN snapshot is a resident tree slot that
-                        // is forked (Device); `reusable` requires block_refs.
-                        slot.state_src = Some(ReuseSrc::Device);
-                        slot.radix_kv_matched_tokens =
-                            slot.radix_kv_matched_tokens.max(share_kv_matched);
                         // Return empty ForwardResult — KV shared, GDN forked.
                         return Ok(laiath_engine_base::model::forward::ForwardResult {
                             logits: Vec::new(),
@@ -27356,6 +29474,76 @@ pub(crate) mod driver {
                     )?
                 };
                 if pt { eprintln!("[pf_pre] from_session_ret ms={:.2}", chunk_start.elapsed().as_secs_f64() * 1e3); }
+                // Chunk-1 per-chunk radix skip: a sibling that started in the same
+                // scheduler tick publishes its first chunk mid-prefill; without this
+                // a follower's own chunk-1 blocks make the chunk-2 Patch R1 table
+                // check always refuse. Runs before any block is allocated, only when
+                // `chunk1_radix_skip_eligible` holds (otherwise the cold path below
+                // is unchanged).
+                {
+                    let kv_env = std::env::var("LAIATH_KV_FORMAT").unwrap_or_default();
+                    let chunk_end = token_ids.len();
+                    #[cfg(feature = "sycl")]
+                    let draft_ctx_slot = chunk_skip_blocks_draft(
+                        slot.dflash2_scratch_handle.is_some(),
+                        slot.dspine.is_some(),
+                        slot.mtp_state.is_some(),
+                        dflash2_floor_eligible(state),
+                    );
+                    #[cfg(not(feature = "sycl"))]
+                    let draft_ctx_slot = slot.mtp_state.is_some();
+                    let inputs = Chunk1SkipInputs {
+                        is_final_chunk: chunk_end >= slot.radix_insert_tokens.len(),
+                        radix_disabled: slot.radix_disabled,
+                        has_swa_rank: {
+                            let n = gpu_cache.fa_block_tables.as_ref().map(|t| t.len()).unwrap_or(0);
+                            (0..n).any(|r| gpu_cache.is_swa_rank(r))
+                        },
+                        radix_match_gdn_depleted: slot.radix_match_gdn_depleted,
+                        midflight_share_enabled: super::radix_midflight_share_enabled(),
+                        snap_pos_set: slot.radix_snap_pos.is_some(),
+                        admission_entry_present: slot
+                            .radix_match
+                            .as_ref()
+                            .is_some_and(|mr| mr.entry.is_some()),
+                        fa_tables_present: gpu_cache.fa_block_tables.is_some(),
+                        fa_tables_all_empty: gpu_cache
+                            .fa_block_tables
+                            .as_ref()
+                            .map_or(false, |t| t.iter().all(|l| l.is_empty())),
+                        chunk_end,
+                        page_size: gpu_cache.page_size,
+                        turboquant: state.shared_fa_kv_backing_tq.is_some()
+                            || laiath_cache::KvFormat::from_env_str(&kv_env).is_turboquant(),
+                        oscar: state.shared_fa_kv_backing_oscar.is_some()
+                            || kv_env == "oscar_int2",
+                        dropkv: slot.dropkv.is_some(),
+                        pending_images: !slot.pending_images.is_empty(),
+                        draft_ctx_slot,
+                    };
+                    if chunk1_radix_skip_eligible(&inputs) {
+                        slot.gpu_cache = Some(gpu_cache);
+                        if try_radix_chunk_skip(state, slot, req_id, 0, chunk_end)? {
+                            #[cfg(feature = "sycl")]
+                            if seed_dflash2_ctx_after_chunk_skip(state, slot, req_id, chunk_end) {
+                                dflash2_chunk_skip_seeded = true;
+                            }
+                            // Next chunk takes the chunk-2+ branch (`session.pos > 0`).
+                            return Ok(laiath_engine_base::model::forward::ForwardResult {
+                                logits: Vec::new(),
+                                all_logits: None,
+                                hidden_state: None,
+                                all_hidden_states: None,
+                                next_token: None,
+                                logprobs: None,
+                            });
+                        }
+                        gpu_cache = slot
+                            .gpu_cache
+                            .take()
+                            .expect("gpu_cache was just installed for the chunk-1 skip");
+                    }
+                }
                 let tq_key_mode = std::env::var("LAIATH_KV_FORMAT")
                     .map(|v| laiath_cache::KvFormat::from_env_str(&v))
                     .unwrap_or(laiath_cache::KvFormat::Bf16);
@@ -27706,7 +29894,7 @@ pub(crate) mod driver {
         // (`dflash2_radix_replay_ingested`); guard here so the replay range
         // isn't ingested a second time with the wrong `chunk_end_position`.
         #[cfg(feature = "sycl")]
-        if !dflash2_radix_replay_ingested {
+        if !dflash2_radix_replay_ingested && !dflash2_chunk_skip_seeded {
         if let Some(scratch_index) = slot.dflash2_scratch_handle {
             let chunk_end_position = prev_pos_for_snapshot + token_ids.len();
             // SAFETY: driver thread is the sole consumer of dflash2_scratch.
@@ -27880,10 +30068,11 @@ pub(crate) mod driver {
             let capture_persist_cap = slot.radix_persist_len.min(slot.radix_insert_tokens.len());
             let capture_k_eff = warm_k_eff(state, slot.warm_guard.is_some());
             let capture_hint_p = slot.hint_p;
+            let capture_q4_short_rung = slot.q4_short_rung;
             let capture_is_hint = slot.hint_p == Some(cur);
             let capture_extra = slot.hint_extra.clone();
             if let Some(gc) = slot.gpu_cache.as_mut() {
-                gc.protect_snap_pos = protect_split;
+                gc.protect_snap_pos = protect_split.or(capture_q4_short_rung);
                 // Prompt-offset hint (plan K5): the ladder never drops the snapshot at P.
                 gc.pin_snap_pos = capture_hint_p;
                 gc.extra_snap_pos = capture_extra;
@@ -28199,6 +30388,15 @@ pub(crate) mod driver {
                             "seed_gemma4_mtp_slot failed for req {req_id:?}"
                         ));
                     }
+                    // VRAM-budget fix, as on the AR and Qwen MTP prefill exits:
+                    // the chunk-sized prefill ScratchBuffers is not needed in
+                    // spec decode (the batched draft/verify use the primary's
+                    // `multi_scratch`; the solo verify allocates an M-row
+                    // scratch on demand), so release it here instead of
+                    // keeping one copy resident per live session.
+                    if let Some(gc) = slots.get_mut(&req_id).and_then(|s| s.gpu_cache.as_mut()) {
+                        gc.release_chunked_scratch_grow_pool(&state.weights, &state.gpu);
+                    }
                 }
             } else if is_dspine_slot {
                 #[cfg(feature = "sycl")]
@@ -28295,7 +30493,18 @@ pub(crate) mod driver {
             }
         };
 
-        let scratch_index = slot.gemma4_mtp_scratch_index.expect("gemma4 scratch index set");
+        // A sampled request draws token 0 from the host prefill row (first RNG step) and drafts from it; a greedy one,
+        // with or without logprobs, takes token 0 from round 0's verify.
+        let mut logits = result.logits;
+        let first = if slot_spec_sampling(state, slot).is_some_and(|s| s.params.is_some()) {
+            // The greedy argmax argument is not read for a sampled request.
+            Some(sched_first_token(state, slot, &mut logits, 0).map_err(|e| {
+                tracing::error!(req_id = ?req_id, error = %e, "Gemma 4 MTP (sched): no first token");
+            })?)
+        } else {
+            None
+        };
+
         let spec_k: usize = std::env::var("LAIATH_GEMMA4_MTP_K")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -28307,33 +30516,43 @@ pub(crate) mod driver {
             sched.get_request(req_id).map(|r| r.max_new_tokens).unwrap_or(0)
         };
 
+        let first_token = first.map(|(tok, lp)| {
+            if !state.tokenizer.is_eos_like(tok) {
+                emit_token_text_opt_logprobs(&state.tokenizer, slot, tok, lp);
+            }
+            slot.generated_history.push(tok);
+            tok
+        });
+
         slot.mtp_gemma4_state = Some(Gemma4MtpSlotState {
-            scratch_index,
             phase: SpecPhase::ReadyToDraft,
-            prev_token,
+            prev_token: first_token.unwrap_or(prev_token),
             prev_hidden,
-            // verify_start_pos for round 0 — the last prompt token's position.
-            // Round-0 verify re-reads (NOT re-writes — see first_verify) the
-            // prompt[-1] KV so verify_ids[0] == the prefill argmax (the first
-            // generated token).
-            prev_pos: prompt_len - 1,
+            // Without a drawn token 0, round 0 starts at the last prompt token: its verify re-reads (NOT re-writes —
+            // see first_verify) the prompt[-1] KV so verify_ids[0] == the prefill argmax (the first generated token).
+            // A drawn token 0 is the seed of round 0, at the position after the prompt.
+            prev_pos: if first_token.is_some() { prompt_len } else { prompt_len - 1 },
             draft_tokens: Vec::with_capacity(spec_k),
             side_channel,
             spec_k,
-            // A resumed slot has already emitted its generated tokens (0 for a fresh slot).
+            // A resumed slot has already emitted its generated tokens (0 for a fresh slot); includes a drawn token 0.
             emitted: slot.generated_history.len(),
             max_new_tokens,
             total_drafted: 0,
             total_accepted: 0,
-            first_verify: true,
+            first_verify: first_token.is_none(),
         });
-        slot.last_prefill_logits = Some(result.logits);
+        slot.last_prefill_logits = Some(logits);
 
         // Transition the scheduler: AwaitMtpPrefill -> ReadyToDraft (no MTP
         // prefill forward for Gemma 4 — FROZEN_KV).
         {
             let mut sched = state.scheduler.lock().expect("scheduler poisoned");
             sched.on_mtp_prefill_complete(req_id);
+            // A drawn token 0 counts as generated; a request it completes retires after this prefill chunk.
+            if let Some(tok) = first_token {
+                sched.on_spec_verify_complete(req_id, &[tok]);
+            }
         }
         tracing::info!(
             event = "gemma4_mtp_sched_seeded",
@@ -28391,7 +30610,7 @@ pub(crate) mod driver {
         state: &Arc<EngineState>,
         slots: &mut HashMap<ReqId, RequestSlot>,
         req_id: ReqId,
-        result: laiath_engine_base::model::forward::ForwardResult,
+        mut result: laiath_engine_base::model::forward::ForwardResult,
     ) -> Result<(), ()> {
         use laiath_engine_base::spec_decode::dflash2::{DFlash2Phase, DFlash2SlotState};
 
@@ -28415,12 +30634,16 @@ pub(crate) mod driver {
 
         // First generated token: the prefill's own next-token/argmax result
         // (mirrors `run_dflash2_speculative_qwen_inner`'s
-        // `prefill.next_token.unwrap_or_else(argmax)` exactly).
-        let first_token = result.next_token.unwrap_or_else(|| {
+        // `prefill.next_token.unwrap_or_else(argmax)` exactly). A sampled request draws it from the host prefill row
+        // instead (first RNG step), and a logprobs request takes its entry from that row.
+        let argmax = result.next_token.unwrap_or_else(|| {
             result.logits.iter().enumerate()
                 .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
                 .0 as u32
         });
+        let (first_token, first_lp) = sched_first_token(state, slot, &mut result.logits, argmax).map_err(|e| {
+            tracing::error!(req_id = ?req_id, error = %e, "dflash2 seed: no first token");
+        })?;
         output_ids.push(first_token);
         let start = prompt_len;
 
@@ -28485,7 +30708,15 @@ pub(crate) mod driver {
         {
             let is_eos = state.tokenizer.is_eos_like(first_token);
             if !is_eos {
-                emit_token_text(&state.tokenizer, slot, first_token);
+                match first_lp {
+                    Some(lp) => emit_token_text_with_logprobs(
+                        &state.tokenizer,
+                        slot,
+                        first_token,
+                        TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
+                    ),
+                    None => emit_token_text(&state.tokenizer, slot, first_token),
+                }
             }
             slot.generated_history.push(first_token);
         }
@@ -28537,11 +30768,74 @@ pub(crate) mod driver {
         // `output_ids[..prompt_len]` may hold radix-key (synthetic image) ids: the round
         // code only reads at/after `start`, same invariant as DFlash2.
         let mut output_ids: Vec<u32> = slot.radix_insert_tokens.clone();
-        let first_token = result.next_token.unwrap_or_else(|| {
-            result.logits.iter().enumerate()
-                .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
-                .0 as u32
-        });
+        // A sampled request draws token 0 from the host prefill row under the AR first-token stop
+        // mask (first RNG step; the history makes a re-seed after park draw the next token alike).
+        // A greedy logprobs request reads its token-0 entry from the same masked row, as AR does.
+        let mut sampled_lp = None;
+        let first_token = match slot.sampling {
+            Sampling::Greedy => {
+                let first_token = result.next_token.unwrap_or_else(|| {
+                    result.logits.iter().enumerate()
+                        .fold((0usize, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
+                        .0 as u32
+                });
+                if slot.want_logprobs {
+                    let vocab = state.weights.vocab_size;
+                    if vocab == 0 || result.logits.len() < vocab {
+                        tracing::error!(
+                            req_id = ?req_id, logits = result.logits.len(), vocab = vocab,
+                            "dspine seed: prefill returned no host row for the logprobs first token",
+                        );
+                        return Err(());
+                    }
+                    let masked = laiath_engine_base::model::eos_mask::masked_stop_ids(
+                        &state.weights.config.arch_tag(),
+                        &state.weights.model_name,
+                        slot.generated_history.len(),
+                        state.tokenizer.eos_token_id,
+                        &state.tokenizer.extra_stop_tokens(),
+                    );
+                    // A masked first token keeps the unmasked fallback at the emit below.
+                    if !masked.contains(&first_token) {
+                        let mut row = result.logits[..vocab].to_vec();
+                        laiath_engine_base::model::eos_mask::apply_stop_mask(&mut row, &masked);
+                        sampled_lp = Some(laiath_sampling::row_logprobs(
+                            &row, first_token, slot.top_logprobs_k as usize,
+                        ));
+                    }
+                }
+                first_token
+            }
+            Sampling::TopP(params) => {
+                let vocab = state.weights.vocab_size;
+                if vocab == 0 || result.logits.len() < vocab {
+                    tracing::error!(
+                        req_id = ?req_id, logits = result.logits.len(), vocab = vocab,
+                        "dspine seed: prefill returned no host row for the sampled first token",
+                    );
+                    return Err(());
+                }
+                let mut row = result.logits[..vocab].to_vec();
+                let masked = laiath_engine_base::model::eos_mask::masked_stop_ids(
+                    &state.weights.config.arch_tag(),
+                    &state.weights.model_name,
+                    slot.generated_history.len(),
+                    state.tokenizer.eos_token_id,
+                    &state.tokenizer.extra_stop_tokens(),
+                );
+                let run = laiath_sampling::sampled_accept(
+                    &mut row, vocab, &[], &params, &slot.generated_history, &mut slot.rng_state,
+                    slot.want_logprobs.then_some(slot.top_logprobs_k as usize),
+                    &mut |_, row| laiath_engine_base::model::eos_mask::apply_stop_mask(row, &masked),
+                );
+                let Some((_, first)) = run.accepted_bonus() else {
+                    tracing::error!(req_id = ?req_id, "dspine seed: sampled first token not drawn");
+                    return Err(());
+                };
+                sampled_lp = run.logprobs.into_iter().next();
+                first
+            }
+        };
         output_ids.push(first_token);
         if output_ids.len() != prompt_len + 1 {
             tracing::error!(
@@ -28584,7 +30878,10 @@ pub(crate) mod driver {
         // the anchor), through the same emit the AR path uses.
         if first_token != eos_token_id {
             if want_logprobs {
-                let lp = dspine_first_token_logprobs(&result.logits, first_token, top_k);
+                let lp = match sampled_lp {
+                    Some(l) => TokenLogprobs { chosen_logprob: l.chosen_logprob, top: l.top },
+                    None => dspine_first_token_logprobs(&result.logits, first_token, top_k),
+                };
                 emit_token_text_with_logprobs(&state.tokenizer, slot, first_token, lp);
             } else {
                 emit_token_text(&state.tokenizer, slot, first_token);
@@ -28786,7 +31083,7 @@ pub(crate) mod driver {
         use laiath_engine_base::model::drafts::dspine::DSpineRoundScratch;
         use laiath_engine_base::spec_decode::dspine::{
             dspine_cobatch_group, dspine_verify_step_batched, DSpineFinish, DSpinePhase,
-            DSpineRoundCtx, DSpineSlotState,
+            DSpineRoundCtx, DSpineSampling, DSpineSlotState,
         };
         use laiath_kernels::gpu::DeviceBuffer;
         use std::sync::atomic::AtomicU64;
@@ -28867,14 +31164,29 @@ pub(crate) mod driver {
         let mut st_raw: Vec<*mut DSpineSlotState> = Vec::with_capacity(eligible.len());
         let mut sess_raw: Vec<*mut Session> = Vec::with_capacity(eligible.len());
         let mut cache_raw: Vec<*mut GpuSessionCache> = Vec::with_capacity(eligible.len());
+        // Sampled sessions only: (params, rng, history, logprobs k); `None` for a greedy one.
+        let mut sampling_raw: Vec<Option<(SamplingParams, *mut u64, *const Vec<u32>, Option<usize>)>> =
+            Vec::with_capacity(eligible.len());
         for &req_id in &eligible {
             let slot = slots.get_mut(&req_id).expect("eligible slot");
-            let RequestSlot { dspine, session, gpu_cache, .. } = &mut *slot;
+            let RequestSlot {
+                dspine, session, gpu_cache, sampling, rng_state, generated_history, want_logprobs,
+                top_logprobs_k, ..
+            } = &mut *slot;
             let ds = dspine.as_mut().expect("ready implies a spec slot");
             let idx = ds.idx;
             st_raw.push(ds.st.as_mut().expect("ready implies a seeded state") as *mut _);
             sess_raw.push(session as *mut _);
             cache_raw.push(gpu_cache.as_mut().expect("checked in collect") as *mut _);
+            sampling_raw.push(match *sampling {
+                Sampling::Greedy => None,
+                Sampling::TopP(params) => Some((
+                    params,
+                    rng_state as *mut u64,
+                    generated_history as *const Vec<u32>,
+                    want_logprobs.then_some(*top_logprobs_k as usize),
+                )),
+            });
             // SAFETY: see `dspine_slot_scratch` (driver thread, one holder per index).
             let sc = unsafe { dspine_slot_scratch(state, idx) };
             thc_raw.push(&sc.thc as *const _);
@@ -28897,9 +31209,18 @@ pub(crate) mod driver {
             let mut sessions: Vec<&mut Session> = sess_raw.iter().map(|p| unsafe { &mut **p }).collect();
             let mut caches: Vec<&mut GpuSessionCache> =
                 cache_raw.iter().map(|p| unsafe { &mut **p }).collect();
+            let mut sampling: Vec<Option<DSpineSampling<'_>>> = sampling_raw
+                .iter()
+                .map(|s| s.map(|(params, rng, history, logprobs)| DSpineSampling {
+                    params,
+                    rng: unsafe { &mut *rng },
+                    history: unsafe { (&*history).as_slice() },
+                    logprobs,
+                }))
+                .collect();
             dspine_verify_step_batched(
                 weights, &rctx, &thcs, &sp.scratch, &mut sessions, gpu, &mut caches, gdn_pool,
-                &mut ctxs, &mut rounds, &mut sts,
+                &mut ctxs, &mut rounds, &mut sts, &mut sampling,
             )
         };
         let emits = match res {
@@ -29163,21 +31484,12 @@ pub(crate) mod driver {
             // `sample_logits`. The chosen token may differ from the top-1
             // (temperature sampling); its logprob is `logit - logsumexp`.
             if slot.want_logprobs {
-                let k = slot.top_logprobs_k as usize;
-                let (logsumexp, mut top) = laiath_sampling::log_softmax_topk(&logits, k);
-                let chosen_logprob = logits
-                    .get(next_token as usize)
-                    .map(|&l| l - logsumexp)
-                    .unwrap_or(f32::NEG_INFINITY);
-                // `top` is by logit desc; reuse as alternatives.
-                top.truncate(k);
-                // Masked (-inf) entries (`allowed_token_ids`) are not alternatives.
-                top.retain(|&(_, lp)| lp.is_finite());
+                let lp = laiath_sampling::row_logprobs(&logits, next_token, slot.top_logprobs_k as usize);
                 emit_token_text_with_logprobs(
                     &state.tokenizer,
                     slot,
                     next_token,
-                    TokenLogprobs { chosen_logprob, top },
+                    TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
                 );
             } else {
                 emit_token_text(&state.tokenizer, slot, next_token);
@@ -29588,20 +31900,12 @@ pub(crate) mod driver {
             // #512 — host slow path (sampling / grammar): full logits are on
             // host; compute log-softmax + top-k on CPU.
             if slot.want_logprobs {
-                let k = slot.top_logprobs_k as usize;
-                let (logsumexp, mut top) = laiath_sampling::log_softmax_topk(&logits, k);
-                let chosen_logprob = logits
-                    .get(next_token as usize)
-                    .map(|&l| l - logsumexp)
-                    .unwrap_or(f32::NEG_INFINITY);
-                top.truncate(k);
-                // Masked (-inf) entries (`allowed_token_ids`) are not alternatives.
-                top.retain(|&(_, lp)| lp.is_finite());
+                let lp = laiath_sampling::row_logprobs(&logits, next_token, slot.top_logprobs_k as usize);
                 emit_token_text_with_logprobs(
                     &state.tokenizer,
                     slot,
                     next_token,
-                    TokenLogprobs { chosen_logprob, top },
+                    TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
                 );
             } else {
                 emit_token_text(&state.tokenizer, slot, next_token);
@@ -30033,7 +32337,7 @@ pub(crate) mod driver {
         }
         let tok = match sampling {
             Sampling::Greedy => argmax(logits),
-            // The shared row sampler (penalties, seeded / unseeded draw): the MTP sampled-verify path calls the same fn.
+            // Shared with the MTP sampled-verify path and the speculative accept, so they cannot drift.
             Sampling::TopP(params) => laiath_sampling::sample_row(params, logits, history, rng_state),
         };
         if let Some(g) = grammar.as_mut() {
@@ -30433,7 +32737,9 @@ pub(crate) mod driver {
             {
                 logits[eos as usize] = f32::NEG_INFINITY;
             }
-            let first_token = argmax(&logits);
+            let argmax_token = argmax(&logits);
+            let (first_token, first_lp) = sched_first_token(state, slot, &mut logits, argmax_token)
+                .map_err(|e| record_decode_error(slot, "step_spec_mtp_prefill", req_id, e))?;
 
             // Emit PrefillDone + first token.
             let prefill_done = NonExhaustive::new(RPollOutcomeVariant::Event(
@@ -30447,7 +32753,7 @@ pub(crate) mod driver {
 
             let tokenizer = &state.tokenizer;
             if !tokenizer.is_eos_like(first_token) {
-                emit_token_text(tokenizer, slot, first_token);
+                emit_token_text_opt_logprobs(tokenizer, slot, first_token, first_lp);
             }
             slot.generated_history.push(first_token);
 
@@ -30638,7 +32944,9 @@ pub(crate) mod driver {
         {
             logits[eos as usize] = f32::NEG_INFINITY;
         }
-        let first_token = argmax(&logits);
+        let argmax_token = argmax(&logits);
+        let (first_token, first_lp) = sched_first_token(state, slot, &mut logits, argmax_token)
+            .map_err(|e| record_decode_error(slot, "step_spec_mtp_prefill", req_id, e))?;
 
         // Emit PrefillDone + first token (PrefillDone once, never on a resume).
         let prefill_done = NonExhaustive::new(RPollOutcomeVariant::Event(
@@ -30651,7 +32959,7 @@ pub(crate) mod driver {
         }
 
         if !tokenizer.is_eos_like(first_token) {
-            emit_token_text(tokenizer, slot, first_token);
+            emit_token_text_opt_logprobs(tokenizer, slot, first_token, first_lp);
         }
         // Mirror the user-visible emit into `slot.generated_history`.
         // The verify-loop later pushes accepted/bonus tokens here too, but
@@ -31457,6 +33765,11 @@ pub(crate) mod driver {
             scratch_index: usize,
             eos: u32,
             mask_eos: bool,
+            /// `None` = greedy without logprobs.
+            samp: Option<laiath_engine_base::spec_decode::dspark::DSparkSampling>,
+            /// Generated ids before this round (empty without `samp`).
+            history: Vec<u32>,
+            forced_close: bool,
         }
         let mut snaps: Vec<PerSession> = Vec::with_capacity(n);
         for &rid in req_ids {
@@ -31474,6 +33787,9 @@ pub(crate) mod driver {
             let mut verify_tokens = Vec::with_capacity(k + 1);
             verify_tokens.push(ms.last_confirmed);
             verify_tokens.extend_from_slice(&draft_tokens);
+            let samp = slot_spec_sampling(state, s);
+            let history = if samp.is_some() { s.generated_history.clone() } else { Vec::new() };
+            let forced_close = s.force_think_close && s.think_detector.token_id.is_some();
 
             // Ensure paged block capacity per session.
             if let Some(ref mut gc) = s.gpu_cache {
@@ -31491,6 +33807,9 @@ pub(crate) mod driver {
                 scratch_index,
                 eos,
                 mask_eos: generated_so_far < laiath_engine_base::model::eos_mask::eos_mask_min_tokens_for_model(&weights.config.arch_tag(), &weights.model_name),
+                samp,
+                history,
+                forced_close,
             });
         }
 
@@ -31558,47 +33877,61 @@ pub(crate) mod driver {
             gpu, gdn_pool, &gdn_pool_slots, eos_id, &mask_eos_flags, true,
         )?;
 
+        // Accept decisions, taken while the verify rows are untouched: every session's rows are in the first
+        // session's cache, one session after the other (M rows each, M may differ on rotated models).
+        let rounds: Vec<_> = {
+            let cache: &GpuSessionCache = &*caches_refs[0];
+            let mut row0 = 0usize;
+            snaps.iter_mut().zip(&results).map(|(sn, result)| {
+                let row = row0;
+                row0 += sn.verify_tokens.len();
+                // A round with no drafts under an armed forced close draws nothing: the token is the close.
+                if sn.draft_tokens.is_empty() && sn.forced_close {
+                    sn.samp = None;
+                }
+                mtp_verify_round(
+                    gpu, weights.vocab_size, &laiath_engine_base::spec_decode::verify_rows::RowsSrc::Cache(cache), row,
+                    &sn.draft_tokens, &result.next_tokens,
+                    &sn.history, sn.samp.as_mut(),
+                )
+            }).collect()
+        };
+
         // The forward bumped session.pos by M for every session. MTP rollback
         // (when accepted < k) resets the GDN pertok state, but the FA KV
         // cache and session.pos need adjustment if we reject some drafts.
         // Per-session post-verify processing.
         let mut total_tokens_emitted: u64 = 0;
-        for (idx, sn) in snaps.iter().enumerate() {
+        for ((idx, sn), round) in snaps.iter_mut().enumerate().zip(rounds) {
             let req_id = sn.req_id;
             let slot = match slots.get_mut(&req_id) {
                 Some(s) => s,
                 None => continue,
             };
 
-            let verify_ids = &results[idx].next_tokens;
             let verify_hiddens = results[idx].hidden_states.as_ref()
                 .expect("want_hidden=true must return per-position hiddens");
-            let k = sn.draft_tokens.len();
 
             slot.cb_decode_steps_total = slot.cb_decode_steps_total.saturating_add(1);
             if sn.verify_tokens.len() >= 2 {
                 slot.cb_batched_decode_steps =
                     slot.cb_batched_decode_steps.saturating_add(1);
             }
+            slot.spec_batch = slot.spec_batch.max(n);
 
-            // Determine accepted count + bonus token.
-            let mut accepted = 0usize;
-            let mut bonus_token = 0u32;
-            let mut bonus_hidden: Vec<f32> = Vec::new();
-            for i in 0..sn.verify_tokens.len() {
-                let v = verify_ids[i];
-                if i < k {
-                    if v == sn.draft_tokens[i] {
-                        accepted += 1;
-                    } else {
-                        bonus_token = v;
-                        bonus_hidden = verify_hiddens[i].clone();
-                        break;
-                    }
-                } else {
-                    bonus_token = v;
-                    bonus_hidden = verify_hiddens[i].clone();
+            // Accepted count + bonus token. An error here fails this session only: the call must not return `Err`,
+            // its callers would verify every session again on the advanced state.
+            let (accepted, mut bonus_token, entries) = match round {
+                Ok(r) => r,
+                Err(e) => {
+                    record_decode_error(slot, "step_spec_verify_batched", req_id, e);
+                    to_complete.push(req_id);
+                    continue;
                 }
+            };
+            let bonus_hidden: Vec<f32> = verify_hiddens[accepted].clone();
+            if let Some(samp) = sn.samp.take() {
+                slot_spec_sampling_put(slot, samp);
             }
 
             // Rollback GDN state to the accepted prefix on rejection.
@@ -31675,7 +34008,7 @@ pub(crate) mod driver {
                 let tok = sn.draft_tokens[i];
                 accepted_for_scheduler.push(tok);
                 if !tokenizer.is_eos_like(tok) {
-                    emit_token_text(tokenizer, slot, tok);
+                    emit_token_text_opt_logprobs(tokenizer, slot, tok, entries.get(i).cloned().flatten());
                 }
                 let ms = slot.mtp_state.as_mut().unwrap();
                 ms.generated.push(tok);
@@ -31693,10 +34026,13 @@ pub(crate) mod driver {
                 // point: substitute the forced `</think>` id here (if armed
                 // by an earlier accepted[] token this round) before it's
                 // pushed to history/emitted/stored as the next seed.
-                bonus_token = take_forced_think_close(slot).unwrap_or(bonus_token);
+                // A forced close replaces the drawn token, so it carries no logprob entry.
+                let forced = take_forced_think_close(slot);
+                bonus_token = forced.unwrap_or(bonus_token);
                 accepted_for_scheduler.push(bonus_token);
                 if !tokenizer.is_eos_like(bonus_token) {
-                    emit_token_text(tokenizer, slot, bonus_token);
+                    let lp = entries.get(accepted).cloned().flatten().filter(|_| forced.is_none());
+                    emit_token_text_opt_logprobs(tokenizer, slot, bonus_token, lp);
                 }
                 let ms = slot.mtp_state.as_mut().unwrap();
                 ms.generated.push(bonus_token);
@@ -31917,10 +34253,14 @@ pub(crate) mod driver {
             tracing::warn!(event = "mtp_prefill_err", reason = "q4m_prefill_tap_state", req_id = ?req_id);
             return Err(());
         }
-        let logits = slot.last_prefill_logits.take().ok_or_else(|| {
+        let mut logits = slot.last_prefill_logits.take().ok_or_else(|| {
             tracing::warn!(event = "mtp_prefill_err", reason = "main_logits_none_post_prefill", req_id = ?req_id);
         })?;
-        let first_token = argmax(&logits);
+        // A sampled request draws the first token with its seed stream; a greedy one keeps the argmax.
+        let argmax_token = argmax(&logits);
+        let (first_token, _) = sched_first_token(state, slot, &mut logits, argmax_token).map_err(|e| {
+            tracing::warn!(event = "mtp_prefill_err", reason = "first_token_draw", req_id = ?req_id, error = %e);
+        })?;
 
         let prefill_done = NonExhaustive::new(RPollOutcomeVariant::Event(
             NonExhaustive::new(RTokenEventVariant::PrefillDone {
@@ -32178,8 +34518,11 @@ pub(crate) mod driver {
         to_complete: &mut Vec<ReqId>,
         hc_dev: &mut HashMap<ReqId, (usize, usize)>,
     ) {
-        use laiath_engine_base::model::forward::qwen4moe_batched::{batched_verify_n_sessions_m_qwen4moe, q4m_verify_hc_rows_dev};
+        use laiath_engine_base::model::forward::qwen4moe_batched::{
+            batched_verify_n_sessions_m_qwen4moe, q4m_verify_hc_rows_dev, q4m_verify_logits_dev,
+        };
         use laiath_engine_base::model::forward::qwen4moe_verify::{Qwen4MoeRowSnaps, VERIFY_M_MAX};
+        use laiath_engine_base::spec_decode::verify_rows::sampled_rows_device;
         use laiath_engine_base::model::mtp_qwen4moe::{q4m_pre_verify, q4m_rollback_session, Q4mPreVerify};
         use laiath_engine_base::model::mtp_qwen4moe_policy::{q4m_accept_emit_len, q4m_round_end, Finish};
         if req_ids.is_empty() {
@@ -32282,8 +34625,12 @@ pub(crate) mod driver {
             // `want_hc_rows` false: the catch-up streams stay in the call scratch of `caches_refs[0]` and reach this
             // tick's draft as `HcIn::Device` (in-order queue, same bytes as the host round trip; the scratch lives
             // until the slots are completed after the draft, and no rows forward runs on it in between).
+            // A group with a sampled session keeps its logits rows on the device; a greedy one writes none.
+            let want_logits = group.iter().any(|p| {
+                slots.get(&p.req_id).and_then(|s| slot_spec_sampling(state, s)).is_some_and(|s| s.params.is_some())
+            });
             let results = batched_verify_n_sessions_m_qwen4moe(
-                weights, &id_refs, &mut sessions_refs, &mut caches_refs, gpu, &snap_refs, false,
+                weights, &id_refs, &mut sessions_refs, &mut caches_refs, gpu, &snap_refs, false, want_logits,
             )
             .and_then(|r| {
                 let (base, floats) = q4m_verify_hc_rows_dev(&*caches_refs[0])
@@ -32320,8 +34667,32 @@ pub(crate) mod driver {
                     q4m_finish(Some(&mut *pool), slot, p.req_id, RFinishReasonVariant::Error, "none", Some("q4m verify: short output".into()), to_complete);
                     continue;
                 }
-                let a = drafts.iter().zip(y.iter()).take_while(|(d, t)| d == t).count();
-                let bonus = y[a];
+                // A sampled session draws its accept length and bonus from its own logits rows on the device (the next
+                // group's verify overwrites them); a greedy one compares the drafts with the device argmax.
+                let (a, bonus) = match slot_spec_sampling(state, slot).filter(|s| s.params.is_some()) {
+                    Some(mut samp) => {
+                        let drawn = q4m_verify_logits_dev(&*caches_refs[0], gi * m, m, weights.vocab_size)
+                            .ok_or_else(|| anyhow::anyhow!("no verify logits rows"))
+                            .and_then(|rows| {
+                                sampled_rows_device(gpu, rows, weights.vocab_size, drafts, &mut samp, &slot.generated_history)
+                            });
+                        match drawn {
+                            Ok((a, bonus, _)) => {
+                                slot_spec_sampling_put(slot, samp);
+                                (a, bonus)
+                            }
+                            Err(e) => {
+                                eprintln!("[q4m_cb] verify_err req={} draw: {e:#}", p.req_id);
+                                q4m_finish(Some(&mut *pool), slot, p.req_id, RFinishReasonVariant::Error, "none", Some(format!("q4m draw: {e:#}")), to_complete);
+                                continue;
+                            }
+                        }
+                    }
+                    None => {
+                        let a = drafts.iter().zip(y.iter()).take_while(|(d, t)| d == t).count();
+                        (a, y[a])
+                    }
+                };
                 let (emit_len, stopped) = q4m_accept_emit_len(&drafts[..a], bonus, &is_stop);
                 let stop_at = if !stopped {
                     "none"
@@ -32505,6 +34876,22 @@ pub(crate) mod driver {
             }
         }
 
+        // Sampler state (`None` = greedy without logprobs). A verify with no drafts writes no rows: it happens under
+        // an armed forced close, whose token needs none; any other such round must not fall back to the greedy id.
+        let mut samp = slot_spec_sampling(state, slot);
+        if k == 0 && samp.is_some() {
+            if slot.force_think_close && slot.think_detector.token_id.is_some() {
+                samp = None;
+            } else {
+                record_decode_error(
+                    slot, "step_spec_verify", req_id,
+                    anyhow::anyhow!("sampled or logprobs verify with no drafts and no forced close pending"),
+                );
+                return Err(());
+            }
+        }
+        slot.spec_batch = slot.spec_batch.max(1);
+
         // Run fast_batched_verify. Mask EOS for the first 4 generated
         // tokens — same policy as AR decode_step_fast. Without this,
         // Q4_K_M quantization margin issues cause verify to pick EOS as
@@ -32542,7 +34929,13 @@ pub(crate) mod driver {
                     g_hid.push(r.hidden_state.unwrap_or_default());
                 }
                 let gc = slot.gpu_cache.as_mut().ok_or(())?;
-                gc.restore_gdn(&ckpt, &mut slot.session);
+                if let Err(e) = gc.restore_gdn(&ckpt, &mut slot.session) {
+                    tracing::error!("mtp_vs_ar: restore_gdn failed: {e:#}");
+                    // The GDN state is partly restored: the request ends in Error (caller),
+                    // and it must never publish this state to the radix tree.
+                    slot.dropkv_no_publish = true;
+                    return Err(());
+                }
                 Some((g_arg, g_hid))
             } else {
                 if laiath_diag::diag_env!("LAIATH_DUMP_MTP_VS_AR").is_ok() {
@@ -32624,23 +35017,22 @@ pub(crate) mod driver {
         }
 
         // Determine accepted count + bonus token.
-        let mut accepted = 0usize;
-        let mut bonus_token = 0u32;
-        let mut bonus_hidden = Vec::new();
-        for i in 0..verify_tokens.len() {
-            let verify_id = verify_ids[i];
-            if i < k {
-                if verify_id == draft_tokens[i] {
-                    accepted += 1;
-                } else {
-                    bonus_token = verify_id;
-                    bonus_hidden = verify_hiddens[i].clone();
-                    break;
-                }
-            } else {
-                bonus_token = verify_id;
-                bonus_hidden = verify_hiddens[i].clone();
+        let cache = slot.gpu_cache.as_ref().ok_or(())?;
+        let round = mtp_verify_round(
+            gpu, weights.vocab_size, &laiath_engine_base::spec_decode::verify_rows::RowsSrc::Cache(cache), 0,
+            &draft_tokens, &verify_ids, &slot.generated_history, samp.as_mut(),
+        );
+        let (mut accepted, mut bonus_token, entries) = match round {
+            Ok(r) => r,
+            Err(e) => {
+                dropkv_discard_staged(slot);
+                record_decode_error(slot, "step_spec_verify", req_id, e);
+                return Err(());
             }
+        };
+        let mut bonus_hidden = verify_hiddens[accepted].clone();
+        if let Some(samp) = samp {
+            slot_spec_sampling_put(slot, samp);
         }
 
         // Emit accepted tokens, never past `max_new_tokens` (a round commits up to k+1
@@ -32662,7 +35054,7 @@ pub(crate) mod driver {
             let tok = draft_tokens[i];
             accepted_for_scheduler.push(tok);
             if !tokenizer.is_eos_like(tok) {
-                emit_token_text(tokenizer, slot, tok);
+                emit_token_text_opt_logprobs(tokenizer, slot, tok, entries.get(i).cloned().flatten());
             }
             let ms = slot.mtp_state.as_mut().unwrap();
             ms.generated.push(tok);
@@ -32729,10 +35121,13 @@ pub(crate) mod driver {
             // #thinking_budget — see step_spec_verify_batched for rationale:
             // bonus_token is the only token this round without its own KV
             // written yet, so it's the KV-exact interception point.
-            bonus_token = take_forced_think_close(slot).unwrap_or(bonus_token);
+            // A forced close replaces the drawn token, so it carries no logprob entry.
+            let forced = take_forced_think_close(slot);
+            bonus_token = forced.unwrap_or(bonus_token);
             accepted_for_scheduler.push(bonus_token);
             if !tokenizer.is_eos_like(bonus_token) {
-                emit_token_text(tokenizer, slot, bonus_token);
+                let lp = entries.get(accepted).cloned().flatten().filter(|_| forced.is_none());
+                emit_token_text_opt_logprobs(tokenizer, slot, bonus_token, lp);
             }
             let ms = slot.mtp_state.as_mut().unwrap();
             ms.generated.push(bonus_token);
@@ -32797,27 +35192,48 @@ pub(crate) mod driver {
         Ok(())
     }
 
-    /// #668 — Gemma 4 MTP DRAFT step (per-session). For each `ReadyToDraft`
-    /// Gemma 4 slot, run the draft head (`mtp_draft_step_gemma4_soa_with_embed`,
-    /// K=2 chained via `mtp_post_projection_host`) — copying the EXACT draft
-    /// sequence from `run_mtp_speculative_gemma4`:4022-4080 — store the draft
-    /// tokens, and transition the slot to `ReadyToVerify`.
-    ///
-    /// Per-session loop (the Gemma 4 draft head is M=1-only today; weight-
-    /// amortised batched draft is Phase 2). Failures push the slot to
-    /// `to_complete`.
+    /// One zero-duration trace marker of the Gemma 4 speculative tick (callers check `trace::enabled()`).
+    #[cfg(feature = "sycl")]
+    fn g4_trace_marker(name: &'static str, shape: &str) {
+        laiath_kernels::trace::record(name, "-", "-", shape, laiath_kernels::trace::now_ns(), 0);
+    }
+
+    /// Per-tick gather accounting of one Gemma 4 speculative step.
+    #[cfg(feature = "sycl")]
+    #[derive(Default)]
+    struct G4GatherSkips {
+        cancel: usize,
+        phase: usize,
+        state: usize,
+        cache: usize,
+    }
+
+    #[cfg(feature = "sycl")]
+    fn g4_group_marker(phase: &str, listed: usize, live: usize, skips: &G4GatherSkips, resync: usize) {
+        if laiath_kernels::trace::enabled() {
+            g4_trace_marker("g4_group", &format!(
+                "phase={phase} listed={listed} live={live} skip_cancel={} skip_phase={} \
+                 skip_state={} skip_cache={} resync={resync}",
+                skips.cancel, skips.phase, skips.state, skips.cache,
+            ));
+        }
+    }
+
+    /// #668 — Gemma 4 MTP DRAFT step. Gathers the `ReadyToDraft` Gemma 4 slots
+    /// and drafts them all in one batched pass (`step_spec_draft_gemma4_batched`,
+    /// one session or many), which stores the draft tokens and transitions each
+    /// slot to `ReadyToVerify`. Failures push the slots to `to_complete`.
+    /// `resync` is the number of ids of `req_ids` appended after this tick's
+    /// verify (trace only).
     #[cfg(feature = "sycl")]
     fn step_spec_draft_gemma4(
         state: &Arc<EngineState>,
         slots: &mut HashMap<ReqId, RequestSlot>,
         req_ids: &[ReqId],
+        resync: usize,
         to_complete: &mut Vec<ReqId>,
     ) {
-        use laiath_engine_base::model::drafts::gemma4_mtp::{
-            mtp_draft_step_gemma4_soa_with_embed,
-            mtp_post_projection_host,
-            Gemma4MtpEmbedSource,
-        };
+        use laiath_engine_base::model::drafts::gemma4_mtp::Gemma4MtpEmbedSource;
         use laiath_engine_base::model::mtp_scratch_pool::SpecPhase;
 
         let t_step = Instant::now();
@@ -32849,198 +35265,72 @@ pub(crate) mod driver {
                 bytes: main_token_embd_bytes,
                 dtype: main_embed_dtype,
                 hidden: main_hidden,
+                device_soa: state.weights.output_soa.as_ref().map(|(s, v)| (s, v)),
             }
         } else {
             Gemma4MtpEmbedSource::MtpTied
         };
 
         let bh = weights.hidden_size;
-        let mut chained_hidden_pad: Vec<f32> = vec![0.0; bh];
 
         // -----------------------------------------------------------------
         // Gather eligible ReadyToDraft Gemma 4 slots (drain cancels first).
         // -----------------------------------------------------------------
         let mut eligible: Vec<ReqId> = Vec::new();
+        let mut skips = G4GatherSkips::default();
         for &req_id in req_ids {
-            let Some(slot) = slots.get(&req_id) else { continue; };
+            let Some(slot) = slots.get(&req_id) else { skips.state += 1; continue; };
             if slot.cancel.load(Ordering::Acquire) {
                 if let Some(s) = slots.get_mut(&req_id) {
                     s.finish_reason = RFinishReasonVariant::Cancelled;
                 }
                 to_complete.push(req_id);
+                skips.cancel += 1;
                 continue;
             }
-            let Some(gs) = slot.mtp_gemma4_state.as_ref() else { continue; };
-            if gs.phase != SpecPhase::ReadyToDraft { continue; }
+            let Some(gs) = slot.mtp_gemma4_state.as_ref() else { skips.state += 1; continue; };
+            if gs.phase != SpecPhase::ReadyToDraft { skips.phase += 1; continue; }
             eligible.push(req_id);
         }
+        g4_group_marker("draft", req_ids.len(), eligible.len(), &skips, resync);
 
-        // -----------------------------------------------------------------
-        // #668 task #6 — BATCHED draft path (N>=2): run one weight-amortized
-        // draft pass over all eligible sessions so the MTP head's Q8_0
-        // matvecs load weights ONCE per step. N==1 falls through to the
-        // existing per-session f32-AOS path below (AC5: byte-identical).
-        // Requires homogeneous spec_k (the global LAIATH_GEMMA4_MTP_K knob);
-        // a mixed-k batch (never happens today) falls through to per-session.
-        // -----------------------------------------------------------------
-        let homogeneous_k = eligible.first()
-            .and_then(|r| slots.get(r))
-            .and_then(|s| s.mtp_gemma4_state.as_ref())
-            .map(|gs| gs.spec_k)
-            .map(|k0| eligible.iter().all(|r| {
-                slots.get(r)
-                    .and_then(|s| s.mtp_gemma4_state.as_ref())
-                    .map(|gs| gs.spec_k == k0)
-                    .unwrap_or(false)
-            }))
-            .unwrap_or(false);
-
-        if eligible.len() >= 2 && homogeneous_k {
+        // Every non-empty set, one session included, is one batched pass.
+        if !eligible.is_empty() {
             step_spec_draft_gemma4_batched(
                 state, slots, &eligible, to_complete,
                 mtp_head, gpu, embed_source, bh, &t_step,
             );
-            return;
-        }
-
-        for &req_id in req_ids {
-            let Some(slot) = slots.get(&req_id) else { continue; };
-            if slot.cancel.load(Ordering::Acquire) {
-                // Already drained to to_complete in the gather pass above; the
-                // re-check keeps this loop self-consistent if state changed.
-                continue;
-            }
-            let Some(gs) = slot.mtp_gemma4_state.as_ref() else { continue; };
-            if gs.phase != SpecPhase::ReadyToDraft { continue; }
-
-            // Snapshot scalar loop state.
-            let scratch_index = gs.scratch_index;
-            let prev_token = gs.prev_token;
-            let prev_hidden = gs.prev_hidden.clone();
-            let prev_pos = gs.prev_pos;
-            let spec_k = gs.spec_k;
-            // #668 standard-spec-decode: the seed token (`prev_token` = the
-            // previous round's bonus) sits at `prev_pos` but its MAIN KV is
-            // DEFERRED — it is (re)written by the next verify forward, not yet.
-            // So freeze the cross-attention K-slab at the COMMITTED prefix
-            // length `prev_pos` (reads positions [0..prev_pos)); the seed token
-            // enters via the embed + `prev_hidden` projection. This is the same
-            // FROZEN-K chained pattern the K=2 `draft_1` already uses. (The old
-            // 2-round scheme committed each token with its own M=1 forward, so
-            // `prev_pos`'s KV WAS written and `kv_seq_k = prev_pos + 1` was
-            // correct then; under the fused multi-token verify it would read one
-            // unwritten/stale slot, degrading draft quality.)
-            // `.max(1)` keeps the kernel's `seq_k >= 1` guard satisfied for the
-            // degenerate 1-token-prompt round-0 case (prev_pos == 0 → read
-            // [0..1) = the single committed prompt token, which IS written).
-            let kv_seq_k = prev_pos.max(1);
-
-            // SAFETY: driver thread is the sole consumer of mtp_gemma4_pool.
-            let pool = unsafe {
-                let state_ptr = Arc::as_ptr(state) as *mut EngineState;
-                (*state_ptr).mtp_gemma4_pool.as_mut()
-                    .expect("mtp_gemma4_pool must be initialized")
-            };
-            let mtp_buf = pool.get_mut(
-                &laiath_engine_base::model::mtp_scratch_pool::MtpScratchHandle {
-                    index: scratch_index,
-                },
-            );
-
-            // side_channel is borrowed read-only; re-borrow from the slot via
-            // a raw pointer so the pool borrow above (on EngineState) and this
-            // borrow (on slots) don't conflict through the borrow checker.
-            // SAFETY: the slot outlives this draft call; the draft fn only
-            // READS the side-channel (FROZEN_KV).
-            let side_channel: &laiath_engine_base::model::drafts::gemma4_mtp::MtpMainKvSideChannel = unsafe {
-                let s = slots.get(&req_id).unwrap();
-                &*(&s.mtp_gemma4_state.as_ref().unwrap().side_channel
-                    as *const laiath_engine_base::model::drafts::gemma4_mtp::MtpMainKvSideChannel)
-            };
-
-            // Draft 0 (always runs).
-            let draft_0 = match mtp_draft_step_gemma4_soa_with_embed(
-                mtp_head, &prev_hidden, prev_token, prev_pos,
-                Some(kv_seq_k), side_channel, mtp_buf, gpu, embed_source,
-            ) {
-                Ok(d) => d,
-                Err(e) => {
-                    tracing::error!(error = %e, "Gemma 4 MTP (sched): draft_0 failed");
-                    to_complete.push(req_id);
-                    continue;
-                }
-            };
-
-            let mut draft_tokens: Vec<u32> = Vec::with_capacity(spec_k);
-            draft_tokens.push(draft_0.token_id);
-            let mut drafted = 1usize;
-
-            if spec_k == 2 {
-                let d0_hidden = match draft_0.hidden_state.as_ref() {
-                    Some(h) => h.clone(),
-                    None => {
-                        tracing::error!(
-                            "Gemma 4 MTP (sched): draft_0.hidden_state required for K=2",
-                        );
-                        to_complete.push(req_id);
-                        continue;
-                    }
-                };
-                let post_proj_bh = match mtp_post_projection_host(mtp_head, gpu, &d0_hidden) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        tracing::error!(error = %e, "Gemma 4 MTP (sched): post_projection failed");
-                        to_complete.push(req_id);
-                        continue;
-                    }
-                };
-                debug_assert_eq!(post_proj_bh.len(), bh);
-                chained_hidden_pad.copy_from_slice(&post_proj_bh);
-
-                let draft_1 = match mtp_draft_step_gemma4_soa_with_embed(
-                    mtp_head, &chained_hidden_pad, draft_0.token_id, prev_pos + 1,
-                    Some(kv_seq_k), side_channel, mtp_buf, gpu, embed_source,
-                ) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        tracing::error!(error = %e, "Gemma 4 MTP (sched): draft_1 failed");
-                        to_complete.push(req_id);
-                        continue;
-                    }
-                };
-                draft_tokens.push(draft_1.token_id);
-                drafted += 1;
-            }
-
-            // Commit draft results back to the slot + transition.
-            if let Some(slot) = slots.get_mut(&req_id) {
-                if let Some(gs) = slot.mtp_gemma4_state.as_mut() {
-                    gs.draft_tokens = draft_tokens;
-                    gs.total_drafted += drafted;
-                    gs.phase = SpecPhase::ReadyToVerify;
-                }
-            }
-            state.scheduler.lock().expect("scheduler poisoned")
-                .on_spec_draft_complete(req_id);
-        }
-
-        let elapsed_us = t_step.elapsed().as_micros() as u64;
-        let elapsed_ms = (elapsed_us / 1000) as u32;
-        for &req_id in req_ids {
-            if let Some(s) = slots.get_mut(&req_id) {
-                s.m5_draft_ms_total = s.m5_draft_ms_total.saturating_add(elapsed_ms);
-            }
         }
     }
 
-    /// #668 task #6 — BATCHED Gemma 4 MTP draft over N>=2 co-scheduled
-    /// sessions. One weight-amortized pass per draft round
-    /// (`batched_mtp_draft_step_gemma4_n_sessions`) so the MTP head's ~8 Q8_0
-    /// matvecs load their weights ONCE per step instead of N times. K=2 chains
-    /// across N exactly as the per-session driver does (draft_0 -> per-session
-    /// post_projection -> draft_1). The committed token stays the MAIN model's
-    /// argmax (FROZEN_KV), so this path can only move accept-rate/TPS, never
-    /// emitted-token correctness. Bumps `cb_batched_draft_steps` per session.
+    /// A failed batched Gemma 4 MTP draft, post-projection or verify ends each request of the call with
+    /// `finish_reason = Error` and its cause, never as a normal reply.
+    #[cfg(feature = "sycl")]
+    fn g4_fail_requests(
+        slots: &mut HashMap<ReqId, RequestSlot>,
+        req_ids: &[ReqId],
+        step: &str,
+        e: &anyhow::Error,
+        to_complete: &mut Vec<ReqId>,
+    ) {
+        let detail = decode_error_detail(step, e);
+        // The engine DLL has no tracing subscriber, so the cause goes to stderr.
+        eprintln!("[decode_step_failed] req_ids={req_ids:?} step={step} error={detail}");
+        for &req_id in req_ids {
+            if let Some(s) = slots.get_mut(&req_id) {
+                g4_mark_failed(&mut s.finish_reason, &mut s.error_detail, &detail);
+            }
+            to_complete.push(req_id);
+        }
+    }
+
+    /// Batched Gemma 4 MTP draft over the co-scheduled sessions (N >= 1): one
+    /// weight-amortized pass over all sessions for draft 0, one batched
+    /// `post_projection` over the draft-0 rows, and one pass over the sessions
+    /// with `spec_k == 2` for draft 1. The committed token stays the MAIN
+    /// model's argmax (FROZEN_KV), so this path can only move accept-rate/TPS,
+    /// never emitted-token correctness. Bumps `cb_batched_draft_steps` per
+    /// session.
     #[cfg(feature = "sycl")]
     #[allow(clippy::too_many_arguments)]
     fn step_spec_draft_gemma4_batched(
@@ -33055,16 +35345,16 @@ pub(crate) mod driver {
         t_step: &Instant,
     ) {
         use laiath_engine_base::model::drafts::gemma4_mtp::{
-            batched_mtp_draft_step_gemma4_n_sessions, mtp_post_projection_host,
-            Gemma4BatchedDraftInput, MtpMainKvSideChannel,
+            batched_mtp_draft_step_gemma4_n_sessions, mtp_post_projection_batched,
+            Gemma4BatchedDraftInput, Gemma4DraftPrevHidden, MtpMainKvSideChannel,
         };
         use laiath_engine_base::model::mtp_scratch_pool::SpecPhase;
 
         let n = eligible.len();
 
-        // Snapshot per-session scalar state (homogeneous spec_k guaranteed by
-        // the caller). side_channel is borrowed read-only via raw pointer so
-        // the EngineState pool borrow and the slots borrow don't conflict.
+        // Snapshot per-session scalar state. side_channel is borrowed read-only
+        // via raw pointer so the EngineState pool borrow and the slots borrow
+        // don't conflict.
         // SAFETY: each slot outlives this draft call; the draft fn only READS
         // the side-channel (FROZEN_KV).
         struct SessSnap {
@@ -33075,25 +35365,28 @@ pub(crate) mod driver {
             side_channel: *const MtpMainKvSideChannel,
         }
         let mut snaps: Vec<SessSnap> = Vec::with_capacity(n);
-        let mut spec_k = 1usize;
+        let mut spec_ks: Vec<usize> = Vec::with_capacity(n);
         for &req_id in eligible {
             let gs = slots[&req_id].mtp_gemma4_state.as_ref().unwrap();
-            spec_k = gs.spec_k;
+            spec_ks.push(gs.spec_k);
             snaps.push(SessSnap {
                 prev_token: gs.prev_token,
                 prev_hidden: gs.prev_hidden.clone(),
                 prev_pos: gs.prev_pos,
-                // #668 standard-spec-decode: freeze the cross-attention K-slab
-                // at the COMMITTED prefix length `prev_pos` (the seed token's
-                // MAIN KV is deferred to the next verify). Mirrors the
-                // per-session `step_spec_draft_gemma4` change. `.max(1)` guards
-                // the kernel's `seq_k >= 1` invariant for a 1-token prompt.
+                // #668 standard-spec-decode: the seed token (`prev_token`, the
+                // previous round's bonus) sits at `prev_pos` but its MAIN KV is
+                // deferred to the next verify, so the cross-attention K-slab is
+                // frozen at the COMMITTED prefix length `prev_pos`. `.max(1)`
+                // guards the kernel's `seq_k >= 1` invariant for a 1-token
+                // prompt.
                 kv_seq_k: gs.prev_pos.max(1),
                 side_channel: &gs.side_channel as *const MtpMainKvSideChannel,
             });
         }
+        let (subset0, subset1) = draft_step_subsets(&spec_ks);
 
-        // Acquire the batched scratch (lazy alloc / re-size for n).
+        // Acquire the batched scratch (lazy alloc / re-size for n). Draft 1
+        // reuses it (and its post-projection buffer) for its smaller set.
         // SAFETY: driver thread is the sole consumer of mtp_gemma4_pool.
         let pool = unsafe {
             let state_ptr = Arc::as_ptr(state) as *mut EngineState;
@@ -33103,16 +35396,16 @@ pub(crate) mod driver {
         let batched = match pool.batched_for(n, gpu, mtp_head, bh) {
             Ok(b) => b,
             Err(e) => {
-                tracing::error!(error = %e, "Gemma 4 MTP (batched): scratch alloc failed");
-                for &req_id in eligible { to_complete.push(req_id); }
+                g4_fail_requests(slots, eligible, "gemma4_sched_draft_scratch", &e, to_complete);
                 return;
             }
         };
 
-        // --- Draft 0 (batched over all N) ---
-        let inputs0: Vec<Gemma4BatchedDraftInput<'_>> = snaps.iter().map(|s| {
+        // --- Draft 0 (all N sessions) ---
+        let inputs0: Vec<Gemma4BatchedDraftInput<'_>> = subset0.iter().map(|&i| {
+            let s = &snaps[i];
             Gemma4BatchedDraftInput {
-                prev_hidden: &s.prev_hidden,
+                prev_hidden: Gemma4DraftPrevHidden::Host(&s.prev_hidden),
                 prev_token_id: s.prev_token,
                 draft_pos: s.prev_pos,
                 kv_seq_k: Some(s.kv_seq_k),
@@ -33125,8 +35418,7 @@ pub(crate) mod driver {
         ) {
             Ok(d) => d,
             Err(e) => {
-                tracing::error!(error = %e, "Gemma 4 MTP (batched): draft_0 failed");
-                for &req_id in eligible { to_complete.push(req_id); }
+                g4_fail_requests(slots, eligible, "gemma4_sched_draft_0", &e, to_complete);
                 return;
             }
         };
@@ -33134,37 +35426,16 @@ pub(crate) mod driver {
         // Per-session draft-token accumulation.
         let mut draft_tokens: Vec<Vec<u32>> =
             draft0.iter().map(|d| vec![d.token_id]).collect();
-        let mut drafted = vec![1usize; n];
 
-        // --- Draft 1 (chained, batched) when K==2 ---
-        if spec_k == 2 {
-            // Per-session post_projection of draft_0 hidden -> backbone-sized
-            // chained prev_hidden. Mirrors the per-session driver exactly.
-            let mut chained: Vec<Vec<f32>> = Vec::with_capacity(n);
-            let mut ok = true;
-            for d in draft0.iter() {
-                let Some(h) = d.hidden_state.as_ref() else {
-                    tracing::error!("Gemma 4 MTP (batched): draft_0.hidden required for K=2");
-                    ok = false; break;
-                };
-                match mtp_post_projection_host(mtp_head, gpu, h) {
-                    Ok(v) => {
-                        debug_assert_eq!(v.len(), bh);
-                        chained.push(v);
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "Gemma 4 MTP (batched): post_projection failed");
-                        ok = false; break;
-                    }
-                }
-            }
-            if !ok {
-                for &req_id in eligible { to_complete.push(req_id); }
+        // --- Draft 1 (chained, one batched pass over the K == 2 sessions) ---
+        if !subset1.is_empty() {
+            if let Err(e) = mtp_post_projection_batched(mtp_head, gpu, batched, n) {
+                g4_fail_requests(slots, eligible, "gemma4_sched_post_projection", &e, to_complete);
                 return;
             }
-            let inputs1: Vec<Gemma4BatchedDraftInput<'_>> = (0..n).map(|i| {
+            let inputs1: Vec<Gemma4BatchedDraftInput<'_>> = subset1.iter().map(|&i| {
                 Gemma4BatchedDraftInput {
-                    prev_hidden: &chained[i],
+                    prev_hidden: Gemma4DraftPrevHidden::PostProjection { row: i },
                     prev_token_id: draft0[i].token_id,
                     draft_pos: snaps[i].prev_pos + 1,
                     kv_seq_k: Some(snaps[i].kv_seq_k),
@@ -33177,14 +35448,12 @@ pub(crate) mod driver {
             ) {
                 Ok(d) => d,
                 Err(e) => {
-                    tracing::error!(error = %e, "Gemma 4 MTP (batched): draft_1 failed");
-                    for &req_id in eligible { to_complete.push(req_id); }
+                    g4_fail_requests(slots, eligible, "gemma4_sched_draft_1", &e, to_complete);
                     return;
                 }
             };
-            for i in 0..n {
-                draft_tokens[i].push(draft1[i].token_id);
-                drafted[i] += 1;
+            for (&i, d) in subset1.iter().zip(draft1.iter()) {
+                draft_tokens[i].push(d.token_id);
             }
         }
 
@@ -33193,7 +35462,7 @@ pub(crate) mod driver {
             if let Some(slot) = slots.get_mut(&req_id) {
                 if let Some(gs) = slot.mtp_gemma4_state.as_mut() {
                     gs.draft_tokens = std::mem::take(&mut draft_tokens[i]);
-                    gs.total_drafted += drafted[i];
+                    gs.total_drafted += gs.draft_tokens.len();
                     gs.phase = SpecPhase::ReadyToVerify;
                 }
                 // AC3 proof metric: weights loaded once for N this round.
@@ -33255,7 +35524,7 @@ pub(crate) mod driver {
     /// position), `prev_pos = session.pos` (= `verify_start_pos + n_committed`,
     /// the position the bonus belongs at — its main KV is written by next
     /// round's verify). `main_pred_next` is no longer carried separately (it is
-    /// `verify_ids[0]`, consumed this round). The batched (N>=2) verify bumps
+    /// `verify_ids[0]`, consumed this round). The batched verify (N >= 1) bumps
     /// `cb_batched_draft_steps` (the AC3 proof metric); `mask_eos = false`
     /// matches the standalone driver (AC5).
     #[cfg(feature = "sycl")]
@@ -33287,20 +35556,23 @@ pub(crate) mod driver {
 
         // Gather eligible ReadyToVerify Gemma 4 slots.
         let mut eligible: Vec<ReqId> = Vec::new();
+        let mut skips = G4GatherSkips::default();
         for &req_id in req_ids {
-            let Some(slot) = slots.get(&req_id) else { continue; };
+            let Some(slot) = slots.get(&req_id) else { skips.state += 1; continue; };
             if slot.cancel.load(Ordering::Acquire) {
                 if let Some(s) = slots.get_mut(&req_id) {
                     s.finish_reason = RFinishReasonVariant::Cancelled;
                 }
                 to_complete.push(req_id);
+                skips.cancel += 1;
                 continue;
             }
-            let Some(gs) = slot.mtp_gemma4_state.as_ref() else { continue; };
-            if gs.phase != SpecPhase::ReadyToVerify { continue; }
-            if slot.gpu_cache.is_none() { continue; }
+            let Some(gs) = slot.mtp_gemma4_state.as_ref() else { skips.state += 1; continue; };
+            if gs.phase != SpecPhase::ReadyToVerify { skips.phase += 1; continue; }
+            if slot.gpu_cache.is_none() { skips.cache += 1; continue; }
             eligible.push(req_id);
         }
+        g4_group_marker("verify", req_ids.len(), eligible.len(), &skips, 0);
         if eligible.is_empty() {
             return;
         }
@@ -33311,7 +35583,18 @@ pub(crate) mod driver {
         // session.pos = verify_start_pos so the fused forward writes the M
         // tokens starting there (round 0: re-writes the last prompt token's KV
         // idempotently; rounds 1+: session.pos already == prev_pos).
-        struct VSnap { req_id: ReqId, k: usize, verify_start_pos: usize, draft_tokens: Vec<u32> }
+        use laiath_engine_base::model::forward::int4::VerifyRowsWant;
+        use laiath_engine_base::spec_decode::verify_rows::RowsSrc;
+        struct VSnap {
+            req_id: ReqId,
+            verify_start_pos: usize,
+            draft_tokens: Vec<u32>,
+            // Sampler state (`None` = greedy without logprobs), the generated history it reads and whether this is the
+            // round that yields token 0.
+            samp: Option<laiath_engine_base::spec_decode::dspark::DSparkSampling>,
+            history: Vec<u32>,
+            first_verify: bool,
+        }
         let mut snaps: Vec<VSnap> = Vec::with_capacity(eligible.len());
         let mut verify_tokens_all: Vec<Vec<u32>> = Vec::with_capacity(eligible.len());
         // #668 ROOT-CAUSE FIX: per-session `skip_seed_kv_write` — true on the
@@ -33319,24 +35602,35 @@ pub(crate) mod driver {
         // PREFILL; the paged verify write would diverge → KV drift). False on
         // later rounds (deferred-bonus seed whose K/V the verify installs).
         let mut skip_seed_all: Vec<bool> = Vec::with_capacity(eligible.len());
+        let mut want_all: Vec<VerifyRowsWant> = Vec::with_capacity(eligible.len());
         for &req_id in &eligible {
             let slot = slots.get_mut(&req_id).unwrap();
+            let samp = slot_spec_sampling(state, slot);
+            // Host rows only for greedy logprobs; a sampled session draws from the rows the verify left on the
+            // device (the primary cache's `verify_logits_batch`).
+            let greedy_lp = samp.as_ref().is_some_and(|s| s.params.is_none());
+            want_all.push(if greedy_lp { VerifyRowsWant::HostRows } else { VerifyRowsWant::None });
+            let history = if samp.is_some() { slot.generated_history.clone() } else { Vec::new() };
             let gs = slot.mtp_gemma4_state.as_ref().unwrap();
             let k = gs.spec_k;
             let last_confirmed = gs.prev_token;
             let verify_start_pos = gs.prev_pos;
+            let first_verify = gs.first_verify;
             let mut vt = Vec::with_capacity(k + 1);
             vt.push(last_confirmed);
             vt.extend_from_slice(&gs.draft_tokens);
-            skip_seed_all.push(gs.first_verify);
+            // Never set for an M == 1 session (no draft token to verify).
+            skip_seed_all.push(gs.first_verify && !gs.draft_tokens.is_empty());
             // The forward asserts session.pos == start_pos. Roll session.pos to
             // verify_start_pos (round 0: prompt_len -> prompt_len-1).
             slot.session.pos = verify_start_pos;
             snaps.push(VSnap {
                 req_id,
-                k,
                 verify_start_pos,
                 draft_tokens: gs.draft_tokens.clone(),
+                samp,
+                history,
+                first_verify,
             });
             verify_tokens_all.push(vt);
         }
@@ -33346,20 +35640,21 @@ pub(crate) mod driver {
         // mask_eos=false and stops via the post-emit is_eos(committed) check.
         let mask: Vec<bool> = vec![false; eligible.len()];
 
-        // ONE fused M-token verify (batched if N>=2). Returns per-session
-        // BatchedVerifyResult { next_tokens[0..M], hidden_states[0..M] }.
+        // ONE fused batched verify over all N >= 1 sessions, ragged M = k + 1.
+        // Returns per-session BatchedVerifyResult { next_tokens[0..M],
+        // hidden_states[0..M] }.
         let order: Vec<ReqId> = snaps.iter().map(|s| s.req_id).collect();
         let v_out = gemma4_verify_round_m(
-            state, slots, &order, &verify_tokens_all, &mask, &skip_seed_all,
+            state, slots, &order, &verify_tokens_all, &mask, &skip_seed_all, &want_all,
             weights, gpu, to_complete,
         );
-        let v_out = match v_out {
+        let (v_out, v_rows) = match v_out {
             Some(v) => v,
             None => return, // failures already drained to to_complete
         };
 
         // Per-session prefix-accept + emit + KV rollback + carry.
-        for (i, sn) in snaps.iter().enumerate() {
+        for (i, sn) in snaps.iter_mut().enumerate() {
             let req_id = sn.req_id;
             let res = match v_out.get(i) {
                 Some(r) => r,
@@ -33370,31 +35665,58 @@ pub(crate) mod driver {
                 Some(h) => h,
                 None => continue, // want_hidden=true must populate this
             };
-            let k = sn.k;
-            let m = sn.draft_tokens.len() + 1; // = k+1 (M)
-
-            // --- Prefix-accept (mirror Qwen step_spec_verify EXACTLY) ---
-            let mut accepted = 0usize;
-            let mut bonus_token = 0u32;
-            let mut bonus_hidden: Vec<f32> = Vec::new();
-            for j in 0..m {
-                let vid = verify_ids[j];
-                if j < k {
-                    if vid == sn.draft_tokens[j] {
-                        accepted += 1;
-                    } else {
-                        bonus_token = vid;
-                        bonus_hidden = verify_hiddens[j].clone();
-                        break;
-                    }
-                } else {
-                    bonus_token = vid;
-                    bonus_hidden = verify_hiddens[j].clone();
+            // --- Accept: a sampled session draws each row as AR does and stops at the first draw that differs
+            // from its draft; a greedy one prefix-accepts the argmax ids. A sampled session reads its rows where the
+            // verify wrote them (the primary cache, the first of `order`); greedy logprobs read the host copy (none
+            // for greedy without logprobs, which reads none). ---
+            let round = if sn.samp.as_ref().is_some_and(|s| s.params.is_some()) {
+                match (slots.get(&order[0]).and_then(|s| s.gpu_cache.as_ref()), v_rows.get(i)) {
+                    (Some(primary), Some(out)) => mtp_verify_round(
+                        gpu, weights.vocab_size, &RowsSrc::Cache(primary), out.row0, &sn.draft_tokens, verify_ids,
+                        &sn.history, sn.samp.as_mut(),
+                    ),
+                    _ => Err(anyhow::anyhow!("the verify rows of session {i} are gone (primary cache missing)")),
                 }
-            }
+            } else {
+                let rows: &[f32] = v_rows.get(i).and_then(|r| r.rows.as_deref()).unwrap_or_default();
+                mtp_verify_round(
+                    gpu, weights.vocab_size, &RowsSrc::Host(rows), 0, &sn.draft_tokens, verify_ids, &sn.history,
+                    sn.samp.as_mut(),
+                )
+            };
+            let Some(slot) = slots.get_mut(&req_id) else { continue; };
+            // A request that failed before the batched call is already in `to_complete`.
+            if matches!(slot.finish_reason, RFinishReasonVariant::Error) { continue; }
+            let (accepted, mut bonus_token, mut entries) = match round {
+                Ok(r) => r,
+                Err(e) => {
+                    record_decode_error(slot, "gemma4_sched_verify", req_id, e);
+                    to_complete.push(req_id);
+                    continue;
+                }
+            };
+            let bonus_hidden: Vec<f32> = verify_hiddens[accepted].clone();
             let n_committed = accepted + 1;
 
-            let Some(slot) = slots.get_mut(&req_id) else { continue; };
+            // Token 0 of a greedy logprobs request keeps round 0's id, but its entry comes from the stop-masked
+            // prefill row, as on AR (round 0 re-computes the seed row, which drifts from prefill's).
+            if let Some(samp) = sn.samp.as_ref().filter(|s| s.params.is_none() && sn.first_verify) {
+                let vocab = weights.vocab_size;
+                let masked = samp.stop_mask.ids(sn.history.len());
+                if let (Some(k_top), Some(first), Some(logits)) =
+                    (samp.logprobs, entries.first_mut(), slot.last_prefill_logits.as_ref())
+                {
+                    if logits.len() >= vocab && !masked.contains(&verify_ids[0]) {
+                        let mut row = logits[..vocab].to_vec();
+                        laiath_engine_base::model::eos_mask::apply_stop_mask(&mut row, &masked);
+                        *first = Some(laiath_sampling::row_logprobs(&row, verify_ids[0], k_top));
+                    }
+                }
+            }
+            if let Some(samp) = sn.samp.take() {
+                slot_spec_sampling_put(slot, samp);
+            }
+            slot.spec_batch = slot.spec_batch.max(order.len());
 
             // --- KV rollback: commit only n_committed tokens. The forward
             // advanced session.pos to verify_start_pos + M; reset it to
@@ -33405,8 +35727,8 @@ pub(crate) mod driver {
             slot.cb_decode_steps_total = slot.cb_decode_steps_total.saturating_add(1);
 
             // --- EMIT in order: accepted drafts then bonus (= n_committed
-            // tokens). Each emit is the main-model greedy argmax at its
-            // position (lossless == greedy AR). Check EOS / max after EACH
+            // tokens). Each emit is what AR would produce at its position
+            // (argmax, or the draw from that row). Check EOS / max after EACH
             // emit and stop mid-prefix if hit. ---
             let mut emitted_this_round: Vec<u32> = Vec::with_capacity(n_committed);
             let mut hit_stop = false;
@@ -33416,7 +35738,7 @@ pub(crate) mod driver {
             for j in 0..accepted {
                 let tok = sn.draft_tokens[j];
                 if !is_eos(tok) {
-                    emit_token_text(tokenizer, slot, tok);
+                    emit_token_text_opt_logprobs(tokenizer, slot, tok, entries.get_mut(j).and_then(Option::take));
                 }
                 slot.generated_history.push(tok);
                 emitted_this_round.push(tok);
@@ -33432,9 +35754,16 @@ pub(crate) mod driver {
                 // round without its own KV written yet (its main KV is
                 // written by next round's verify per the comment below), so
                 // it's the KV-exact interception point.
-                bonus_token = take_forced_think_close(slot).unwrap_or(bonus_token);
+                // A forced close was not chosen by the model: it carries no logprob entry.
+                let mut bonus_entry = entries.get_mut(accepted).and_then(Option::take);
+                if let Some(close) = take_forced_think_close(slot) {
+                    if close != bonus_token {
+                        bonus_entry = None;
+                    }
+                    bonus_token = close;
+                }
                 if !is_eos(bonus_token) {
-                    emit_token_text(tokenizer, slot, bonus_token);
+                    emit_token_text_opt_logprobs(tokenizer, slot, bonus_token, bonus_entry);
                 }
                 slot.generated_history.push(bonus_token);
                 emitted_this_round.push(bonus_token);
@@ -33846,6 +36175,19 @@ pub(crate) mod driver {
                 dropkv_discard_staged(slot);
             }
 
+            // Per-session sampler state (`None` = greedy without logprobs) and the generated history it reads; taken
+            // before the raw-pointer fan-out below borrows the slots' fields.
+            let mut samps: Vec<Option<laiath_engine_base::spec_decode::dspark::DSparkSampling>> =
+                valid.iter().map(|req_id| slot_spec_sampling(state, &slots[req_id])).collect();
+            let histories: Vec<Vec<u32>> = valid
+                .iter()
+                .zip(&samps)
+                .map(|(req_id, samp)| match samp {
+                    Some(_) => slots[req_id].generated_history.clone(),
+                    None => Vec::new(),
+                })
+                .collect();
+
             // Raw-pointer fan-out (mirrors MTP's `step_spec_verify_batched`
             // pattern, state.rs ~13083-13096): `session`/`gpu_cache`/
             // `dflash2_state` are three disjoint fields of the same
@@ -33882,6 +36224,8 @@ pub(crate) mod driver {
                 &mut caches_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
                 gdn_pool,
                 &mut dstate_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
+                &mut samps.iter_mut().map(Option::as_mut).collect::<Vec<_>>(),
+                &histories.iter().map(Vec::as_slice).collect::<Vec<_>>(),
             );
 
             // Return thc_gpu ownership to every session in the group,
@@ -33895,10 +36239,11 @@ pub(crate) mod driver {
             }
 
             match result {
-                Ok(()) => {
-                    for (i, &req_id) in valid.iter().enumerate() {
+                Ok(round_lps) => {
+                    for ((i, &req_id), samp) in valid.iter().enumerate().zip(samps) {
                         let Some(slot) = slots.get_mut(&req_id) else { continue };
                         let old_start = old_starts[i];
+                        slot.spec_batch = slot.spec_batch.max(n);
                         let ds = slot.dflash2_state.as_ref().unwrap();
                         let new_start = ds.start;
                         let is_done = ds.phase == DFlash2Phase::Done;
@@ -33938,11 +36283,27 @@ pub(crate) mod driver {
                         };
 
                         slot.cb_decode_steps_total = slot.cb_decode_steps_total.saturating_add(1);
-                        for &tok in &emitted_this_round {
+                        let entries = laiath_engine_base::spec_decode::verify_rows::df2_round_entries(
+                            old_start + 1..emit_upper + 1,
+                            old_start,
+                            &round_lps[i],
+                        );
+                        for (k, &tok) in emitted_this_round.iter().enumerate() {
                             if !tokenizer.is_eos_like(tok) {
-                                emit_token_text(tokenizer, slot, tok);
+                                match entries.get(k).cloned().flatten() {
+                                    Some(lp) => emit_token_text_with_logprobs(
+                                        tokenizer,
+                                        slot,
+                                        tok,
+                                        TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
+                                    ),
+                                    None => emit_token_text(tokenizer, slot, tok),
+                                }
                             }
                             slot.generated_history.push(tok);
+                        }
+                        if let Some(samp) = samp {
+                            slot_spec_sampling_put(slot, samp);
                         }
 
                         let done = state.scheduler.lock().expect("scheduler poisoned")
@@ -34042,23 +36403,21 @@ pub(crate) mod driver {
 
     /// #668 — run ONE fused M-token MAIN verify of `verify_tokens[i]` for every
     /// session in `req_ids`, returning each session's full
-    /// `BatchedVerifyResult { next_tokens[0..M], hidden_states[0..M] }` in the
-    /// same order. Each session's `session.pos` MUST equal its
+    /// `BatchedVerifyResult { next_tokens[0..M], hidden_states[0..M] }` and the
+    /// host data `want[i]` asks for, in the same order. Each session's `session.pos` MUST equal its
     /// `verify_start_pos` on entry (the caller sets this); the forward writes M
     /// KV slots at `[verify_start_pos .. verify_start_pos + M)` and advances
     /// `session.pos` to `verify_start_pos + M` (the caller owns the
     /// accept-prefix rollback).
     ///
-    /// When `req_ids.len() >= 2` the sessions ride one
-    /// `batched_verify_n_sessions_m_gemma4` call (shared MTP/LM-head weights
-    /// load once) and each participating slot's `cb_batched_draft_steps` is
-    /// bumped (the AC3 proof metric). Otherwise the single-session
-    /// `verify_seq_gemma4` runs (N=1 byte-identical). Per-session paged block
-    /// capacity is grown to cover the M verify positions (#665 invariant).
+    /// Every `req_ids.len() >= 1` rides one `batched_verify_n_sessions_m_gemma4_rows`
+    /// call (ragged M, shared MTP/LM-head weights load once) and each
+    /// participating slot's `cb_batched_draft_steps` is bumped (the AC3 proof
+    /// metric). Per-session paged block capacity is grown to cover the M verify
+    /// positions (#665 invariant).
     ///
-    /// Returns `None` on a batched forward-pass failure (every `req_ids` slot is
-    /// pushed to `to_complete`); per-session N=1 failures push that slot to
-    /// `to_complete` and yield an empty result entry.
+    /// Returns `None` on a forward-pass failure or a missing session / cache
+    /// (every `req_ids` slot is pushed to `to_complete`).
     #[cfg(feature = "sycl")]
     fn gemma4_verify_round_m(
         state: &Arc<EngineState>,
@@ -34067,19 +36426,23 @@ pub(crate) mod driver {
         verify_tokens: &[Vec<u32>],
         mask_eos: &[bool],
         skip_seed_kv_write: &[bool],
+        want: &[laiath_engine_base::model::forward::int4::VerifyRowsWant],
         weights: &laiath_engine_base::model::weights::ModelWeights,
         gpu: &laiath_kernels::gpu::GpuDevice,
         to_complete: &mut Vec<ReqId>,
-    ) -> Option<Vec<laiath_engine_base::model::forward_result::BatchedVerifyResult>> {
+    ) -> Option<(
+        Vec<laiath_engine_base::model::forward_result::BatchedVerifyResult>,
+        Vec<laiath_engine_base::model::forward::int4::VerifyRowsOut>,
+    )> {
         use laiath_engine_base::model::forward::int4::{
-            verify_seq_gemma4, batched_verify_n_sessions_m_gemma4,
+            batched_verify_n_sessions_m_gemma4_rows,
         };
-        use laiath_engine_base::model::forward_result::BatchedVerifyResult;
         let eos_id = state.tokenizer.eos_token_id;
         let n = req_ids.len();
         debug_assert_eq!(n, verify_tokens.len());
         debug_assert_eq!(n, mask_eos.len());
         debug_assert_eq!(n, skip_seed_kv_write.len());
+        debug_assert_eq!(n, want.len());
 
         // Grow paged block capacity to cover the M verify positions for each
         // session (the forward writes M tokens starting at session.pos ==
@@ -34094,110 +36457,55 @@ pub(crate) mod driver {
                         error = %e, req_id = ?req_id,
                         "Gemma 4 MTP (sched): ensure_paged_block_capacity failed",
                     );
-                    if is_pool_exhausted(&e) {
-                        record_decode_error(slot, "gemma4_sched_verify", req_id, e);
-                    }
+                    record_decode_error(slot, "gemma4_sched_verify", req_id, e);
                     to_complete.push(req_id);
                 }
             }
         }
 
-        if n >= 2 {
-            // Batched M-token verify over the N sessions (weights load once).
-            // Gather mut refs to sessions + caches via raw pointers (unique reqs).
-            let mut sessions_raw: Vec<*mut Session> = Vec::with_capacity(n);
-            let mut caches_raw: Vec<*mut GpuSessionCache> = Vec::with_capacity(n);
-            let mut all_present = true;
-            for &req_id in req_ids {
-                let Some(slot) = slots.get_mut(&req_id) else {
-                    all_present = false;
-                    break;
-                };
-                let Some(gc) = slot.gpu_cache.as_mut() else {
-                    all_present = false;
-                    break;
-                };
-                sessions_raw.push(&mut slot.session as *mut _);
-                caches_raw.push(gc as *mut _);
-            }
-            if all_present && sessions_raw.len() == n {
-                let mut sessions_refs: Vec<&mut Session> = sessions_raw.iter()
-                    .map(|p| unsafe { &mut **p }).collect();
-                let mut caches_refs: Vec<&mut GpuSessionCache> = caches_raw.iter()
-                    .map(|p| unsafe { &mut **p }).collect();
-                match batched_verify_n_sessions_m_gemma4(
-                    weights, verify_tokens,
-                    &mut sessions_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
-                    &mut caches_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
-                    gpu, eos_id, mask_eos, true, skip_seed_kv_write,
-                ) {
-                    Ok(results) => {
-                        // AC3: these slots rode a batched (N>=2) MTP verify
-                        // dispatch — bump the proof metric.
-                        for &req_id in req_ids {
-                            if let Some(s) = slots.get_mut(&req_id) {
-                                s.cb_batched_draft_steps =
-                                    s.cb_batched_draft_steps.saturating_add(1);
-                            }
-                        }
-                        return Some(results);
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            error = %e,
-                            "Gemma 4 MTP (sched): batched_verify_n_sessions_m_gemma4 failed",
-                        );
-                        if is_pool_exhausted(&e) {
-                            let detail = decode_error_detail("gemma4_sched_verify_batched", &e);
-                            for &req_id in req_ids {
-                                if let Some(s) = slots.get_mut(&req_id) {
-                                    if s.error_detail.is_none() {
-                                        s.finish_reason = RFinishReasonVariant::Error;
-                                        s.error_detail = Some(detail.clone());
-                                    }
-                                }
-                            }
-                        }
-                        for &req_id in req_ids { to_complete.push(req_id); }
-                        return None;
+        // Batched M-token verify over the N >= 1 sessions (weights load once).
+        // Gather mut refs to sessions + caches via raw pointers (unique reqs).
+        let mut sessions_raw: Vec<*mut Session> = Vec::with_capacity(n);
+        let mut caches_raw: Vec<*mut GpuSessionCache> = Vec::with_capacity(n);
+        for &req_id in req_ids {
+            let Some(slot) = slots.get_mut(&req_id) else { break; };
+            let Some(gc) = slot.gpu_cache.as_mut() else { break; };
+            sessions_raw.push(&mut slot.session as *mut _);
+            caches_raw.push(gc as *mut _);
+        }
+        if sessions_raw.len() != n {
+            let e = anyhow::anyhow!(
+                "a verify session or its GPU cache is missing ({} of {n} present)", sessions_raw.len(),
+            );
+            g4_fail_requests(slots, req_ids, "gemma4_sched_verify_batched", &e, to_complete);
+            return None;
+        }
+        let mut sessions_refs: Vec<&mut Session> = sessions_raw.iter()
+            .map(|p| unsafe { &mut **p }).collect();
+        let mut caches_refs: Vec<&mut GpuSessionCache> = caches_raw.iter()
+            .map(|p| unsafe { &mut **p }).collect();
+        match batched_verify_n_sessions_m_gemma4_rows(
+            weights, verify_tokens,
+            &mut sessions_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
+            &mut caches_refs.iter_mut().map(|r| &mut **r).collect::<Vec<_>>(),
+            gpu, eos_id, mask_eos, true, skip_seed_kv_write, want,
+        ) {
+            Ok(results) => {
+                // AC3: these slots rode a batched MTP verify dispatch — bump
+                // the proof metric.
+                for &req_id in req_ids {
+                    if let Some(s) = slots.get_mut(&req_id) {
+                        s.cb_batched_draft_steps =
+                            s.cb_batched_draft_steps.saturating_add(1);
                     }
                 }
+                Some(results)
             }
-            // else: fall through to per-session below (a session dropped).
-        }
-
-        // N == 1 (or batched fall-through): per-session verify_seq_gemma4.
-        let mut out: Vec<BatchedVerifyResult> = Vec::with_capacity(n);
-        for (i, &req_id) in req_ids.iter().enumerate() {
-            let Some(slot) = slots.get_mut(&req_id) else {
-                out.push(BatchedVerifyResult { next_tokens: Vec::new(), hidden_states: None });
-                continue;
-            };
-            let start_pos = slot.session.pos;
-            let Some(gc) = slot.gpu_cache.as_mut() else {
-                to_complete.push(req_id);
-                out.push(BatchedVerifyResult { next_tokens: Vec::new(), hidden_states: None });
-                continue;
-            };
-            match verify_seq_gemma4(
-                weights, &verify_tokens[i], &mut slot.session, gpu, Some(gc),
-                start_pos, eos_id, mask_eos[i], true, skip_seed_kv_write[i],
-            ) {
-                Ok(r) => out.push(r),
-                Err(e) => {
-                    tracing::error!(error = %e, req_id = ?req_id,
-                        "Gemma 4 MTP (sched): verify_seq_gemma4 failed");
-                    if is_pool_exhausted(&e) && slot.error_detail.is_none() {
-                        slot.finish_reason = RFinishReasonVariant::Error;
-                        slot.error_detail =
-                            Some(decode_error_detail("gemma4_sched_verify", &e));
-                    }
-                    to_complete.push(req_id);
-                    out.push(BatchedVerifyResult { next_tokens: Vec::new(), hidden_states: None });
-                }
+            Err(e) => {
+                g4_fail_requests(slots, req_ids, "gemma4_sched_verify_batched", &e, to_complete);
+                None
             }
         }
-        Some(out)
     }
 
     /// `engine.thinking_budget` bookkeeping — call after a token has been
@@ -34488,6 +36796,57 @@ pub(crate) mod driver {
         note_reasoning_token(slot, token_id);
     }
 
+    /// [`emit_token_text_with_logprobs`] when the token has a logprob entry, else [`emit_token_text`].
+    fn emit_token_text_opt_logprobs(
+        tokenizer: &laiath_engine_base::model::tokenizer::Tokenizer,
+        slot: &mut RequestSlot,
+        token_id: u32,
+        entry: Option<laiath_sampling::RowLogprobs>,
+    ) {
+        match entry {
+            Some(lp) => emit_token_text_with_logprobs(
+                tokenizer,
+                slot,
+                token_id,
+                TokenLogprobs { chosen_logprob: lp.chosen_logprob, top: lp.top },
+            ),
+            None => emit_token_text(tokenizer, slot, token_id),
+        }
+    }
+
+    /// Accept decision of one MTP verify round (Qwen or Gemma 4) of one scheduler session, over rows
+    /// `[row0, row0 + drafts.len() + 1)` of `src`: accepted draft count, bonus token and one logprob entry per
+    /// kept token (empty without logprobs). `verify_ids` are the greedy ids of those rows, `history` the generated
+    /// ids before row `row0`. `samp` `None` (greedy without logprobs) reads no rows.
+    #[allow(clippy::too_many_arguments)]
+    fn mtp_verify_round(
+        gpu: &laiath_kernels::gpu::GpuDevice,
+        vocab: usize,
+        src: &laiath_engine_base::spec_decode::verify_rows::RowsSrc<'_>,
+        row0: usize,
+        drafts: &[u32],
+        verify_ids: &[u32],
+        history: &[u32],
+        samp: Option<&mut laiath_engine_base::spec_decode::dspark::DSparkSampling>,
+    ) -> anyhow::Result<(usize, u32, Vec<Option<laiath_sampling::RowLogprobs>>)> {
+        use laiath_engine_base::spec_decode::verify_rows::{greedy_round_logprobs, sampled_round};
+        let samp = match samp {
+            Some(s) if s.params.is_some() => return sampled_round(gpu, src, row0, vocab, drafts, s, history),
+            other => other,
+        };
+        let accepted = drafts.iter().zip(verify_ids).take_while(|(d, v)| d == v).count();
+        let bonus = verify_ids[accepted];
+        let entries = match samp {
+            Some(s) => {
+                let mut kept = drafts[..accepted].to_vec();
+                kept.push(bonus);
+                greedy_round_logprobs(gpu, src, row0, vocab, &kept, s, history.len())?
+            }
+            None => Vec::new(),
+        };
+        Ok((accepted, bonus, entries))
+    }
+
     /// #512: emit one decoded token WITH its per-token log-probabilities.
     /// Mirrors `emit_token_text`'s reasoning/Content split and UTF-8 flush
     /// discipline, but emits `RTokenEventVariant::ContentLogprob` (carrying the
@@ -34550,6 +36909,20 @@ pub(crate) mod driver {
         // UTF-8 so `delta.content` stays mojibake-free; `bytes` is this token's
         // authoritative raw bytes for glyph reconstruction.
         let text = flushed.unwrap_or_default();
+        send_content_logprob(tokenizer, &slot.events, token_id, text, tok_bytes, &logprobs);
+        note_reasoning_token(slot, token_id);
+    }
+
+    /// One `ContentLogprob` stream event: `text` is this token's content delta (may be empty),
+    /// `bytes` its raw bytes. AR and the speculative emitter both build the event here.
+    fn send_content_logprob(
+        tokenizer: &laiath_engine_base::model::tokenizer::Tokenizer,
+        events: &Sender<RPollOutcome>,
+        token_id: u32,
+        text: String,
+        bytes: Vec<u8>,
+        logprobs: &TokenLogprobs,
+    ) {
         // Detokenize each top-k alternative id (engine owns the tokenizer; the
         // DLL-path API does not).
         let top: abi_stable::std_types::RVec<RTopLogprob> = logprobs
@@ -34566,13 +36939,12 @@ pub(crate) mod driver {
             token_id,
             logprob: logprobs.chosen_logprob,
             top,
-            bytes: tok_bytes.into(),
+            bytes: bytes.into(),
         };
         let event = NonExhaustive::new(RPollOutcomeVariant::Event(
             NonExhaustive::new(variant) as RTokenEvent,
         ));
-        let _ = slot.events.send(event);
-        note_reasoning_token(slot, token_id);
+        let _ = events.send(event);
     }
 
     /// Drain the longest valid-UTF-8 prefix from `buf`, leaving the
@@ -36456,9 +38828,13 @@ pub(crate) mod driver {
 
         // DSpine spec slot (S2/S3): release the slot's own pool index on EVERY terminal path
         // (error, cancel, length, stop, device fault) and echo the accept log once (C-ECHO).
+        // `Some((drafted, accepted))` iff this request held a DSpine spec slot.
+        #[cfg(feature = "sycl")]
+        let mut dspine_counts: Option<(usize, usize)> = None;
         #[cfg(feature = "sycl")]
         if let Some(ds) = slot.dspine.take() {
             let width = state.dspine_spec.as_ref().map(|s| s.width).unwrap_or(0);
+            dspine_counts = Some(ds.st.as_ref().map_or((0, 0), |s| (s.drafted, s.accepted)));
             let (rounds, mean, pos, ctx_len, win_start, finish, cut, state_check) = match ds.st {
                 Some(st) => {
                     let f = st.finalize();
@@ -36496,6 +38872,10 @@ pub(crate) mod driver {
 
         // Qwen4Moe batch slot: settle the lazy GDN rows, publish an MTP row's radix entry and give the session
         // state back to the pool on EVERY terminal path (before the generic radix block reads the cache).
+        // The request's own drafted/accepted counters, read before the release drops the round state (the outcome trace
+        // below reports them, as for a scheduler MTP slot).
+        #[cfg(feature = "sycl")]
+        let q4m_counts: Option<(u32, u32)> = slot.q4m.as_ref().map(|q| q.rt.counts());
         #[cfg(feature = "sycl")]
         q4m_release_slot(state, &mut slot);
         // S2: the batched DFlash2 slot's pool state goes back the same way (the scratch handle is released above).
@@ -36566,6 +38946,28 @@ pub(crate) mod driver {
             slot.finish_reason = RFinishReasonVariant::Cancelled;
         }
 
+        #[cfg(feature = "sycl")]
+        if let Some((drafted, accepted)) = dspine_counts {
+            let finish = match slot.finish_reason {
+                RFinishReasonVariant::Stop => Some("stop"),
+                RFinishReasonVariant::Length => Some("length"),
+                RFinishReasonVariant::Cancelled => Some("cancelled"),
+                // A failed request was not served.
+                _ => None,
+            };
+            if let Some(finish) = finish {
+                let req = slot.lineage_req_id.clone().unwrap_or_else(|| req_id.to_string());
+                laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line(
+                    &req,
+                    laiath_engine_base::spec_decode::request_kind::SpecArPath::DSpine,
+                    finish,
+                    slot.completion_tokens as usize,
+                    drafted,
+                    accepted,
+                ));
+            }
+        }
+
         // S2: the `DF2-ACCEPT-HIST` (batched requests) and `DF2-FINISH` lines, now that the finish reason is final.
         #[cfg(feature = "sycl")]
         q4m_df2_round::finish_lines(&slot, req_id);
@@ -36608,6 +39010,12 @@ pub(crate) mod driver {
 
         let (mtp_drafted, mtp_accepted) = slot.mtp_state.as_ref()
             .map(|ms| (ms.total_drafted as u32, ms.total_accepted as u32))
+            .or({
+                #[cfg(feature = "sycl")]
+                { q4m_counts }
+                #[cfg(not(feature = "sycl"))]
+                { None }
+            })
             // #668 — Gemma 4 MTP scheduler slots carry their stats on
             // `mtp_gemma4_state` (mtp_state is None for them).
             .or_else(|| {
@@ -36649,7 +39057,48 @@ pub(crate) mod driver {
                 #[cfg(not(feature = "sycl"))]
                 { None }
             })
+            .or_else(|| {
+                #[cfg(feature = "sycl")]
+                { dspine_counts.map(|(d, a)| (d as u32, a as u32)) }
+                #[cfg(not(feature = "sycl"))]
+                { None }
+            })
             .unwrap_or((0, 0));
+
+        // `SPEC-DONE ... batch=` of a request a scheduler arm served. A slot whose spec state a park or an AR
+        // continuation took has no path to name and prints none.
+        #[cfg(feature = "sycl")]
+        if slot.spec_batch > 0 {
+            use laiath_engine_base::spec_decode::request_kind::SpecArPath;
+            let path = if slot.mtp_state.is_some() {
+                Some(SpecArPath::QwenMtp)
+            } else if slot.mtp_gemma4_state.is_some() {
+                Some(SpecArPath::Gemma4Mtp)
+            } else if slot.dflash2_state.is_some() {
+                Some(SpecArPath::DFlash2)
+            } else {
+                None
+            };
+            let finish = match slot.finish_reason {
+                RFinishReasonVariant::Stop => Some("stop"),
+                RFinishReasonVariant::Length => Some("length"),
+                RFinishReasonVariant::Cancelled => Some("cancelled"),
+                // A failed request was not served.
+                _ => None,
+            };
+            if let (Some(path), Some(finish)) = (path, finish) {
+                let req = slot.lineage_req_id.clone().unwrap_or_else(|| req_id.to_string());
+                laiath_engine_base::eprint_line(&laiath_engine_base::spec_decode::request_kind::spec_done_line_batch(
+                    &req,
+                    path,
+                    finish,
+                    slot.completion_tokens as usize,
+                    mtp_drafted as usize,
+                    mtp_accepted as usize,
+                    slot.spec_batch,
+                ));
+            }
+        }
 
         // ABI v0.4 — stop the mem sampler, join the thread, read the peak.
         // peak() consumes the handle (Option::take + unwrap-or-default-on-None

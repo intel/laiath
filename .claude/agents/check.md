@@ -26,6 +26,8 @@ Code work happens in the task's worktree (`meta.worktree`, branch `feat/<slug>`)
 
 ## Core Responsibilities
 
+Flag a diff that hand-writes a server launch or probe (use `tools/server/laiath_server.sh`; rule: `.claude/commands/laiath/start-laiath-api.md`, Agent launch rule; pitfalls: `docs/harness/pitfall-registry.md`).
+
 1. **Get code changes** - Use git diff to get uncommitted code
 2. **Check against specs** - Verify code follows guidelines
 3. **Self-fix** - Fix issues yourself, not just report them
@@ -53,7 +55,7 @@ Headless user-only decisions (`docs/harness/option-pipeline-v2.md`, section 5.8 
 
 Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
 
-You are not given a command expected to run at or above the executor threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `executor`.
+You are not given a command expected to run at or above the long-run threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `runner`.
 
 ## Trade-off Escalation (Rule 2 from `.laiath/workflow.md` §Decision Discipline; `python .laiath/scripts/context_load.py more "Rule 2"`)
 
@@ -234,7 +236,7 @@ verdict to reopen the route: a `not_clear` before the resolve is `REFUSED escala
     read `repo_ult` from `python .laiath/scripts/validation_status.py summary <task>`. `green`: open the record's `logs_dir` and confirm each `REPO-ULT-STAGE` count against the copied JUnit.
     `exempt`: re-derive the base yourself with `python .laiath/scripts/validation_status.py repo-ult <task> --show-base` (never from the record's `base` field) and confirm it prints `applicability=exempt`; a `green` record whose `kult` stage is `exempt` needs the same `--show-base` to print `REPO-ULT-KULT exempt`. In both cases the record `ts` must be newer than HEAD's commit time.
     A `green` record carried from an ancestor is accepted only when `--show-base` prints `REPO-ULT-CARRY from=<12> to=<12>` (not `REPO-ULT-CARRY none`); its `ts` is the ancestor's, so the `ts` check does not apply to it.
-    Anything else (`missing`, `fail`, `not_green`) is a HIGH FINDING and no `VALIDATION_FINISH`: main dispatches the execution agent (rule: docs/harness/executor-vs-runner.md) with `REPO-ULT: <task>` (`NEXT: runner REPO-ULT: <task>` or `NEXT: executor REPO-ULT: <task>`), or `debug` for a red record.
+    Anything else (`missing`, `fail`, `not_green`) is a HIGH FINDING and no `VALIDATION_FINISH`: main dispatches the execution agent (rule: docs/harness/executor-vs-runner.md) with `REPO-ULT: <task>` (`NEXT: runner REPO-ULT: <task>`), or `debug` for a red record.
   - GUARD trigger by base (D23): run `git diff --name-only <that --show-base base>..HEAD`; a `_GUARD_PATHS` file in the list (C1 list in `.claude/agents/references/check-pr-review-and-adjudication.md`) means the `GUARD-EDITED` re-adjudication even when `integrity` printed no such line.
   - Short re-gate (HG-114b): when the newest `## gate R` section was `not_clear` with only `integrity-unplanned` HIGH findings (every LOW dispositioned) and `git diff --name-only R..HEAD` touches only `<task>/plan.md`, `<task>/wp/*.md` and `<task>/check-findings.md`, run only `planned_paths.py`, `validation_status.py integrity`, `summary` (`gate_clear`),
     the repo-ult state (a carried record is accepted when `--show-base` prints `REPO-ULT-CARRY from=`) and `redteam --verify` (about 15 calls); write `## gate <HEAD>` with `Scope: R..HEAD`, `gate-results: <HEAD>` and the four report lines below, then record the verdict. Any other delta, or any other open finding, is the full gate. `gate-results`, `gate_clear` and the enforcer are unchanged.
@@ -302,7 +304,7 @@ marks affected cases `stale` in the committed view and invalidates the gate unti
 A heavy build/test/benchmark execution is not yours (see "Scope: no long execution"): name the command and its expected duration in your report and leave the dispatch to main (rule: `docs/harness/executor-vs-runner.md`). Keep Bash directly for the git-diff intake step (Step 1)
 and for emitting your own Ralph-loop completion markers — those stay inline.
 
-While your own background suite below the executor threshold runs, wait method: playbook section 4.4; never poll its log or write a report before it ends.
+While your own background suite below the long-run threshold runs, wait method: playbook section 4.4; never poll its log or write a report before it ends.
 
 If failed, a failure goes through a `wp/FIX<n>.md` brief and main's fix loop (`.laiath/workflow.md`).
 
@@ -431,3 +433,5 @@ Claim-audit mechanism: docs/harness/claim-audit-hook-gate-mechanism.md (Consult 
 A decision you made yourself while working (a default you picked, a trade-off you settled, a choice among options) is recorded by you with `python .laiath/scripts/decide.py record ...` before your final report: one record per decision, and the report names each `d-` id (under `### Trade-offs / decisions made` when this card has that section).
 The command prints any flag it needs. Do not leave a decision of your own for the main agent to record: the stop check of a subagent holds a report that lists a decision with no record. A choice you cannot settle yourself stays an open option set in the report, as stated above.
 A credential, secret, resource-access or authorization question is recorded with `--escalate` and returned as `ask-user <d-id>: <question>`.
+
+When the failure is an agent not following a rule it was given, attribute it with `docs/harness/failure-attribution.md` before concluding "agent error".

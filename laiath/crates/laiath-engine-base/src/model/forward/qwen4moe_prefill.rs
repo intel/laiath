@@ -289,6 +289,8 @@ pub(crate) struct RowsTmp {
     pub(crate) lse: Option<DeviceBuffer<f32>>,
     pub(crate) ids: Option<DeviceBuffer<i32>>,
     pub(crate) tlg: Option<DeviceBuffer<f32>>,
+    /// `[rows, vocab]` logits of a batched verify that draws its targets (`qwen4moe_batched`, `want_logits`).
+    pub(crate) vlogits: Option<DeviceBuffer<f32>>,
 }
 
 impl RowsTmp {
@@ -324,7 +326,7 @@ impl Drop for RowsTmp {
         // Queued kernels may still read the scratch (an error return skips the readback): drain before the frees.
         let any = self.gdn_conv.is_some() || self.gdn_o.is_some() || self.gdn_part.is_some() || self.ia_scr.is_some()
             || self.ia_ctr.is_some() || self.hc.is_some() || self.pos.is_some() || self.lse.is_some()
-            || self.ids.is_some() || self.tlg.is_some();
+            || self.ids.is_some() || self.tlg.is_some() || self.vlogits.is_some();
         if any {
             unsafe { laiath_kernels::gpu::laiath_gpu_sync() };
         }
@@ -343,6 +345,99 @@ pub(crate) enum PinSlot {
 /// three host inputs (token embedding rows, PLE rows, positions) through a pinned staging buffer with in-queue
 /// copies instead of blocking `copy_from_host` calls (each waits for the queue to drain: the PLE upload sits in the
 /// middle of the layer loop). Same bytes reach the same device buffers in the same queue order.
+/// `LAIATH_G_EMB_FAST=1` (read once, default off): the snapshot verify's Q5_K token embedding rows are dequantised on
+/// the host in f32 ([`g_q5k_rows_f32`], ~10x faster than the f64 reference path, bit-identical) instead of
+/// `embed_lookup`. `LAIATH_G_EMB_FAST_CHECK=1` compares every table row with the reference once, at the first use.
+fn g_verify_emb_fast() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G_EMB_FAST").is_ok_and(|v| v == "1"))
+}
+
+/// Q5_K rows `ids` of `tbl` (176 B per 256 values) to f32, row-major. Each value is `d*sc*q - dmin*m` with `d*sc*q`
+/// (<= 22 significant bits) and `dmin*m` (<= 17 bits) exact in f32, so the one rounding of the subtraction equals the
+/// f64 reference (`dequantize_q5_k`, exact in f64) cast to f32: bit-identical (same argument as the device
+/// `laiath_q5k_blocks_to_f32`). Rust does not contract `a * b - c` into an FMA (and an FMA would round the same).
+pub(crate) fn g_q5k_rows_f32(tbl: &[u8], ids: &[u32], hidden: usize) -> Result<Vec<f32>> {
+    let rb = hidden / 256 * 176;
+    let mut out = vec![0f32; ids.len() * hidden];
+    for (t, &id) in ids.iter().enumerate() {
+        let lo = id as usize * rb;
+        let Some(row) = tbl.get(lo..lo + rb) else { bail!("token_embd row {id} outside the table") };
+        for b in 0..hidden / 256 {
+            g_q5k_block_f32(&row[b * 176..(b + 1) * 176], &mut out[t * hidden + b * 256..t * hidden + (b + 1) * 256]);
+        }
+    }
+    Ok(out)
+}
+
+#[inline]
+fn g_q5k_block_f32(blk: &[u8], y: &mut [f32]) {
+    let d = half::f16::from_bits(u16::from_le_bytes([blk[0], blk[1]])).to_f32();
+    let dmin = half::f16::from_bits(u16::from_le_bytes([blk[2], blk[3]])).to_f32();
+    let sc = &blk[4..16];
+    let qh = &blk[16..48];
+    let qs = &blk[48..176];
+    let scm = |j: usize| -> (f32, f32) {
+        if j < 4 {
+            ((sc[j] & 63) as f32, (sc[j + 4] & 63) as f32)
+        } else {
+            (((sc[j + 4] & 0xF) | ((sc[j - 4] >> 6) << 4)) as f32, ((sc[j + 4] >> 4) | ((sc[j] >> 6) << 4)) as f32)
+        }
+    };
+    for chunk in 0..4 {
+        let is = chunk * 2;
+        let (u1, u2) = (1u8 << (chunk * 2), 2u8 << (chunk * 2));
+        let (s0, m0) = scm(is);
+        let (s1, m1) = scm(is + 1);
+        let (d1, mm1, d2, mm2) = (d * s0, dmin * m0, d * s1, dmin * m1);
+        let ql = &qs[chunk * 32..chunk * 32 + 32];
+        for l in 0..32 {
+            let lo = ((ql[l] & 0xF) + if qh[l] & u1 != 0 { 16 } else { 0 }) as f32;
+            let hi = ((ql[l] >> 4) + if qh[l] & u2 != 0 { 16 } else { 0 }) as f32;
+            y[is * 32 + l] = d1 * lo - mm1;
+            y[(is + 1) * 32 + l] = d2 * hi - mm2;
+        }
+    }
+}
+
+/// `LAIATH_G_EMB_FAST_CHECK=1`: once per process, every row of the Q5_K table through [`g_q5k_rows_f32`] and the
+/// reference `embed_lookup`, compared bitwise; a mismatch is an error (the verify fails loudly).
+fn g_emb_fast_check(tbl: &[u8], hidden: usize) -> Result<()> {
+    static DONE: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
+    let r = DONE.get_or_init(|| {
+        if !laiath_diag::diag_env!("LAIATH_G_EMB_FAST_CHECK").is_ok_and(|v| v == "1") {
+            return Ok(());
+        }
+        let t0 = std::time::Instant::now();
+        let rows = tbl.len() / (hidden / 256 * 176);
+        let nth = 32usize;
+        let per = rows.div_ceil(nth);
+        let bad: usize = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..nth).map(|k| sc.spawn(move || {
+                let mut bad = 0usize;
+                let ids: Vec<u32> = ((k * per)..((k + 1) * per).min(rows)).map(|i| i as u32).collect();
+                for c in ids.chunks(48) {
+                    let a = g_q5k_rows_f32(tbl, c, hidden).expect("fast rows");
+                    let b = crate::model::utils::embed_lookup(tbl, 13, c, hidden).expect("reference rows");
+                    bad += a.iter().zip(b.iter()).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                }
+                bad
+            })).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(usize::MAX / 64)).sum()
+        });
+        eprintln!("[g_emb_fast_check] rows={rows} values_differing={bad} ms={:.0}", t0.elapsed().as_secs_f64() * 1e3);
+        if bad == 0 { Ok(()) } else { Err(format!("{bad} values differ")) }
+    });
+    r.clone().map_err(|e| anyhow::anyhow!("LAIATH_G_EMB_FAST check failed: {e}"))
+}
+
+/// `LAIATH_G_EMB_DEV=1` (read once, default off): the snapshot verify's Q5_K token embedding is dequantised on the
+/// device (packed rows through the pinned verify staging) instead of on the host.
+fn g_verify_emb_dev() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G_EMB_DEV").is_ok_and(|v| v == "1"))
+}
+
 fn verify_pin() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LAIATH_Q4M_VERIFY_PIN").map_or(true, |v| v != "0"))
@@ -573,6 +668,33 @@ pub(crate) unsafe fn hc_a_x(
     };
     check_rc("hc_combine_norm", rc)?;
     kernel_tier_once("hc_mix", "f32", "fast");
+    Ok(())
+}
+
+/// q4m-dec-H4 LAIATH_H_MOE_DEFER: [`hc_a_x`] COMBINE over all `n` rows of the prefill chunk (`pf`, fused form, with xn
+/// and inj out) whose block_out is fl(C + `s_blk`) with C the deferred routed MoE combine `d` (bit-equal to hc_a_x on
+/// the materialised block_out).
+#[allow(clippy::too_many_arguments)]
+unsafe fn hc_a_moe(
+    s: &Qwen4MoePrefillScratch, d: &k5::MoeDeferred, s_blk: *const f32, p: usize, gamma: *const f32,
+    w_inject: *const u16, eps: f32, n: usize,
+) -> Result<()> {
+    let rc = unsafe {
+        k5::laiath_esimd_hc_combine_norm_rms_moe(
+            s.res.as_mut_ptr(), s_blk, d, s.inj[p].as_ptr(), gamma, w_inject, s.xn_bf16.as_mut_ptr(),
+            s.inj[1 - p].as_mut_ptr(), s.rms.as_mut_ptr(), n as i32, HC as i32, s.hidden as i32, eps)
+    };
+    check_rc("hc_combine_norm_moe", rc)?;
+    kernel_tier_once("hc_mix", "f32", "fast");
+    Ok(())
+}
+
+/// q4m-dec-H4: a deferred MoE combine must be consumed by the next layer's mixer COMBINE ([`hc_a_moe`]); the request
+/// conditions guarantee it, so one left over here is a bug (block_out holds S only) -> error, never silent.
+fn h_pend_check(pend: &mut Option<k5::MoeDeferred>) -> Result<()> {
+    if pend.take().is_some() {
+        bail!("qwen4moe prefill: deferred MoE combine left without a fused consumer (LAIATH_H_MOE_DEFER bug)");
+    }
     Ok(())
 }
 
@@ -817,8 +939,16 @@ fn ple_raw_enabled() -> bool {
 
 /// The PLE raw route (packed rows from the mmap'd table + device dequant) applies: prefill only (a snapshot verify keeps
 /// the f32 gather), `LAIATH_PLE_RAW` on, an IQ4_NL table (18 B per 32 values) read from the mmap (not the SSD source).
+/// q4m_dec G3 (`LAIATH_G3_PLE_RAW_VERIFY=1`, default off): the snapshot verify also takes the PLE raw route
+/// (main-thread memcpy gather of the packed IQ4_NL rows + device dequant) instead of waiting for the prefetch worker's
+/// f32 rows at the PLE layer. IQ4_NL dequant = int8 code x f16 scale, exact in f32 on either side -> same values.
+fn g3_ple_raw_verify() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G3_PLE_RAW_VERIFY").is_ok_and(|v| v == "1"))
+}
+
 fn ple_raw_route(weights: &ModelWeights, g4: &Qwen4MoeGlobals, verify: bool) -> bool {
-    !verify
+    (!verify || g3_ple_raw_verify())
         && ple_raw_enabled()
         && g4.ple_source != crate::model::arch::qwen4moe_ple::PleSourceKind::Ssd
         && !g4.ple_prefetch.as_ref().is_some_and(|p| p.is_ssd())
@@ -892,6 +1022,22 @@ pub fn ple_block(
             laiath_kernels::dequant_iq::laiath_dequant_iq_rows_f32(
                 20, s.ple_raw.as_ptr(), std::ptr::null(), s.emb.as_mut_ptr(), n as i32, n as i32, pp.head_dim as i32)
         })?;
+        // q4m_dec G3 `LAIATH_G3_CHECK=1` (diagnostic): first 20 verify calls compare the device-dequantised rows with the
+        // host f32 gather the verify used before (gather_rows on the same table).
+        if snaps.is_some() && laiath_diag::diag_env!("LAIATH_G3_CHECK").is_ok_and(|v| v == "1") {
+            static NCHK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if NCHK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+                let mut host = vec![0f32; m * emb_len];
+                for (i, row_ids) in ple_ids.iter().enumerate() {
+                    gather_rows(table, g4.ple.row_bytes, pp.head_dim, row_ids, &mut host[i * emb_len..(i + 1) * emb_len])
+                        .map_err(|e| anyhow::anyhow!("g3 chk gather: {e}"))?;
+                }
+                let mut dev = vec![0f32; m * emb_len];
+                s.emb.copy_to_host(&mut dev).map_err(|e| anyhow::anyhow!("g3 chk d2h: {e:?}"))?;
+                let neq = host.iter().zip(dev.iter()).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+                eprintln!("[g3_check] ple raw verify m={m} values_differing={neq}/{}", m * emb_len);
+            }
+        }
         ltm(ltg);
     } else {
     if let Some(pf) = g4.ple_prefetch.as_ref().filter(|p| p.is_async() || p.is_ssd()) {
@@ -1082,6 +1228,13 @@ fn perrow_tier(dgpu_label: &'static str) -> &'static str {
     if laiath_kernels::gpu::q4m_igpu_batch_kernels() { "perrow" } else { dgpu_label }
 }
 
+/// The `3 x m` i32 position table of a verify chunk at KV slot `pos0`: `pos0 + delta + t` on all 3 axes (the M-RoPE
+/// position of a verify row after an image span). The KV slot stays `pos0`; delta 0 is the plain flat table.
+pub(crate) fn q4m_verify_pos_table(pos0: usize, m: usize, delta: i64) -> Vec<i32> {
+    let flat: Vec<i32> = (0..m).map(|t| (pos0 as i64 + delta + t as i64) as i32).collect();
+    [flat.clone(), flat.clone(), flat].concat()
+}
+
 /// One FA layer of the snapshot verify as `m` AR decode steps ([`verify_fa_ar`]). The decode reads row 0 of `scratch`
 /// and writes row 0 of `attn_out`: row t (t >= 1) is copied into row 0 of `scratch` (its own row stays, rows > t are
 /// untouched), every row's output is staged in row t of `scratch2` (the FFN-mix output, free until the FFN mix of
@@ -1098,6 +1251,7 @@ fn fa_verify_rows_ar(
     buf: &mut ScratchBuffers,
     gpu: &GpuDevice,
     gc: &mut GpuSessionCache,
+    pos_delta: i64,
 ) -> Result<()> {
     let hidden = weights.hidden_size;
     anyhow::ensure!(
@@ -1114,7 +1268,7 @@ fn fa_verify_rows_ar(
         if t > 0 {
             d2d("verify FA row stage", buf.scratch.as_mut_ptr(), unsafe { buf.scratch.as_ptr().add(t * hidden) }, bytes)?;
         }
-        buf.positions.copy_from_host(&[(pos0 + t) as i32; 3])?;
+        buf.positions.copy_from_host(&[(pos0 as i64 + pos_delta + t as i64) as i32; 3])?;
         crate::model::bf16_act::sync_to_bf16(&buf.scratch, &buf.scratch_bf16, hidden);
         let tier_a = super::qwen4moe_attn::fa_indexer_decode(weights, il, pos0 + t, max_ctx, kv, buf, gpu, gc)?;
         if !tier_a {
@@ -1123,8 +1277,7 @@ fn fa_verify_rows_ar(
         d2d("verify FA row out", unsafe { buf.scratch2.as_mut_ptr().add(t * hidden) }, buf.attn_out.as_ptr(), bytes)?;
     }
     d2d("verify FA rows out", buf.attn_out.as_mut_ptr(), buf.scratch2.as_ptr(), bytes * m as i64)?;
-    let flat: Vec<i32> = (pos0 as i32..(pos0 + m) as i32).collect();
-    buf.positions.copy_from_host(&[flat.clone(), flat.clone(), flat].concat())?;
+    buf.positions.copy_from_host(&q4m_verify_pos_table(pos0, m, pos_delta))?;
     Ok(())
 }
 
@@ -1272,8 +1425,9 @@ pub fn run_chunk(
     snaps: Option<&Qwen4MoeRowSnaps>,
     cap_row0: usize,
     lt_rows: Option<&mut Vec<(usize, usize, f64)>>,
+    pos_delta: i64,
 ) -> Result<()> {
-    run_chunk_vis(weights, g4, kv, ids, pos0, session, gpu, gc, buf, s, snaps, cap_row0, lt_rows, None)
+    run_chunk_vis(weights, g4, kv, ids, pos0, session, gpu, gc, buf, s, snaps, cap_row0, lt_rows, None, pos_delta)
 }
 
 /// One body chunk of `ids` at `[pos0, pos0 + ids.len())` through every layer (embedding, PLE ids, positions, layer
@@ -1296,6 +1450,7 @@ pub(crate) fn run_chunk_vis(
     cap_row0: usize,
     mut lt_rows: Option<&mut Vec<(usize, usize, f64)>>,
     vis: Option<&ChunkVision<'_>>,
+    pos_delta: i64,
 ) -> Result<()> {
     let hidden = weights.hidden_size;
     let eps = weights.config.rms_eps;
@@ -1309,6 +1464,7 @@ pub(crate) fn run_chunk_vis(
     // its rows: they are fresh n-grams that are usually not resident, and the advise reads them all at once
     // instead of one page fault after another on the worker (the GPU idles on that wait at the PLE layer).
     let ple_ids = ple_chunk_row_ids(&mut session.ple_history, &mut gc.ple_history, ids, &g4.ple_params);
+    crate::spec_decode::dflash2::g_mark(9);
     if let Some(pf) = g4.ple_prefetch.as_ref().filter(|p| p.is_async() && !ple_raw_route(weights, g4, snaps.is_some())) {
         if m <= PLE_ADVISE_MAX_ROWS {
             pf.issue_advised(ple_ids.clone());
@@ -1317,6 +1473,7 @@ pub(crate) fn run_chunk_vis(
         }
     }
 
+    crate::spec_decode::dflash2::g_mark(10);
     // Embedding of the chunk (host dequant) -> block_out; layer 0 INIT broadcasts it to every stream.
     let lt_e0 = std::time::Instant::now();
     {
@@ -1366,8 +1523,43 @@ pub(crate) fn run_chunk_vis(
                 laiath_kernels::elementwise::laiath_q5k_blocks_to_f32(
                     s.emb_raw.as_ptr(), s.block_out.as_mut_ptr(), (m * hidden / 256) as i32)
             })?;
+        } else if snaps.is_some() && embd_dtype == 13 && hidden % 256 == 0 && g_verify_emb_dev()
+            && vis.is_none_or(|v| v.rows.is_empty()) && verify_pin() && m * (hidden / 256 * 176) <= s.pin_sizes()[PinSlot::Emb as usize]
+        {
+            // q4m_dec G (LAIATH_G_EMB_DEV=1): the snapshot verify's embedding on the device, as the prefill arm above:
+            // packed Q5_K rows gathered straight into the Emb region of the pinned verify staging, one in-queue copy,
+            // device dequant (bit-identical to the host f64 reference, see laiath_q5k_blocks_to_f32). Saves the host
+            // dequant of m rows (~100 us of serial host time between the draft readback and the first verify launch).
+            // Reuse rule as `upload`: the region is rewritten only by the next verify, after its blocking readback.
+            let rb = hidden / 256 * 176;
+            let tbl = &weights.token_embd_cpu;
+            if let Some(bad) = ids.iter().find(|&&id| (id as usize + 1) * rb > tbl.len()) {
+                bail!("token_embd row {bad} outside the table");
+            }
+            let sizes = s.pin_sizes();
+            if s.pin.is_none() {
+                s.pin = Some(laiath_kernels::gpu::HostBuffer::new(sizes.iter().sum())?);
+            }
+            let off: usize = sizes[..PinSlot::Emb as usize].iter().sum();
+            let p = s.pin.as_ref().expect("pin allocated");
+            for (t, &id) in ids.iter().enumerate() {
+                let lo = id as usize * rb;
+                unsafe { p.write(off + t * rb, &tbl[lo..lo + rb]) };
+            }
+            p.async_copy_to_device(s.emb_raw.as_mut_ptr(), off, m * rb)?;
+            check_rc("embed q5k (verify)", unsafe {
+                laiath_kernels::elementwise::laiath_q5k_blocks_to_f32(
+                    s.emb_raw.as_ptr(), s.block_out.as_mut_ptr(), (m * hidden / 256) as i32)
+            })?;
         } else {
-            let mut emb = crate::model::utils::embed_lookup(&weights.token_embd_cpu, embd_dtype, ids, hidden)?;
+            let mut emb = if snaps.is_some() && embd_dtype == 13 && hidden % 256 == 0 && g_verify_emb_fast()
+                && vis.is_none_or(|v| v.rows.is_empty())
+            {
+                g_emb_fast_check(&weights.token_embd_cpu, hidden)?;
+                g_q5k_rows_f32(&weights.token_embd_cpu, ids, hidden)?
+            } else {
+                crate::model::utils::embed_lookup(&weights.token_embd_cpu, embd_dtype, ids, hidden)?
+            };
             if let Some(v) = vis {
                 splice_rows_into(&mut emb, hidden, &v.rows)?;
             }
@@ -1375,6 +1567,7 @@ pub(crate) fn run_chunk_vis(
             upload(&mut s.pin, sizes, PinSlot::Emb, &s.block_out, &emb, snaps.is_some())?;
         }
     }
+    crate::spec_decode::dflash2::g_mark(11);
 
     // Positions [pos0 .. pos0 + m) on the 3 axes.
     {
@@ -1382,8 +1575,7 @@ pub(crate) fn run_chunk_vis(
         if let Some(v) = vis {
             upload(&mut s.pin, sizes, PinSlot::Pos, &buf.positions, &v.positions.concat(), snaps.is_some())?;
         } else {
-            let flat: Vec<i32> = (pos0 as i32..(pos0 + m) as i32).collect();
-            upload(&mut s.pin, sizes, PinSlot::Pos, &buf.positions, &[flat.clone(), flat.clone(), flat].concat(), snaps.is_some())?;
+            upload(&mut s.pin, sizes, PinSlot::Pos, &buf.positions, &q4m_verify_pos_table(pos0, m, pos_delta), snaps.is_some())?;
         }
     }
 
@@ -1412,15 +1604,26 @@ pub(crate) fn run_chunk_vis(
     // LAIATH_PF_LAYER_TIMING (prefill only): gpu.sync() after every layer, per-layer wall ms into `lt_rows`.
     if lt_rows.is_some() { gpu.sync(); eprintln!("[pf_layer_timing] pre_layers_ms={:.2}", lt_e0.elapsed().as_secs_f64() * 1e3); }
     let mut lt_t = std::time::Instant::now();
+    // q4m-dec-H4 LAIATH_H_MOE_DEFER: the previous layer's deferred routed MoE combine (block_out holds S only).
+    let mut h_pend: Option<k5::MoeDeferred> = None;
     for il in 0..weights.n_layers {
+        if snaps.is_some() && matches!(il, 1 | 2 | 3 | 5 | 10 | 20 | 30) {
+            crate::spec_decode::dflash2::g_ts(100 + il as i32);
+        }
         let layer = &weights.layers[il];
         let Some(q4) = layer.qwen4moe.as_ref() else {
             bail!("qwen4moe layer {il}: no qwen4moe layer weights");
         };
         let np = std::ptr::null();
+        if hc_rows || il == 0 || il == ple_layer {
+            h_pend_check(&mut h_pend)?;
+        }
 
         // ---- mixer mix (A-E); the PLE layer combines, runs PLE over all m rows, then norms ----
         if hc_rows {
+            if il == 0 {
+                crate::spec_decode::dflash2::g_mark(12);
+            }
             buf.scratch_bf16_fresh = false;
             // Snapshot verify: each row through the AR decode mix (WP-R1A, LAIATH_Q4M_VERIFY_PERROW_HC).
             let (inj, dn, up, gamma) = (Some(&q4.hc_attn_inject), &q4.hc_attn_down, &q4.hc_attn_up, layer.attn_norm.as_ptr());
@@ -1470,7 +1673,10 @@ pub(crate) fn run_chunk_vis(
                 ple_block(weights, g4, q4, &ple_ids, gc, s, eps, snaps, lt_rows.is_some().then_some(gpu))?;
                 hc_a_x(s, k5::HC_MODE_NORM_ONLY, np, p, gamma, w_inj_attn, true, true, eps, 0, m, pf)?;
             } else {
-                hc_a_x(s, k5::HC_MODE_COMBINE, block_prev, p, gamma, w_inj_attn, true, true, eps, 0, m, pf)?;
+                match h_pend.take() {
+                    Some(d) => hc_a_moe(s, &d, block_prev, p, gamma, w_inj_attn, eps, m)?,
+                    None => hc_a_x(s, k5::HC_MODE_COMBINE, block_prev, p, gamma, w_inj_attn, true, true, eps, 0, m, pf)?,
+                }
                 if let Some(d) = dump {
                     d.write(dump_call, 0, il - 1, "res", pos0, m, s.res.as_ptr(), m * HC * hidden)?;
                 }
@@ -1542,7 +1748,7 @@ pub(crate) fn run_chunk_vis(
                 && super::qwen4moe_attn::fa_indexer_verify_do(weights, il, pos0, m, session.max_context, kv, buf, gpu, gc)?)
                 || (verify_fa_ar() && {
                     fa_tier = perrow_tier("fast");
-                    fa_verify_rows_ar(weights, il, pos0, m, session.max_context, kv, buf, gpu, gc).map(|_| true)?
+                    fa_verify_rows_ar(weights, il, pos0, m, session.max_context, kv, buf, gpu, gc, pos_delta).map(|_| true)?
                 }))
         {
             // Snapshot verify: every row equals the AR decode FA step. The branch runs the m-row FA-DO launches
@@ -1621,7 +1827,13 @@ pub(crate) fn run_chunk_vis(
             }
             // S13: the prefill MoE leaves the m-row verify route (an explicit PERROW_MOE=0 allows it).
             igpu_verify_rowloop_refuse("moe_fallback_rows", m, snaps.is_some(), !verify_perrow_moe())?;
+            // q4m-dec-H4 LAIATH_H_MOE_DEFER: defer the routed combine into the next layer's mixer COMBINE when that
+            // consumer is the fused prefill hc_a (not the PLE layer, not after the last layer, no dump of "moe").
+            let h_defer = super::qwen4moe_moe::h_moe_defer_on() && pf && !hc_rows && m > 1 && hc_fused()
+                && dump.is_none() && il + 1 < weights.n_layers && il + 1 != ple_layer;
+            super::qwen4moe_moe::h_moe_defer_request(h_defer);
             moe_prefill(weights, il, moe_in as *const f32, s.block_out.as_mut_ptr(), m, &mut s.moe, buf, gpu)?;
+            h_pend = if h_defer { super::qwen4moe_moe::h_moe_defer_take() } else { None };
         }
         block_prev = s.block_out.as_ptr();
         if let Some(d) = dump {
@@ -1634,6 +1846,7 @@ pub(crate) fn run_chunk_vis(
             lt_t = now;
         }
     }
+    h_pend_check(&mut h_pend)?;
     Ok(())
 }
 
@@ -1648,6 +1861,9 @@ pub(crate) struct ChunkRows<'a> {
     pub(crate) ids: &'a [u32],
     pub(crate) m: usize,
     pub(crate) hc_rows: *const f32,
+    /// The trunk's own per-row positions of these rows (`table[axis][pos0..pos0 + m)` of the vision prefill), `None`
+    /// for a text prefill (flat positions).
+    pub(crate) pos_rows: Option<[&'a [i32]; 3]>,
 }
 
 /// Hook of [`prefill_qwen4moe_with`], called once per slice of at most [`Q4M_MTP_PREFILL_SLICE`] rows.
@@ -1711,7 +1927,29 @@ pub(crate) fn prefill_qwen4moe_with_mcap(
     m_cap_limit: usize,
     hook: Option<PrefillHook<'_>>,
 ) -> Result<ForwardResult, anyhow::Error> {
-    prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, m_cap_limit, hook, None)
+    prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, m_cap_limit, hook, None, &[])
+}
+
+/// Rows of the chunk starting at `done` when the caller forces chunk ends at `cuts` (ascending row indices of this
+/// call): the scheduler's rule (`vision_boundary_after` + `group_leader_chunk_end`), so a one-call prefill of a
+/// visual prompt runs the chunk shapes the AR route runs. A cut within 64 rows of `done` is dropped; a cut with
+/// at most 64 rows left after the chunk end pulls the end back to `cut - 65` when that is past `done + 64`.
+pub fn cut_chunk_rows(done: usize, total: usize, m_cap: usize, cuts: &[usize]) -> usize {
+    let mut end = (done + m_cap).min(total);
+    if let Some(b) = cuts.iter().copied().find(|&b| b > done + 64) {
+        if b <= total {
+            let e = end.min(b);
+            let rem = b - e;
+            end = if rem == 0 || rem > 64 {
+                e
+            } else if b > done + 129 {
+                b - 65
+            } else {
+                b
+            };
+        }
+    }
+    end - done
 }
 
 /// Body of [`prefill_qwen4moe_with_mcap`]; `vision` carries the ViT splices and the position table of an image or
@@ -1727,6 +1965,7 @@ fn prefill_qwen4moe_impl(
     m_cap_limit: usize,
     mut hook: Option<PrefillHook<'_>>,
     vision: Option<&PrefillVision>,
+    cuts: &[usize],
 ) -> Result<ForwardResult, anyhow::Error> {
     let Some(gc) = gpu_cache else {
         bail!("qwen4moe prefill needs a GpuSessionCache");
@@ -1818,7 +2057,7 @@ fn prefill_qwen4moe_impl(
     let mut lt_rows: Vec<(usize, usize, f64)> = Vec::new();
     let lt_t00 = std::time::Instant::now();
     while done < total {
-        let m = (total - done).min(m_cap);
+        let m = cut_chunk_rows(done, total, m_cap, cuts);
         let pos0 = start_pos + done;
         let ids = &input_ids[done..done + m];
         let is_last = done + m == total;
@@ -1829,7 +2068,13 @@ fn prefill_qwen4moe_impl(
                 trace_chunk_splices(v, c, done, m, hidden, start_pos);
             }
         }
-        run_chunk_vis(weights, g4, &kv, ids, pos0, session, gpu, gc, &mut buf, &mut s, None, done, lt.then_some(&mut lt_rows), cv.as_ref())?;
+        {
+            // Small-m prefill chunk: the m > 64 oneDNN arms serve this chunk's dense linears, shared expert and FA
+            // glue from LAIATH_QWEN4_SMALLM_ONEDNN rows (default 10) instead of the per-row loop. Prefill chunks only
+            // (verify / decode never enter); the MTP / DFlash hook below runs outside the scope.
+            let _smallm = crate::model::utils::Qwen4SmallmPrefill::enter();
+            run_chunk_vis(weights, g4, &kv, ids, pos0, session, gpu, gc, &mut buf, &mut s, None, done, lt.then_some(&mut lt_rows), cv.as_ref(), 0)?;
+        }
         let block_prev: *const f32 = s.block_out.as_ptr();
         let p = 0usize;
         // With a hook: ONE batched COMBINE brings every chunk row's stream to post-last-layer (the head COMBINE).
@@ -1891,6 +2136,10 @@ fn prefill_qwen4moe_impl(
                     ids: &ids[off..off + n],
                     m: n,
                     hc_rows: unsafe { s.res.as_ptr().add(off * HC * hidden) },
+                    pos_rows: vision.map(|v| {
+                        let lo = done + off;
+                        [&v.table[0][lo..lo + n], &v.table[1][lo..lo + n], &v.table[2][lo..lo + n]]
+                    }),
                 };
                 h(&rows)?;
                 off += n;
@@ -1957,6 +2206,24 @@ pub fn prefill_qwen4moe_vit(
     start_pos: usize,
     pending_vits: &[super::qwen::mrope::PendingVitSplice<'_>],
     computed_embeddings: &mut Vec<(usize, std::sync::Arc<Vec<f32>>)>,
+) -> Result<ForwardResult, anyhow::Error> {
+    prefill_qwen4moe_vit_cut(weights, input_ids, session, gpu, gpu_cache, start_pos, pending_vits, computed_embeddings, &[])
+}
+
+/// [`prefill_qwen4moe_vit`] with forced chunk ends at `cuts` (row indices of this call, ascending; see
+/// [`cut_chunk_rows`]). The speculative route passes the image / video block ends the scheduler cuts the AR
+/// prefill at, so its one call computes the same chunk shapes and the same greedy logits as the AR reference.
+#[allow(clippy::too_many_arguments)]
+pub fn prefill_qwen4moe_vit_cut(
+    weights: &ModelWeights,
+    input_ids: &[u32],
+    session: &mut crate::cache::Session,
+    gpu: &GpuDevice,
+    gpu_cache: Option<&mut GpuSessionCache>,
+    start_pos: usize,
+    pending_vits: &[super::qwen::mrope::PendingVitSplice<'_>],
+    computed_embeddings: &mut Vec<(usize, std::sync::Arc<Vec<f32>>)>,
+    cuts: &[usize],
 ) -> Result<ForwardResult, anyhow::Error> {
     use super::qwen::mrope;
     let total = input_ids.len();
@@ -2032,9 +2299,9 @@ pub fn prefill_qwen4moe_vit(
 
     if crate::model::mtp_qwen4moe::q4m_prefill_tap_active() {
         let mut hook = |c: &ChunkRows<'_>| -> Result<()> { crate::model::mtp_qwen4moe::q4m_prefill_tap_run(weights, gpu, c) };
-        return prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, q4m_prefill_m(), Some(&mut hook), Some(&vision));
+        return prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, q4m_prefill_m(), Some(&mut hook), Some(&vision), cuts);
     }
-    prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, q4m_prefill_m(), None, Some(&vision))
+    prefill_qwen4moe_impl(weights, input_ids, session, gpu, gpu_cache, start_pos, q4m_prefill_m(), None, Some(&vision), cuts)
 }
 
 /// `GpuDevice` drop calls `laiath_gpu_shutdown()` unconditionally (process-global queue, no refcount): under the
@@ -2046,6 +2313,35 @@ pub(crate) static QWEN4MOE_GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mute
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The verify position builder (the one `run_chunk_vis` and the AR FA rows upload): `pos0 + delta + t` on all
+    /// 3 axes, delta 0 equals the old flat table.
+    #[test]
+    fn q4m_verify_builder_uses_delta() {
+        let flat: Vec<i32> = (20..25).collect();
+        assert_eq!(q4m_verify_pos_table(20, 5, 0), [flat.clone(), flat.clone(), flat].concat());
+        let sh: Vec<i32> = (17..22).collect();
+        assert_eq!(q4m_verify_pos_table(20, 5, -3), [sh.clone(), sh.clone(), sh].concat());
+        let up: Vec<i32> = (27..32).collect();
+        assert_eq!(q4m_verify_pos_table(20, 5, 7), [up.clone(), up.clone(), up].concat());
+    }
+    /// The forced-cut chunk rows equal the scheduler's rule (`vision_boundary_after` + `group_leader_chunk_end`):
+    /// a video prompt of 468 rows with its block end at 449 runs 449 + 19 rows, as the AR route does.
+    #[test]
+    fn cut_chunk_rows_follows_scheduler_rule() {
+        assert_eq!(cut_chunk_rows(0, 468, 4096, &[]), 468);
+        assert_eq!(cut_chunk_rows(0, 468, 4096, &[449]), 449);
+        assert_eq!(cut_chunk_rows(449, 468, 4096, &[449]), 19);
+        // A cut within 64 rows of `done` is dropped.
+        assert_eq!(cut_chunk_rows(400, 468, 4096, &[449]), 68);
+        // m_cap smaller than the cut: the cap wins while more than 64 rows remain to the cut.
+        assert_eq!(cut_chunk_rows(0, 1000, 256, &[449]), 256);
+        // 64 or fewer rows left to the cut after a capped chunk: the end moves back to cut - 65.
+        assert_eq!(cut_chunk_rows(0, 1000, 420, &[449]), 384);
+        // A cut past `total` is ignored.
+        assert_eq!(cut_chunk_rows(0, 300, 4096, &[449]), 300);
+    }
+
     use crate::model::gguf::GgufFile;
 
     fn params() -> PleParams {
@@ -2194,7 +2490,9 @@ mod tests {
     /// so the decisive next token is ids[0]. Asserts: (a) prefill logits not all zero; (b) decode-vs-prefill max
     /// abs diff < the max abs diff of the different-last-token control; (c) KL(decode||prefill) < the control KL;
     /// (d) prefill argmax == ids[0]; (e) decode argmax == ids[0]; (f) chained 16+16 prefill bit-identical to the
-    /// 32-row prefill for the current m dispatch (measured exact, debug-graph-6 exp-5; exp-5 chunk 2 differs, so
+    /// 32-row prefill with the small-m oneDNN route off (`LAIATH_QWEN4_SMALLM_ONEDNN=0`); with the route on at m=16
+    /// (default) both chunks take the m-dependent oneDNN arms, so (f) then asserts the same argmax and a max abs
+    /// diff below the one-token control. Bit equality is for the current m dispatch (measured exact, debug-graph-6 exp-5; exp-5 chunk 2 differs, so
     /// this is a property of the m=16/m=32 kernel choice, not a law; plan.md §36.2, §38.2). KL_MAX and MARGIN_MIN were dropped (plan.md §26):
     /// the decode-drift quality bound is V11's (thresholds.json 2b1), not this guard's. Decode rounds the FA input
     /// and the m=1 K-quant MoE I/O to bf16 while prefill keeps f32 (plan.md §24), so logits drift; the guard only
@@ -2326,11 +2624,25 @@ mod tests {
         println!("U12-TOP dec=[{}] pf=[{}]", top5(&want), top5(&got));
         println!("U12-CHAIN chunk=16 chunk_eq={} max_abs={chunk_max_abs:.6e}", chunk_eq as u8);
         assert!(got.iter().any(|v| *v != 0.0), "prefill logits are all zero");
-        assert!(
-            chunk_eq,
-            "chained 16+16 prefill differs from the 32-row prefill (max abs {chunk_max_abs}, chunk_eq false): \
-             carry defect or an m-dependent kernel choice between m=16 and m=32"
-        );
+        // The small-m oneDNN prefill route (LAIATH_QWEN4_SMALLM_ONEDNN, default min m 10) takes the oneDNN /
+        // bf16-staged arms, whose sums depend on m (the m > 64 tolerance class). With min m n <= 32 at least one
+        // of the 16-row and 32-row chunk sizes is on that m-dependent arm (both for n <= 16, only the 32-row
+        // prefill for 17..=32), so bit equality is not expected; the chain must keep the argmax and differ from
+        // the 32-row prefill less than the one-token control does. Bit equality holds only when neither chunk
+        // size takes the route: route off (None) or n > 32.
+        if crate::model::utils::qwen4_smallm_onednn_min_m().is_some_and(|n| n <= 32) {
+            assert_eq!(argmax(&ch), a_pf, "chained 16+16 prefill argmax differs from the 32-row prefill");
+            assert!(
+                chunk_max_abs < max_abs_ctl,
+                "chained 16+16 vs 32-row prefill max abs {chunk_max_abs} >= one-token control {max_abs_ctl}"
+            );
+        } else {
+            assert!(
+                chunk_eq,
+                "chained 16+16 prefill differs from the 32-row prefill (max abs {chunk_max_abs}, chunk_eq false): \
+                 carry defect or an m-dependent kernel choice between m=16 and m=32"
+            );
+        }
         // Relative to the one-token control measured in this run, so no tuned bound: the zero-MoE defect gave
         // max_abs 12.107 vs control 9.451 on the same prompt; healthy runs 0.20x / 0.07x (plan.md §26).
         assert!(

@@ -13,6 +13,7 @@
 
 use super::config::ModelArch;
 use super::eos_mask::{apply_stop_mask, masked_stop_ids};
+use crate::spec_decode::request_kind::request_kind_ar_reason;
 use laiath_sampling::{sample_row, SamplingParams};
 
 /// Why a request ended.
@@ -73,6 +74,15 @@ pub fn accept_round(drafts: &[u32], argmax: &[u32], budget: usize, is_stop: &dyn
     Round { emit, n_accepted: a, finish }
 }
 
+/// Verify targets of a sampled round that make [`accept_round`] emit the draw result: `drafts[..accepted]` then
+/// `bonus` up to length `drafts.len() + 1`. A draw keeps the drafts up to the first draw that differs, so
+/// `bonus != drafts[accepted]` when `accepted < drafts.len()`.
+pub fn draw_targets(drafts: &[u32], accepted: usize, bonus: u32) -> Vec<u32> {
+    let mut targets = vec![bonus; drafts.len() + 1];
+    targets[..accepted].copy_from_slice(&drafts[..accepted]);
+    targets
+}
+
 /// Which MTP route a qwen4moe request takes: the single-session solo loop (`max_concurrent == 1`, flag off), the MTP batch
 /// engine round (`max_concurrent > 1` with `EngineState.q4m_batch`, D13) or, without that engine, the scheduler
 /// SpecDraft / SpecVerify route (`max_concurrent > 1`, main's cb_spec, per-session MTP pool `EngineState.q4m_mtp`).
@@ -109,6 +119,28 @@ pub fn q4m_mtp_route(
     n_images: usize,
     eos_mask_min: usize,
 ) -> Result<Q4mRoute, &'static str> {
+    q4m_mtp_route_ex(
+        head, max_concurrent, batch_engine, priority_on, needs_grammar, disable_mtp, greedy, false, want_logprobs,
+        n_images, eos_mask_min,
+    )
+}
+
+/// [`q4m_mtp_route`] with `sampled`: when set, a non-greedy request is not refused for `sampling` on any route (each
+/// route draws its verify targets from the verify logits rows); the later terms still apply.
+#[allow(clippy::too_many_arguments)]
+pub fn q4m_mtp_route_ex(
+    head: bool,
+    max_concurrent: usize,
+    batch_engine: bool,
+    priority_on: bool,
+    needs_grammar: bool,
+    disable_mtp: bool,
+    greedy: bool,
+    sampled: bool,
+    want_logprobs: bool,
+    n_images: usize,
+    eos_mask_min: usize,
+) -> Result<Q4mRoute, &'static str> {
     if !head {
         return Err("no_head");
     }
@@ -118,26 +150,28 @@ pub fn q4m_mtp_route(
     if needs_grammar {
         return Err("needs_grammar");
     }
-    if !greedy {
-        return Err("sampling");
-    }
-    if want_logprobs {
-        return Err("logprobs");
-    }
-    if n_images > 0 {
-        return Err("images");
-    }
-    if eos_mask_min > 0 {
-        return Err("eos_mask");
-    }
-    Ok(match (max_concurrent > 1, batch_engine) {
+    let route = match (max_concurrent > 1, batch_engine) {
         // `max_concurrent == 1` with `--priority-scheduling`: the one-set `q4m_mtp` pool and the S3 `Q4mSched`
         // park/resume make the request queue by level and preemptible (C-ROUTE-S1); flag off stays Solo.
         (false, _) if priority_on => Q4mRoute::Scheduler,
         (false, _) => Q4mRoute::Solo,
         (true, true) => Q4mRoute::Batch,
         (true, false) => Q4mRoute::Scheduler,
-    })
+    };
+    if !greedy && !sampled {
+        return Err("sampling");
+    }
+    if want_logprobs {
+        return Err("logprobs");
+    }
+    // A visual row opens MTP only at max_concurrent 1 (solo route with the vision prefill); at more slots it stays AR.
+    if n_images > 0 && max_concurrent > 1 {
+        return Err("images");
+    }
+    if eos_mask_min > 0 {
+        return Err("eos_mask");
+    }
+    Ok(route)
 }
 
 /// DFlash2 N=1 bypass predicate for a Qwen4Moe target: greedy verify only, no logprobs, no stop strings, and a model
@@ -155,17 +189,9 @@ pub fn q4m_dflash2_bypass_reason(
     has_stop_strings: bool,
     eos_mask_min: usize,
 ) -> Option<&'static str> {
-    if !greedy {
-        Some("sampling")
-    } else if want_logprobs {
-        Some("logprobs")
-    } else if has_stop_strings {
-        Some("stop_strings")
-    } else if eos_mask_min > 0 {
-        Some("eos_mask")
-    } else {
-        None
-    }
+    request_kind_ar_reason(greedy, want_logprobs)
+        .or_else(|| has_stop_strings.then_some("stop_strings"))
+        .or_else(|| (eos_mask_min > 0).then_some("eos_mask"))
 }
 
 /// C-S2-TIER line of an op the batched DFlash2 driver (`laiath-engine` `q4m_df2_round`) launches through the shared
@@ -197,8 +223,15 @@ pub fn q4e_mtp_route(
     if head && max_concurrent != 1 {
         return Err("concurrency");
     }
-    q4m_mtp_route(head, max_concurrent, false, false, needs_grammar, disable_mtp, true, want_logprobs, n_images, eos_mask_min)
-        .map(|_| ())
+    // qwen4exp has no vision prefill on its MTP route: images stay a fallback reason (before `eos_mask`).
+    q4m_mtp_route(head, max_concurrent, false, false, needs_grammar, disable_mtp, true, want_logprobs, 0, 0)?;
+    if n_images > 0 {
+        return Err("images");
+    }
+    if eos_mask_min > 0 {
+        return Err("eos_mask");
+    }
+    Ok(())
 }
 
 /// Largest draft length (verify scratch is sized for M <= 5).
@@ -414,6 +447,16 @@ pub fn q4e_prompt_end_rung(p: usize) -> usize {
     laiath_runtime::scheduler::prompt_end_rung(p, Q4E_MTP_PAGE)
 }
 
+/// End of the next q4m solo prefill chunk starting at `start`: `min(start + step, p)`, cut once at the prompt-end rung
+/// `rung` when it lies strictly inside the chunk (the q4e cut of `mtp_qwen4exp.rs`, so the chunk-end hooks see r(P)).
+pub fn q4m_prefill_chunk_end(start: usize, step: usize, p: usize, rung: Option<usize>) -> usize {
+    let end = (start + step).min(p);
+    match rung {
+        Some(r) if start < r && r < end => r,
+        _ => end,
+    }
+}
+
 /// The stop-id mask of the AR path (`masked_stop_ids` + `apply_stop_mask`, eos_mask.rs) as a value the picker owns.
 #[derive(Clone, Debug)]
 pub struct StopMask {
@@ -470,6 +513,7 @@ impl SampledPicker {
     /// `emitted + i` (`emitted` = tokens emitted so far, the pending one included) and the history picker history +
     /// `drafts[..i]`. Rows are sampled in order up to the first row whose sample differs from `drafts[i]`; the
     /// targets after it are `u32::MAX` (never equal to a draft, never emitted). Feeds `accept_round` unchanged.
+    /// The host oracle of [`SampledPicker::pick_device`].
     pub fn pick(&mut self, rows: &mut [f32], vocab: usize, drafts: &[u32], emitted: usize) -> Vec<u32> {
         let m = drafts.len() + 1;
         assert!(vocab > 0 && rows.len() >= m * vocab, "pick: {} drafts need {} rows of {}, got {} floats", drafts.len(), m, vocab, rows.len());
@@ -488,6 +532,31 @@ impl SampledPicker {
             }
         }
         targets
+    }
+
+    /// [`SampledPicker::pick`] with the draw on the device (`sampled_draw_device`): the same stop mask per row, penalty
+    /// history, RNG stream and target shape. `rows` points to `drafts.len() + 1` device rows of `vocab` f32 each,
+    /// which are not modified.
+    #[cfg(feature = "sycl")]
+    pub fn pick_device(
+        &mut self,
+        gpu: &laiath_kernels::gpu::GpuDevice,
+        rows: *const f32,
+        vocab: usize,
+        drafts: &[u32],
+        emitted: usize,
+    ) -> anyhow::Result<Vec<u32>> {
+        let m = drafts.len() + 1;
+        let masked: Vec<Vec<u32>> = (0..m)
+            .map(|i| masked_stop_ids(&self.stop.arch, &self.stop.model_name, emitted + i, self.stop.eos, &self.stop.extra))
+            .collect();
+        let (accepted, bonus, _) = crate::spec_decode::verify_rows::sampled_draw_device(
+            gpu, rows, vocab, drafts, &self.params, &mut self.rng_state, None, &self.history, &masked,
+        )?;
+        let mut targets = vec![u32::MAX; m];
+        targets[..accepted].copy_from_slice(&drafts[..accepted]);
+        targets[accepted] = bonus;
+        Ok(targets)
     }
 }
 
@@ -616,6 +685,22 @@ impl Q4mCarry {
 
 #[cfg(test)]
 mod tests {
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
+    fn q4m_prefill_chunk_end_cuts_at_the_rung() {
+        use super::q4m_prefill_chunk_end as f;
+        assert_eq!(f(0, 4096, 405, None), 405);
+        assert_eq!(f(0, 256, 405, None), 256);
+        assert_eq!(f(0, 4096, 405, Some(384)), 384);
+        assert_eq!(f(384, 4096, 405, Some(384)), 405);
+        assert_eq!(f(0, 256, 405, Some(384)), 256);
+        assert_eq!(f(256, 256, 405, Some(384)), 384);
+        // rung at or beyond the chunk end never cuts
+        assert_eq!(f(0, 256, 405, Some(256)), 256);
+        assert_eq!(f(0, 256, 405, Some(405)), 256);
+        assert_eq!(f(256, 256, 405, Some(405)), 405);
+    }
+
     use super::*;
 
     #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
@@ -1133,9 +1218,10 @@ mod tests {
         const CODES: [&str; 7] = ["no_head", "disable_mtp", "needs_grammar", "sampling", "logprobs", "images", "eos_mask"];
         let call = |bits: u32| {
             let f = |i: usize| bits & (1 << i) != 0;
-            q4m_mtp_route(!f(0), 1, false, false, f(2), f(1), !f(3), f(4), usize::from(f(5)), usize::from(f(6)))
+            // max_concurrent 2: a visual row is an `images` fallback only above one slot
+            q4m_mtp_route(!f(0), 2, false, false, f(2), f(1), !f(3), f(4), usize::from(f(5)), usize::from(f(6)))
         };
-        assert_eq!(call(0), Ok(Q4mRoute::Solo));
+        assert_eq!(call(0), Ok(Q4mRoute::Scheduler));
         for (i, ci) in CODES.iter().enumerate() {
             assert_eq!(call(1 << i), Err(*ci), "reason {ci} alone");
             for (j, cj) in CODES.iter().enumerate().skip(i + 1) {
@@ -1155,8 +1241,66 @@ mod tests {
 
     #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
     #[test]
+    fn route_ex_sampled_table() {
+        let mut changed = [0usize; 3];
+        for prio in [false, true] {
+            for mc in [1usize, 2, 4] {
+                for be in [false, true] {
+                    for bits in 0u32..128 {
+                        let f = |i: usize| bits & (1 << i) != 0;
+                        let (head, gram, dis, greedy) = (!f(0), f(2), f(1), !f(3));
+                        let (lp, imgs, eosm) = (f(4), usize::from(f(5)), usize::from(f(6)));
+                        let old = q4m_mtp_route(head, mc, be, prio, gram, dis, greedy, lp, imgs, eosm);
+                        let ex = |s| q4m_mtp_route_ex(head, mc, be, prio, gram, dis, greedy, s, lp, imgs, eosm);
+                        assert_eq!(ex(false), old, "sampled off: prio {prio} mc {mc} be {be} bits {bits:07b}");
+                        let got = ex(true);
+                        if !greedy && old == Err("sampling") {
+                            // The result is the one the same request gets when it is greedy: the route or the next term's.
+                            let want = q4m_mtp_route(head, mc, be, prio, gram, dis, true, lp, imgs, eosm);
+                            assert_eq!(got, want, "sampled: prio {prio} mc {mc} be {be} bits {bits:07b}");
+                            if let Ok(route) = got {
+                                changed[route as usize] += 1;
+                            }
+                        } else {
+                            assert_eq!(got, old, "other term or greedy: prio {prio} mc {mc} be {be} bits {bits:07b}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(changed.iter().all(|&c| c > 0), "a route got no sampled row: {changed:?}");
+        assert_eq!(q4m_mtp_route_ex(true, 1, false, false, false, false, false, true, false, 0, 0), Ok(Q4mRoute::Solo));
+        assert_eq!(q4m_mtp_route_ex(true, 4, true, false, false, false, false, true, false, 0, 0), Ok(Q4mRoute::Batch));
+        assert_eq!(q4m_mtp_route_ex(true, 4, false, false, false, false, false, true, false, 0, 0), Ok(Q4mRoute::Scheduler));
+        assert_eq!(q4m_mtp_route_ex(true, 4, true, false, false, false, false, true, true, 0, 0), Err("logprobs"));
+        assert_eq!(q4m_mtp_route_ex(true, 1, false, false, false, false, false, true, true, 0, 0), Err("logprobs"));
+    }
+
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
+    fn draw_targets_feed_accept_round() {
+        let no_stop = |_: u32| false;
+        for k in 0..=K_MAX {
+            let drafts: Vec<u32> = (0..k as u32).map(|i| 100 + i).collect();
+            for a in 0..=k {
+                let bonus = 900;
+                let targets = draw_targets(&drafts, a, bonus);
+                assert_eq!(targets.len(), k + 1, "k={k} a={a}");
+                let r = accept_round(&drafts, &targets, 1000, &no_stop);
+                let want: Vec<u32> = drafts[..a].iter().copied().chain([bonus]).collect();
+                assert_eq!((r.n_accepted, r.emit, r.finish), (a, want, None), "k={k} a={a}");
+                // positive control: a different accept length is visible in the targets
+                if a < k {
+                    assert_ne!(accept_round(&drafts, &draw_targets(&drafts, a + 1, bonus), 1000, &no_stop).n_accepted, a);
+                }
+            }
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
     fn route_prio_mc1_table() {
-        // verbatim copy of the pre-change body (no `priority_on`)
+        // copy of the pre-change body (no `priority_on`), with the image rule of the visual solo route
         #[allow(clippy::too_many_arguments)]
         fn pre_change(
             head: bool,
@@ -1184,7 +1328,7 @@ mod tests {
             if want_logprobs {
                 return Err("logprobs");
             }
-            if n_images > 0 {
+            if n_images > 0 && max_concurrent > 1 {
                 return Err("images");
             }
             if eos_mask_min > 0 {
@@ -1215,7 +1359,14 @@ mod tests {
                             };
                             assert_eq!(got, Ok(want), "prio {prio} mc {mc} be {be}");
                         } else {
-                            assert_eq!(got, old, "Err codes unchanged by the flag: prio {prio} mc {mc} be {be} bits {bits:07b}");
+                            // Err codes are unchanged by the flag. A visual row at mc 1 is the one Ok case besides bits 0
+                            // (Solo without the flag); with the flag the policy answers Scheduler and the engine's route
+                            // match keeps the visual row on AR (no vision prefill on the scheduler MTP route).
+                            let want = match old {
+                                Ok(Q4mRoute::Solo) if prio && mc == 1 => Ok(Q4mRoute::Scheduler),
+                                other => other,
+                            };
+                            assert_eq!(got, want, "Err codes unchanged by the flag: prio {prio} mc {mc} be {be} bits {bits:07b}");
                         }
                     }
                 }
@@ -1261,6 +1412,30 @@ mod tests {
         assert_eq!(q4m_mtp_route(true, 4, false, false, false, false, true, false, 1, 1), Err("images"));
         assert_eq!(q4m_mtp_route(true, 4, false, false, false, false, true, false, 0, 1), Err("eos_mask"));
         assert_ne!(all, Err("concurrency"));
+    }
+
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
+    fn q4m_mtp_route_accepts_greedy_image() {
+        // greedy, no logprobs, one image at max_concurrent 1 opens the solo MTP route
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, true, false, 1, 0), Ok(Q4mRoute::Solo));
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, true, false, 3, 0), Ok(Q4mRoute::Solo));
+        // a logprobs image request stays AR
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, true, true, 1, 0), Err("logprobs"));
+        // control: a sampled image request stays AR
+        assert_eq!(q4m_mtp_route(true, 1, false, false, false, false, false, false, 1, 0), Err("sampling"));
+    }
+
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
+    fn q4m_mtp_route_visual_mc_gt1_stays_ar() {
+        for mc in [2usize, 4] {
+            for be in [false, true] {
+                assert_eq!(q4m_mtp_route(true, mc, be, false, false, false, true, false, 1, 0), Err("images"), "mc {mc} be {be}");
+            }
+        }
+        // control: the same request without an image takes an MTP route at mc 2
+        assert!(q4m_mtp_route(true, 2, true, false, false, false, true, false, 0, 0).is_ok());
     }
 
     #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
@@ -1863,6 +2038,58 @@ mod tests {
         println!("RAN sampled_seed_parity runs={runs} accepted={accepted}/{drafted} stops={stops}");
     }
 
+    /// The device draw gives the host pick's targets and leaves the same RNG state, over rows whose top-mass id is a
+    /// stop id (masked at generated 0, drawable past the mask window), with penalties on.
+    #[cfg(feature = "sycl")]
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference", model="model-agnostic", feature="M5-spec-decode", exe="none", api="none", judgment="deterministic-assert",)]
+    #[test]
+    fn sampled_picker_pick_device_matches_pick() {
+        const VOC: usize = 4096;
+        let gpu = laiath_kernels::gpu::GpuDevice::init().expect("this test needs a GPU");
+        let eos = 3u32;
+        let params = SamplingParams { temperature: 0.3, top_p: 0.95, top_k: 0, presence_penalty: 0.4, frequency_penalty: 0.2 };
+        let min = eos_mask_min_tokens_for_model(&ModelArch::Qwen4Exp, "q");
+        assert!(min > 0, "the mask policy of the arch is active");
+        let mut rows0: Vec<f32> = Vec::new();
+        for i in 0..3u32 {
+            rows0.extend(ctx_logits(&[1 + i, 2], VOC, Some((eos, 6.0))));
+        }
+        // drafts: the best unmasked id of rows 0 and 1, so that some rounds accept them
+        let best = |i: usize| -> u32 {
+            let mut row = rows0[i * VOC..(i + 1) * VOC].to_vec();
+            row[eos as usize] = f32::NEG_INFINITY;
+            argmax(&row)
+        };
+        let drafts = [best(0), best(1)];
+        let dev = crate::spec_decode::verify_rows::upload_rows(&gpu, &rows0).expect("upload rows");
+        let history = vec![5u32, 7, 7, drafts[0]];
+        let (mut accepted_rounds, mut rejected_rounds, mut eos_drawn) = (0usize, 0usize, 0usize);
+        for seed in 1..=16u64 {
+            for emitted in [0, min + 10] {
+                let stop = pick_stop(ModelArch::Qwen4Exp, "q", eos, vec![]);
+                let mut host = SampledPicker::new(params, history.clone(), seed, stop);
+                let mut device = host.clone();
+                // two rounds, so that the second one starts from the advanced RNG state
+                for round in 0..2 {
+                    let want = host.pick(&mut rows0.clone(), VOC, &drafts, emitted);
+                    let got = device.pick_device(&gpu, dev.as_ptr(), VOC, &drafts, emitted).expect("device draw");
+                    assert_eq!(got, want, "seed {seed} emitted {emitted} round {round}");
+                    assert_eq!(device.rng_state(), host.rng_state(), "seed {seed} emitted {emitted} round {round}");
+                    accepted_rounds += usize::from(got[0] == drafts[0]);
+                    rejected_rounds += usize::from(got[0] != drafts[0]);
+                    eos_drawn += got.iter().filter(|&&t| t == eos).count();
+                    assert!(
+                        got.iter().enumerate().all(|(i, &t)| emitted + i >= min || t != eos),
+                        "masked stop id drawn at emitted {emitted}: {got:?}"
+                    );
+                }
+            }
+        }
+        // controls: both accept outcomes occur, and the masked id is drawn once the mask window is over
+        assert!(accepted_rounds > 0 && rejected_rounds > 0, "accepted {accepted_rounds}, rejected {rejected_rounds}");
+        assert!(eos_drawn > 0, "eos is the top-mass id and appears when unmasked");
+    }
+
     #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="none", exe="none", api="none", judgment="deterministic-assert",)]
     #[test]
     fn q4e_route_equals_q4m_greedy() {
@@ -1874,7 +2101,12 @@ mod tests {
             let want = if head && mc != 1 {
                 Err("concurrency")
             } else {
-                q4m_mtp_route(head, mc, false, false, gram, dis, true, lp, imgs, eosm).map(|_| ())
+                // qwen4exp keeps `images` a fallback reason (before `eos_mask`) at every width
+                match q4m_mtp_route(head, mc, false, false, gram, dis, true, lp, 0, 0) {
+                    Ok(_) if imgs > 0 => Err("images"),
+                    Ok(_) if eosm > 0 => Err("eos_mask"),
+                    other => other.map(|_| ()),
+                }
             };
             assert_eq!(q4e_mtp_route(head, mc, gram, dis, lp, imgs, eosm), want, "bits {bits:07b}");
         }

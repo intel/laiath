@@ -40,6 +40,7 @@
 #include <sycl/sycl.hpp>
 #include <sycl/ext/intel/esimd.hpp>
 #include <atomic>
+#include <sycl/ext/oneapi/bfloat16.hpp>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
@@ -824,6 +825,241 @@ int laiath_qwen4exp_idx_score2_m(
         });
         return 0;
     } Q4X_CATCH("qwen4exp idx score2")
+}
+
+// ---------------------------------------------------------------------------
+// 3c. v3 idx score (q4m_dec I3, LAIATH_Q4M_IDX_V3=1): bitwise equal to laiath_qwen4exp_idx_score2_m. Same products and
+// the same halving-tree order as reduce<float, 128> (64, 32, 16 | 8, 4, 2, 1), but the last four levels run on the
+// [16 groups][16 partials] matrix with 2D regions (8 + 4 + 2 + 1 full-width SIMD16 adds for all 16 groups instead
+// of 4 narrow horizontal adds per group), and relu / head sum / scale are vectorized over the 16 groups.
+extern "C" LAIATH_API
+int laiath_qwen4exp_idx_score3_m(
+    const float* q, const uint16_t* idx_pool, const int32_t* block_table,
+    int fa_rank, int n_blocks, int page_size, int pos_start, int m,
+    float* scores, int ld_s)
+{
+    if (!q4x_pool_ok(n_blocks, page_size, pos_start, m)) return -4;
+    if (m == 0) return 0;
+    const int n_vis_max = (pos_start + m) / Q4X_KPOOL;
+    if (ld_s < n_vis_max || ld_s <= 0) return -4;
+    if (n_vis_max == 0) return 0;
+    try {
+        auto& queue = get_queue();
+        constexpr int G = 16;
+        const int n_gt = (n_vis_max + G - 1) / G;
+        const float sc = 1.0f / sycl::sqrt((float)Q4X_IDX_D);
+        queue.submit([&](sycl::handler& h) {
+            h.parallel_for(sycl::range<1>((size_t)m * n_gt), [=](sycl::id<1> idx) SYCL_ESIMD_KERNEL {
+                const int t = (int)(idx[0] / n_gt);
+                const int gt = (int)(idx[0] % n_gt);
+                const int n_vis = (pos_start + t + 1) / Q4X_KPOOL;
+                const int g0 = gt * G;
+                if (g0 >= n_vis) return;
+                const int ng = (n_vis - g0) < G ? (n_vis - g0) : G;
+                simd<int32_t, G> gi(0, 1);
+                simd<int32_t, G> g = g0 + gi;
+                g.merge(simd<int32_t, G>(g0 + ng - 1), gi >= ng);
+                simd<int32_t, G> pos = g * Q4X_KPOOL + 3;
+                simd<int32_t, G> page = pos / page_size;
+                simd<int32_t, G> slot = pos - page * page_size;
+                simd<int32_t, G> bt = gather<int32_t, G>(block_table, simd<uint32_t, G>(page) * (uint32_t)sizeof(int32_t));
+                simd<uint32_t, G> row = simd<uint32_t, G>((uint32_t)fa_rank * (uint32_t)n_blocks + simd<uint32_t, G>(bt)) * (uint32_t)page_size + simd<uint32_t, G>(slot);
+                simd<uint16_t, G * Q4X_IDX_D> K;
+#pragma unroll
+                for (int i = 0; i < G; ++i)
+                    K.template select<Q4X_IDX_D, 1>(i * Q4X_IDX_D) =
+                        block_load<uint16_t, Q4X_IDX_D>(idx_pool + (size_t)row[i] * Q4X_IDX_ROW + Q4X_IDX_D);
+                simd<float, Q4X_IDX_H * Q4X_IDX_D> Q =
+                    q4x_load_f32<Q4X_IDX_H * Q4X_IDX_D>(q + (size_t)t * Q4X_IDX_H * Q4X_IDX_D);
+                simd<float, G> s = 0.0f;
+#pragma unroll
+                for (int hh = 0; hh < Q4X_IDX_H; ++hh) {
+                    simd<float, G * 16> P;   // [group][16 partials]
+#pragma unroll 4
+                    for (int i = 0; i < G; ++i) {
+                        simd<uint32_t, Q4X_IDX_D> u = convert<uint32_t>(simd<uint16_t, Q4X_IDX_D>(K.template select<Q4X_IDX_D, 1>(i * Q4X_IDX_D)));
+                        u = u << 16;
+                        simd<float, Q4X_IDX_D> k = u.template bit_cast_view<float>();
+                        simd<float, Q4X_IDX_D> pr = Q.template select<Q4X_IDX_D, 1>(hh * Q4X_IDX_D) * k;
+                        simd<float, 64> a64 = pr.template select<64, 1>(0) + pr.template select<64, 1>(64);
+                        simd<float, 32> a32 = a64.template select<32, 1>(0) + a64.template select<32, 1>(32);
+                        P.template select<16, 1>(i * 16) = a32.template select<16, 1>(0) + a32.template select<16, 1>(16);
+                    }
+                    auto Pm = P.template bit_cast_view<float, G, 16>();
+                    simd<float, G * 8> a8 = Pm.template select<G, 1, 8, 1>(0, 0) + Pm.template select<G, 1, 8, 1>(0, 8);
+                    auto a8m = a8.template bit_cast_view<float, G, 8>();
+                    simd<float, G * 4> a4 = a8m.template select<G, 1, 4, 1>(0, 0) + a8m.template select<G, 1, 4, 1>(0, 4);
+                    auto a4m = a4.template bit_cast_view<float, G, 4>();
+                    simd<float, G * 2> a2 = a4m.template select<G, 1, 2, 1>(0, 0) + a4m.template select<G, 1, 2, 1>(0, 2);
+                    simd<float, G> d = a2.template select<G, 2>(0) + a2.template select<G, 2>(1);
+                    simd<float, G> r = 0.0f;
+                    r.merge(d, d > 0.0f);
+                    s += r;
+                }
+                simd<float, G> out = s * sc;
+                float* dst = scores + (size_t)t * ld_s + g0;
+                if (ng == G && (((uintptr_t)dst) & 15) == 0) {
+                    block_store<float, G>(dst, out);
+                } else {
+                    for (int i = 0; i < ng; ++i) dst[i] = out[i];
+                }
+            });
+        });
+        return 0;
+    } Q4X_CATCH("qwen4exp idx score3")
+}
+
+// ---------------------------------------------------------------------------
+// 3d. DPAS idx score (q4m_dec I4, LAIATH_Q4M_IDX_DPAS=<variant>): the fp32 query is split into TERMS bf16 terms
+// (q = hi + lo [+ lo2] + r, each term the RNE bf16 of the remaining residual, |r| <= 2^-17 |q| for 2 terms,
+// 2^-25 |q| for 3), the bf16 keys are exact, every term x key product is exact in fp32 and DPAS accumulates in fp32
+// (smallest term first). Precision-preserving (no downcast of an operand), but NOT bitwise vs score2 (different
+// accumulation order) -> selection may differ only where scores are near-equal. Work item = TPI tokens x up to
+// NBW 16-group blocks: A = q terms [TPI tokens x 4 heads rows][16 d] (built once per work item), B = 16 key rows as
+// VNNI from one u32 x 8 gather per 16 d (lane = group row: SOA = VNNI, dpas-operand-patterns pattern 3),
+// acc [(token, head)][16 groups] -> relu + head sum (same order as score2) -> scale.
+namespace {
+using q4x_bf16 = sycl::ext::oneapi::bfloat16;
+namespace q4x_xe = sycl::ext::intel::experimental::esimd;
+template <int N>
+ESIMD_INLINE simd<uint16_t, N> q4x_rne_bf16(simd<float, N> v) {
+    simd<uint32_t, N> u = v.template bit_cast_view<uint32_t>();
+    simd<uint32_t, N> r = (u + 0x7FFFu + ((u >> 16) & 1u)) >> 16;
+    return convert<uint16_t>(r);
+}
+template <int N>
+ESIMD_INLINE simd<float, N> q4x_bf16_f32(simd<uint16_t, N> h) {
+    simd<uint32_t, N> u = convert<uint32_t>(h);
+    u = u << 16;
+    return u.template bit_cast_view<float>();
+}
+template <int TERMS, int TPI, int CB>
+int q4x_idx_score_dpas(const float* q, const uint16_t* idx_pool, const int32_t* block_table, int fa_rank,
+                       int n_blocks, int page_size, int pos_start, int m, float* scores, int ld_s, int n_vis_max) {
+    constexpr int G = 16, NBW = 8, WG = 16, RC = 4 * TPI, NC = Q4X_IDX_D / 16;
+    const int n_ti = (m + TPI - 1) / TPI;
+    const int n_ti_pad = (n_ti + WG - 1) / WG * WG;
+    const int n_blk = (n_vis_max + G - 1) / G;
+    const int n_br = (n_blk + NBW - 1) / NBW;
+    const float sc = 1.0f / sycl::sqrt((float)Q4X_IDX_D);
+    get_queue().submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>((size_t)n_br * n_ti_pad, WG), [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+            const int gid = (int)it.get_global_id(0);
+            const int ti = gid % n_ti_pad, br = gid / n_ti_pad;
+            if (ti >= n_ti) return;
+            const int t0 = ti * TPI;
+            int nv[TPI];
+            int nvmax = 0;
+#pragma unroll
+            for (int j = 0; j < TPI; ++j) {
+                nv[j] = (t0 + j < m) ? (pos_start + t0 + j + 1) / Q4X_KPOOL : 0;
+                nvmax = nv[j] > nvmax ? nv[j] : nvmax;
+            }
+            const int b_beg = br * NBW;
+            if (b_beg * G >= nvmax) return;
+            const int b_end_all = (nvmax + G - 1) / G;
+            const int b_end = b_end_all < b_beg + NBW ? b_end_all : b_beg + NBW;
+            // A operand: [term][chunk][row = j * 4 + head][16 d] bf16 bits
+            simd<uint16_t, TERMS * NC * RC * 16> A;
+#pragma unroll
+            for (int j = 0; j < TPI; ++j) {
+                const int tj = (t0 + j < m) ? t0 + j : m - 1;
+#pragma unroll
+                for (int hh = 0; hh < Q4X_IDX_H; ++hh) {   // per head (128 fp32): small live set while A fills up
+                    simd<float, Q4X_IDX_D> x = q4x_load_f32<Q4X_IDX_D>(q + ((size_t)tj * Q4X_IDX_H + hh) * Q4X_IDX_D);
+#pragma unroll
+                    for (int tm = 0; tm < TERMS; ++tm) {
+                        simd<uint16_t, Q4X_IDX_D> hb = q4x_rne_bf16<Q4X_IDX_D>(x);
+                        if (tm + 1 < TERMS) x = x - q4x_bf16_f32<Q4X_IDX_D>(hb);   // exact residual
+#pragma unroll
+                        for (int c = 0; c < NC; ++c)
+                            A.template select<16, 1>(((tm * NC + c) * RC + j * 4 + hh) * 16) = hb.template select<16, 1>(c * 16);
+                    }
+                }
+            }
+            const uint32_t* pool32 = (const uint32_t*)idx_pool;
+#pragma unroll 1
+            for (int b = b_beg; b < b_end; ++b) {
+                const int g0 = b * G;
+                const int ngv = (nvmax - g0) < G ? (nvmax - g0) : G;
+                simd<int32_t, G> gi(0, 1);
+                simd<int32_t, G> g = g0 + gi;
+                g.merge(simd<int32_t, G>(g0 + ngv - 1), gi >= ngv);
+                simd<int32_t, G> pos = g * Q4X_KPOOL + 3;
+                simd<int32_t, G> page = pos / page_size;
+                simd<int32_t, G> slot = pos - page * page_size;
+                simd<int32_t, G> bt = gather<int32_t, G>(block_table, simd<uint32_t, G>(page) * (uint32_t)sizeof(int32_t));
+                simd<uint32_t, G> row = simd<uint32_t, G>((uint32_t)fa_rank * (uint32_t)n_blocks + simd<uint32_t, G>(bt)) * (uint32_t)page_size + simd<uint32_t, G>(slot);
+                simd<uint32_t, G> off = row * (uint32_t)(Q4X_IDX_ROW * 2) + (uint32_t)(Q4X_IDX_D * 2);
+                simd<float, RC * 16> acc = 0.0f;
+                // keys in CB-chunk batches (CB gathers in flight, then their dpas): bounds the B registers (no spill)
+#pragma unroll
+                for (int c0 = 0; c0 < NC; c0 += CB) {
+                    simd<uint32_t, 128 * CB> bk;
+#pragma unroll
+                    for (int c = 0; c < CB; ++c)
+                        bk.template select<128, 1>(c * 128) = q4x_xe::lsc_gather<uint32_t, 8, q4x_xe::lsc_data_size::u32,
+                            q4x_xe::cache_hint::cached, q4x_xe::cache_hint::cached, 16, uint32_t>(pool32, off + (uint32_t)((c0 + c) * 32));
+#pragma unroll
+                    for (int c = 0; c < CB; ++c) {
+                        simd<uint32_t, 128> bc = bk.template select<128, 1>(c * 128);
+                        simd<q4x_bf16, 256> bb = bc.template bit_cast_view<q4x_bf16>();
+#pragma unroll
+                        for (int tm = TERMS - 1; tm >= 0; --tm) {
+                            simd<uint16_t, RC * 16> a = A.template select<RC * 16, 1>((tm * NC + c0 + c) * RC * 16);
+                            simd<q4x_bf16, RC * 16> aa = a.template bit_cast_view<q4x_bf16>();
+                            acc = xmx::dpas<8, RC, float, float, q4x_bf16, q4x_bf16>(acc, bb, aa);
+                        }
+                    }
+                }
+#pragma unroll
+                for (int j = 0; j < TPI; ++j) {
+                    if (g0 >= nv[j]) continue;
+                    simd<float, G> s = 0.0f;
+#pragma unroll
+                    for (int hh = 0; hh < Q4X_IDX_H; ++hh) {
+                        simd<float, G> d = acc.template select<G, 1>((j * 4 + hh) * 16);
+                        simd<float, G> r = 0.0f;
+                        r.merge(d, d > 0.0f);
+                        s += r;
+                    }
+                    simd<float, G> out = s * sc;
+                    const int n = (nv[j] - g0) < G ? (nv[j] - g0) : G;
+                    float* dst = scores + (size_t)(t0 + j) * ld_s + g0;
+                    if (n == G && (((uintptr_t)dst) & 15) == 0) {
+                        block_store<float, G>(dst, out);
+                    } else {
+                        for (int i = 0; i < n; ++i) dst[i] = out[i];
+                    }
+                }
+            }
+        });
+    });
+    return 0;
+}
+} // namespace
+
+// variant = 10 * TERMS + TPI: 22 (default), 21, 31, 32.
+extern "C" LAIATH_API
+int laiath_qwen4exp_idx_score4_m(
+    const float* q, const uint16_t* idx_pool, const int32_t* block_table,
+    int fa_rank, int n_blocks, int page_size, int pos_start, int m,
+    float* scores, int ld_s, int variant)
+{
+    if (!q4x_pool_ok(n_blocks, page_size, pos_start, m)) return -4;
+    if (m == 0) return 0;
+    const int n_vis_max = (pos_start + m) / Q4X_KPOOL;
+    if (ld_s < n_vis_max || ld_s <= 0) return -4;
+    if (n_vis_max == 0) return 0;
+    try {
+        switch (variant) {
+        case 22: return q4x_idx_score_dpas<2, 2, 4>(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s, n_vis_max);
+        case 21: return q4x_idx_score_dpas<2, 1, 8>(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s, n_vis_max);
+        case 32: return q4x_idx_score_dpas<3, 2, 1>(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s, n_vis_max);
+        case 31: return q4x_idx_score_dpas<3, 1, 4>(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s, n_vis_max);
+        default: return -4;
+        }
+    } Q4X_CATCH("qwen4exp idx score4")
 }
 
 // ---------------------------------------------------------------------------

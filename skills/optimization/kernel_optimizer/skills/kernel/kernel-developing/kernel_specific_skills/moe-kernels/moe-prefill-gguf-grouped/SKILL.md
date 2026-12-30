@@ -69,16 +69,31 @@ Evidence grade: **O** (one model, one card, 2026-12) unless marked. Source: LAIA
    for IQ4_XS.
 4. **Deterministic combine with tickets** (WGs are not dispatched in id order on B70):
    `../../../kernel_basic_skills/deterministic-reduction-and-bit-identity/` §2.
+   **Superseded as a default (LAIATH #360):** the fused down + combine whose work-groups spin on
+   their predecessors' arrival counters hung the B70 (GuC job timeout, device wedged) in ~80% of
+   32K runs with MTP after a long prefill; with it off, 200/200 runs passed. No out-of-bounds write
+   was found; the spin assumes every earlier-ticket WG keeps running, which an outside stall (for
+   example a page fault served by the driver) breaks. It ships off (`LAIATH_MOE_DN_V2=0`); keep the
+   separate combine, or a last-arriver ticket without waits (and see
+   [`references/long-prompt-round-2.md`](references/long-prompt-round-2.md) §3: at prefill m that
+   was slower too).
 5. **Bound check before tuning**: Q4_K gate+up weights are 302 MB per layer = 514 µs at
    587 GB/s; XMX 85.5 GFLOP / 156 TF measured peak = 548 µs. The two bounds coincide, so the
    kernel must overlap the weight stream with compute; 1022 µs ≈ 50–54% either way.
 6. Headers included by several TUs: anonymous namespace (internal linkage) or ODR link errors.
 7. Clock: PL2 gives 2400–2800 MHz (mostly 2500) under this bench; 200 reps 1135 vs 10 reps
    1052 µs. Record the clock with every A/B (`HW/bmg-b70`).
+8. **Guard tail writes or pad the buffer.** A pass that rounds work up to a tile must not write
+   the slots of rows >= m into an exact-size scratch: routing v2's rank pass did, and crashed the
+   GPU only at the 48 m values (<= 4096) where the scratch is a whole number of 64 KiB pages
+   ([`references/long-prompt-round-2.md`](references/long-prompt-round-2.md) §4). Test with
+   exact-size buffers plus a tail sentinel.
 
 ## Read next
 
 - [`references/q4k-gateup-86pct.md`](references/q4k-gateup-86pct.md) — Q4_K gate_up 52% → **86%** of roofline at m = 16384 (persistent + BT + C7, layout unchanged, bitwise); code of 3 versions in `assets/q4k_gateup_versions/`.
+
+- [`references/long-prompt-round-2.md`](references/long-prompt-round-2.md) — 31K prompt in 4K chunks: g_b7 gate_up in the engine (-5.4% per layer call, accuracy equal), down latency hiding (DN_P, -11% per down, bitwise), last-arriver down + combine at prefill (slower), and the rank-pass tail-write crash.
 
 - [`references/design.md`](references/design.md) — thread mapping and dataflow of each kernel.
 - [`references/attempt-log.md`](references/attempt-log.md) — ablations, scaling, every variant

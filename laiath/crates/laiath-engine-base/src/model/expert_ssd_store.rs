@@ -327,10 +327,56 @@ pub(crate) fn resolved_offload() -> &'static OffloadDecision {
     RESOLVED.get_or_init(legacy_env_decision)
 }
 
+/// Last published copy of each request-end counter line of the streaming tiered pool, by stream key
+/// (`tiers`, `paging`, `hot`, `cpu`, `bubble`). The metrics scrape reads only this store, never the pool.
+static STREAM_LINES: std::sync::Mutex<std::collections::BTreeMap<&'static str, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Store `line`, the exact string printed to stderr, as the latest one for `key`.
+pub(crate) fn publish_stream_line(key: &'static str, line: &str) {
+    STREAM_LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(key, line.to_string());
+}
+
+/// The `k=v` tokens of a counter line as a JSON object; other tokens (bracket tag, line name) are ignored.
+/// All digits -> u64, a decimal -> f64, a comma list of all-digit items -> array of u64, anything else -> string.
+pub(crate) fn parse_kv_line(line: &str) -> serde_json::Value {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let value = |s: &str| -> serde_json::Value {
+        if digits(s) {
+            if let Ok(n) = s.parse::<u64>() {
+                return n.into();
+            }
+        }
+        let unsigned = s.strip_prefix('-').unwrap_or(s);
+        if unsigned.split_once('.').is_some_and(|(a, b)| digits(a) && digits(b)) {
+            if let Ok(f) = s.parse::<f64>() {
+                return f.into();
+            }
+        }
+        if s.contains(',') {
+            if let Ok(items) = s.split(',').map(str::parse::<u64>).collect::<Result<Vec<_>, _>>() {
+                if s.split(',').all(digits) {
+                    return items.into();
+                }
+            }
+        }
+        s.into()
+    };
+    let map: serde_json::Map<String, serde_json::Value> = line
+        .split_whitespace()
+        .filter_map(|tok| tok.split_once('='))
+        .map(|(k, v)| (k.to_string(), value(v)))
+        .collect();
+    map.into()
+}
+
 /// `moe_offload` metrics object for the installed decision (engine-side; see
-/// `moe_offload_policy::offload_metrics_json`).
+/// `moe_offload_policy::offload_metrics_json`), plus the published counter lines under `stream`.
 pub fn resolved_offload_metrics_json() -> serde_json::Value {
     let mut v = super::moe_offload_policy::offload_metrics_json(resolved_offload());
+    for (key, line) in STREAM_LINES.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        v["stream"][*key] = parse_kv_line(line);
+    }
     if table_active() {
         // 10-16 WP-S: table-mode substitution counters (folded in at `table_maintain`).
         v["smoe_subs"] = TABLE_SMOE_SUBS.load(std::sync::atomic::Ordering::Relaxed).into();
@@ -1854,6 +1900,9 @@ thread_local! {
     static PREFILL_READ_BYTES_TL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 pub fn disk_bytes_read() -> u64 { DISK_BYTES_READ.load(Ordering::Relaxed) }
+/// Process-wide bytes of whole-layer prefill reads (they run on the prefetch worker thread).
+#[cfg_attr(not(all(test, feature = "sycl")), allow(dead_code))]
+pub(crate) fn prefill_read_bytes() -> u64 { PREFILL_READ_BYTES.load(Ordering::Relaxed) }
 pub fn disk_read_count() -> u64 { DISK_READ_COUNT.load(Ordering::Relaxed) }
 pub fn disk_read_reset() {
     DISK_BYTES_READ.store(0, Ordering::Relaxed);
@@ -3093,6 +3142,30 @@ mod cov_tests {
 #[cfg(test)]
 mod cov_tests_w2 {
     use super::*;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="moe-ssd-offload", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn stream_metrics_parse_kv_line() {
+        let tiers = parse_kv_line("[moe_tiers] stats vram_hits=12 host_hits=3 ssd_reads=4 accounting_ok=1 drains=0");
+        assert_eq!(
+            tiers,
+            serde_json::json!({"vram_hits": 12, "host_hits": 3, "ssd_reads": 4, "accounting_ok": 1, "drains": 0})
+        );
+        let cpu = parse_kv_line("[moe_cpu] stats windows=7 cpu_us_med=none maint_ratio=1.25 rows_hist=1:5,3:2 staged_to_cpu=0");
+        assert_eq!(cpu["windows"].as_u64(), Some(7));
+        assert_eq!(cpu["cpu_us_med"].as_str(), Some("none"));
+        assert_eq!(cpu["maint_ratio"].as_f64(), Some(1.25));
+        assert_eq!(cpu["rows_hist"].as_str(), Some("1:5,3:2"));
+        let paging = parse_kv_line("[moe_tiers] paging fwds=2 fwd_hist=0,1,1,0,0,0,0,0 layer_host=3,0 layer_ssd=4,5");
+        assert_eq!(paging["fwds"].as_u64(), Some(2));
+        assert_eq!(paging["fwd_hist"], serde_json::json!([0, 1, 1, 0, 0, 0, 0, 0]));
+        assert_eq!(paging["layer_ssd"], serde_json::json!([4, 5]));
+        assert!(paging.get("paging").is_none() && paging.as_object().unwrap().len() == 4);
+    }
 
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",

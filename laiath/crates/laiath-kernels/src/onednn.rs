@@ -468,6 +468,13 @@ unsafe extern "C" {
         input_bf16: *const u16, dst_f32: *mut f32, row_scale: *const f32,
         m: i32, n: i32, k: i32,
     ) -> i32;
+    /// q4m-dec-H4 (LAIATH_H_MOE_DEFER): `laiath_onednn_prefill_dense_q8_0_rowscale_acc` without the sum post-op
+    /// (`dst = row_scale * GEMM`); the sum form on dst = C equals fl(C + this) bit for bit. -5 as the acc form.
+    pub fn laiath_onednn_prefill_dense_q8_0_rowscale_set(
+        scales_fp16: *const u16, values_i8: *const i8,
+        input_bf16: *const u16, dst_f32: *mut f32, row_scale: *const f32,
+        m: i32, n: i32, k: i32,
+    ) -> i32;
     /// qwen4moe prefill: two Q8_0 SOA projections (same N x K) of one bf16 input as one batched oneDNN matmul;
     /// out1 - out0 (f32 elements) is the dst batch stride, >= m * n. Bit-identical to two
     /// laiath_onednn_prefill_dense_q8_0 calls (grain 0). -5: not applicable (caller keeps the single calls).

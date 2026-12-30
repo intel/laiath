@@ -48,6 +48,22 @@ use super::super::weights::{Gemma4RouterWeights, LayerWeights, ModelWeights};
 use super::super::forward::ScratchBuffers;
 use super::super::expert_ssd_store;
 
+/// Which dispatch arm of the MoE branch a call takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MoeRoute { Pair, Grouped, Bucket, Refuse }
+
+/// Inside a `G4BatchScope` every row count takes the grouped arm, which needs
+/// resident experts. Outside it, one row is the decode pair path and more rows
+/// are the bucket path.
+fn g4_batch_moe_route(seq_len: usize, in_scope: bool, is_resident: bool) -> MoeRoute {
+    match in_scope {
+        true if crate::model::utils::g4_batch_moe_served(is_resident) => MoeRoute::Grouped,
+        true => MoeRoute::Refuse,
+        false if seq_len == 1 => MoeRoute::Pair,
+        false => MoeRoute::Bucket,
+    }
+}
+
 /// Run Gemma 4's MoE branch for `seq_len` tokens.
 ///
 /// On entry: `buf.scratch2` holds the post-`pre_ffw_norm_2` hidden state
@@ -119,6 +135,13 @@ pub(crate) fn moe_forward_gemma4(
             "Gemma4 MoE: layer {layer_idx} has no resident gate_up_exps_q4k_soa \
              and LAIATH_MOE_SSD_ENABLE is not set — cannot serve this layer \
              (run convert_layers_to_soa, or enable SSD offload)"
+        ));
+    }
+    let route = g4_batch_moe_route(seq_len, crate::model::utils::in_g4_batch_scope(), is_resident);
+    if route == MoeRoute::Refuse {
+        return Err(anyhow::anyhow!(
+            "Gemma4 MoE: layer {layer_idx} experts are not resident; the batched \
+             verify / draft path does not serve the SSD slot pool"
         ));
     }
     // Raw plane pointers sourced from the SSD slot pool, fetched ONCE
@@ -212,14 +235,17 @@ pub(crate) fn moe_forward_gemma4(
     buf.ensure_gemma4_moe_scratch(gpu, total_hits)?;
 
     // Zero-init moe_accum once for the whole sequence — `laiath_scatter_add_*`
-    // does atomic += per (dst_row, col), so accum must start at 0.
-    let rc = unsafe {
-        laiath_kernels::elementwise::laiath_zero(
-            buf.moe_accum.as_mut_ptr(),
-            (seq_len * hidden) as i32,
-        )
-    };
-    if rc != 0 { return Err(anyhow::anyhow!("Gemma4 MoE accum zero failed (rc={rc})")); }
+    // does atomic += per (dst_row, col), so accum must start at 0. The grouped
+    // arm writes moe_accum with a weighted sum that overwrites it.
+    if route != MoeRoute::Grouped {
+        let rc = unsafe {
+            laiath_kernels::elementwise::laiath_zero(
+                buf.moe_accum.as_mut_ptr(),
+                (seq_len * hidden) as i32,
+            )
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 MoE accum zero failed (rc={rc})")); }
+    }
 
     // -------------------------------------------------------------------
     // 1+2. Router preprocessing for ALL tokens at once. The RMSNorm,
@@ -333,6 +359,120 @@ pub(crate) fn moe_forward_gemma4(
     if trace_on { eprintln!("[g4-moe] stage1 routing submitted"); }
 
     // -------------------------------------------------------------------
+    // GROUPED ARM (batched verify / draft). T = seq_len rows: copy the rows
+    // to bf16 once, bucket on device, one grouped launch for gate+up+GeGLU,
+    // one for down, one weighted sum. No host read, no queue sync; the grid
+    // is sized from T, top_k and n_experts only.
+    // -------------------------------------------------------------------
+    if route == MoeRoute::Grouped {
+        if buf.moe_g_inv_perm.len() < total_hits || buf.moe_g_inv_weight.len() < total_hits {
+            return Err(anyhow::anyhow!(
+                "Gemma4 grouped MoE: inv_perm/inv_weight hold {}/{} entries, need {total_hits}",
+                buf.moe_g_inv_perm.len(), buf.moe_g_inv_weight.len()));
+        }
+        buf.ensure_gemma4_moe_grouped_bufs(gpu, seq_len, hidden, n_experts as usize)?;
+        buf.ensure_gemma4_moe_fastpath_bufs(gpu, total_hits, intermediate, hidden)?;
+        let (Some(in_bf16), Some(row_ids), Some(active), Some(active_count),
+             Some(flat_tok), Some(flat_wgt), Some(eidx), Some(gate_up), Some(down_out)) = (
+            buf.gemma4_moe_grp_in_bf16.as_ref(),
+            buf.gemma4_moe_grp_row_ids.as_ref(),
+            buf.gemma4_moe_active_experts.as_ref(),
+            buf.gemma4_moe_active_count.as_ref(),
+            buf.gemma4_moe_flat_tokidx.as_ref(),
+            buf.gemma4_moe_flat_wgt.as_ref(),
+            buf.gemma4_moe_eidx_per_row.as_ref(),
+            buf.gemma4_moe_act_buf.as_ref(),
+            buf.gemma4_moe_down_out.as_ref(),
+        ) else {
+            return Err(anyhow::anyhow!("Gemma4 grouped MoE: scratch buffer missing after ensure"));
+        };
+        let (t, h) = (seq_len as i32, hidden as i32);
+
+        let rc = unsafe {
+            laiath_kernels::dequant_q4_0::laiath_gather_rows_f32_to_bf16(
+                buf.scratch2.as_ptr(), row_ids.as_ptr(), in_bf16.as_mut_ptr(), t, h,
+            )
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 grouped MoE gather rc={rc}")); }
+
+        let rc = unsafe {
+            elementwise::laiath_moe_bucket_topk_active(
+                buf.moe_g_topk_idx.as_ptr(),
+                buf.moe_g_topk_wgt.as_ptr(),
+                flat_tok.as_mut_ptr(),
+                flat_wgt.as_mut_ptr(),
+                buf.moe_g_inv_perm.as_mut_ptr(),
+                buf.moe_g_inv_weight.as_mut_ptr(),
+                buf.moe_g_expert_offset.as_mut_ptr(),
+                buf.moe_g_expert_counts.as_mut_ptr(),
+                eidx.as_mut_ptr(),
+                active.as_mut_ptr(),
+                active_count.as_mut_ptr(),
+                t, top_k, n_experts,
+            )
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 grouped MoE bucketing rc={rc}")); }
+
+        let rc = unsafe {
+            laiath_kernels::dequant_q4_0::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+                fused.d(), fused.dmin(), fused.scales(), fused.qs(),
+                in_bf16.as_ptr(),
+                flat_tok.as_ptr(),
+                buf.moe_g_expert_offset.as_ptr(),
+                buf.moe_g_expert_counts.as_ptr(),
+                active.as_ptr(),
+                active_count.as_ptr(),
+                gate_up.as_mut_ptr(),
+                t, top_k, n_experts, h, rows_half,
+            )
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 grouped MoE gate+up+geglu rc={rc}")); }
+
+        let rc = match down_soa {
+            DownSoa::Q5_1(q5_1) => unsafe {
+                laiath_kernels::dequant_q4_0::laiath_esimd_moe_grouped_down_q5_1_soa(
+                    q5_1.d(), q5_1.m(), q5_1.qh(), q5_1.qs(),
+                    gate_up.as_ptr(),
+                    buf.moe_g_expert_offset.as_ptr(),
+                    buf.moe_g_expert_counts.as_ptr(),
+                    active.as_ptr(),
+                    active_count.as_ptr(),
+                    down_out.as_mut_ptr(),
+                    t, top_k, n_experts, h, rows_half,
+                )
+            },
+            DownSoa::Q8_0(q8_0) => unsafe {
+                laiath_kernels::dequant_q4_0::laiath_esimd_moe_grouped_down_q8_0_soa(
+                    q8_0.scales.as_ptr(), q8_0.values.as_ptr(),
+                    gate_up.as_ptr(),
+                    buf.moe_g_expert_offset.as_ptr(),
+                    buf.moe_g_expert_counts.as_ptr(),
+                    active.as_ptr(),
+                    active_count.as_ptr(),
+                    down_out.as_mut_ptr(),
+                    t, top_k, n_experts, h, rows_half,
+                )
+            },
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 grouped MoE down rc={rc}")); }
+
+        // moe_accum[t] = sum_j inv_wgt[t*k+j] * down_out[inv_perm[t*k+j]], j ascending.
+        let rc = unsafe {
+            elementwise::laiath_moe_weighted_sum_f32_m_rows(
+                down_out.as_ptr(),
+                buf.moe_g_inv_perm.as_ptr(),
+                buf.moe_g_inv_weight.as_ptr(),
+                std::ptr::null(),
+                buf.moe_accum.as_mut_ptr(),
+                std::ptr::null_mut(),
+                t, top_k, h,
+            )
+        };
+        if rc != 0 { return Err(anyhow::anyhow!("Gemma4 grouped MoE weighted sum rc={rc}")); }
+        return Ok(());
+    }
+
+    // -------------------------------------------------------------------
     // 3b. SSD-offload id remap (issue #1172 Step 4). When this layer is
     //     served from the slot pool (not resident), `buf.moe_g_topk_idx`
     //     currently holds REAL expert ids (the router kernel above folded
@@ -406,7 +546,7 @@ pub(crate) fn moe_forward_gemma4(
     // GGEMV, so this is fused-ESIMD vs chunked-ESIMD (both bf16-in). bf16-IN so
     // not bit-identical to the f32 path by construction — gated on the
     // accept-rate / output A/B (byte-identical on the perf-sweep corpus anyway).
-    if seq_len == 1 {
+    if route == MoeRoute::Pair {
         use laiath_kernels::dequant as dq;
 
         // The fused gate+up+geglu kernel reads input[batch * hidden] for
@@ -1302,6 +1442,36 @@ pub(crate) fn moe_forward_gemma4(
 
     let _ = g4; // silence unused
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn g4_batch_moe_route_table() {
+        use MoeRoute::{Bucket, Grouped, Pair, Refuse};
+        // (seq_len, in_scope, is_resident) -> route
+        let rows: [((usize, bool, bool), MoeRoute); 8] = [
+            ((1, true, true), Grouped),
+            ((1, true, false), Refuse),
+            ((1, false, true), Pair),
+            ((1, false, false), Pair),
+            ((12, true, true), Grouped),
+            ((12, true, false), Refuse),
+            ((12, false, true), Bucket),
+            ((12, false, false), Bucket),
+        ];
+        for ((seq_len, in_scope, is_resident), want) in rows {
+            assert_eq!(g4_batch_moe_route(seq_len, in_scope, is_resident), want,
+                "seq_len={seq_len} in_scope={in_scope} is_resident={is_resident}");
+        }
+    }
 }
 
 #[allow(unused_imports)]

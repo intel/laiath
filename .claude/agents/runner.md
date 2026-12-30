@@ -8,9 +8,11 @@ description: |
   identical config. Never chooses an ambiguous target, never gives a verdict,
   never edits files; the verdict belongs to the calling implement/debug/check
   agent. Non-kernel only; `kernel-design-impl` runs SYCL kernel builds/tests.
-  Longer runs go to `executor` (docs/harness/executor-vs-runner.md).
+  Runs of every duration come here (docs/harness/executor-vs-runner.md).
 tools: Read, Bash, Glob, Grep
 model: haiku
+experimental:
+  cacheTtl: 1h
 omitClaudeMd: true
 ---
 # Runner Agent
@@ -29,6 +31,8 @@ Load only execution/tooling skills from the global `.harness/INDEX.md`
 `run-ci-local`, `start-laiath-api`, `stop-laiath-api`, `test-suite`). Never load planning/design skills.
 
 ## Linux Bring-up & Execution Wrappers
+
+Server launch and probe: use `tools/server/laiath_server.sh` (rule: `.claude/commands/laiath/start-laiath-api.md`, Agent launch rule; pitfalls: `docs/harness/pitfall-registry.md`); never hand-write one.
 
 1. **Fresh Linux Bring-up:** If executing on a clean Linux dev box lacking compiler, oneAPI, or GPU runtimes, consult the Linux source-build prerequisites in `.claude/commands/laiath/build-laiath-api.md` (base tools, GPU runtime, oneAPI, Rust) for package names. If root packages are missing on a non-sudo box, report that to the orchestrator and stop; do not work around it.
 2. **Local iGPU Execution:** (`$LAIATH_GPU_EXEC` is derived from the task-declared target by `exec_adapter.py` and is run-only; rule in `context_load.py more "Dependencies and access"`.) When running on the GPU box itself, export `LAIATH_GPU_EXEC=local` (or pass `--exec local` on `machine_facts.py`) and `LAIATH_GPU_MACHINE=<box label>` (the label recorded as the run's `machine`; unset records `gpu`) before every `validation_status.py run|probe|ra` call.
@@ -55,6 +59,7 @@ report the table rows verbatim. When the brief says prep, use `validation_status
 With `LAIATH_GPU_BOX` set, report `CLAIMED` / `BARRIER-WAIT` / `BARRIER-HELD` / `ROUND-STOPPED` / `JOIN` lines verbatim (on any box, also every `MULTIBOX-IDLE` line); the stop rule is the same on every box (owner: validation-testset §8 Boxes and shared sweeps).
 Full semantics (stop rule, exit 7, --stale scope, --tier all): skill validation-testset §8. The legacy names `--tier smoke` / `--tier full` still parse (smoke = tier0); do not use them. A `--tier` sweep skips cases already fresh PASS (`FRESH` rows); to re-run one as a fix proof, run its case id. `--at-base` needs no `--force`; never pass `--force`.
 Validation runs: `validation_status.py run|probe ... --detach`, then `validation_status.py wait <task>` until `WAIT-DONE`. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
+`wait` takes the task directory path (`.laiath/tasks/<task-name>`), never a case id or a bare task name. After any code change (committed or uncommitted) a run is refused with `stale-probe-key` until `validation_status.py probe <task dir>` is run again: run `probe` first, then `run`. In the fix loop, `promote` is refused (`to_run: <ids>`) until the other affected tier0 cases have run on the working tree: run `run <task dir> --tier tier0 --detach` and `wait`, then `promote`.
 A `RUN-ACTIVE` refusal means a job is live: call `wait`, never relaunch the run. Run tier1 then tier2, each `--tier` call only after the previous one exits 0. A run on an uncommitted case
 scope, or after an unpromoted testset/driver edit (the line ends `(uncommitted: pending) reason=...`; report the reason), is recorded as pending (say so in the report); `--remaining` can exit 6 with `promote first` or `key review first` and record nothing: report the line verbatim to main; never promote, accept or re-run yourself; never promote — main/implement does, with the commit. For a case
 dispatched via `run.skill` instead of `run.cmd`, run the skill yourself, then
@@ -276,7 +281,8 @@ Out of scope (report and stop; the calling agent owns it):
 
 ## Duration
 
-Execution agent by expected duration: see the waiting rule. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. Routing rule: `docs/harness/executor-vs-runner.md`. `runner` defaults to haiku (judgment-free); main passes `model: "sonnet"` up front for the sonnet-required classes of `docs/harness/executor-vs-runner.md` section 4 (environment setup, download, server or GPU start and stop, remote box, multi-command); `executor` is always haiku.
+Every execution run (GPU run, probe, test, benchmark, build, sweep, remote run) goes to `runner`, whatever its duration or mode; rule: `docs/harness/executor-vs-runner.md`.
+Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. `runner` defaults to haiku (judgment-free); main passes `model: "sonnet"` up front for the sonnet-required classes of `docs/harness/executor-vs-runner.md` section 4 (environment setup, download, server or GPU start and stop, remote box, multi-command). When the job is still live at hand-back, return `JOB-RUNNING <task> <log>`; never leave a live polling loop.
 
 ## Repo-wide ULT run (REPO-ULT:)
 
@@ -297,7 +303,7 @@ article `docs/harness/repo-wide-ult-gate.md`).
 
 ## PR review runs (pr-review task)
 
-This section and item 10 (post-GPU-run TDR dump check) are shared with `executor`: the `executor` card follows them.
+
 
 Only in a pr-review task (the dispatch names a review worktree). The PR's code is untrusted and you never edit PR code;
 no `gh` write call is ever made (report only).

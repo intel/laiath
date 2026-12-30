@@ -7,7 +7,7 @@
 
 Active only when LAIATH_HEADLESS_GOAL=1 AND the caller is main (no agent_id).
 Denies main's source reads/edits, cargo builds and GPU-exec calls so they get
-routed to research / runner / executor / implement. Bash is tokenized with shlex (not
+routed to research / runner / implement. Bash is tokenized with shlex (not
 substring-matched) so bookkeeping commands that merely *mention* a source path
 (subtasks.py --evidence "...radix.rs", git add laiath/crates/...) stay allowed.
 Fails open (exit 0, call proceeds) on any exception or shlex error; an internal
@@ -41,7 +41,7 @@ def _msg(rid: str, what: str, nxt: str, detail: str = "", stop: str = _STOP) -> 
 
 DENY_REASON = _msg(
     "main-orchestrates", "main is the orchestrator and does not read, search or run source or build paths itself.",
-    "dispatch `research` (read/explore), `runner` (cargo/GPU runs; `executor` per the executor threshold, see docs/harness/waiting-time-playbook.md) or `implement`/`debug` (edits).",
+    "dispatch `research` (read/explore), `runner` (cargo/GPU runs) or `implement`/`debug` (edits).",
     "allowed here: .laiath/scripts/*, git, task files, agent output files.")
 
 SRC_EXTS = (".rs", ".py", ".sh", ".cpp", ".h", ".hpp", ".sycl", ".toml")
@@ -450,7 +450,7 @@ def record_bash_verdict(cmd: str):
 
 RUN_REASON = _msg(
     "validation-run", "main never runs `validation_status.py run` or `repo-ult` (directly or via a script or `bash -c`).",
-    "dispatch `runner` (or `executor` per the executor threshold, see docs/harness/waiting-time-playbook.md) (for `repo-ult` with a line `REPO-ULT: <task>`; for `run` with the `validation_status.py run` command).",
+    "dispatch `runner` (for `repo-ult` with a line `REPO-ULT: <task>`; for `run` with the `validation_status.py run` command).",
     "other subcommands (lint, impact, promote, summary) are allowed.")
 
 
@@ -604,7 +604,7 @@ def _specific_deny(reason, name, ti):
     if name == "Bash":
         cmd = " ".join((ti.get("command") or "").split())
         q = "Bash `%s`" % (cmd[:140] + (" ..." if len(cmd) > 140 else ""))
-        agent = "runner` (a build/GPU run; `executor` per the executor threshold, see docs/harness/waiting-time-playbook.md) or `research` (reading/searching source)"
+        agent = "runner` (a build/GPU run) or `research` (reading/searching source)"
     elif name in ("Read", "Grep", "Glob"):
         q = "%s of `%s`" % (name, (ti.get("file_path") or ti.get("path") or "")[:200])
         agent = "research` (it reads and searches source for you)"

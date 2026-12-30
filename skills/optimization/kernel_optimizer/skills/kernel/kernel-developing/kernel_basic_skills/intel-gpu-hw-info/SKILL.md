@@ -404,3 +404,8 @@ work-groups per XE core.
 ## External references
 
 Moved to references/external-references.md: the oneAPI optimization guide and ESIMD spec links, and the path legend.
+
+> Path legend: `an internal-only file...` is the repository-root `embargo/` mirror of internal-only
+> kernel_optimizer files: `embargo/` in the standalone repo, `embargo/skills/optimization/kernel_optimizer/`
+> from the LAIATH repository root (workflow agents: the EMBARGO_DIR input). `<ko>/...` is the
+> kernel_optimizer root. An open-source tree has no `embargo/`; such paths are then absent by design.

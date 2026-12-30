@@ -6,8 +6,9 @@
 #
 # Sourced by the runner scripts under tools/ (Benchmarks repo runners).
 # Distilled from the canonical runbooks /laiath:start-laiath-api and /laiath:stop-laiath-api. Windows /
-# git-bash, or Linux (binary `laiath-api`, RPATH=$ORIGIN so it ships its own
-# .so runtime; oneAPI env is expected to already be provided by the caller
+# git-bash, or Linux (binary `laiath-api`; rpath `$ORIGIN` for binaries built after
+# the rpath change, and the launch below still puts target/release on the library
+# path for older binaries; oneAPI env is expected to already be provided by the caller
 # via setvars.sh on Linux — this lib does not reproduce the Windows oneAPI
 # PATH block there).
 #
@@ -352,7 +353,7 @@ laiath_start() {
             fi
             # Linux: stop waiting as soon as the engine process is gone (bad library path, crash on load),
             # instead of idling to the full timeout.
-            if [ "$i" -ge 10 ] && ! _laiath_is_windows && ! pgrep -f "release/${_LAIATH_BIN} " >/dev/null 2>&1; then
+            if [ "$i" -ge 10 ] && ! _laiath_is_windows && ! pgrep -f "^$LAIATH_WS/target/release/${_LAIATH_BIN} " >/dev/null 2>&1; then
                 echo "[laiath] ERROR: engine process exited during startup" >&2; break
             fi
             sleep 1
@@ -394,7 +395,7 @@ laiath_stop() {
         if _laiath_is_windows; then
             tasklist 2>/dev/null | grep -qi "laiath-api.exe" || { echo "[laiath] stopped after ${i}s"; return 0; }
         else
-            pgrep -f laiath-api >/dev/null 2>&1 || { echo "[laiath] stopped after ${i}s"; return 0; }
+            pgrep -x laiath-api >/dev/null 2>&1 || { echo "[laiath] stopped after ${i}s"; return 0; }
         fi
         sleep 1
     done
@@ -402,6 +403,80 @@ laiath_stop() {
     if _laiath_is_windows; then
         taskkill //IM laiath-api.exe //F >/dev/null 2>&1 || true
     else
-        pkill -f laiath-api >/dev/null 2>&1 || true
+        pkill -x laiath-api >/dev/null 2>&1 || true
     fi
+}
+
+# _laiath_py -- print the interpreter words used for JSON work (BENCH_PY, python, python3).
+_laiath_py() {
+    local py="${BENCH_PY:-}"
+    [ -n "$py" ] || py="$(command -v python || command -v python3)" || return 1
+    printf '%s' "$py"
+}
+
+# laiath_probe_once -- exactly one chat request against the running server, with the
+# served id read from /v1/models (never `default`).
+#   exit 0  ok (200)               exit 3  /v1/models unreadable or empty
+#   exit 4  first non-200 on the chat request (status and body printed, no retry)
+laiath_probe_once() {
+    local id py payload out status body
+    _laiath_tls_check || return 1
+    py="$(_laiath_py)" || { echo "[laiath] PROBE-FAIL no python interpreter" >&2; return 3; }
+    id="$(_laiath_served_model_id 2>/dev/null)" || id=""
+    if [ -z "$id" ]; then
+        echo "[laiath] PROBE-FAIL no served model id from ${LAIATH_SCHEME}://${LAIATH_PROBE_HOST}:${LAIATH_PORT}/v1/models" >&2
+        return 3
+    fi
+    payload="$(printf '%s' "$id" | $py -c 'import sys,json;print(json.dumps({"model":sys.stdin.read(),"messages":[{"role":"user","content":"Say hi."}],"max_tokens":4,"stream":False}))')" || return 3
+    out="$(curl -s ${LAIATH_CURL_TLS_ARGS[@]+"${LAIATH_CURL_TLS_ARGS[@]}"} --max-time "${LAIATH_PROBE_TIMEOUT:-120}" \
+        -w $'\n%{http_code}' -X POST -H 'Content-Type: application/json' -d "$payload" \
+        "${LAIATH_SCHEME}://${LAIATH_PROBE_HOST}:${LAIATH_PORT}/v1/chat/completions" 2>&1)"
+    status="${out##*$'\n'}"
+    body="${out%$'\n'*}"
+    if [ "$status" != "200" ]; then
+        echo "[laiath] PROBE-FAIL status=$status model=$id body=$body" >&2
+        return 4
+    fi
+    export LAIATH_PROBE_MODEL="$id"
+    echo "[laiath] PROBE-OK model=$id"
+}
+
+# laiath_smoke <gguf> -- one foreground start + models + one chat request + stop. Writes the
+# marker <root>/.laiath/tmp/shared/smoke/<sha1(binary path, binary mtime, gguf)>.ok only after a
+# 200 and a clean stop. Refuses to start when a laiath-api of this checkout already runs.
+# The server is killed on any exit of the smoke subshell (trap).
+laiath_smoke() {
+    local gguf="${1:-$LAIATH_GGUF}"
+    [ -n "$gguf" ] || { echo "[laiath] ERROR: smoke needs a gguf path" >&2; return 2; }
+    LAIATH_GGUF="$gguf"
+    laiath_preflight || return 1
+    _laiath_tls_check || return 1
+    local bin="$LAIATH_WS/target/release/$_LAIATH_BIN"
+    if curl -s ${LAIATH_CURL_TLS_ARGS[@]+"${LAIATH_CURL_TLS_ARGS[@]}"} --max-time 2 "${LAIATH_SCHEME}://${LAIATH_PROBE_HOST}:${LAIATH_PORT}/ready" 2>/dev/null | grep -q '"ready":true' \
+       || { ! _laiath_is_windows && pgrep -f "^$bin " >/dev/null 2>&1; }; then
+        echo "[laiath] ERROR: a laiath-api of this checkout is already running; stop it first (laiath_server.sh stop)" >&2
+        return 5
+    fi
+    local root="${LAIATH_ROOT:-$(cd "$LAIATH_WS/.." && pwd)}"
+    local dir="${LAIATH_SMOKE_DIR:-$root/.laiath/tmp/shared/smoke}"
+    local mtime key
+    mtime="$(stat -c %Y "$bin" 2>/dev/null || stat -f %m "$bin" 2>/dev/null || echo 0)"
+    key="$(printf '%s|%s|%s' "$bin" "$mtime" "$gguf" | sha1sum | cut -d' ' -f1)"
+    (
+        trap 'laiath_stop >/dev/null 2>&1' EXIT
+        trap 'exit 143' INT TERM
+        laiath_start || exit 1
+        laiath_probe_once || exit $?
+        id="$LAIATH_PROBE_MODEL"
+        laiath_stop || exit 6
+        trap - EXIT
+        if ! _laiath_is_windows && pgrep -f "^$bin " >/dev/null 2>&1; then
+            echo "[laiath] ERROR: server still running after stop; no marker written" >&2
+            laiath_stop >/dev/null 2>&1
+            exit 6
+        fi
+        mkdir -p "$dir" || exit 1
+        printf 'SMOKE-OK model=%s ts=%s\n' "$id" "$(date +%s)" > "$dir/$key.ok"
+        echo "SMOKE-OK model=$id"
+    )
 }

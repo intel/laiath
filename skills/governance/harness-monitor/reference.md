@@ -150,7 +150,6 @@ and steps Main drives itself (a MAIN smoke / `--remaining` Bash) have no span, s
 
 Every `runner` agent of the run is listed with the time it started, on whose behalf it ran (`for`), what it ran, its
 status and the stage(s) it was credited to. The list never changes the flow graph or any attribution.
-Known gap: an `executor` spawn is not credited by the monitor's runner attribution.
 
 - `for` (precision first, never a guess): the newest finished non-runner agent that started its report before the runner
   and whose closing report really asks for a runner is the only candidate. A request line is a line-start

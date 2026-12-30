@@ -79,7 +79,7 @@ proc_snapshot.py probe (--tree PID | --case-tag TAG) [--image NAME] --at LOC [--
 
 ## Routing & Driver deadline
 
-- **Routing:** `.claude/hooks/inject-subagent-context.py` appends `## Live capture route (S-595)` (`Triggers:`, steps, `Capture evidence:`) to `debug` dispatches/resumes matching hang/timeout/suspect/device-lost/crash/reach triggers (`.claude/agents/debug.md` "Live capture triggers"). `runner`/`executor` copies `CAPTURE`, `STUCK`, `CAP`, and `SUSPECT` lines and runs `proc_snapshot.py` only verbatim from a debug experiment; unhandled routed cases raise `live-capture-miss` in the monitor.
+- **Routing:** `.claude/hooks/inject-subagent-context.py` appends `## Live capture route (S-595)` (`Triggers:`, steps, `Capture evidence:`) to `debug` dispatches/resumes matching hang/timeout/suspect/device-lost/crash/reach triggers (`.claude/agents/debug.md` "Live capture triggers"). `runner` copies `CAPTURE`, `STUCK`, `CAP`, and `SUSPECT` lines and runs `proc_snapshot.py` only verbatim from a debug experiment; unhandled routed cases raise `live-capture-miss` in the monitor.
 - **Driver deadline:** Prefer letting the harness case cap bound the run (no driver kill). If a driver truly requires its own deadline kill, print `[case] TIMEOUT <detail>` and run `python skills/debug/live_capture/proc_snapshot.py hang --case-tag "$LAIATH_CASE_TAG" --out "$CAPTURE_DIR"` (with `--budget` below remaining time) BEFORE the kill.
 
 ## Harness liveness

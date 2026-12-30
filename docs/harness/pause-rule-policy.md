@@ -7,7 +7,7 @@ Status: written policy v0.2. No hook enforces it; it is a written policy for mai
 implements it. Thresholds come from one session and have not been calibrated against more runs (see section 8).
 Location: this file is the owner. A telemetry task reads it from `docs/harness/pause-rule-policy.md`; nobody copies it
 into a task folder, and a copy never overrides this file. `.laiath/workflow.md` points here.
-Scope: gap-driven stops only (P1..P6). The no-pause rule for ordinary steps is owned by CLAUDE.md step 19.
+Scope: gap-driven stops only (P1..P6). The no-pause rule for ordinary steps is owned by CLAUDE.md step 19. A user pause or question releases only the closing that answers that typed message; cause analysis of a compliance failure: `docs/harness/failure-attribution.md`.
 Waiting is a state, not a step: a closing line that says you are waiting on, or will wait for, a result names a live agent id or background command id that exists now (check ListAgents or the process list first), whether or not tool calls ran in the turn; with nothing live the line is an announced step, the Stop hook blocks it (S8), and the next action that needs no wait is taken in the same turn.
 
 When a wait-form line cannot be judged because its liveness is unknown (the transcript tail was truncated or the marker was lost, and no background task is listed), the Stop hook does not block it: `_option_pipeline.py` sets `s8_live_unknown` and `stop-gate.py` logs an `announced-step-live-unknown` allow event (S8) instead of an `S8` violation.

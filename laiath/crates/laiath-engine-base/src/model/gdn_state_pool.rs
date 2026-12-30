@@ -975,22 +975,50 @@ impl GdnStatePool {
     /// The byte order is the contract restore (`write_host_into_slot`) reads
     /// back — bit-exact because it's a pure f32 copy, no recompute (§7.2).
     pub fn copy_slot_to_host(&self, slot: GdnSlotId) -> Result<Vec<u8>, anyhow::Error> {
+        let n = self.snapshot_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(n);
+        self.copy_slot_to_host_into(slot, &mut out.spare_capacity_mut()[..n])?;
+        // SAFETY: `copy_slot_to_host_into` returned Ok, so it wrote all `n` bytes.
+        unsafe { out.set_len(n) };
+        Ok(out)
+    }
+
+    /// Same layout as `copy_slot_to_host`, written into a caller buffer (e.g. a
+    /// pinned store buffer) so the spill needs no intermediate `Vec`.
+    /// `dst.len()` must equal `snapshot_bytes()`. `dst` may be uninitialised;
+    /// on `Ok` every byte of it has been written.
+    pub fn copy_slot_to_host_into(
+        &self,
+        slot: GdnSlotId,
+        dst: &mut [std::mem::MaybeUninit<u8>],
+    ) -> Result<(), anyhow::Error> {
+        // Write `src` into `dst[at..at + src.len()]` (bounds-checked by the slice index).
+        fn put(dst: &mut [std::mem::MaybeUninit<u8>], at: usize, src: &[u8]) {
+            for (d, s) in dst[at..at + src.len()].iter_mut().zip(src) {
+                d.write(*s);
+            }
+        }
         debug_assert!(
             (slot.0 as usize) < self.ref_counts.len(),
-            "copy_slot_to_host: slot {} out of range ({})",
+            "copy_slot_to_host_into: slot {} out of range ({})",
             slot.0, self.ref_counts.len()
         );
+        anyhow::ensure!(
+            dst.len() == self.snapshot_bytes(),
+            "copy_slot_to_host_into: dst len {} != snapshot_bytes {}",
+            dst.len(), self.snapshot_bytes()
+        );
+        let out = dst;
         let state_bytes = self.state_elems_per_layer * std::mem::size_of::<f32>();
         let conv_bytes = self.conv_elems_per_layer * std::mem::size_of::<f32>();
         let per_layer = state_bytes + conv_bytes;
         let gdn_total = self.num_gdn_layers * per_layer;
-        let mut out = vec![0u8; self.snapshot_bytes()];
         if self.ple_elems > 0 {
             // PLE slab (f32 LE) then the 2 history u32 (LE), after the per-layer blob.
             let ple_bytes = self.ple_elems * std::mem::size_of::<f32>();
             let rc = unsafe {
                 laiath_kernels::gpu::laiath_gpu_memcpy_d2h(
-                    out[gdn_total..].as_mut_ptr(),
+                    out[gdn_total..].as_mut_ptr() as *mut u8,
                     self.ple_state_ptr(slot) as *const u8,
                     ple_bytes as i64,
                 )
@@ -999,15 +1027,15 @@ impl GdnStatePool {
                 anyhow::bail!("copy_slot_to_host: ple d2h rc={}", rc);
             }
             let h = self.ple_history(slot);
-            out[gdn_total + ple_bytes..gdn_total + ple_bytes + 4].copy_from_slice(&h[0].to_le_bytes());
-            out[gdn_total + ple_bytes + 4..gdn_total + ple_bytes + 8].copy_from_slice(&h[1].to_le_bytes());
+            put(out, gdn_total + ple_bytes, &h[0].to_le_bytes());
+            put(out, gdn_total + ple_bytes + 4, &h[1].to_le_bytes());
         }
         for il in 0..self.num_gdn_layers {
             let base = il * per_layer;
             let src_state = self.gdn_state_ptr(il, slot);
             let rc = if state_bytes == 0 { 0 } else { unsafe {
                 laiath_kernels::gpu::laiath_gpu_memcpy_d2h(
-                    out[base..].as_mut_ptr(),
+                    out[base..].as_mut_ptr() as *mut u8,
                     src_state as *const u8,
                     state_bytes as i64,
                 )
@@ -1018,7 +1046,7 @@ impl GdnStatePool {
             let src_conv = self.gdn_conv_state_ptr(il, slot);
             let rc = unsafe {
                 laiath_kernels::gpu::laiath_gpu_memcpy_d2h(
-                    out[base + state_bytes..].as_mut_ptr(),
+                    out[base + state_bytes..].as_mut_ptr() as *mut u8,
                     src_conv as *const u8,
                     conv_bytes as i64,
                 )
@@ -1027,7 +1055,7 @@ impl GdnStatePool {
                 anyhow::bail!("copy_slot_to_host: conv d2h rc={} layer={}", rc, il);
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Byte length one full snapshot occupies (the exact size

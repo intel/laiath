@@ -19,7 +19,7 @@ DSpark shares the draft network (`dflash_forward`, context ingest, non-causal at
 
 ## 1. Summary
 
-- Greedy-only: the draft proposes a block of tokens in ONE parallel forward (anchor token plus mask slots, non-causal cross-attention over target tap hiddens), the target verifies the block in ONE forward, and the longest prefix where `draft_ids[i] == posterior[i]` is accepted plus one bonus token.
+- The draft proposes a block of tokens in ONE parallel forward (anchor token plus mask slots, non-causal cross-attention over target tap hiddens), the target verifies the block in ONE forward, and the longest prefix where `draft_ids[i] == posterior[i]` is accepted plus one bonus token. A greedy request takes `posterior[i]` by argmax; a sampled request draws it with AR's sampler (`sampled_accept`, `laiath-sampling`). Logprobs and stop strings are served (issue 375; `speculative-request-kind-routing.md`).
 - Target: production GDN-hybrid Qwen (`ModelArch::Qwen35Dense` or `Qwen35Moe`, `config.rs`). Draft: GGUF `dspark.*` with markov + confidence heads. Enabled by `--dspark-draft`. Single session only; bypasses the scheduler (`state.rs`).
 - Differences from DFlash2: draft has markov and confidence heads instead of the grouped causal conv + CandidateSelector; verify width is `chosen_len + 1` (DFlash2 has no `+1`); single engine-global ctx cache pair, so no co-batching.
 - No dedicated Prometheus metrics; the only wire-level signal is `RFeatureTrace.m5_*` (section 8).
@@ -28,9 +28,9 @@ DSpark shares the draft network (`dflash_forward`, context ingest, non-causal at
 
 | Target | Draft artifact | Entry | Concurrency | Sampling | Images |
 |---|---|---|---|---|---|
-| `Qwen35Dense` / `Qwen35Moe` GGUF | `dspark.*` GGUF, or `dspark_config.json` + `dspark.safetensors` (`weights_dflash.rs`) | `run_dspark_speculative_qwen` (`state.rs`) | 1 (`--max-concurrent` clamped, `lib.rs`) | only `temperature <= 0` routes here (`config.rs`) | routed to AR (`config.rs`) |
+| `Qwen35Dense` / `Qwen35Moe` GGUF | `dspark.*` GGUF, or `dspark_config.json` + `dspark.safetensors` (`weights_dflash.rs`) | `run_dspark_speculative_qwen` (`state.rs`) | 1 (`--max-concurrent` clamped, `lib.rs`) | greedy and sampled, with or without logprobs | routed to AR (`dspark_route_eligible`, `config.rs`) |
 
-Refused/not routed to DSpark (falls to AR): grammar requests, the `engine.disable_mtp` per-request flag, images, `temperature > 0` (`config.rs`).
+Refused/not routed to DSpark (falls to AR): grammar requests, the `engine.disable_mtp` per-request flag, images.
 
 ## 3. Mechanism
 
@@ -38,7 +38,7 @@ Refused/not routed to DSpark (falls to AR): grammar requests, the `engine.disabl
 
 (Numbered 3.3 to keep the cross-references from `dflash-speculative-decoding.md`.)
 
-Engine side (`run_dspark_speculative_qwen`, `state.rs`): own `Session` + standalone paged `GpuSessionCache`; F32 `thc_gpu[max_ctx, n_extract*hidden]` allocated BEFORE prefill with `max_ctx = prompt_len + max_new_tokens + width`; chunked cold prefill with `set_extract_layers_gpu(taps, thc_gpu, dst_row_start = pos)` around each chunk so tap hiddens land directly on device; first token = prefill argmax; `DSparkGenerateConfig` built with `stop_token_ids = [eos]`.
+Engine side (`run_dspark_speculative_qwen`, `state.rs`): own `Session` + standalone paged `GpuSessionCache`; F32 `thc_gpu[max_ctx, n_extract*hidden]` allocated BEFORE prefill with `max_ctx = prompt_len + max_new_tokens + width`; chunked cold prefill with `set_extract_layers_gpu(taps, thc_gpu, dst_row_start = pos)` around each chunk so tap hiddens land directly on device; first token = prefill argmax (a sampled request draws it from the prefill row with the same sampler); `DSparkGenerateConfig` built with `stop_token_ids = [eos]`.
 
 Round loop (`dspark.rs`):
 1. Draft context = target hiddens of positions `0..start-1` (`ctx_len = start`); noise row 0 = embedding of `output_ids[start]` gathered on device (`laiath_dequant_gather_row_q4_0/q8_0/q4_k`); rows `1..block_size` = mask embedding written once at setup. If `mask_token_id >= vocab`, a zero row is used.
@@ -49,7 +49,7 @@ Round loop (`dspark.rs`):
 6. Accept/emit as in `dflash-speculative-decoding.md` 3.2; commit with `gpu_cache.commit_gdn_replay(...)` (swap when fully accepted, replay otherwise; falls back to snapshot rollback if the replay is not armed). Rejected tap rows stay in `thc_gpu` but are never read (read bound is `ctx_len`).
 7. After the loop `resync_gdn_bf16_shadow()` once.
 
-Tokens are sent to the client only after the whole round loop returns; EOS tokens are skipped from the count and `finish_reason` is `Stop` iff the last token is EOS (`state.rs`). There is no cancel check inside the loop (`state.rs`).
+Tokens are sent to the client per round through one shared emitter; a sampled or logprobs request's entries go with them. Stop ids are checked at each committed position, a client cancel or stop string ends the loop after the round, and `finish_reason` is `cancelled`, `Stop` or `Length` accordingly (`run_dspark_speculative_qwen`, `state.rs`). The engine then prints one `SPEC-DONE ... path=dspark` line.
 
 ## 4. Eligibility, init refusals and fallbacks
 
@@ -62,7 +62,7 @@ Tokens are sent to the client only after the whole round loop returns; EOS token
 | `LAIATH_DSPARK_VERIFY_K` not an integer, or `> block_size` | `lib.rs`, `config.rs` | init error; 0/unset = `min(5, block_size)` |
 | `--max-concurrent > 1` | `lib.rs` | clamped to 1 with a warning |
 
-Routing: DSpark routes iff loaded, no grammar, no `engine.disable_mtp`, no images, `temperature <= 0` (`config.rs`); otherwise the request runs as plain AR.
+Routing: DSpark routes iff loaded, no grammar, no `engine.disable_mtp`, no images; otherwise the request runs as plain AR. Sampled and logprobs requests are served: the Qwen DSpark call site passes a neutral temperature and logprobs value to `dspark_route_eligible` (`config.rs`), whose temperature and logprobs terms the Inkling2 route still uses.
 
 ## 5. Lifecycle and memory
 
@@ -109,8 +109,8 @@ ABI field: `dspark_draft_path` (`laiath-engine-abi/src/lib.rs`).
 
 ## 9. Limits
 
-- Greedy argmax acceptance only; no rejection sampling. DSpark guards this at routing (`config.rs`).
-- Single session; tokens are delivered only after the round loop ends (no streaming), no mid-loop cancel; temperature, grammar, images fall to AR.
+- Acceptance is exact equality of draft and target token (argmax for greedy, AR's sampler for sampled requests); there is no probability-ratio rejection sampling.
+- Single session; grammar, `engine.disable_mtp` and image requests fall to AR.
 - Multi-slab ctx ingest is not bit-exact versus a single slab (kernel-arm flip below M = 64 mitigated by tail rebalance); acceptance is an accept-rate property only because verification is exact (`dflash.rs (draft)`).
 - Measured throughput / accept-length numbers are NOT recorded here. The perf profile that exercises this path is `workloads/ci-profiles/Q4_K_M-PERF-MINICPM-V47-35B-A3B-DSPARK.json`; its `_comment` numbers have no stated commit or date, so they are not repeated.
 
@@ -123,7 +123,7 @@ Measured speed-up and accept rates are not recorded here (not measured yet).
 - Width: width 8 is `--dspark-block-size 7 --dspark-verify-k 7`; the CLI default block size 3 gives width 4. Also pass `--dspark-draft <draft gguf>` and `--max-concurrent 1`, without `--no-mtp`.
 - Draft GGUF conversion (run once; the converter writes all draft tensors including the markov and confidence heads):
   `PYTHONUTF8=1 python skills/pipeline/scripts/convert_dspark_safetensors_to_gguf.py "<draft dir>/model.safetensors" "<draft dir>/config.json" "<out dir>/MiniCPM5-15B-A2.5B-1113-DSpark-bf16.gguf" MiniCPM5-15B-A2.5B-DSpark`
-- Route rules: `dspark_route_eligible(loaded, needs_grammar, disable_mtp, has_images, temperature, want_logprobs)` is false for grammar/tool requests, `disable_mtp`, images, temperature > 0 and logprobs requests. A logprobs request is served by AR because the verify path has no host logits source; AR returns the full logprobs.
+- Route rules: grammar and tool requests, `disable_mtp` and images go to AR. Sampled (`temperature > 0`) and logprobs requests are served on the DSpark path (issue 375); this has not been run on this model. `dspark_route_eligible` keeps its temperature and logprobs arguments for the Inkling2 route.
 - Streaming: tokens are emitted per round through one shared emitter (reasoning/content split, UTF-8 buffering) rather than after the loop; a client cancel or stop string ends the loop after the round. Stop ids (the shared `is_stop_token` or `is_eos_like` set) are checked at each committed position.
 - Log line: `[dspark] request done: ... width=<w> accept_mean=<f>`, where accept_mean is the mean accepted draft tokens per round, bonus excluded. The perf drivers read it.
 - Verify numerics: the minicpm5 verify path must be m-invariant (each row of an M-row verify equals the M=1 decode arithmetic). Not measured at the time of writing.
@@ -142,7 +142,7 @@ Guards are `cargo test` ULTs only (see `docs/harness/feature-regression-guard-de
 | ID | Invariant | Guard (run from `laiath/`) | Tier | Run |
 |---|---|---|---|---|
 | DS-I1 | init decision table (10 rows): MTP and DFlash2 conflicts, arch (Gemma4/Other refused), `block_size + 1 <= 16`, Qwen35Dense/Moe accepted at `max_concurrent` 1/2/4 | `cargo test -p laiath-engine-base --lib dspark_init_decision_table` | L | passed |
-| DS-I2 | routing table (7 rows): not loaded, grammar, `disable_mtp`, images, `temperature > 0` all go to AR | `cargo test -p laiath-engine-base --lib dspark_route_table` | L | passed |
+| DS-I2 | `dspark_route_eligible` table (7 rows): not loaded, grammar, `disable_mtp`, images or `temperature > 0` make it false; the Qwen DSpark call site passes `temperature` 0, the Inkling2 route passes the request's | `cargo test -p laiath-engine-base --lib dspark_route_table` | L | passed |
 | DS-I3 | markov pruned-argmax bound equals the naive reference | `cargo test -p laiath-engine-base --lib markov_w2_bound_matches_naive` | L | passed |
 | DS-I4 | non-causal GQA native attention and RoPE match reference | `LAIATH_TEST_GPU=1 cargo test --offline --features sycl -p laiath-kernels --test gpu_gqa_nc_native_parity_test --test gpu_attention_noncausal_test --test gpu_rope_asymmetric_test -- --test-threads=1 --nocapture` | G | passed (2 + 3 + 4), but `gpu_attention_noncausal_test` and `gpu_rope_asymmetric_test` skip their PyTorch-fixture case (`laiath/reference_data_dflash/` is absent), so only the synthetic cases ran |
 | DS-I5 | DSpark forward matches the oracle (ctx cache, rebase, ingest chunking) | `LAIATH_TEST_GPU=1 cargo test --offline --features sycl -p laiath-core --test dspark_oracle_forward_test -- --test-threads=1 --nocapture` (the test has no `#[ignore]`; set `DSPARK_MODEL_DIR` / `DSPARK_ORACLE_DIR` if the defaults do not exist, and check the output for a skip) | E | 6 passed (about 3.5 min), no skip line; 5 of 6 fail without `--test-threads=1` |
@@ -151,4 +151,6 @@ Guards are `cargo test` ULTs only (see `docs/harness/feature-regression-guard-de
 
 **Run before you push, if you touch:** `dspark.rs`, `weights_dflash.rs`, the DSpark rows of `config.rs`: DS-I1..I3 (L). `dflash.rs (draft)` (shared with DFlash1/DFlash2): DS-I4, plus the DFlash2 guards in `dflash-speculative-decoding.md`. `state.rs` / `lib.rs` init and admission: DS-I1, DS-I2.
 
-**Known unguarded:** `temperature > 0` is not refused by the DFlash2 gates, only DSpark routes it to AR; no cargo test pins the DSpark-vs-DFlash2 asymmetry. DSpark x DropKV refusal (`dropkv_gate.rs`) is covered by the DropKV reject table, not here.
+**Request kinds (issue 375):** DSpark serves sampled, logprobs and stop-string requests; `config.rs` `dspark_kind_reason_table` pins the shared decision function (`speculative-request-kind-routing.md`).
+
+**Known unguarded:** no cargo test covers the `state.rs` call site of that decision. DSpark x DropKV refusal (`dropkv_gate.rs`) is covered by the DropKV reject table, not here.

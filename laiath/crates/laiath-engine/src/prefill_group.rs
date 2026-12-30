@@ -464,8 +464,8 @@ mod tests {
         let t = RFeatureTrace::default();
         assert_eq!(t.prefill_forwards, 0);
         assert_eq!(t.prefill_group_fwd_id, 0);
-        assert_eq!(ENGINE_ABI_VERSION, "0.37.0");
-        assert!(std::mem::size_of::<RPollOutcomeVariant>() <= 64 * std::mem::size_of::<usize>());
+        assert_eq!(ENGINE_ABI_VERSION, "0.38.0");
+        assert!(std::mem::size_of::<RPollOutcomeVariant>() <= 72 * std::mem::size_of::<usize>());
     }
 
     // ---- PrefixSuffix host shape (V03 prefill_group_ps_*) -------------------

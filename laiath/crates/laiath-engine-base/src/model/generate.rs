@@ -20,7 +20,61 @@ use crate::cache::Session;
 #[cfg(feature = "sycl")]
 use super::tokenizer::Tokenizer;
 
+#[cfg(feature = "sycl")]
+use laiath_sampling::RowLogprobs;
+#[cfg(feature = "sycl")]
+use super::eos_mask::apply_stop_mask;
+#[cfg(feature = "sycl")]
+use crate::spec_decode::dspark::DSparkStopMask;
+#[cfg(feature = "sycl")]
+use crate::spec_decode::verify_rows::{greedy_rows_logprobs, verify_rows_to_host};
+
 pub use laiath_sampling::{apply_penalties, argmax, sample_top_p, GenerateConfig, SamplingParams};
+
+/// Request state of a sampled or logprobs MTP request. A greedy request without logprobs passes none.
+#[cfg(feature = "sycl")]
+pub struct SpecSampling {
+    /// `None` = greedy (the request is here for its logprobs).
+    pub params: Option<SamplingParams>,
+    /// Per-request xorshift state (0 = unseeded, thread RNG).
+    pub rng: u64,
+    /// `Some(k)`: report the chosen logprob and the top `k` alternatives.
+    pub logprobs: Option<usize>,
+    pub stop_mask: DSparkStopMask,
+}
+
+/// Token 0 of a sampled or logprobs request, chosen from the host prefill row under the AR first-token stop mask: a
+/// sampled request draws it (first RNG step), a greedy one keeps `greedy`. Returns the token and its logprob entry.
+/// An empty or short row is an error, never a silent greedy token.
+#[cfg(feature = "sycl")]
+fn first_row_token(
+    s: &mut SpecSampling,
+    logits: &[f32],
+    vocab: usize,
+    greedy: u32,
+) -> anyhow::Result<(u32, Option<RowLogprobs>)> {
+    if logits.len() < vocab || vocab == 0 {
+        anyhow::bail!("prefill returned {} logits, the first token needs {vocab}", logits.len());
+    }
+    let mut row = logits[..vocab].to_vec();
+    let masked = s.stop_mask.ids(0);
+    let Some(params) = s.params.as_ref() else {
+        // A masked (eos-like) argmax ends the request and carries no entry.
+        let lp = s.logprobs.filter(|_| !masked.contains(&greedy)).map(|k| {
+            apply_stop_mask(&mut row, &masked);
+            laiath_sampling::row_logprobs(&row, greedy, k)
+        });
+        return Ok((greedy, lp));
+    };
+    let run = laiath_sampling::sampled_accept(
+        &mut row, vocab, &[], params, &[], &mut s.rng, s.logprobs,
+        &mut |_, row| apply_stop_mask(row, &masked),
+    );
+    let Some((_, first)) = run.accepted_bonus() else {
+        anyhow::bail!("sampled first token: no token drawn");
+    };
+    Ok((first, run.logprobs.into_iter().next()))
+}
 
 /// OSCAR INT2 enable helper (#528). Mirrors the inline TQ-enable blocks: gated
 /// on `LAIATH_KV_FORMAT=oscar_int2`; reads the two `.oscar_rot` rotation file
@@ -359,8 +413,9 @@ fn intersect_chunk<'a>(
 /// verification and stop at first rejection, so GDN state is always correct
 /// without rollback.
 ///
-/// Output is identical to standard greedy decoding (verified tokens always come
-/// from the main model).
+/// A greedy request's output is identical to standard greedy decoding (verified
+/// tokens always come from the main model). A sampled request (`sampling`) draws
+/// every verify row as the AR sampler would.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "sycl")]
 pub fn generate_speculative_soa<F, G, C>(
@@ -415,17 +470,21 @@ pub fn generate_speculative_soa<F, G, C>(
     mtp_backing: Option<std::sync::Arc<super::shared_kv_backing::SharedKvBacking>>,
     gdn_pool: Option<std::sync::Arc<super::gdn_state_pool::GdnStatePool>>,
     gdn_snapshot_policy: super::session_cache::GdnSnapshotPolicy,
+    // Called once per emitted token in order, with its logprob entry when asked for; `false` = cancel seen: the
+    // run ends after that token.
     mut on_token: F,
     // Called once per round on the bonus token before it is emitted and fed back (never on a
-    // bonus that is a stop: an eos with `stop_on_eos`). The bonus KV
+    // bonus that is a stop: an eos-like token with `stop_on_eos`). The bonus KV
     // is written by the next verify as `verify_tokens[0]`, so substitution is KV-exact.
     mut bonus_hook: G,
     // Read once per round after the verify; the accepted run is clamped to it before the
     // commit pass (thinking budget, issue 387). `|| usize::MAX` = no clamp.
     mut accept_cap: C,
+    // `Some` for a sampled or logprobs request only; `None` = greedy without logprobs.
+    mut sampling: Option<&mut SpecSampling>,
 ) -> Result<SpeculativeStatsSoa, anyhow::Error>
 where
-    F: FnMut(u32, &str),
+    F: FnMut(u32, &str, Option<RowLogprobs>) -> bool,
     G: FnMut(u32) -> u32,
     C: FnMut() -> usize,
 {
@@ -861,14 +920,20 @@ where
         );
     }
 
-    let first_token = argmax(&prefill_result.logits);
+    // Token 0 of a sampled or logprobs request comes from the host prefill row, as on AR.
+    let greedy_first = argmax(&prefill_result.logits);
+    let (first_token, first_lp) = match sampling.as_deref_mut() {
+        None => (greedy_first, None),
+        Some(s) => first_row_token(s, &prefill_result.logits, weights.vocab_size, greedy_first)?,
+    };
     let first_text = tokenizer.decode(&[first_token]);
-    on_token(first_token, &first_text);
+    // Set once `on_token` reports a cancel; no further token is drawn or emitted.
+    let mut cancelled = !on_token(first_token, &first_text, first_lp);
 
     let mut generated = vec![first_token];
-    if config.stop_on_eos && first_token == tokenizer.eos_token_id {
+    if config.stop_on_eos && tokenizer.is_eos_like(first_token) {
         return Ok(SpeculativeStatsSoa {
-            generated, total_drafted: 0, total_accepted: 0,
+            generated, cancelled, total_drafted: 0, total_accepted: 0,
             rounds_step0_survived: 0, rounds_step1_survived: 0, rounds_total: 0,
             prefill_ms: t_prefill.elapsed().as_millis() as u64,
             decode_ms: 0,
@@ -996,7 +1061,10 @@ where
     let phase_labels = ["round_start", "draft_done", "verify_done", "rollback_done", "emit_done", "round_end"];
 
     let mut _round_idx: u64 = 0;
-    while generated.len() < config.max_new_tokens {
+    // Host copy of the verify rows of a sampled round.
+    let mut rows_host: Vec<f32> = Vec::new();
+    // A cancel at token 0 skips the loop, so the finalize below still hands back its snapshots.
+    while !cancelled && generated.len() < config.max_new_tokens {
         let _t_round_start = std::time::Instant::now();
         // Per-round span. Depth 1 under generate_speculative. Every
         // kernel inside will appear at depth 2+.
@@ -1188,7 +1256,7 @@ where
             set_dump_tag("");
 
             // Restore state and run batched pass.
-            gpu_cache.restore_gdn(snap, &mut session);
+            gpu_cache.restore_gdn(snap, &mut session)?;
             session.pos = verify_start_pos;
             let batched_res = fast_batched_verify(
                 weights, &verify_tokens, &mut session, gpu, &mut gpu_cache, &mut pertok_pool, GDN_POOL_SLOT,
@@ -1209,7 +1277,7 @@ where
             }
 
             // Restore state so the real verify runs on clean state.
-            gpu_cache.restore_gdn(snap, &mut session);
+            gpu_cache.restore_gdn(snap, &mut session)?;
             session.pos = verify_start_pos;
         }
 
@@ -1228,38 +1296,79 @@ where
         let verify_hiddens = verify_res.hidden_states
             .expect("want_hidden=true must return per-position hiddens");
 
-        for (i, _) in verify_tokens.iter().enumerate() {
-            let verify_id = verify_ids[i];
+        // Thinking-budget close cap (issue 387, C5), read once per round before the accept.
+        let cap = accept_cap();
+        // One entry per kept row `0..=accepted`; empty when no logprobs are asked for.
+        let mut kept_lps: Vec<Option<RowLogprobs>> = Vec::new();
 
-            if i < k {
-                if laiath_diag::diag_env!("LAIATH_MTP_DEBUG").is_ok() {
-                    eprintln!(
-                        "[mtp_verify_batched] i={}: draft={} verify={} {}",
-                        i, draft_tokens[i], verify_id,
-                        if verify_id == draft_tokens[i] { "MATCH" } else { "REJECT" },
-                    );
-                }
-                if verify_id == draft_tokens[i] {
-                    accepted += 1;
+        // Sampled: each verify row is drawn as AR draws it until a draw leaves its draft; the accept length and the
+        // bonus are the run's. The cap limits the rows, so the RNG steps equal AR's. The rows are read here, before
+        // a rollback re-verify overwrites them.
+        let mut sampled: Option<(usize, u32)> = None;
+        if let Some(SpecSampling { params: Some(params), rng, logprobs, stop_mask }) = sampling.as_deref_mut() {
+            let vocab = weights.vocab_size;
+            let n_rows = cap.saturating_add(1).min(verify_tokens.len());
+            verify_rows_to_host(&gpu_cache, 0, n_rows, vocab, &mut rows_host)?;
+            // `generated` ends at this round's `last_confirmed`: the AR penalty history.
+            let run = laiath_sampling::sampled_accept(
+                &mut rows_host, vocab, &draft_tokens[..n_rows - 1], params, &generated, rng, *logprobs,
+                &mut |i, row| apply_stop_mask(row, &stop_mask.ids(generated.len() + i)),
+            );
+            let Some(accepted_bonus) = run.accepted_bonus() else {
+                anyhow::bail!("sampled run has no bonus (accepted {}, {} tokens)", run.accepted, run.tokens.len());
+            };
+            sampled = Some(accepted_bonus);
+            kept_lps = run.logprobs.into_iter().map(Some).collect();
+        }
+
+        if let Some((run_accepted, run_bonus)) = sampled {
+            // The rows were capped, so the close cap cannot cut a sampled run (and `verify_ids` holds argmaxes).
+            debug_assert!(run_accepted <= cap);
+            accepted = run_accepted;
+            bonus_token = run_bonus;
+            bonus_hidden = verify_hiddens[run_accepted].clone();
+        } else {
+            for (i, _) in verify_tokens.iter().enumerate() {
+                let verify_id = verify_ids[i];
+
+                if i < k {
+                    if laiath_diag::diag_env!("LAIATH_MTP_DEBUG").is_ok() {
+                        eprintln!(
+                            "[mtp_verify_batched] i={}: draft={} verify={} {}",
+                            i, draft_tokens[i], verify_id,
+                            if verify_id == draft_tokens[i] { "MATCH" } else { "REJECT" },
+                        );
+                    }
+                    if verify_id == draft_tokens[i] {
+                        accepted += 1;
+                    } else {
+                        bonus_token = verify_id;
+                        bonus_hidden = verify_hiddens[i].clone();
+                        break;
+                    }
                 } else {
                     bonus_token = verify_id;
                     bonus_hidden = verify_hiddens[i].clone();
-                    break;
                 }
-            } else {
-                bonus_token = verify_id;
-                bonus_hidden = verify_hiddens[i].clone();
             }
-        }
 
-        // Thinking-budget close cap (issue 387, C5): clamp the accepted run before the commit
-        // pass, as a natural rejection at row `cap` (slot counterpart state.rs
-        // `step_spec_verify` cut). `verify_ids[cap] == draft_tokens[cap]` here: the target's own argmax.
-        let cap = accept_cap();
-        if accepted > cap {
-            accepted = cap;
-            bonus_token = verify_ids[cap];
-            bonus_hidden = verify_hiddens[cap].clone();
+            // Close cap: clamp the accepted run before the commit pass, as a natural rejection at row `cap` (slot
+            // counterpart state.rs `step_spec_verify` cut). `verify_ids[cap] == draft_tokens[cap]` here: the
+            // target's own argmax.
+            if accepted > cap {
+                accepted = cap;
+                bonus_token = verify_ids[cap];
+                bonus_hidden = verify_hiddens[cap].clone();
+            }
+
+            // Greedy + logprobs: the kept rows, each under its position's AR stop mask.
+            if let Some(SpecSampling { params: None, logprobs: Some(top_k), stop_mask, .. }) = sampling.as_deref() {
+                let masked: Vec<Vec<u32>> = (0..=accepted).map(|i| stop_mask.ids(generated.len() + i)).collect();
+                kept_lps = greedy_rows_logprobs(
+                    gpu, &gpu_cache, 0, accepted + 1, weights.vocab_size, &verify_ids[..=accepted], *top_k,
+                    stop_mask.eos, &masked,
+                )?;
+            }
         }
 
         // Commit pass: if we rejected some drafts, we need to rewind GDN +
@@ -1281,7 +1390,7 @@ where
             } else {
                 let snap = gdn_snapshot.as_ref()
                     .expect("legacy rollback path requires LAIATH_FAST_ROLLBACK=0");
-                gpu_cache.restore_gdn(snap, &mut session);
+                gpu_cache.restore_gdn(snap, &mut session)?;
                 session.pos = verify_start_pos;
                 let _commit = fast_batched_verify(
                     weights, &verify_tokens[..n_committed],
@@ -1309,10 +1418,13 @@ where
         for i in 0..accepted {
             let tok = draft_tokens[i];
             let text = tokenizer.decode(&[tok]);
-            on_token(tok, &text);
+            cancelled = !on_token(tok, &text, kept_lps.get_mut(i).and_then(Option::take));
             generated.push(tok);
-            if config.stop_on_eos && tok == tokenizer.eos_token_id {
+            if config.stop_on_eos && tokenizer.is_eos_like(tok) {
                 hit_eos = true;
+                break;
+            }
+            if cancelled {
                 break;
             }
             if generated.len() >= config.max_new_tokens {
@@ -1321,23 +1433,29 @@ where
             }
         }
 
-        if hit_len {
+        if hit_len || cancelled {
             break;
         }
 
         if !hit_eos {
-            if !(config.stop_on_eos && bonus_token == tokenizer.eos_token_id) {
-                bonus_token = bonus_hook(bonus_token);
+            let mut lp = kept_lps.get_mut(accepted).and_then(Option::take);
+            if !(config.stop_on_eos && tokenizer.is_eos_like(bonus_token)) {
+                let substituted = bonus_hook(bonus_token);
+                if substituted != bonus_token {
+                    // The entry belongs to the drawn id; a substituted token carries none.
+                    lp = None;
+                }
+                bonus_token = substituted;
             }
             let text = tokenizer.decode(&[bonus_token]);
-            on_token(bonus_token, &text);
+            cancelled = !on_token(bonus_token, &text, lp);
             generated.push(bonus_token);
-            if config.stop_on_eos && bonus_token == tokenizer.eos_token_id {
+            if config.stop_on_eos && tokenizer.is_eos_like(bonus_token) {
                 hit_eos = true;
             }
         }
 
-        if hit_eos {
+        if hit_eos || cancelled {
             break;
         }
 
@@ -1581,7 +1699,7 @@ where
     };
 
     Ok(SpeculativeStatsSoa {
-        generated, total_drafted, total_accepted,
+        generated, cancelled, total_drafted, total_accepted,
         rounds_step0_survived, rounds_step1_survived, rounds_total,
         prefill_ms, decode_ms,
         finalize_info,
@@ -1592,6 +1710,8 @@ where
 #[cfg(feature = "sycl")]
 pub struct SpeculativeStatsSoa {
     pub generated: Vec<u32>,
+    /// `on_token` reported a cancel and the run ended there.
+    pub cancelled: bool,
     pub total_drafted: usize,
     pub total_accepted: usize,
     /// Stats: number of verify rounds where draft step 0 survived (accepted >= 1).

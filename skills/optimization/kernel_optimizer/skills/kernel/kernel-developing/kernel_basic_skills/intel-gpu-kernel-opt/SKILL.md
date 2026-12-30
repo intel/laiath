@@ -163,6 +163,12 @@ auto end = std::chrono::high_resolution_clock::now();
 double avg_ms = std::chrono::duration<double, std::milli>(end - start).count() / ITERATIONS;
 ```
 
+- Correctness runs: allocate outputs and scratch at the **exact** size the caller uses, with a sentinel
+  after the end. Tile-rounded tail writes hide in allocator padding and fault only at page-exact sizes
+  (`kernel_specific_skills/moe-kernels/moe-prefill-gguf-grouped/references/long-prompt-round-2.md` §4).
+- Check outputs on every timed iteration, not only before the loop
+  (`hw-profile-and-asm-analysis/references/serving-step-measurement-traps.md` §3).
+
 ---
 
 ## Hardware Comparison: Xe2 vs Xe3

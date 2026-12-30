@@ -62,3 +62,44 @@ the list left by the previous variant. The bench timed 93.7 us (-11%) for a vari
   leftover state between calls.
 - **Look out for runtime knobs that stay on.** A leftover runtime prefetch knob added 4-5 us to every form of one
   kernel and made every candidate look "no faster than baseline".
+
+## 4. Speculative decode: what an e2e A/B number means (2026-12-23, same model, B70)
+
+Round 2 of the same work (31K prompt, DFlash2 adaptive, 1024 new tokens, 2nd request of a cold server):
+
+- **A numerics change moves the acceptance length by luck.** Any change that is not bitwise (another summation
+  order, a sparse attention, a DPAS form) can flip a near-tie token; the new continuation then has its own
+  acceptance. Same build pair on 5 prompts of ~31K tokens: acceptance +1.2 / +7.8 / -2.6 / +0.6 / -2.7%, decode
+  -0.4 / +7.3 / -1.6 / -0.3 / -1.9%, at equal ms per round. One prompt can show a 3% "regression" or a 7% "gain"
+  that is neither. Judge on ms per round at a fixed width plus several prompts; keep a bitwise change's text md5
+  identical as its proof.
+- **The adaptive width controller makes the baseline bimodal.** The base build's first run after the card had been
+  idle chose width 4 (262.7 tok/s, acceptance 3.60) instead of width 5 (292-294 tok/s, 4.26), with the same text:
+  its policy prices widths from measured round times, and a cold first run makes wide rounds look expensive. Report
+  the mode (width histogram) with every number and compare like with like.
+- **Size policy headroom with forced widths** before tuning kernels: forced widths 7 / 8 gave 366 tok/s where the
+  adaptive policy held width 5 at 315; a new rate-based policy then reached 371.6 without any kernel change.
+- **Some prompts are not deterministic run to run on any build** (the 16K sweep prompt: 3 different texts in 3 cold
+  runs of the base). Use >= 5 runs there or drop the point.
+- **Two cards of one box measured at the same time slowed one run ~20%** (17.98 vs 14.87 ms per round). Serialize
+  A/B runs across cards of one host.
+- **A streaming client's TTFT is not the prefill time when the engine returns the whole generation at once**: the
+  bench TTFT was prefill + all 1024 decode tokens (6,506 ms = 3,655 prefill + ~2,750 decode). Use the engine's
+  prefill time.
+
+## 5. Bisecting a crash or regression on a multi-turn e2e case
+
+A device-lost crash appeared on one case of a 200-case multi-turn tool-call benchmark, at the case's 4th request.
+A knob bisect on the whole case "cleared" four knobs, but each of those knobs changes numerics: with it off, turns
+1-3 produced different text, so the crashing 4th request was never sent. Only the bitwise knobs kept the trajectory
+and gave valid answers.
+
+- Capture the exact requests (a logging proxy in front of the server), replay the failing request **alone** on a
+  fresh server, and bisect on that replay. Here every arm crashed, including the base build: the bug was older
+  than the change under test.
+- Then find the kernel that never completes (per-kernel trace + sync after each launch) and test a model of the
+  trigger (here: the prefill length m, crash at page-exact scratch sizes; predicted m values crashed, others did
+  not, independent of the prompt text). Case and fix:
+  `kernel_specific_skills/moe-kernels/moe-prefill-gguf-grouped/references/long-prompt-round-2.md` §4.
+- Count a case whose server failed mid-shard as the build's real result in the score, but rerun it after a fix only
+  when the fix changes no math; record which.

@@ -45,6 +45,11 @@ Notes on the rows above.
   `session_id` (empty when the payload has none), `hook`, `mode`, `key` and `count`
   (`read:.claude/hooks/_hook_errors.py:115-142`). Under pytest the line is written only when `CLAUDE_PROJECT_DIR` is set
   and `LAIATH_HOOK_ERROR_LOG` is not. A failure writing it changes neither the hook-error record nor the hook's exit code.
+- Valid pauses: each gate that honours a pause (`stop-gate.py`, `stop-audit-enforcer.py`, `phase-audit-enforcer.py`,
+  `check-gate-enforcer.py`, `audit-loop-enforcer.py`) appends one `valid_pause.hit` line with the keys `event_name`,
+  `timestamp`, `session_id`, `hook`, `role`, `kind`, `open_work` (the count of open ledger work items at the closing, or
+  null when unknown) and `user_msg` (16 hex characters keying the typed user message a `user-pause` release is bound to,
+  else an empty string), so a release can be attributed later (`docs/harness/failure-attribution.md`).
 - Hook denies: `_hook_errors.record_deny(hook, kind, payload, reason)` appends one `hook.deny` line with the keys
   `event_name`, `timestamp`, `session_id`, `agent_id`, `agent_type`, `tool_name`, `hook`, `kind` (`deny` for a
   PreToolUse deny, `block` for a Stop or SubagentStop block) and `reason` (its first 160 characters). It never writes the

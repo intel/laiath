@@ -196,6 +196,7 @@ pub mod weights;
 pub mod weights_dflash;
 pub mod weights_dspine;
 mod weights_llama;
+mod weights_muse_glimmer;
 pub(crate) mod weights_qwen4moe;
 /// SMOE (SSD expert-offload) prefill pipelining — Lever A/B of the
 /// smoe-pruned-v2-wl14-gaps task: reusable pinned host buffer + reusable

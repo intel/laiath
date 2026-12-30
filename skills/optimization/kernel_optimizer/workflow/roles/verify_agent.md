@@ -527,10 +527,21 @@ Only after the focus passes correctness (a wrong focus is never rescued by the c
    `decoder_layer_decode` contract -- copy it to `perf.roofline_basis` so the
    node says whether the percent is against the dense KV read, the sparse
    selected KV + indexer, a recurrent state or the caller's bytes). Then
-   derive this node's own `perf.kernel_roofline_roi` by looking up that
-   `roofline_pct` against `roofline.json`'s static `roi.category`/
-   `low_min_pct`/`mid_min_pct`: `tier` is `"low"` if
-   `roofline_pct >= low_min_pct`, `"mid"` if `roofline_pct >= mid_min_pct`,
+   derive this node's own `perf.kernel_roofline_roi` with
+   `python3 workflow/tools/roofline_calc.py --tier <TRACE_DIR>/roofline.json <optimized_ms> --sync-count <S> --roofline-ms <the roofline_ms behind roofline_pct>`
+   and copy its `kernel_roofline_roi` object verbatim (it carries `tier`,
+   the effective `low_min_pct`/`mid_min_pct`, the table values and the
+   `latency_floor` record). `<S>` = this node's serialized grid-wide syncs
+   per call: kernel launches on the critical path (`count_launches.py` gives
+   the launches; launches on parallel queues that overlap count once) plus
+   in-kernel barriers across all work-groups (global atomics / spin barriers
+   in the slot source); write it to `perf.sync_count` with a one-line
+   `perf.sync_count_basis`. The script uses min(director's estimate, S), so a
+   node that removes a sync by a math-equivalent restructuring gets a lower
+   floor (5 us per sync, `skills/roofline/SKILL.md` "Latency floor"). The
+   rule it applies: `tier` is `"low"` if
+   `roofline_pct >= low_min_pct` (i.e. the node is at or under
+   max(roofline_ms / table low, latency floor)), `"mid"` if `roofline_pct >= mid_min_pct`,
    else `"high"` (this is a ROI-*potential* scale, not an achievement scale —
    `"low"` means little further ROI is available because the node is already
    near the roofline ceiling; `"high"` means lots of realistic headroom

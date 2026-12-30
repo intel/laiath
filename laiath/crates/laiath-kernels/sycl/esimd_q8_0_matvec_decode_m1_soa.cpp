@@ -532,3 +532,171 @@ int laiath_q8_0_matvec_decode_m1_soa(
         return -3;
     }
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Muse-Glimmer decode K/V projection (m = 1, Q8_0 SOA, ncols 6656, 256 rows per call). New symbol only;
+// the entries above are unchanged. Same SOA layout as laiath_q8_0_matvec_decode_m1_soa.
+//
+// Config (perf session round 5, box sweep over 73 configs on the real blk.20 attn_k / attn_v tensors):
+// submit_ksplit_rpt<6656, ROWS 1, KS 8, VL 64, RPT 1>: one 8-thread work-group per row, each thread a
+// 832-element K slice (13 VL-64 steps, no remainder), the 8 partials summed by k_tid 0 in k order
+// through a 128-byte SLM slot array after one barrier. 208 blocks / KS 8 = 26 blocks per slice (even),
+// so every scale load starts at an even half index: the aligned (4-byte) scale path, SA2 false.
+// RPT 1 / ROWS 1 means one row per thread and one row per work-group: every nrows >= 1 is served with
+// no clamped tail rows.
+//
+// NUMERICS: every row over the full K range, f32 accumulate, fixed reduction order (no atomics), so
+// reruns are byte-identical. The K split reorders the reduction relative to the aosparity kernel
+// (measured max_abs vs f64: 1.7e-7 here, 8.0e-7 aosparity).
+//
+// Returns -4 before any launch when ncols != 6656, nrows < 1, a pointer is null, or values / input are
+// not 16-byte or scales not 4-byte aligned (the caller then runs its existing path); -1..-3 on an
+// exception.
+namespace q8dm1 {
+static constexpr int MG_KV_NCOLS = 6656;
+static constexpr int MG_KV_ROWS = 1;
+static constexpr int MG_KV_KS = 8;
+static constexpr int MG_KV_VL = 64;
+static constexpr int MG_KV_RPT = 1;
+static_assert(((MG_KV_NCOLS / QK8_0) / MG_KV_KS) % 2 == 0, "muse-glimmer K/V config takes the aligned scale path");
+}  // namespace q8dm1
+
+extern "C" LAIATH_API
+int laiath_muse_glimmer_q8_0_kv_decode_m1_soa(
+    const void* scales_base,  // fp16[nrows * 208]
+    const void* values_base,  // int8[nrows * 6656]
+    const float* input,       // f32 [6656]
+    float* output,            // f32 [nrows]
+    int nrows, int ncols)
+{
+    if (ncols != q8dm1::MG_KV_NCOLS || nrows < 1) return -4;
+    if (!scales_base || !values_base || !input || !output) return -4;
+    if ((reinterpret_cast<uintptr_t>(values_base) & 15) != 0 ||
+        (reinterpret_cast<uintptr_t>(input) & 15) != 0 ||
+        (reinterpret_cast<uintptr_t>(scales_base) & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(output) & 3) != 0) return -4;
+    try {
+        auto& queue = get_queue();
+        q8dm1::submit_ksplit_rpt<q8dm1::MG_KV_NCOLS, q8dm1::MG_KV_ROWS, q8dm1::MG_KV_KS, q8dm1::MG_KV_VL,
+                                 q8dm1::MG_KV_RPT>(
+            queue, (const sycl::half*)scales_base, (const int8_t*)values_base, input, output, nrows);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q8_0_kv_decode_m1_soa error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q8_0_kv_decode_m1_soa error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q8_0_kv_decode_m1_soa unknown foreign exception\n");
+        return -3;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Muse-Glimmer verify K/V projection (m rows, Q8_0 SOA, ncols 6656). New symbol only; the entries above are
+// unchanged. Input f32 [m][6656], output f32 [m][nrows], m in 1..=16.
+//
+// Row j of the output is bit-identical to laiath_muse_glimmer_q8_0_kv_decode_m1_soa on input row j: work-group
+// (n, j) runs the submit_ksplit_rpt<6656, ROWS 1, KS 8, VL 64, RPT 1> body unchanged (same K slice per k_tid, same
+// 13 rpt_step calls, same per-lane acc += w * x, same reduce<float>, same k-ordered SLM sum), with only the input row
+// base input + j*6656 and the output base output + j*nrows added. Sharing one weight load across input rows inside a
+// thread (submit_m) was measured not bit-equal to the m1 kernel (the backend forms the multiply-adds differently in
+// the two instances), so each work-group keeps the m1 per-thread code; the m input rows of one weight row run in
+// adjacent work-groups (input row index fastest), so the weight row is read from memory once and hit in cache by the
+// other m - 1 groups. It is a separate copy so the m1 kernel is not recompiled. The bit equality is checked per row
+// and per row position by gpu_muse_glimmer_verify_rows_test (kvhead K / V).
+//
+// Race surface: one weight row per work-group, SLM slot k_tid written once by thread k_tid, read by k_tid 0 after the
+// barrier; work-groups do not share SLM. OOB surface: RPT 1 / ROWS 1 has no clamped rows; group g < nrows * m stores
+// output[j * nrows + n] with n < nrows, j < m only.
+//
+// Returns -4 before any launch when ncols != 6656, nrows < 1, m outside 1..=16, a pointer is null, or values / input
+// are not 16-byte or scales / output not 4-byte aligned; -1..-3 on an exception.
+namespace q8dm1 {
+static void submit_mg_kv_rows(sycl::queue& queue, const sycl::half* scales, const int8_t* values,
+                              const float* input, float* output, int nrows, int m)
+{
+    constexpr int NCOLS = MG_KV_NCOLS;
+    constexpr int KS = MG_KV_KS;
+    constexpr int VLW = MG_KV_VL;
+    constexpr int RPT = MG_KV_RPT;
+    constexpr int ROWS = MG_KV_ROWS;
+    constexpr int NB = NCOLS / QK8_0;
+    constexpr int KPT = NCOLS / KS;
+    constexpr int ITERS = KPT / VLW;
+    static_assert(KPT % VLW == 0, "no remainder steps in the muse-glimmer K/V config");
+    static_assert(RPT == 1 && ROWS == 1, "one weight row per work-group");
+    static_assert(ITERS * VLW * RPT <= 1024, "fully unrolled step loop, as the m1 instance");
+    constexpr int KS_PAD = KsPad<KS>::v;
+    constexpr int SLOT = 4;
+    constexpr int LOCAL = ROWS * KS;
+    constexpr bool SA2 = ((NB / KS) % 2) != 0;
+    static_assert(!SA2, "aligned scale path");
+
+    const int num_groups = nrows * m;
+    queue.submit([&](sycl::handler& h) {
+        h.parallel_for(
+            sycl::nd_range<1>((size_t)num_groups * LOCAL, LOCAL),
+            [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                slm_init(ROWS * KS_PAD * SLOT * (int)sizeof(float));
+                const int lid = (int)it.get_local_id(0);
+                const int g = (int)it.get_group(0);
+                const int n = g / m;                 // weight row
+                const int j = g - n * m;             // input row (fastest)
+                const int k_tid = lid;
+                const int k0 = k_tid * KPT;
+
+                const int8_t* qp = values + (size_t)n * NCOLS + k0;
+                const sycl::half* sp = scales + (size_t)n * NB + k0 / QK8_0;
+                const float* ip = input + (size_t)j * NCOLS + k0;
+
+                simd<float, RPT * VLW> acc = 0.0f;
+#pragma unroll
+                for (int i = 0; i < ITERS; i++)
+                    rpt_step<VLW, RPT, VLW, NCOLS, SA2>(acc, ip + i * VLW, qp + i * VLW, sp + i * (VLW / QK8_0));
+                simd<float, RPT> part;
+                part[0] = reduce<float>(acc.template select<VLW, 1>(0).read(), std::plus<>());
+                slm_block_store<float, RPT>((uint32_t)(k_tid * SLOT * sizeof(float)), part);
+                barrier();
+                if (k_tid == 0) {
+                    simd<float, KS_PAD * SLOT> pr = slm_block_load<float, KS_PAD * SLOT>(0u);
+                    float s = pr[0];
+#pragma unroll
+                    for (int jj = 1; jj < KS; jj++) s += pr[jj * SLOT];  // fixed k order
+                    output[(size_t)j * nrows + n] = s;
+                }
+            });
+    });
+}
+}  // namespace q8dm1
+
+extern "C" LAIATH_API
+int laiath_muse_glimmer_verify_q8_0_kv_soa(
+    const void* scales_base,  // fp16[nrows * 208]
+    const void* values_base,  // int8[nrows * 6656]
+    const float* input,       // f32 [m][6656]
+    float* output,            // f32 [m][nrows]
+    int nrows, int ncols, int m)
+{
+    if (ncols != q8dm1::MG_KV_NCOLS || nrows < 1 || m < 1 || m > 16) return -4;
+    if (!scales_base || !values_base || !input || !output) return -4;
+    if ((reinterpret_cast<uintptr_t>(values_base) & 15) != 0 ||
+        (reinterpret_cast<uintptr_t>(input) & 15) != 0 ||
+        (reinterpret_cast<uintptr_t>(scales_base) & 3) != 0 ||
+        (reinterpret_cast<uintptr_t>(output) & 3) != 0) return -4;
+    try {
+        q8dm1::submit_mg_kv_rows(get_queue(), (const sycl::half*)scales_base, (const int8_t*)values_base,
+                                 input, output, nrows, m);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_q8_0_kv_soa error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_q8_0_kv_soa error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_q8_0_kv_soa unknown foreign exception\n");
+        return -3;
+    }
+}

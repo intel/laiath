@@ -197,34 +197,147 @@ tr.cur td{background:#12293a} tr.cur td:first-child{box-shadow:inset 3px 0 0 #5f
 .pf-spark{display:block;max-width:100%}
 .pf-spark.stale{opacity:.45}
 g.g-perf rect{stroke:#b07cf0}.gframe.g-perf{stroke:#b07cf0}
-#perf-workflow .ko-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:2px 0 6px}#perf-workflow .ko-head b{font-size:14px}#perf-workflow .ko-hr{flex-basis:100%;color:var(--dim);font-size:11px}
+:is(#perf-workflow,.ko-run) .ko-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:2px 0 6px}:is(#perf-workflow,.ko-run) .ko-head b{font-size:14px}:is(#perf-workflow,.ko-run) .ko-hr{flex-basis:100%;color:var(--dim);font-size:11px}
 #perf-workflow{max-width:1100px}
 .ko-kn{font-family:ui-monospace,Consolas,monospace;font-weight:700;color:var(--run);background:rgba(232,163,23,.16);border:1px solid var(--run);border-radius:12px;padding:1px 10px;font-size:13px;overflow-wrap:anywhere}
-#perf-workflow .ko-kpi{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}#perf-workflow .ko-k{flex:1 1 200px;min-width:0;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-#perf-workflow .ko-k h4{margin:0 0 3px;font-size:11px;font-weight:400;color:var(--dim);text-transform:uppercase}#perf-workflow .ko-big{font-size:18px;font-weight:700}#perf-workflow .ko-big small{font-size:12px;font-weight:400;color:var(--dim)}
-#perf-workflow .ko-sub{font-size:11px;color:var(--dim);overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) .ko-kpi{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}:is(#perf-workflow,.ko-run) .ko-k{flex:1 1 200px;min-width:0;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+:is(#perf-workflow,.ko-run) .ko-k h4{margin:0 0 3px;font-size:11px;font-weight:400;color:var(--dim);text-transform:uppercase}:is(#perf-workflow,.ko-run) .ko-big{font-size:18px;font-weight:700}:is(#perf-workflow,.ko-run) .ko-big small{font-size:12px;font-weight:400;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-sub{font-size:11px;color:var(--dim);overflow-wrap:anywhere}
 .ko-bar{position:relative;height:8px;background:#232c37;border-radius:4px;margin:6px 0 3px}.ko-bar .f{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#3a7ab8}.ko-bar .m{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--run)}
 .ko-bar .f.kept{background:var(--done)}.ko-bar .f.drop{background:#6b7684}
-#perf-workflow .ko-blocks{display:flex;gap:3px;margin-top:6px}#perf-workflow .ko-blocks i{flex:1;height:8px;min-width:4px;border-radius:2px;background:#232c37}
-#perf-workflow .ko-blocks i.k{background:var(--done)}#perf-workflow .ko-blocks i.d{background:#6b7684}#perf-workflow .ko-blocks i.a{background:var(--run)}#perf-workflow .ko-blocks i.n{background:transparent;box-shadow:inset 0 0 0 1px #6b7684}
-#perf-workflow .ko-sec{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 5px}#perf-workflow .ko-sec span{text-transform:none}
-#perf-workflow .ko-prog{height:12px;background:#232c37;border-radius:6px;overflow:hidden;position:relative}#perf-workflow .ko-prog span{display:block;height:100%;background:#3a7ab8}#perf-workflow .ko-prog.met span{background:var(--done)}
-#perf-workflow .ko-strip{display:flex;align-items:stretch;margin:6px 0 12px}
-#perf-workflow .ko-once{display:flex;gap:4px}#perf-workflow .ko-once .ko-chip{flex:0 0 92px}
-#perf-workflow .ko-loop{flex:4;min-width:0;align-self:stretch;border:1px dashed #6b7684;border-radius:8px;margin:0 10px;padding:16px 6px 6px;position:relative;display:flex;gap:4px}
-#perf-workflow .ko-loop .t,#perf-workflow .ko-loop .u{position:absolute;background:var(--panel,var(--bg,#161b22));padding:0 6px;font-size:11px;color:var(--dim)}#perf-workflow .ko-loop .t{top:-8px;left:12px}#perf-workflow .ko-loop .u{bottom:-9px;right:14px}
-#perf-workflow .ko-chip{flex:1;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.25;border-radius:8px;font-size:12px;padding:2px 4px;background:#232c37;color:var(--dim)}
-#perf-workflow .ko-chip small{font-size:10px;font-weight:400;margin-top:2px;overflow-wrap:anywhere}
-#perf-workflow .ko-chip.done{background:rgba(63,174,106,.22);color:var(--done)}
-#perf-workflow .ko-chip.active{background:rgba(232,163,23,.25);color:var(--run);font-weight:700;box-shadow:0 0 0 2px var(--run)}
-#perf-workflow .ko-chip.skipped{text-decoration:line-through}
-#perf-workflow .ko-seg{display:flex;gap:2px}#perf-workflow .ko-seg span{flex:1;height:8px;border-radius:2px;background:#232c37}#perf-workflow .ko-seg span.f{background:var(--run)}#perf-workflow .ko-seg.kept span{background:var(--done)}#perf-workflow .ko-seg.drop span{background:#6b7684}
-#perf-workflow .ko-att{display:grid;grid-template-columns:34px minmax(0,1fr) 170px 80px 76px;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--line);font-size:12px}
-#perf-workflow .ko-att .ko-g{font-size:11px;overflow-wrap:anywhere}#perf-workflow .ko-att .ko-g.ok{color:var(--done)}#perf-workflow .ko-att .ko-g.bad{color:var(--fail)}#perf-workflow .ko-att .ko-g.nr{color:var(--dim)}
-#perf-workflow .ko-badge{font-size:11px;border-radius:10px;padding:1px 8px;text-align:center;background:#232c37;color:var(--dim)}
-#perf-workflow .ko-badge.kept{background:rgba(63,174,106,.2);color:var(--done)}#perf-workflow .ko-badge.drop{background:#6b7684;color:#fff}#perf-workflow .ko-badge.run{background:rgba(232,163,23,.2);color:var(--run)}
-#perf-workflow .ko-gd{color:var(--dim);margin-left:4px}
-#perf-workflow .ko-why{font-size:11px;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-blocks{display:flex;gap:3px;margin-top:6px}:is(#perf-workflow,.ko-run) .ko-blocks i{flex:1;height:8px;min-width:4px;border-radius:2px;background:#232c37}
+:is(#perf-workflow,.ko-run) .ko-blocks i.k{background:var(--done)}:is(#perf-workflow,.ko-run) .ko-blocks i.d{background:#6b7684}:is(#perf-workflow,.ko-run) .ko-blocks i.a{background:var(--run)}:is(#perf-workflow,.ko-run) .ko-blocks i.n{background:transparent;box-shadow:inset 0 0 0 1px #6b7684}
+:is(#perf-workflow,.ko-run) .ko-sec{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 5px}:is(#perf-workflow,.ko-run) .ko-sec span{text-transform:none}
+:is(#perf-workflow,.ko-run) .ko-prog{height:12px;background:#232c37;border-radius:6px;overflow:hidden;position:relative}:is(#perf-workflow,.ko-run) .ko-prog span{display:block;height:100%;background:#3a7ab8}:is(#perf-workflow,.ko-run) .ko-prog.met span{background:var(--done)}
+:is(#perf-workflow,.ko-run) .ko-strip{display:flex;align-items:stretch;margin:6px 0 12px}
+:is(#perf-workflow,.ko-run) .ko-once{display:flex;gap:4px}:is(#perf-workflow,.ko-run) .ko-once .ko-chip{flex:0 0 92px}
+:is(#perf-workflow,.ko-run) .ko-loop{flex:4;min-width:0;align-self:stretch;border:1px dashed #6b7684;border-radius:8px;margin:0 10px;padding:16px 6px 6px;position:relative;display:flex;gap:4px}
+:is(#perf-workflow,.ko-run) .ko-loop .t,:is(#perf-workflow,.ko-run) .ko-loop .u{position:absolute;background:var(--panel,var(--bg,#161b22));padding:0 6px;font-size:11px;color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-loop .t{top:-8px;left:12px}:is(#perf-workflow,.ko-run) .ko-loop .u{bottom:-9px;right:14px}
+:is(#perf-workflow,.ko-run) .ko-chip{flex:1;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.25;border-radius:8px;font-size:12px;padding:2px 4px;background:#232c37;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-chip small{font-size:10px;font-weight:400;margin-top:2px;overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) .ko-chip.done{background:rgba(63,174,106,.22);color:var(--done)}
+:is(#perf-workflow,.ko-run) .ko-chip.active{background:rgba(232,163,23,.25);color:var(--run);font-weight:700;box-shadow:0 0 0 2px var(--run)}
+:is(#perf-workflow,.ko-run) .ko-chip.skipped{text-decoration:line-through}
+:is(#perf-workflow,.ko-run) .ko-seg{display:flex;gap:2px}:is(#perf-workflow,.ko-run) .ko-seg span{flex:1;height:8px;border-radius:2px;background:#232c37}:is(#perf-workflow,.ko-run) .ko-seg span.f{background:var(--run)}:is(#perf-workflow,.ko-run) .ko-seg.kept span{background:var(--done)}:is(#perf-workflow,.ko-run) .ko-seg.drop span{background:#6b7684}
+:is(#perf-workflow,.ko-run) .ko-att{display:grid;grid-template-columns:34px minmax(0,1fr) 170px 80px 76px;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--line);font-size:12px}
+:is(#perf-workflow,.ko-run) .ko-att .ko-g{font-size:11px;overflow-wrap:anywhere}:is(#perf-workflow,.ko-run) .ko-att .ko-g.ok{color:var(--done)}:is(#perf-workflow,.ko-run) .ko-att .ko-g.bad{color:var(--fail)}:is(#perf-workflow,.ko-run) .ko-att .ko-g.nr{color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-badge{font-size:11px;border-radius:10px;padding:1px 8px;text-align:center;background:#232c37;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-badge.kept{background:rgba(63,174,106,.2);color:var(--done)}:is(#perf-workflow,.ko-run) .ko-badge.drop{background:#6b7684;color:#fff}:is(#perf-workflow,.ko-run) .ko-badge.run{background:rgba(232,163,23,.2);color:var(--run)}
+:is(#perf-workflow,.ko-run) .ko-gd{color:var(--dim);margin-left:4px}
+:is(#perf-workflow,.ko-run) .ko-why{font-size:11px;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-tree{margin:4px 0;max-width:100%}:is(#perf-workflow,.ko-run) .ko-tn{font-size:12px;border-left:1px solid var(--line);padding:3px 0 3px 8px;margin:2px 0;min-width:0;overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) .ko-tn.best{border-left:2px solid var(--done)}:is(#perf-workflow,.ko-run) .ko-tn.drop{color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-tn.root,:is(#perf-workflow,.ko-run) .ko-tn.orphan{font-weight:600}
+:is(#perf-workflow,.ko-run) .ko-tn>div:first-child{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+:is(#perf-workflow,.ko-run) .ko-rs{font-size:11px;color:var(--dim);overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) .ko-tag{font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px}:is(#perf-workflow,.ko-run) .ko-tag.revisit,:is(#perf-workflow,.ko-run) .ko-tag.graft{color:var(--run);border-color:var(--run);border-style:dashed}
+:is(#perf-workflow,.ko-run) .ko-tag.verdict{color:var(--done);border-color:var(--done)}:is(#perf-workflow,.ko-run) .ko-tag.verdict.rejected{color:var(--dim);border-color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-tag.verdict.kept_not_best{color:var(--run);border-color:var(--run)}
+:is(#perf-workflow,.ko-run) .ko-kv{border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:8px 0;font-size:12px}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-kvt{font-weight:700;color:var(--fg);margin-bottom:4px}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-kvr{margin:3px 0;overflow-wrap:anywhere}:is(#perf-workflow,.ko-run) .ko-kv .ko-kvs{margin:6px 0 2px;font-size:11px;color:var(--dim);text-transform:uppercase}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-fl{display:flex;align-items:center;gap:8px;margin:2px 0}:is(#perf-workflow,.ko-run) .ko-kv .ko-fl>span:first-child{flex:0 0 150px;font-size:11px;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-fb{position:relative;flex:1;height:8px;background:#232c37;border-radius:4px;overflow:hidden;display:flex}:is(#perf-workflow,.ko-run) .ko-kv .ko-fb i{display:block;height:100%;background:#3a7ab8}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-fb i.gap{background:repeating-linear-gradient(45deg,#6b7684,#6b7684 3px,#232c37 3px,#232c37 6px)}:is(#perf-workflow,.ko-run) .ko-kv .ko-fb i.s1{background:#3a7ab8}:is(#perf-workflow,.ko-run) .ko-kv .ko-fb i.s2{background:#4f9a8a}:is(#perf-workflow,.ko-run) .ko-kv .ko-fb i.s3{background:#8a6fc0}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-st{display:flex;align-items:center;gap:8px;margin:1px 0;font-size:11px}:is(#perf-workflow,.ko-run) .ko-kv .ko-st>span:first-child{flex:0 0 120px;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-kv .ko-st .ko-fb{height:6px}:is(#perf-workflow,.ko-run) .ko-kv .ko-st .ko-fb i{background:#b07cf0}
+details.ko-run{margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:4px 10px}details.ko-run>summary{cursor:pointer;font-size:12px;color:var(--fg)}
+:is(#perf-workflow,.ko-run) .ko-ags,:is(#perf-workflow,.ko-run) .ko-trs,:is(#perf-workflow,.ko-run) .ko-curve-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:6px 0;font-size:12px}
+:is(#perf-workflow,.ko-run) .ko-lab{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin-right:4px}
+:is(#perf-workflow,.ko-run) .ko-ag{font-size:11px;border-radius:10px;padding:1px 9px;background:#232c37;color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-ag.done{background:rgba(63,174,106,.22);color:var(--done)}:is(#perf-workflow,.ko-run) .ko-ag.active{background:rgba(232,163,23,.25);color:var(--run);font-weight:700;box-shadow:0 0 0 2px var(--run)}:is(#perf-workflow,.ko-run) .ko-ag.not_run{opacity:.55}
+:is(#perf-workflow,.ko-run) .ko-trust{font-size:11px;border:1px solid var(--line);border-radius:10px;padding:1px 8px;color:var(--fg)}:is(#perf-workflow,.ko-run) .ko-trust.absent{color:var(--dim);border-style:dashed}
+svg.ko-curve{width:260px;height:60px;background:#1b222b;border-radius:4px}svg.ko-svgtree{display:block;max-width:100%;height:auto;margin:4px 0}svg.ko-svgtree text{font-size:10px;fill:var(--fg);font-family:ui-monospace,Consolas,monospace;text-anchor:start;dominant-baseline:auto}svg.ko-svgtree .ko-sn rect,svg.ko-svgtree .ko-sr rect{fill:#232c37;stroke:#3b4654}svg.ko-svgtree .ko-sn.kept rect{fill:#1f4a33}svg.ko-svgtree .ko-sn.drop rect{fill:#2f3640}svg.ko-svgtree .ko-sn.drop text{fill:var(--dim)}svg.ko-svgtree .ko-sn.best rect{stroke:var(--done);stroke-width:2}svg.ko-svgtree .ko-halo{fill:none;stroke:var(--run);stroke-width:2}svg.ko-svgtree .ko-bd rect{fill:var(--run);stroke:none}svg.ko-svgtree .ko-bd text{fill:#161b22;font-weight:700}
+svg.ko-ring{flex:0 0 auto}:is(#perf-workflow,.ko-run) .ko-rg{display:flex;align-items:center;gap:10px}
+:is(#perf-workflow,.ko-run) .ko-cards{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}:is(#perf-workflow,.ko-run) .ko-cc{flex:1 1 320px;min-width:0;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:12px}:is(#perf-workflow,.ko-run) .ko-cc .ko-kvt{font-weight:700;color:var(--fg);margin-bottom:3px}:is(#perf-workflow,.ko-run) .ko-cc div{overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) details.ko-drawer{margin:2px 0 2px 8px;font-size:11px}:is(#perf-workflow,.ko-run) details.ko-drawer>summary{cursor:pointer;color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-drawer .ko-dr{margin:2px 0;overflow-wrap:anywhere}
+:is(#perf-workflow,.ko-run) .ko-ghost{margin:3px 0}:is(#perf-workflow,.ko-run) .ko-ghost .ko-gr{display:flex;align-items:center;gap:8px;margin:1px 0}:is(#perf-workflow,.ko-run) .ko-ghost .ko-gr>span:first-child{flex:0 0 120px;color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-ghost .ko-fb{position:relative;flex:1;height:6px;background:#232c37;border-radius:3px;overflow:hidden;display:flex}:is(#perf-workflow,.ko-run) .ko-ghost .ko-fb i{display:block;height:100%;background:#3a7ab8}:is(#perf-workflow,.ko-run) .ko-ghost .ko-gr.base .ko-fb i{background:#6b7684}
+:is(#perf-workflow,.ko-run) .ko-drawer .ko-st{display:flex;align-items:center;gap:8px;margin:1px 0}:is(#perf-workflow,.ko-run) .ko-drawer .ko-st>span:first-child{flex:0 0 170px;color:var(--dim)}:is(#perf-workflow,.ko-run) .ko-drawer .ko-st .ko-fb{position:relative;flex:1;height:6px;background:#232c37;border-radius:3px;overflow:hidden;display:flex}:is(#perf-workflow,.ko-run) .ko-drawer .ko-st .ko-fb i{display:block;height:100%;background:#b07cf0}:is(#perf-workflow,.ko-run) .ko-drawer .ko-st.hot>span:first-child{color:var(--run);font-weight:700}:is(#perf-workflow,.ko-run) .ko-drawer .ko-st.hot .ko-fb i{background:var(--run)}:is(#perf-workflow,.ko-run) .ko-drawer .ko-dl{flex:0 0 70px;color:var(--dim)}
+:is(#perf-workflow,.ko-run) .ko-swg{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0}:is(#perf-workflow,.ko-run) .ko-sw{border:1px solid #3b4654;border-radius:4px;padding:2px 6px;font-size:11px;min-width:120px}:is(#perf-workflow,.ko-run) .ko-sw.best{outline:2px solid var(--run);outline-offset:1px}:is(#perf-workflow,.ko-run) .ko-sw.bad{background-image:repeating-linear-gradient(45deg,#6b7684,#6b7684 3px,#232c37 3px,#232c37 6px)!important}:is(#perf-workflow,.ko-run) .ko-sw small{display:block;color:var(--fg)}
+#perf-workflow.ko-wide{max-width:none}
+:is(body,#perf-workflow,.ko-run) .ko-dash{display:block;margin:6px 0;min-width:0;width:100%}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-dhead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-bottom:6px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-dt{font-weight:700;font-size:13px;overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-prev,:is(body,#perf-workflow,.ko-run) .ko-dash .ko-next{background:#232c37;color:var(--fg);border:1px solid var(--line);border-radius:4px;cursor:pointer;padding:0 8px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-prev:disabled,:is(body,#perf-workflow,.ko-run) .ko-dash .ko-next:disabled{opacity:.4;cursor:default}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-scrub{flex:1 1 300px;min-width:0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ticks{flex-basis:100%;position:relative;height:30px;margin:0;padding-right:88px;box-sizing:border-box}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tkr{position:relative;height:16px;margin:0 8px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick{position:absolute;top:0;width:2px;height:8px;background:#6b7684;transform:translateX(-1px)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.best{background:var(--done);height:12px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.good{background:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.bad{background:#e5534b}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.cur{width:4px;height:14px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ticks.dense small{font-size:9px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.good small{color:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.bad small{color:#e5534b}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.cur small{font-weight:700}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick small{position:absolute;top:12px;font-size:10px;white-space:nowrap;color:var(--dim);transform:translateX(-50%)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick small.f{transform:none}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick small.l{transform:translateX(-100%)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tick.int{position:absolute;right:0;top:14px;width:auto;height:auto;background:none;color:var(--run);font-size:10px;transform:none}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tkr .ko-tick.int{right:auto;top:0;width:2px;height:8px;background:var(--run);transform:translateX(-1px)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tkr .ko-tick.int small{color:var(--run)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap{flex-basis:100%;font-size:14px;color:var(--fg);overflow-wrap:anywhere;background:var(--panel);border-left:4px solid var(--line);padding:5px 10px;border-radius:0 4px 4px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap.good{border-left-color:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap.bad{border-left-color:#e5534b}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap .ko-vd{font-weight:700}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap .ko-vd.good{color:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap .ko-vd.bad{color:#e5534b}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cap .ko-vd.neu{color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(320px,1fr);gap:12px;align-items:stretch}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-left,:is(body,#perf-workflow,.ko-run) .ko-dash .ko-right{min-width:0;display:flex;flex-direction:column}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tp{flex:1;border:1px solid var(--line);border-radius:6px;padding:6px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl text.ko-sn{fill:#fff}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl text.ko-tk{text-anchor:middle}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl line.ko-gl{stroke:#2a3441;stroke-width:1}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hrow{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;flex:1 0 auto}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hero{min-width:0;border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kvt{font-weight:700;font-size:12px;margin-bottom:4px;overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpcl{font-size:11px;color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl,:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree{width:100%;height:auto;display:block}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl text,:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes text{fill:var(--dim);font-size:10px;text-anchor:start}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.s1{fill:#3a7ab8}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.s2{fill:#4f9a8a}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.s3{fill:#8a6fc0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.s4{fill:#b07cf0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.gap{fill:#6b7684}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.nd{fill:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl rect.fl{fill:#232c37;stroke:#6b7684;stroke-dasharray:3 2}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tl text.on{fill:#fff}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hbody{display:flex;gap:10px;align-items:flex-start}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hbody>svg.ko-lanes{flex:1 1 0;min-width:0;height:auto;display:block}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes text.ko-ln{fill:var(--fg)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes text.ko-lv{text-anchor:end}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes text.ko-lv tspan.ko-pof{fill:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes line.ko-gl{stroke:#2a3441;stroke-width:1}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes text.ko-tk{text-anchor:middle}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes rect.ko-lbg{fill:none;stroke:none}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes g.glow rect.ko-lbg{fill:rgba(224,82,77,.08);stroke:var(--fail);stroke-width:1.5}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes rect.ko-lbase{fill:#6b7684}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes rect.ko-lnode{fill:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes g[data-nb=rej] rect.ko-lnode{fill:rgba(224,82,77,.18);stroke:var(--fail);stroke-width:1.2;stroke-dasharray:3 2}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes g[data-nb=kept] rect.ko-lnode{fill:none;stroke:var(--fg);stroke-width:1.2;stroke-dasharray:3 2}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes rect.ko-lbst{fill:none;stroke:var(--done);stroke-width:1.2}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes rect.ko-lfl{stroke:none}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes g[data-fa='1'] rect.ko-lfl{opacity:.45}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes line.ko-lfe{stroke:var(--dim);stroke-width:1.5;stroke-dasharray:1 2}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-lanes g.ko-lgd rect:not(.ko-lbst){stroke:none}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside{flex:0 0 36%;max-width:46%;min-width:200px;font-size:11px;display:flex;flex-direction:column;gap:6px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-h2{flex-basis:46%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:10px;row-gap:6px;align-content:start}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-h2>*{grid-column:1}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-h2>.ko-facts{grid-column:2;grid-row:1 / span 3}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin{flex:none;max-width:none;min-width:0;flex-direction:row;flex-wrap:wrap;align-items:baseline;column-gap:14px;row-gap:3px;margin-top:6px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin .ko-hcfg{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;border:none;padding:0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin .ko-hcfg .ko-kvt{margin-bottom:0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin .ko-hcr .ko-hk{flex:0 0 auto}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin .ko-hcr .ko-hnew{margin-left:4px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin table.ko-facts{display:flex;flex-wrap:wrap;column-gap:12px;row-gap:2px;width:auto;table-layout:auto}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin table.ko-facts tr{display:flex;gap:4px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hside.ko-hin .ko-facts th{width:auto}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcfg{border:1px solid var(--line);border-radius:4px;padding:3px 6px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcfg .ko-kvt{font-size:11px;margin-bottom:2px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcr{display:flex;gap:6px;padding:0 3px;border-radius:2px;overflow-wrap:anywhere}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcr .ko-hk{flex:0 0 40%;color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcr.ko-chg{background:rgba(232,163,23,.2)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcfg.rej .ko-hcr.ko-chg{background:rgba(224,82,77,.2)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcr.ko-dim{opacity:.55}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcr .ko-hnew{margin-left:auto;font-size:10px;color:var(--run)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hcap{color:var(--dim);font-size:10px;margin-top:2px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hsws{display:flex;flex-wrap:wrap;gap:3px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hsw{border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:10px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hsw.best{outline:2px solid var(--run);outline-offset:0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hsw.fail{color:var(--dim);background:#232c37}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hsw.spill{background:repeating-linear-gradient(45deg,rgba(224,82,77,.45),rgba(224,82,77,.45) 2px,transparent 2px,transparent 5px)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hasm{color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-exp{display:flex;align-items:center;gap:8px;margin:4px 0 2px;font-size:11px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-fn{flex:0 0 150px;color:var(--dim);overflow-wrap:anywhere}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-exp .ko-fn{flex:0 0 auto;white-space:nowrap}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-exp .ko-v{flex:0 0 auto}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hbody>svg.ko-tl{flex:1 1 0;min-width:0;height:auto;display:block}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kvt .ko-kn{text-transform:none}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-fb{position:relative;flex:1;height:8px;background:#232c37;border-radius:4px;overflow:hidden}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-fb i{display:block;height:100%;background:#3a7ab8}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-v{flex:0 0 76px;text-align:right}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-facts{font-size:11px;border-collapse:collapse;align-self:start;width:100%;table-layout:fixed}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-facts th{width:84px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-facts th{text-align:left;font-weight:400;color:var(--dim);padding:1px 6px 1px 0;white-space:nowrap}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-facts td{padding:1px 0;overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-na{color:var(--dim);opacity:.7}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-agp{flex:1 1 100%;border:1px solid var(--line);border-radius:6px;padding:6px 10px 4px;margin:8px 0;min-width:0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-agt{font-weight:700;font-size:12px;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-agg{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:12px;border-radius:8px;padding:5px 4px;margin:0 8px;border:1px solid var(--line);background:#1c242d;min-width:0;overflow-wrap:anywhere}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag.done{border-color:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag.active{border-color:var(--run)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag.not_run{opacity:.55}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag .ko-agsub{font-size:10px;color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag.on{box-shadow:0 0 8px 2px var(--run);opacity:1}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ag .ko-arr{position:absolute;right:-14px;top:50%;transform:translateY(-50%);color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-agx-row{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:4px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-agx-row .ko-ag{flex-direction:row;margin:0;font-size:10px;padding:0 6px;border-radius:10px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-loop{display:block;width:100%;height:16px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-loop path{fill:none;stroke:var(--run);stroke-dasharray:4 3;stroke-width:1.5;vector-effect:non-scaling-stroke}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-pillrow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:0 8px 2px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-pill{background:#232c37;border:1px solid var(--run);border-radius:10px;padding:1px 10px;font-size:11px;white-space:nowrap;max-width:100%}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cards4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cards4 .ko-stc{grid-column:span 2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;align-content:start}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-stc .ko-ch{grid-column:1/-1}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-card{border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-width:0;font-size:11px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ch{font-size:10px;color:var(--dim);text-transform:uppercase;margin-bottom:3px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-big{font-size:18px;font-weight:700}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-bot{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(4,minmax(0,1fr)) minmax(0,1.2fr);gap:8px;margin:8px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-bot>.ko-cc{flex:none}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-icr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;font-size:11px;margin:3px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ick{color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-icv{overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpi{display:flex;flex-direction:column;align-items:center;text-align:center}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-chrow{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:0 6px;width:100%;min-width:0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-chs{font-size:9px;color:var(--dim);min-width:0;overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpi .ko-big{width:100%;text-align:center;font-size:36px;line-height:1.15;white-space:nowrap}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpi.ko-bkpi .ko-big{font-size:32px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-unit{font-size:11px;color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpi .ko-sub{font-size:11px;color:var(--dim);overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-kpi .ko-bud{width:100%}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-rgw{position:relative;width:100%;height:110px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-rgw svg.ko-ring{display:block;margin:0 auto;width:110px;height:110px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-rgw .ko-big{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);font-size:34px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-absent{display:flex;flex-wrap:nowrap;gap:14px;font-size:11px;color:var(--dim);margin:4px 0;border:1px dashed var(--line);border-radius:6px;padding:3px 8px;min-width:0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-mr{display:flex;align-items:center;gap:6px;margin:2px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-mi{flex:0 0 14px;color:var(--dim);text-align:center}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ml{flex:0 0 62px;color:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-mv{flex:1;min-width:0;overflow-wrap:anywhere}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-mv.ko-ph{color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-fv{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-glg{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:11px;color:var(--dim);margin:2px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-tic text{fill:var(--run);font-size:10px}
+
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-bud{height:8px;background:#232c37;border-radius:4px;overflow:hidden;margin:4px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-bud i{display:block;height:100%;background:#3a7ab8}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-curve{width:100%;height:26px;display:block;background:transparent}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hb{display:flex;align-items:center;gap:6px;margin:2px 0;font-size:11px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hl{flex:0 0 82px;color:var(--dim);overflow-wrap:anywhere}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hbar{flex:1;height:6px;background:#232c37;border-radius:3px;overflow:hidden}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hbar i{display:block;height:100%;background:#b07cf0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-tr{display:flex;align-items:center;gap:6px;margin:2px 0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ti.ok{color:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ti.bad{color:var(--fail)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ti.na{color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-th{font-size:11px;color:var(--dim);text-transform:uppercase;margin-bottom:4px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree rect{fill:#232c37;stroke:#6b7684}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-sn.kept rect.ok{fill:rgba(63,174,106,.22);stroke:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-sn rect.rej{fill:#3a1c1c;stroke:#e5534b}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree rect.ko-newring{fill:none;stroke:var(--run);stroke-width:1.5;stroke-dasharray:3 2}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree rect.ko-halo{fill:none;stroke:var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree text{fill:var(--fg);font-size:11px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree text.ko-tm{fill:var(--dim)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree text.ko-gi{fill:var(--run)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-rgw .ko-big.ko-rbig{font-size:22px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-rgw .ko-rpc{font-size:12px}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc]{text-transform:uppercase;font-weight:700;font-size:11px;letter-spacing:.04em}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc=new]{color:var(--new)}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc=run]{color:var(--run)}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc=done]{color:var(--done)}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc=fail]{color:var(--fail)}
+:is(body,#perf-workflow,.ko-run) .ko-dash [data-acc=mid]{color:var(--mid)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree path.ko-cn{fill:none;stroke:#6b7684;stroke-width:1}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cc.ko-oc{border:1px solid var(--line);border-radius:6px;padding:6px 10px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ocrow .ko-ock{color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-bd rect{fill:#3a4452;stroke:none}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-bd text{font-size:9px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree path.ko-arc{fill:none;stroke:var(--run);stroke-dasharray:4 3}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-plat path{stroke:var(--run);stroke-width:2}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-plat text{fill:var(--run);font-size:10px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-plat tspan.ko-platb{font-weight:700}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree rect.ko-rvh{fill:none;stroke:var(--run);stroke-width:2}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-svgtree .ko-sr rect{fill:#232c37}
+:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-drawer,:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-gaps,:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-more{margin:6px 0 0;font-size:11px}:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-drawer>summary,:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-gaps>summary,:is(body,#perf-workflow,.ko-run) .ko-dash details.ko-more>summary{cursor:pointer;color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ghost{margin:3px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-gr{display:flex;align-items:center;gap:8px}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-gr>span{flex:0 0 190px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-ctr{display:inline-block;margin-right:10px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-swconst{font-size:11px;color:var(--dim);margin:2px 0}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-swg{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-sw{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:4px;padding:2px 8px;font-size:11px;min-width:70px}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-sw.best{border-color:var(--done);box-shadow:0 0 0 1px var(--done)}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-sw.bad{opacity:.5;text-decoration:line-through}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-swk{color:var(--dim)}
+:is(body,#perf-workflow,.ko-run) .ko-dash .ko-gaps ul{margin:3px 0 0 14px;padding:0;color:var(--dim)}
+@media (max-width:1100px){:is(body,#perf-workflow,.ko-run) .ko-dash .ko-bot{grid-template-columns:repeat(2,minmax(0,1fr))}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-grid{grid-template-columns:1fr}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-cards4{grid-template-columns:repeat(2,minmax(0,1fr))}:is(body,#perf-workflow,.ko-run) .ko-dash .ko-hrow{grid-template-columns:1fr}}
 #perf-workflow{margin:8px 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}#perf-workflow b{color:var(--fg)}
 #perf-optlist{margin:8px 0;min-width:0;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
 #perf-optlist h3{margin:0 0 4px;font-size:13px;color:var(--fg);text-transform:uppercase;letter-spacing:.06em}
@@ -387,6 +500,7 @@ pre.frames b{color:#f0c44c;font-weight:600}
 <section id="s-mf"><details id="mf-fold"><summary><h2>Machine facts</h2></summary><div id="mf"></div></details></section>
 <section id="s-precheck"><details id="precheck-fold"><summary><h2>Pre-check</h2></summary><div id="precheck"></div></details></section>
 <section id="s-prec"><details id="prec-fold"><summary><h2>In-repo precedents</h2><span id="prec-sum"></span></summary><div id="prec"></div></details></section>
+<section id="s-fgraph" style="display:none"><details id="fgraph-fold" open><summary><h2>Feature graph</h2><span id="fgraph-sum"></span></summary><div id="fgraph"></div></details></section>
 <section id="s-epic" style="display:none"><h2>Epic sessions</h2><div class="legend" id="leg-epic"></div><div id="t-epic"></div></section>
 <section id="s-perf" style="display:none"><h2>Perf profiling &amp; tuning</h2><div class="legend" id="leg-perf"></div><div id="t-perf"></div></section>
 <section id="s-sub"><h2>Subtasks</h2><div class="legend" id="leg-sub"></div><div id="t-sub"></div></section>
@@ -409,7 +523,7 @@ pre.frames b{color:#f0c44c;font-weight:600}
 'use strict';
 var SVGNS='http://www.w3.org/2000/svg';
 // Snapshot top-level keys and header fields (harness-monitor/v1).
-var TOP_KEYS=['schema','generated_at','collect_ms','mode','warnings','header','flow','stages','scope','machine_facts','precheck','precedents','boxes','epic','perf','epic_bar','subtasks','scope_changes','validation','problems','skills_used','skills_by_stage','live_evidence','debug_graph','artifacts','pr','llm','refresh_s'];
+var TOP_KEYS=['schema','generated_at','collect_ms','mode','warnings','header','flow','stages','scope','machine_facts','precheck','precedents','feature_graph','boxes','epic','perf','epic_bar','subtasks','scope_changes','validation','problems','skills_used','skills_by_stage','live_evidence','debug_graph','artifacts','pr','llm','refresh_s'];
 var HEADER_FIELDS=['build','run_url','env','issue','model','task','resolve_state','elapsed_s','stop_reason','cost_usd','cost_usd_incl_aux','cost_limit_usd','timeout_h','plan_review_fail','code_review_fail','result_review_fail','problems_fixed','problems_open','cases_pass','cases_total','gate_clear','head_commit','repo_head','main_model','current_agents','last_activity_age_s','compactions','pending_records','cost_source','cost_unpriced','infra','progress_age_s','progress_what','progress_level','token_efficiency','scope','ctx_main_pct','ctx_main_tokens','ctx_main_window','ctx_main_compact_source','ctx_sub','compactions_main','compactions_sub','compactions_sub_by','liveness','machines','waiting'];
 var STALE_S=180,staleEl=null;
 // STALE once the snapshot is older than the server promised: 2 refresh periods + the collect + 30 s slack, floor STALE_S.
@@ -1465,6 +1579,57 @@ function renderPrecedents(s){
     fl.forEach(function(x){box.appendChild(el('div','prec-f',val(x.text)));});
   }
 }
+function renderFeatureGraph(s){
+  // feature graph status (feature_graph_state.status_doc via the collector): features, edge obligations, lint; display only
+  var sec=document.getElementById('s-fgraph'),box=document.getElementById('fgraph');if(!sec||!box)return;
+  var sum=document.getElementById('fgraph-sum');clear(box);if(sum)clear(sum);
+  var g=s.feature_graph;
+  if(!g||typeof g!=='object'||!g.present){sec.style.display='none';return;}
+  sec.style.display='';
+  var kc={'pending':'missing','in-progress':'partly','contract-frozen':'partly','done':'ok','open':'fail','wp-assigned':'partly','implemented':'partly','verified':'ok','na':'missing','frozen':'ok'};
+  function badge(st){return el('span','pcst '+(kc[st]||'missing'),val(st));}
+  var lint=g.lint||[],errs=lint.filter(function(x){return x.level==='error';}),warns=lint.length-errs.length;
+  var oc=(g.counts||{}).obligations||{},fs=g.features||[];
+  var nd=fs.filter(function(f){return f.state==='done';}).length;
+  var ob=Object.keys(oc).map(function(k){return (Number(oc[k])||0)+' '+k;}).join(', ');
+  if(sum){sum.appendChild(el('span',null,nd+'/'+fs.length+' features done; obligations '+ob));
+    if(errs.length)sum.appendChild(el('span','pcst fail',errs.length+' lint error'));
+    else if(warns)sum.appendChild(el('span','pcst partly',warns+' lint warning'));}
+  box.appendChild(el('div','legend','Graph '+val(g.graph)+'. Verify refs of the form @combo have no validation record until step 2, so their obligations stop at implemented.'));
+  box.appendChild(el('h3',null,'Features'));
+  var t1=el('div');box.appendChild(t1);
+  table(t1,[
+    {h:'feature',f:function(f){return val(f.id);},cls:'title'},
+    {h:'mode',f:function(f){return val(f.mode);}},
+    {h:'phase',f:function(f){return val(f.phase);}},
+    {h:'state',f:function(f){return badge(f.state);}},
+    {h:'items',f:function(f){var it=f.items||[];return it.filter(function(i){return i.status==='completed';}).length+'/'+it.length;}}
+  ],fs,function(){return '';});
+  box.appendChild(el('h3',null,'Edge obligations'));
+  var rows=[];
+  (g.edges||[]).forEach(function(e){(e.obligations||[]).forEach(function(o){rows.push({e:e,o:o});});});
+  var t2=el('div');box.appendChild(t2);
+  table(t2,[
+    {h:'edge',f:function(r){return val(r.e.from)+' -> '+val(r.e.to)+' ('+val(r.e.kind)+')';},cls:'title'},
+    {h:'obligation',f:function(r){return val(r.o.id);},cls:'title'},
+    {h:'owner',f:function(r){return val(r.o.owner);}},
+    {h:'wp',f:function(r){return val(r.o.wp);}},
+    {h:'state',f:function(r){return badge(r.o.state);}},
+    {h:'verify',f:function(r){return (r.o.verify||[]).map(function(v){return val(v.ref)+': '+val(v.record);}).join(', ')||(r.o.na?'n/a: '+val(r.o.na):'');},cls:'title'}
+  ],rows,function(){return '';});
+  box.appendChild(el('h3',null,'Combos'));
+  var t3=el('div');box.appendChild(t3);
+  table(t3,[
+    {h:'combo',f:function(c){return val(c.id);},cls:'title'},
+    {h:'supported',f:function(c){return el('span','pcst '+(c.supported?'ok':'missing'),c.supported?'supported':'unsupported');}},
+    {h:'instances',f:function(c){return (c.instances||[]).map(val).join(', ');},cls:'title'},
+    {h:'reason',f:function(c){return val(c.reason);},cls:'title'}
+  ],g.combos||[],function(){return '';});
+  if(lint.length){
+    box.appendChild(el('h3',null,'Lint ('+lint.length+')'));
+    lint.forEach(function(x){box.appendChild(el('div','prec-f',val(x.level)+' '+val(x.rule)+' '+val(x.id)+': '+val(x.msg)));});
+  }
+}
 function renderBoxes(s){
   // one card per GPU box: header (name, role, state), join line, now running, claimed, last finished, in-progress subtasks; display only
   var sec=document.getElementById('s-boxes'),box=document.getElementById('boxes');if(!box||!sec)return;
@@ -1892,7 +2057,788 @@ function pfLoop(pf){
   if(lp.reason)box.appendChild(el('div','pf-note',lp.reason));
   return box;
 }
+// KO shared pieces: used by the open run (pfWorkflow) and by every other run of Kernels tuned (pfKernels).
+function koIsn(v){return typeof v==='number';}
+function koXs(v){return (v===null||v===undefined)?null:pfN(v,2)+'x';}
+function koCut(t,n){t=String(t);return t.length>n?t.slice(0,n-1)+'…':t;}
+function koG(v){return String(parseFloat(Number(v).toPrecision(3)));}
+function koSv(t,at){var e=document.createElementNS('http://www.w3.org/2000/svg',t);for(var k in at)e.setAttribute(k,at[k]);return e;}
+// Step of each run: KO_STEP[run_id] = {k, follow}; follow keeps the dashboard on the newest attempt across re-renders.
+var KO_STEP={};
+// Sweep of one node: cells whose config keys are equal in every cell go to one line (ko-swconst), each cell prints its varying keys only.
+function koSweepBlock(sw,root){
+  root.appendChild(el('div','ko-lab','Sweep:'));
+  var cells=sw.cells||[],ms=[];
+  cells.forEach(function(c){if(koIsn(c.optimized_ms)&&c.build_ok!==false&&c.correctness_passed!==false)ms.push(c.optimized_ms);});
+  ms.sort(function(a,b){return a-b;});
+  function flat(c){var o={};
+    if(c.config&&typeof c.config==='object')Object.keys(c.config).forEach(function(k){o[k]=c.config[k];});
+    else if(c.config!==undefined&&c.config!==null)o.config=c.config;
+    delete o.config_id;
+    return o;}
+  var fl=cells.map(flat),keys=[],cst=[],vary=[];
+  fl.forEach(function(o){Object.keys(o).forEach(function(k){if(keys.indexOf(k)<0)keys.push(k);});});
+  keys.forEach(function(k){
+    var same=cells.length>1&&fl.every(function(o){return (k in o)&&String(o[k])===String(fl[0][k]);});
+    (same?cst:vary).push(k);});
+  if(cst.length)root.appendChild(el('div','ko-swconst',cst.map(function(k){return k+'='+fl[0][k];}).join(' ')));
+  var g=el('div','ko-swg');
+  cells.forEach(function(c,i){
+    var bad=c.build_ok===false||c.correctness_passed===false;
+    var parts=vary.filter(function(k){return k in fl[i];}).map(function(k){return k+'='+fl[i][k];});
+    var lab=(cells.length===1||!parts.length)?(c.config_id||parts.join(' ')||'—'):parts.join(' ');
+    var d=el('div','ko-sw'+(c.best?' best':'')+(bad?' bad':''));
+    d.appendChild(el('span','ko-swk',lab));
+    d.appendChild(el('span','ko-swms',koIsn(c.optimized_ms)?pfN(c.optimized_ms,3)+' ms':'—'));
+    d.title=Object.keys(fl[i]).map(function(k){return k+'='+fl[i][k];}).join(' ')+(c.grf!==null&&c.grf!==undefined?' · grf '+c.grf:'')+' · build '+(c.build_ok===false?'failed':'ok')+' · correctness '+(c.correctness_passed===false?'failed':'passed');
+    if(!bad&&koIsn(c.optimized_ms)){var rk=ms.length>1?ms.indexOf(c.optimized_ms)/(ms.length-1):0;d.style.background='hsla('+Math.round(130-rk*95)+',45%,28%,.7)';}
+    g.appendChild(d);});
+  root.appendChild(g);
+}
+// Tree row icons: each comes from one structured field of the attempt, never from free text.
+var KO_ICONS={sweep:['▦','config sweep','node_type is sweep'],unmeasured:['◌','not measured','unmeasured is true'],asm:['A','assembly counters','hw.asm'],stalls:['S','stall reasons','hw.stalls'],xve:['H','hardware counters','hw.xve'],revisit:['↩','revisit','revisit is true']};
+function koIcons(a){
+  var h=a.hw&&typeof a.hw==='object'?a.hw:{},o=[];
+  function add(key){o.push({key:key,ch:KO_ICONS[key][0],title:KO_ICONS[key][1],source:KO_ICONS[key][2]});}
+  if(a.node_type==='sweep')add('sweep');
+  if(a.unmeasured===true)add('unmeasured');
+  if(h.asm!==undefined&&h.asm!==null)add('asm');
+  if(h.stalls!==undefined&&h.stalls!==null)add('stalls');
+  if(h.xve!==undefined&&h.xve!==null)add('xve');
+  if(a.revisit===true)add('revisit');
+  return o.slice(0,3);
+}
+// Memory tree of the rows 0..k (one row per attempt, base chain as indent) as an svg; onPick(node) selects a row for the drawer.
+function koTreeSvg(atts,k,baseMs,bestNode,onPick,chain,ringNode,rhIn,rvBase){
+  chain=chain||{};
+  var W=540,RH=rhIn||32,L=18,R=124,rows=atts.slice(0,k),col={0:0},seenB={},shown={0:1};
+  rows.forEach(function(a){var has=koIsn(a.base)&&shown[a.base]===1;
+    if(!has)col[a.node]=0;else if(!seenB[a.base]){col[a.node]=col[a.base];seenB[a.base]=1;}else col[a.node]=Math.min(6,col[a.base]+1);
+    col[a.node]=Math.min(6,col[a.node]);shown[a.node]=1;});
+  var H=(k+1)*RH+6,svg=koSv('svg',{'class':'ko-svgtree',viewBox:'0 0 '+W+' '+H,preserveAspectRatio:'xMinYMin meet','data-rh':String(RH)});
+  var rowOf={0:0};rows.forEach(function(a,i){rowOf[a.node]=i+1;});
+  function X0(n){return L+16*col[n];}
+  function Y(i){return i*RH+3;}
+  // row 0: the baseline
+  var g0=koSv('g',{'class':'ko-sr','data-node':'0'});g0.style.cursor='pointer';
+  var ringed=typeof ringNode==='number';
+  if(ringNode===0)g0.appendChild(koSv('rect',{'class':'ko-newring',x:L-5,y:Y(0)-5,width:W-R-L+10,height:36,rx:8}));
+  if(bestNode===0)g0.appendChild(koSv('rect',{'class':'ko-halo',x:L-3,y:Y(0)-3,width:W-R-L+6,height:32,rx:6}));
+  if(rvBase===0)g0.appendChild(koSv('rect',{'class':'ko-rvh',x:L-3,y:Y(0)-3,width:W-R-L+6,height:32,rx:6}));
+  g0.appendChild(koSv('rect',{x:L,y:Y(0),width:W-R-L,height:26,rx:4}));
+  var t0=koSv('text',{x:L+6,y:Y(0)+17});t0.textContent='#0 baseline';g0.appendChild(t0);
+  var m0=koSv('text',{'class':'ko-tm',x:W-R-6,y:Y(0)+17,'text-anchor':'end',style:'text-anchor:end'});m0.textContent=koIsn(baseMs)?pfN(baseMs,3)+' ms':'—';g0.appendChild(m0);
+  g0.addEventListener('click',function(){onPick(0);});
+  svg.appendChild(g0);
+  // connectors first (under the rows): base row to the row, thin elbow
+  rows.forEach(function(a){
+    if(!(koIsn(a.base)&&rowOf[a.base]!==undefined))return;
+    var xc=X0(a.base)+6,yc=Y(rowOf[a.base])+26,yr=Y(rowOf[a.node]);
+    svg.appendChild(koSv('path',{'class':'ko-cn',d:X0(a.node)===X0(a.base)?'M'+xc+' '+yc+' V'+yr:'M'+xc+' '+yc+' V'+(yr+13)+' H'+X0(a.node)}));});
+  // arcs next (under the rows): revisit and graft, base row to the row, in the left gutter
+  var arcs=0;
+  rows.forEach(function(a){
+    [['revisit',a.revisit===true?a.base:null],['graft',koIsn(a.graft_from)?a.graft_from:null]].forEach(function(p){
+      if(p[1]===null||p[1]===undefined||rowOf[p[1]]===undefined)return;
+      var yb=Y(rowOf[p[1]])+13,yn=Y(rowOf[a.node])+13,xb=X0(p[1]),xn=X0(a.node);
+      svg.appendChild(koSv('path',{'class':'ko-arc '+p[0],d:'M'+xb+' '+yb+' C3 '+yb+' 3 '+yn+' '+xn+' '+yn}));arcs++;});});
+  rows.forEach(function(a,i){
+    var x0=X0(a.node),y=Y(i+1),x1=W-R,w=x1-x0,rej=a.kept===false;
+    var g=koSv('g',{'class':'ko-sn '+(rej?'drop':a.kept===true?'kept':'nr')+(chain[a.node]?' best':'')+((ringed?a.node===ringNode:i===rows.length-1)?' new':''),'data-node':String(a.node)});g.style.cursor='pointer';if(koIsn(a.base))g.setAttribute('data-base',String(a.base));
+    var tip=[];
+    tip.push(a.verdict_text||a.verdict_reason||'');
+    tip.push(a.guided_by?'guided by: '+a.guided_by:val(a.guided_reason));
+    if(rej)tip.push(a.reject_class?'rejected: '+a.reject_class+(a.reject_detail?' ('+a.reject_detail+')':''):val(a.reject_reason));
+    if(a.revisit===true)tip.push('revisit (best then #'+a.best_then+')');
+    if(koIsn(a.graft_from))tip.push('graft from #'+a.graft_from);
+    tip.push(koIsn(a.roofline_pct)?'kernel roofline '+pfN(a.roofline_pct,1)+' %':val(a.roofline_reason));
+    tip.push(koIsn(a.base)?'base #'+a.base+(a.base_source?' ('+a.base_source+')':''):val(a.base_reason));
+    if(a.roofline_note)tip.push('roofline note: '+a.roofline_note);
+    var ti=koSv('title',{});ti.textContent=tip.filter(function(x){return x;}).join('\n');g.appendChild(ti);
+    if(ringed?a.node===ringNode:i===rows.length-1)g.appendChild(koSv('rect',{'class':'ko-newring',x:x0-5,y:y-5,width:w+10,height:36,rx:8}));
+    if(a.node===bestNode)g.appendChild(koSv('rect',{'class':'ko-halo',x:x0-3,y:y-3,width:w+6,height:32,rx:6}));
+    if(rvBase===a.node)g.appendChild(koSv('rect',{'class':'ko-rvh',x:x0-3,y:y-3,width:w+6,height:32,rx:6}));
+    g.appendChild(koSv('rect',{'class':rej?'rej':'ok',x:x0,y:y,width:w,height:26,rx:4}));
+    var rx=x1-6,tm=koSv('text',{'class':'ko-tm',x:rx,y:y+17,'text-anchor':'end',style:'text-anchor:end'});tm.textContent=koIsn(a.optimized_ms)?pfN(a.optimized_ms,3)+' ms':'—';g.appendChild(tm);
+    rx-=56;
+    function pill(txt,wd){rx-=wd;var bd=koSv('g',{'class':'ko-bd'});bd.appendChild(koSv('rect',{x:rx,y:y+6,width:wd-3,height:14,rx:6}));
+      var bt=koSv('text',{x:rx+(wd-3)/2,y:y+16,'text-anchor':'middle',style:'text-anchor:middle'});bt.textContent=txt;bd.appendChild(bt);g.appendChild(bd);}
+    if(koIsn(a.kernels_per_call))pill(a.kernels_per_call+' K',32);
+    if(a.direction==='macro')pill('macro',42);
+    var ics=koIcons(a);rx-=14*ics.length;
+    ics.forEach(function(ic,ii){var gx=koSv('g',{'class':'ko-ic','data-ic':ic.key}),gt0=koSv('title',{});gt0.textContent=ic.title+' ('+ic.source+')';gx.appendChild(gt0);
+      var gi=koSv('text',{'class':'ko-gi',x:rx+14*ii,y:y+17});gi.textContent=ic.ch;gx.appendChild(gi);g.appendChild(gx);});
+    var nm=koSv('text',{x:x0+6,y:y+17});nm.textContent=koCut('#'+val(a.node)+' '+(a.change||'—'),Math.max(8,Math.floor((rx-x0-10)/6)));g.appendChild(nm);
+    g.addEventListener('click',function(){onPick(a.node);});
+    svg.appendChild(g);});
+  // plateau: three or more rejected rows in a row
+  var i=0;
+  while(i<rows.length){
+    if(rows[i].kept!==false){i++;continue;}
+    var j=i;while(j+1<rows.length&&rows[j+1].kept===false)j++;
+    if(j-i+1>=3){
+      var ya=Y(i+1)+2,yb2=Y(j+1)+24,bx=W-R+6;
+      var pg=koSv('g',{'class':'ko-plat'});
+      pg.appendChild(koSv('path',{d:'M'+(bx-4)+' '+ya+' L'+bx+' '+ya+' L'+bx+' '+yb2+' L'+(bx-4)+' '+yb2,fill:'none'}));
+      var pti=koSv('title',{});pti.textContent='consecutive rejected attempts in node order';pg.appendChild(pti);
+      var pt=koSv('text',{x:bx+5,y:(ya+yb2)/2-3}),pb=koSv('tspan',{'class':'ko-platb'});pb.textContent='plateau';pt.appendChild(pb);
+      // the count goes on a second line: one line does not fit in the right margin of the tree
+      var pr=koSv('tspan',{x:bx+5,dy:12});pr.textContent=' '+(j-i+1)+' tries, no gain';pt.appendChild(pr);pg.appendChild(pt);svg.appendChild(pg);}
+    i=j+1;}
+  return svg;
+}
+// One dashboard for one KO run: attempt scrubber, hero, facts, cards, memory tree, drawer, data gaps. Returns {root, more}.
+function koDash(rv,container,opts){
+  opts=opts||{};
+  var atts=(rv.attempts||[]).slice().sort(function(a,b){return a.node-b.node;}),N=atts.length;
+  var rid=(rv.run_id===undefined||rv.run_id===null)?'':String(rv.run_id);
+  var kv=rv.kernel_view||opts.kv||{},kr=rv.kernel_roofline||{};
+  var baseMs=koIsn(opts.baseMs)?opts.baseMs:(koIsn(rv.baseline_ms)?rv.baseline_ms:(koIsn(rv.base_ms)?rv.base_ms:null));
+  var cap=koIsn(rv.budget_max)?rv.budget_max:null;
+  // the best node after the last attempt: the run's best_node, else the step-state best of the last attempt
+  var oc=rv.output_card,B=koIsn(rv.best_node)?rv.best_node:(N>0?(atts[N-1].verdict==='new_best'?(koIsn(atts[N-1].node)?atts[N-1].node:0):(koIsn(atts[N-1].best_then)?atts[N-1].best_then:0)):0);
+  // an Integration step follows the last attempt when the run has an integration output or the last attempt is not the best node
+  var I=((oc&&oc.present)||(N>0&&atts[N-1].node!==B))?1:0,M=N+I;
+  function isInt(k){return I===1&&k===M;}
+  var st=KO_STEP[rid]||(KO_STEP[rid]={k:M,follow:true});
+  if(st.follow)st.k=M;
+  st.k=Math.max(0,Math.min(M,st.k));
+  var sel=null,gaps=[],seen={},inl=false,h2=false;
+  function gap(view,reason){if(reason===null||reason===undefined||reason==='')return;var t=view+': '+reason;if(!seen[t]){seen[t]=1;gaps.push(t);}}
+  function na(view,reason,quiet){var s=el('span','ko-na','—');s.title=reason?String(reason):'not in the run data';if(!quiet)gap(view,reason||'not in the run data');return s;}
+  function bigOf(v,fmt,view,reason,quiet){var b=el('div','ko-big');if(v!==null&&v!==undefined)b.textContent=fmt(v);else b.appendChild(na(view,reason,quiet));return b;}
+  function pc(v){return koG(v)+' %';}
+  var bestStep='',sweepStep='';
+  atts.forEach(function(a,i){if(a.node===rv.best_node)bestStep=String(i+1);if(a.sweep&&(a.sweep.cells||[]).length)sweepStep=String(i+1);});
+  // skeleton
+  var dash=el('div','ko-dash');dash.setAttribute('data-run',rid);if(opts.wf)dash.setAttribute('id','perf-ko-dash');
+  var head=el('div','ko-dhead');
+  head.appendChild(el('span','ko-dt',(rv.kernel||(kv.kernel&&kv.kernel.name)||'-')+' · '+(rid||'-')));
+  var prev=el('button','ko-prev','◀'),next=el('button','ko-next','▶');prev.type='button';next.type='button';
+  var sc=el('input','ko-scrub');sc.type='range';sc.min='0';sc.max=String(M);sc.step='1';sc.value=String(st.k);
+  sc.setAttribute('data-int',I?String(M):'');sc.setAttribute('data-best',bestStep);sc.setAttribute('data-sweep',sweepStep);
+  head.appendChild(prev);head.appendChild(sc);head.appendChild(next);
+  var ticks=el('div','ko-ticks'),tkr=el('div','ko-tkr');
+  var tickEls=[];
+  for(var ti=0;ti<=N;ti++){
+    var ta=ti>0?atts[ti-1]:null;
+    var tk=el('span','ko-tick'+(String(ti)===bestStep?' best':'')+(ta?(ta.kept===true?' good':ta.kept===false?' bad':''):''));tk.style.left=(M?ti/M*100:0)+'%';
+    var lbl=ti===0?'Input · Director · Bench':'#'+ta.node;
+    tk.appendChild(el('small',ti===0?'f':(ti===N&&!I)?'l':'',lbl));
+    tkr.appendChild(tk);tickEls.push(tk);}
+  if(N>12)ticks.className+=' dense';
+  ticks.appendChild(tkr);
+  if(I){var itk=el('span','ko-tick int');itk.style.left='100%';itk.appendChild(el('small','l','Integration'));tkr.appendChild(itk);tickEls.push(itk);}
+  head.appendChild(ticks);
+  var cap_=el('div','ko-cap neu');head.appendChild(cap_);
+  dash.appendChild(head);
+  var grid=el('div','ko-grid'),left=el('div','ko-left'),right=el('div','ko-right');
+  var hrow=el('div','ko-hrow'),hero=el('div','ko-hero'),facts=el('table','ko-facts');
+  if(opts.wf)hero.setAttribute('id','perf-ko-kernel');
+  hrow.appendChild(hero);left.appendChild(hrow);
+  var ags=el('div','ko-ags');left.appendChild(ags);
+  var bot=el('div','ko-bot'),absent=el('div','ko-absent'),cards4=el('div','ko-cards4');
+  var tree=el('div','ko-treebox ko-tp'),cw=el('div','ko-cards');
+  right.appendChild(acc(el('div','ko-th','Attempt tree (by base node)'),'run'));right.appendChild(tree);right.appendChild(cw);
+  grid.appendChild(left);grid.appendChild(right);dash.appendChild(grid);
+  dash.appendChild(bot);dash.appendChild(absent);dash.appendChild(cards4);
+  var drawerEl=el('details','ko-drawer'),gapEl=el('details','ko-gaps');
+  dash.appendChild(drawerEl);dash.appendChild(gapEl);
+  var more=null;
+  if(opts.more){var md=el('details','ko-more');md.appendChild(el('summary',null,'more: stages, attempts'));more=el('div','ko-morebody');md.appendChild(more);dash.appendChild(md);}
+  container.appendChild(dash);
+
+  // best node after step k: the node of a new_best attempt, else the best_then the data names for that attempt
+  function bestAt(k){if(k<=0)return 0;if(k>N)return B;var a=atts[k-1],b=a.verdict==='new_best'?a.node:a.best_then;return koIsn(b)?b:0;}
+  function bestAttAt(k){var id=bestAt(k);return id===0?null:(atts.filter(function(x){return x.node===id;})[0]||null);}
+  function bestChainAt(k){var by={0:0},ch={0:1},id=bestAt(k);atts.slice(0,k).forEach(function(x){by[x.node]=koIsn(x.base)?x.base:0;});
+    while(id>0&&!ch[id]&&by[id]!==undefined){ch[id]=1;id=by[id];}
+    return ch;}
+  function hwOf(a){return a&&a.hw&&typeof a.hw==='object'?a.hw:null;}
+  function hwReason(a){var h=hwOf(a);if(h&&h.absent_reason)return h.absent_reason;if(h&&h.status&&h.status!=='collected')return h.status+(h.reason?': '+h.reason:'');return (h&&h.reason)||(kv.hw&&kv.hw.absent_reason)||'no hw_profile in the node';}
+
+  // Per-case lanes hero: one lane per shape case (focus first) on one shared ms axis, with the base bar, the node bar,
+  // the best-so-far ghost and the hatched kernel floor; every value is a field the run wrote.
+  var KO_HAT=0;
+  function koTicks(lo,hi){
+    var sets=[[1,5],[1,2,5],[1,2,3,5],[1,2,3,4,5,6,8]],best=null;
+    function mk(ms){var o=[],p0=Math.floor(Math.log10(lo))-1,p1=Math.ceil(Math.log10(hi))+1;
+      for(var p=p0;p<=p1;p++)ms.forEach(function(m){var v=m*Math.pow(10,p);if(v>=lo*(1-1e-9)&&v<=hi*(1+1e-9))o.push(v);});return o;}
+    for(var si=0;si<sets.length;si++){var c=mk(sets[si]);if(c.length>=4&&c.length<=6)return c;if(!best||c.length>best.length&&c.length<=6)best=c;}
+    return best||[];}
+  function drawLanes(a,k,E,cl,wpx){
+    var floorMs=kr.present&&koIsn(kr.roofline_ms)?kr.roofline_ms:null;
+    var cb=Array.isArray(rv.case_base)?rv.case_base:[];
+    if(!cb.length)gap('Cases',rv.case_base_reason);
+    if(!koIsn(baseMs)&&!cb.length&&!atts.some(function(x){return koIsn(x.optimized_ms);})){hero.appendChild(na('Kernel panel','no per-call time or case in the run'));return;}
+    var bst=k>=2?bestAttAt(k-1):null,mem=cl.indexOf('memory')>=0&&cl.indexOf('compute')<0;
+    function caseOf(x,name){var cs=x&&x.support&&Array.isArray(x.support.cases)?x.support.cases:[];return cs.filter(function(c){return c.name===name;})[0]||null;}
+    var all=[{c:'focus',base:baseMs,floor:floorMs,fsrc:'trace/roofline.json',node:a?a.optimized_ms:null,st:null,ghost:bst?bst.optimized_ms:null,
+      why:a?'no optimized_ms in node #'+a.node:null}];
+    cb.forEach(function(c){var sc=a?caseOf(a,c.name):null,gc=bst?caseOf(bst,c.name):null;
+      all.push({c:c.name,base:c.base_ms,floor:c.floor_ms,fsrc:c.floor_src,freason:c.floor_reason,node:sc?sc.latency_ms:null,st:sc?sc.status:null,ghost:gc?gc.latency_ms:null,
+        why:a?'no '+c.name+' in node #'+a.node+' support_check':null});});
+    var extra=Math.max(0,all.length-8),lanes=all.slice(0,8),nL=lanes.length;
+    lanes.forEach(function(L){
+      L.nb=!a||!koIsn(L.node)?'none':(isInt(k)||a.verdict==='new_best')?'best':a.kept===false?'rej':'kept';
+      L.meas=koIsn(L.node)?L.node:L.base;
+      L.fa=koIsn(L.floor)&&koIsn(L.meas)&&L.floor>L.meas;
+      L.glow=!!a&&(L.c==='focus'?(koIsn(L.node)&&koIsn(L.base)&&L.node>L.base):(typeof L.st==='string'&&L.st.indexOf('slower')===0));
+      L.vals=[L.base,L.node,L.ghost,L.floor].filter(function(v){return koIsn(v)&&v>0;});
+      L.max=L.vals.length?Math.max.apply(null,L.vals):null;});
+    var lm=lanes.map(function(L){return L.max;}).filter(koIsn),gmax=lm.length?Math.max.apply(null,lm):1,lmin=lm.length?Math.min.apply(null,lm):1;
+    var lg=gmax/lmin>4,vmin=Infinity;
+    lanes.forEach(function(L){L.vals.forEach(function(v){if(v<vmin)vmin=v;});});
+    var axMin=0;
+    if(lg){
+      // the largest 1/2/5 x 10^n tick strictly below the smallest drawn value
+      var p=Math.floor(Math.log10(vmin));
+      [5,2,1].forEach(function(m){var c=m*Math.pow(10,p);if(!axMin&&c<vmin*0.999999)axMin=c;});
+      if(!axMin)axMin=5*Math.pow(10,p-1);}
+    var VW=Math.max(420,Math.round(wpx)||0),x0=6,W=VW-12,T=4,P=Math.max(30,Math.min(44,30+E/nL)),
+      // free height past the pitch cap widens each lane slot (bars keep their size, grid lines run through the slot)
+      S=P+Math.max(0,E-nL*(P-30))/nL,axY=T+nL*S+2,VH=axY+34;
+    var X=function(v){if(!koIsn(v)||v<=0)return x0;return lg?x0+Math.max(0,(Math.log10(v)-Math.log10(axMin))/(Math.log10(gmax)-Math.log10(axMin))*W):x0+v/gmax*W;};
+    var hid='kohat-'+String(rid).replace(/[^A-Za-z0-9_-]/g,'_')+'-'+(++KO_HAT);
+    var svg=koSv('svg',{'class':'ko-lanes',viewBox:'0 0 '+VW+' '+VH,preserveAspectRatio:'xMinYMin meet','data-axis':lg?'log':'lin'});
+    var df=koSv('defs',{}),pt=koSv('pattern',{id:hid,width:5,height:5,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});
+    pt.appendChild(koSv('rect',{width:5,height:5,fill:'#232c37'}));pt.appendChild(koSv('line',{x1:0,y1:0,x2:0,y2:5,stroke:'#6b7684','stroke-width':2}));
+    df.appendChild(pt);svg.appendChild(df);
+    if(extra){var tt=koSv('title',{});tt.textContent='+'+extra+' cases';svg.appendChild(tt);}
+    // axis and grid
+    var tks;
+    if(lg)tks=koTicks(axMin,gmax);
+    else{var tb=Math.pow(10,Math.floor(Math.log10(gmax/3))-1),tstep=tb;
+      for(var td=0;td<3;td++)[1,2,5].forEach(function(m){var cs=m*tb*Math.pow(10,td);if(Math.floor(gmax/cs+1e-9)+1>=4)tstep=cs;});
+      tks=[];for(var ti2=0;ti2*tstep<=gmax*(1+1e-9);ti2++)tks.push(ti2*tstep);}
+    svg.appendChild(koSv('line',{x1:x0,y1:axY,x2:x0+W,y2:axY,stroke:'#3b4654'}));
+    tks.forEach(function(tv){var tx=lg?X(tv):x0+tv/gmax*W;
+      svg.appendChild(koSv('line',{'class':'ko-gl',x1:tx,y1:T,x2:tx,y2:axY}));
+      var tk=koSv('text',{'class':'ko-tk',x:tx,y:axY+11,style:'text-anchor:'+(tx>x0+W-12?'end':tx<x0+8?'start':'middle')});tk.textContent=koG(tv);svg.appendChild(tk);});
+    lanes.forEach(function(L,i){
+      var y0=T+i*S+(S-P)/2,by=y0+14,bh=P-20,g=koSv('g',{'class':'ko-lane'+(L.glow?' glow':''),'data-case':L.c,'data-nb':L.nb,'data-fa':L.fa?'1':'0'});
+      var gt=koSv('title',{});
+      gt.textContent=L.fa?'kernel floor '+koG(L.floor)+' ms is above the measured '+koG(L.meas)+' ms; shown as the run wrote it ('+L.fsrc+'), not recomputed':L.c;
+      g.appendChild(gt);
+      g.appendChild(koSv('rect',{'class':'ko-lbg',x:1,y:y0,width:VW-2,height:P-2,rx:3}));
+      var ln=koSv('text',{'class':'ko-ln',x:x0+2,y:y0+10});ln.textContent=L.c==='focus'?'focus':koCut(L.c,12);
+      var lt=koSv('title',{});lt.textContent=L.c==='focus'?'focus: the kernel time of node 0 and of each attempt':L.c;ln.appendChild(lt);g.appendChild(ln);
+      var hasF=koIsn(L.floor)&&L.floor>0;
+      function hatch(){
+        var fw=Math.max(1,X(L.floor)-x0),r=koSv('rect',{'class':'ko-lfl',x:x0,y:by,width:fw,height:bh,fill:'url(#'+hid+')'});
+        var ft=koSv('title',{});ft.textContent='kernel floor '+koG(L.floor)+' ms · '+L.fsrc;r.appendChild(ft);g.appendChild(r);
+        if(L.fa)g.appendChild(koSv('line',{'class':'ko-lfe',x1:x0+fw,y1:by,x2:x0+fw,y2:by+bh}));}
+      if(hasF&&!L.fa)hatch();
+      var bh1=Math.max(3,bh*0.3),ny=by+bh*0.38,nh=bh*0.62;
+      if(koIsn(L.base)){var rb=koSv('rect',{'class':'ko-lbase',x:x0,y:by,width:Math.max(1,X(L.base)-x0),height:bh1});var bt=koSv('title',{});bt.textContent='base '+koG(L.base)+' ms';rb.appendChild(bt);g.appendChild(rb);}
+      if(L.nb!=='none'){var rn=koSv('rect',{'class':'ko-lnode',x:x0,y:ny,width:Math.max(1,X(L.node)-x0),height:nh});var nt=koSv('title',{});nt.textContent='node '+koG(L.node)+' ms';rn.appendChild(nt);g.appendChild(rn);}
+      if(koIsn(L.ghost)){var rg=koSv('rect',{'class':'ko-lbst',x:x0,y:ny,width:Math.max(1,X(L.ghost)-x0),height:nh});var gtt=koSv('title',{});gtt.textContent='best so far '+koG(L.ghost)+' ms';rg.appendChild(gtt);g.appendChild(rg);}
+      if(hasF&&L.fa)hatch();
+      if(!hasF&&L.c!=='focus')gap('Kernel floor',L.c+': '+L.freason);
+      var lv=koSv('text',{'class':'ko-lv',x:x0+W,y:y0+10});
+      if(L.nb!=='none'){lv.appendChild(document.createTextNode(pfN(L.node,3)+' ms'+(koIsn(L.base)&&L.node>0?' · '+pfN(L.base/L.node,2)+'x':'')));}
+      else if(koIsn(L.base)){lv.appendChild(document.createTextNode(pfN(L.base,3)+' ms'));
+        if(a){var nx=koSv('tspan',{});nx.textContent=' · —';var nxt=koSv('title',{});nxt.textContent=L.why;nx.appendChild(nxt);lv.appendChild(nx);gap('Cases',L.why);}}
+      else{var nbr=L.why||(L.c==='focus'?'no baseline time in the run':'no base latency_ms for '+L.c);lv.appendChild(document.createTextNode('—'));var vt=koSv('title',{});vt.textContent=nbr;lv.appendChild(vt);gap('Cases',nbr);}
+      if(mem&&hasF&&koIsn(L.meas)){
+        var pf=koSv('tspan',L.fa?{}:{'class':'ko-pof'});
+        if(L.fa)pf.textContent=' · floor above measured';
+        else{pf.textContent=' · '+pfN(L.floor/L.meas*100,1)+' % of floor';var pft=koSv('title',{});pft.textContent='derived on the page: kernel floor / measured time';pf.appendChild(pft);}
+        lv.appendChild(pf);}
+      g.appendChild(lv);svg.appendChild(g);});
+    // legend
+    var ly=axY+28,lgd=koSv('g',{'class':'ko-lgd'});
+    [['base',6,{fill:'#6b7684'}],['best so far',58,{'class':'ko-lbst'}],['node',136,{fill:'#3fae6a'}],['kernel floor',178,{fill:'url(#'+hid+')'}]].forEach(function(it){
+      lgd.appendChild(koSv('rect',Object.assign({x:it[1],y:ly-8,width:10,height:8},it[2])));
+      var t2=koSv('text',{x:it[1]+14,y:ly});t2.textContent=it[0];lgd.appendChild(t2);});
+    var ut=koSv('text',{x:x0+W,y:ly,style:'text-anchor:end'});ut.textContent=lg?'ms · log':'ms';lgd.appendChild(ut);
+    svg.appendChild(lgd);
+    return svg;
+  }
+  // Side column of the lanes hero: dispatch config diff against the base attempt, sweep strip, asm counts.
+  function drawSide(a){
+    var sd=el('div','ko-hside');
+    if(!a)return sd;
+    function isd(z){return z&&typeof z==='object'&&!Array.isArray(z);}
+    function sv(z){return typeof z==='string'?z:JSON.stringify(z);}
+    var ba=koIsn(a.base)?atts.filter(function(x){return x.node===a.base;})[0]:null,bcfg=ba&&isd(ba.config)?ba.config:null;
+    var card=el('div','ko-hcfg'+(a.kept===false?' rej':''));card.appendChild(acc(el('div','ko-kvt','dispatch config'),'run'));
+    function row(key,v,cls,isNew){var r=el('div','ko-hcr'+(cls?' '+cls:''));r.appendChild(el('span','ko-hk',key));r.appendChild(el('span','ko-hv',sv(v)));if(isNew)r.appendChild(el('span','ko-hnew','new'));card.appendChild(r);}
+    var cfg=a.config,keys=isd(cfg)?Object.keys(cfg):[];
+    if(keys.length){
+      keys.forEach(function(key){var has=!!bcfg&&Object.prototype.hasOwnProperty.call(bcfg,key),chg=!!bcfg&&(!has||JSON.stringify(cfg[key])!==JSON.stringify(bcfg[key]));row(key,cfg[key],chg?'ko-chg':'',chg&&!has);});
+      if(!bcfg&&koIsn(a.base))card.appendChild(el('div','ko-hcap','base #'+a.base+' has no config'));
+    }else if(isd(cfg))card.appendChild(na('Config','verify.best_config is empty in node #'+a.node));
+    else{
+      var fa0=(a.facts_absent||[]).filter(function(x){return x.label==='config';})[0],why=fa0&&fa0.reason?fa0.reason:'no verify.best_config in node #'+a.node;
+      var bk=bcfg?Object.keys(bcfg):[];
+      if(bk.length){bk.forEach(function(key){row(key,bcfg[key],'ko-dim',false);});card.appendChild(el('div','ko-hcap','config of base #'+a.base+' (node is not a sweep)'));}
+      else card.appendChild(na('Config',why,!!(fa0&&fa0.reason)));
+    }
+    sd.appendChild(card);
+    var cells=a.sweep&&Array.isArray(a.sweep.cells)?a.sweep.cells:[];
+    if(cells.length){
+      var sorted=cells.slice().sort(function(u,v){var x=koIsn(u.optimized_ms),y=koIsn(v.optimized_ms);return x&&y?u.optimized_ms-v.optimized_ms:x?-1:y?1:0;});
+      var strip=el('div','ko-hsws');
+      sorted.slice(0,16).forEach(function(c){
+        var bad=c.build_ok===false||c.correctness_passed===false,sp=koIsn(c.spill_bytes)&&c.spill_bytes>0;
+        var e=el('span','ko-hsw'+(bad?' fail':'')+(c.best===true?' best':'')+(sp?' spill':''),bad?'×':(koIsn(c.optimized_ms)?koG(c.optimized_ms):'—'));
+        var tp=[];if(isd(c.config))Object.keys(c.config).forEach(function(key){tp.push(key+'='+sv(c.config[key]));});
+        if(c.grf!==null&&c.grf!==undefined)tp.push('grf='+c.grf);
+        if(sp)tp.push('spill '+c.spill_bytes+' B');
+        e.title=tp.join(' ');strip.appendChild(e);});
+      if(sorted.length>16)strip.appendChild(el('span','ko-hsw fail','+'+(sorted.length-16)));
+      sd.appendChild(strip);
+    }
+    var hw=hwOf(a),asm=hw&&isd(hw.asm)?hw.asm:null,bhw=ba?hwOf(ba):null,basm=bhw&&isd(bhw.asm)?bhw.asm:null,ap=[];
+    if(asm)[['dpas','dpas_count'],['send','send_count'],['mov','mov_count']].forEach(function(f){
+      if(!koIsn(asm[f[1]]))return;var t=f[0]+' '+asm[f[1]];
+      if(basm&&koIsn(basm[f[1]])){var d=asm[f[1]]-basm[f[1]];t+=' ('+(d>=0?'+':'')+d+')';}ap.push(t);});
+    if(ap.length)sd.appendChild(el('div','ko-hasm',ap.join(' · ')));
+    else gap('Asm',hw&&hw.asm_reason);
+    return sd;
+  }
+
+  function drawHero(a,k,ex){
+    var E=ex>0?ex:0;
+    hero.textContent='';
+    var cl=kv.classes||[];
+    var tt=el('div','ko-kvt','Kernel panel: ');tt.setAttribute('data-acc','new');
+    if(!kv.present)tt.appendChild(na('Kernel panel',kv.reason));
+    else if(cl.length)tt.appendChild(document.createTextNode(cl.join(' + ')));
+    else tt.appendChild(na('Kernel panel',kv.class_reason));
+    var cs=kv.class_source,ck=cs&&typeof cs==='object'?Object.keys(cs):[];
+    if(ck.length)tt.title='class from '+ck.map(function(c){return c+' '+cs[c];}).join(' · ');
+    var kn=kv.kernel&&typeof kv.kernel.name==='string'&&kv.kernel.name?kv.kernel.name:null;
+    tt.appendChild(document.createTextNode(' · '));
+    if(kn){var knS=el('span','ko-kn',kn);if(kv.kernel.source)knS.title=kv.kernel.source;tt.appendChild(knS);}
+    else tt.appendChild(na('Kernel',kv.kernel&&kv.kernel.reason));
+    hero.appendChild(tt);
+    var fu=kv.fused,floorMs=kr.present&&koIsn(kr.roofline_ms)?kr.roofline_ms:null;
+    if(!kr.present&&kr.reason)gap('Kernel roofline',kr.reason);
+    var nodeMs=a?a.optimized_ms:baseMs;
+    // facts
+    facts.textContent='';
+    function fr(l,vnode,title){var tr=el('tr');tr.appendChild(el('th',null,l));var td=el('td');if(typeof vnode==='string'){var fv=el('span','ko-fv',vnode);td.appendChild(fv);}else td.appendChild(vnode);if(title)td.title=title;tr.appendChild(td);facts.appendChild(tr);}
+    // the config row shows the keys changed or added against the base attempt's config; dropped keys are counted and listed in the title
+    function cfgShow(x){
+      var v=String(x.value),r={t:v,drop:[]};
+      if(x.label!=='config'||!a||!koIsn(a.base))return r;
+      var b=atts.filter(function(y){return y.node===a.base;})[0],o=a.config,q=b&&b.config;
+      function isd(z){return z&&typeof z==='object'&&!Array.isArray(z);}
+      if(!isd(o)||!isd(q))return r;
+      function sv(z){return typeof z==='string'?z:JSON.stringify(z);}
+      var ts=Object.keys(o).filter(function(key){return !Object.prototype.hasOwnProperty.call(q,key)||JSON.stringify(o[key])!==JSON.stringify(q[key]);}).map(function(key){return key+'='+sv(o[key]);});
+      r.drop=Object.keys(q).filter(function(key){return !Object.prototype.hasOwnProperty.call(o,key);});
+      if(ts.length)r.t=ts.join(' · ')+(r.drop.length?' (+'+r.drop.length+' dropped)':'');
+      else r.t=r.drop.length?r.drop.length+' keys dropped vs #'+a.base:'same as #'+a.base;
+      return r;}
+    var tunF=(a&&a.facts||[]).filter(function(x){return x.label==='tunables';})[0];
+    (a&&a.facts||[]).forEach(function(x){if(x.label==='tunables')return;var v=String(x.value),c=cfgShow(x),ti3=v+(x.source?' · '+x.source:'');
+      if(x.label==='config'){if(c.drop.length)ti3+='\ndropped: '+c.drop.join(', ');if(tunF)ti3+='\ntunables: '+String(tunF.value)+(tunF.source?' · '+tunF.source:'');}
+      fr(x.label,c.t,ti3);});
+    var hb=el('div','ko-hbody'),side=fu?el('div','ko-hside'):drawSide(a);
+    // the chart takes the hero width left of the side column: its viewBox width is its px width
+    // line mode (fit() found the side column apart from the chart bottom): the side sits under the chart as one compact line;
+    // two-column side (facts beside the config card) when fit() found the stacked side taller than the chart
+    function mount(){if(facts.firstChild){side.appendChild(facts);}if(side.firstChild&&inl){side.classList.add('ko-hin');hero.appendChild(hb);hero.appendChild(side);}else{if(h2&&side.firstChild&&facts.rows.length>=4)side.classList.add('ko-h2');if(side.firstChild)hb.appendChild(side);hero.appendChild(hb);}
+      return Math.round(hb.clientWidth-(side.parentNode===hb?side.offsetWidth+10:0));}
+    function put(sv){hb.insertBefore(sv,side.parentNode===hb?side:null);}
+    if(fu){
+      var f=fu,stg=f.stages||[],gm=koIsn(f.gap_ms)?f.gap_ms:0,baseTot=gm;
+      stg.forEach(function(x){baseTot+=koIsn(x.device_ms)?x.device_ms:0;});
+      var line=el('div','ko-kpcl');line.appendChild(document.createTextNode('kernels/call '+(koIsn(f.base_kernels_per_call)?f.base_kernels_per_call:'—')+' -> '));
+      var nk=a&&koIsn(a.kernels_per_call)?a.kernels_per_call:(a?null:undefined);
+      if(nk===undefined)line.appendChild(na('Fused','the baseline has no node kernel count',true));
+      else if(nk===null)line.appendChild(na('Fused',a.kpc_reason||'no kernels_per_call in the node'));
+      else line.appendChild(document.createTextNode(String(nk)));
+      hero.appendChild(line);
+      var wpx=mount();
+      var mx=Math.max(baseTot*1000,koIsn(nodeMs)?nodeMs*1000:0,floorMs!==null?floorMs*1000:0,1),SW=Math.max(560,wpx||0),X=function(us){return 60+us/mx*(SW-70);};
+      var lgs=stg.filter(function(x){return koIsn(x.device_ms);}),LR=Math.ceil(lgs.length/4),VH=140+14*LR+E;
+      // bar height and row pitch grow with the free height (bars at most 40 units high)
+      var dB=Math.min(14,E/5),bh=26+dB,pit=38+dB+(E-3*dB)/2,yB=10,yN=10+pit,yF=10+2*pit,axY=yF+bh+4;
+      function tyOf(y0){return y0+bh/2+4;}
+      var svg=koSv('svg',{'class':'ko-tl',viewBox:'0 0 '+SW+' '+VH,preserveAspectRatio:'xMinYMin meet'});
+      // axis: the largest 1/2/5 x 10^n microsecond step that gives at least four ticks, each with a vertical grid line
+      var tb=Math.pow(10,Math.floor(Math.log10(mx/3))-1),tstep=tb;
+      for(var td=0;td<3;td++)[1,2,5].forEach(function(m){var cs=m*tb*Math.pow(10,td);if(Math.floor(mx/cs+1e-9)+1>=4)tstep=cs;});
+      for(var ti2=0;ti2*tstep<=mx*(1+1e-9);ti2++){var tv=ti2*tstep,tx2=X(tv);
+        svg.appendChild(koSv('line',{'class':'ko-gl',x1:tx2,y1:6,x2:tx2,y2:axY}));
+        var tkt=koSv('text',{'class':'ko-tk',x:tx2,y:axY+14,style:'text-anchor:'+(tx2>SW-14?'end':'middle')});tkt.textContent=koG(tv);svg.appendChild(tkt);}
+      var ul=koSv('text',{x:4,y:axY+14});ul.textContent='µs';svg.appendChild(ul);
+      var cur=0;
+      var lb=koSv('text',{x:4,y:tyOf(yB)});lb.textContent='base';svg.appendChild(lb);
+      stg.forEach(function(x,xi){if(!koIsn(x.device_ms))return;var w=x.device_ms*1000,bw=X(cur+w)-X(cur),r=koSv('rect',{x:X(cur),y:yB,width:Math.max(1,bw),height:bh,'class':'s'+(xi%4+1)});
+        var tl=koSv('title',{});tl.textContent=val(x.name)+' '+pfN(x.device_ms,3)+' ms'+(koIsn(x.kernels)?' ('+x.kernels+' kernels)':'');r.appendChild(tl);svg.appendChild(r);
+        if(bw>=40){var sn=koSv('text',{'class':'ko-sn',x:X(cur)+4,y:tyOf(yB)});sn.textContent=koCut(val(x.name),Math.max(2,Math.floor((bw-8)/5.5)));svg.appendChild(sn);}
+        cur+=w;});
+      if(gm>0){var gr=koSv('rect',{x:X(cur),y:yB,width:Math.max(1,X(cur+gm*1000)-X(cur)),height:bh,'class':'gap'});svg.appendChild(gr);
+        var gEnd=X(cur)>SW-90,gt=koSv('text',{x:X(cur),y:yB+bh+9,style:'text-anchor:'+(gEnd?'end':'start')});gt.textContent='gap '+pfN(gm,3)+' ms';svg.appendChild(gt);}
+      if(!stg.length)gap('Fused',f.stages_reason||'no stage device times');
+      if(a){var l2=koSv('text',{x:4,y:tyOf(yN)});l2.textContent=(isInt(k)?'best #':'#')+a.node;svg.appendChild(l2);
+        if(koIsn(nodeMs)){svg.appendChild(koSv('rect',{x:X(0),y:yN,width:Math.max(1,X(nodeMs*1000)-X(0)),height:bh,'class':'nd'}));
+          var nt=koSv('text',{x:X(0)+4,y:tyOf(yN),'class':'on'});nt.textContent=(koIsn(a.kernels_per_call)?a.kernels_per_call+' kernels':'');svg.appendChild(nt);}}
+      var l3=koSv('text',{x:4,y:tyOf(yF)});l3.textContent='floor';svg.appendChild(l3);
+      if(floorMs!==null){svg.appendChild(koSv('rect',{x:X(0),y:yF,width:Math.max(1,X(floorMs*1000)-X(0)),height:bh,'class':'fl'}));
+        var ft=koSv('text',{x:X(0)+4,y:tyOf(yF),'class':'on'});ft.textContent='floor '+koG(floorMs*1000)+' µs';var ftt=koSv('title',{});ftt.textContent='from trace/roofline.json roofline_ms';ft.appendChild(ftt);svg.appendChild(ft);}
+      // legend: one item per stage with its swatch, device ms and kernel count
+      var lg=koSv('g',{'class':'ko-lg'});
+      lgs.forEach(function(x,li){var lx=4+(li%4)*138,ly=148+E+14*Math.floor(li/4),it2=koSv('g',{'class':'ko-li'});
+        it2.appendChild(koSv('rect',{x:lx,y:ly-8,width:8,height:8,'class':'s'+(stg.indexOf(x)%4+1)}));
+        var lt=koSv('text',{x:lx+12,y:ly});lt.textContent=koCut(val(x.name),14)+' '+pfN(x.device_ms,3)+' ms'+(koIsn(x.kernels)?' · '+x.kernels+' kernels':'');it2.appendChild(lt);lg.appendChild(it2);});
+      svg.appendChild(lg);
+      put(svg);
+      gap('Fused',f.fusion_reason);gap('Fused',f.launch_gaps_reason);
+    }else{var wpx2=mount(),lsv=drawLanes(a,k,E,cl,wpx2);if(lsv)put(lsv);}
+    if(cl.indexOf('moe')>=0){var ex=el('div','ko-exp');ex.appendChild(el('span','ko-fn','expert load · core raster · K-loop pipeline'));var ev=el('span','ko-v');ev.appendChild(na('Moe',[(kv.moe&&kv.moe.expert_reason)||'no per-expert routing counts in the run','no per-core trace ('+((kv.hw&&(kv.hw.status||kv.hw.absent_reason))||'hw_profile absent')+')','no per-stage timing inside the kernel'].join('; ')));ex.appendChild(ev);hero.appendChild(ex);}
+    // reasons of the panel sections go to the gaps list
+    var cp=kv.compute||{},me=kv.memory||{};
+    if(kv.compute){gap('Compute',cp.achieved_reason);if(!koIsn(cp.xmx_active_pct))gap('Compute',cp.xmx_reason);if(!koIsn(cp.dpas_count))gap('Compute',cp.dpas_reason);}
+    if(kv.memory){gap('Memory',me.achieved_reason);if(!koIsn(me.dram_bw_pct_of_peak))gap('Memory',me.dram_pct_reason);if(!koIsn(me.dram_bandwidth_gbs))gap('Memory',me.dram_gbs_reason);if(!koIsn(me.l3_hit_rate_pct))gap('Memory',me.l3_reason);}
+    if(kv.moe&&cl.indexOf('moe')<0)gap('Moe',kv.moe.expert_reason);
+    if(kv.hw)gap('HW',kv.hw.absent_reason);
+    if(!(kv.kernel&&kv.kernel.name))gap('Kernel',kv.kernel&&kv.kernel.reason);
+    (a&&a.facts_absent||[]).forEach(function(x){gap('Facts',x.reason);});
+  }
+  var AGSUB={director:'contract + floor',benchmark:'node #0',design:'next idea',impl:'build',verify:'time + check',integration:'output contract'};
+  function drawAgents(k){
+    ags.textContent='';
+    var ag=rv.agents;if(!Array.isArray(ag))return;
+    var pn=el('div','ko-agp');pn.appendChild(acc(el('div','ko-agt','Agents:'),'mid'));
+    if(!ag.length)pn.appendChild(na('Agents','no agent trace in the run'));
+    var it=isInt(k),a=it?bestAttAt(k):(k>0?atts[k-1]:null);
+    var onRole=it?'integration':k===0?'benchmark':(typeof a.kept==='boolean'||koIsn(a.optimized_ms))?'verify':'design';
+    var grid6=el('div','ko-agg'),extra=el('div','ko-agx-row'),boxes=[],pos={},onCol=0,nExtra=0;
+    // cumulative counts: an attempt step counts the outputs of the shown nodes and the node-less outputs before the first output of an unshown node
+    var shown={0:1};atts.slice(0,Math.min(k,N)).forEach(function(y){shown[y.node]=1;});
+    var cut=Infinity;
+    ag.forEach(function(x){(x.at_nodes||[]).forEach(function(nd,i){var s2=(x.at_steps||[])[i];if(koIsn(nd)&&!shown[nd]&&koIsn(s2)&&s2<cut)cut=s2;});});
+    function cntOf(x){
+      if(k>=M||!Array.isArray(x.at_nodes))return x.outputs||0;
+      if(x.role==='integration')return 0;
+      var n2=0;x.at_nodes.forEach(function(nd,i){var s2=(x.at_steps||[])[i];if(koIsn(s2)&&s2<cut&&(!koIsn(nd)||shown[nd]))n2++;});
+      return n2;}
+    ag.forEach(function(x){
+      var fixed=AGSUB[x.role]!==undefined,cnt=cntOf(x),absentRole=x.state==='not_run'&&!!x.reason;
+      var cls=absentRole?'not_run':k>=M?(x.state||'not_run'):(cnt>=1?'done':'not_run');
+      var c=el('div','ko-ag '+cls+(fixed?'':' ko-agx')+(x.role===onRole?' on':''));c.setAttribute('data-role',String(x.role));c.setAttribute('data-n',String(cnt));
+      c.appendChild(el('span','ko-agn',val(x.label)));
+      if(fixed)c.appendChild(el('small','ko-agsub',AGSUB[x.role]));
+      if(cnt>1)c.appendChild(el('small',null,'×'+cnt));
+      if(absentRole){c.title=x.reason;gap('Agents',x.reason);}
+      else if(cls==='not_run'&&k<M)c.title='no output by step '+k;
+      if(fixed){pos[x.role]=boxes.length;boxes.push(c);if(x.role===onRole)onCol=boxes.length;grid6.appendChild(c);}
+      else{extra.appendChild(c);nExtra++;}});
+    boxes.forEach(function(c,i){if(i<boxes.length-1)c.appendChild(el('span','ko-arr','›'));});
+    pn.appendChild(grid6);
+    if(pos.verify!==undefined&&pos.design!==undefined){
+      var cx=function(i){return ((i+0.5)/6*600).toFixed(1);};
+      var lp=koSv('svg',{'class':'ko-loop',viewBox:'0 0 600 16',preserveAspectRatio:'none'});
+      lp.appendChild(koSv('path',{d:'M'+cx(pos.verify)+' 0 C'+cx(pos.verify)+' 18 '+cx(pos.design)+' 18 '+cx(pos.design)+' 0'}));
+      pn.appendChild(lp);}
+    if(onCol){
+      // one pill under the active box: correct segment, time and the verdict phrase of the attempt (base and integration steps keep their own text)
+      var pr=el('div','ko-pillrow'),pill=el('div','ko-pill');pill.style.gridColumn=String(onCol);pill.style.justifySelf='center';
+      var ms=a?a.optimized_ms:baseMs;
+      var attStep=!it&&k>0&&!!a;
+      if(attStep){pill.style.gridColumn='1 / -1';pill.style.justifySelf='start';pill.style.width='fit-content';pill.setAttribute('data-col',String(onCol));
+        if(a.correct===true||a.correct===false)pill.appendChild(document.createTextNode(a.correct?'correct ✓':'correct ✗'));
+        else{pill.appendChild(document.createTextNode('correct '));pill.appendChild(na('Agents',a.correct_reason||'no correctness in the node',true));}
+        pill.appendChild(document.createTextNode(' · '));}
+      if(it)pill.appendChild(document.createTextNode('best #'+B+' · '));
+      else if(k===0)pill.appendChild(document.createTextNode('baseline · '));
+      if(koIsn(ms))pill.appendChild(document.createTextNode(pfN(ms,3)+' ms'));
+      else pill.appendChild(na('Agents',!a?'no baseline ms in the run data':attStep?'no optimized_ms in node #'+a.node+(typeof a.unmeasured==='string'&&a.unmeasured?': '+a.unmeasured:a.unmeasured===true?': designed without measurement':''):'no optimized_ms in the verify section',true));
+      if(it){if(oc&&oc.present&&oc.status)pill.appendChild(document.createTextNode(' · '+oc.status));}
+      else if(a){
+        pill.appendChild(document.createTextNode(' · '));
+        if(a.verdict_phrase)pill.appendChild(document.createTextNode(a.verdict_phrase));
+        else pill.appendChild(na('Agents',a.verdict_phrase_reason||'no verdict for the node',true));}
+      pr.appendChild(pill);pn.appendChild(pr);}
+    if(nExtra)pn.appendChild(extra);
+    ags.appendChild(pn);
+  }
+  function acc(e,c){e.setAttribute('data-acc',c);return e;}
+  function kcard(cont,h,cls,ac){var c=el('div','ko-card'+(cls?' '+cls:''));c.appendChild(acc(el('div','ko-ch',h),ac||'new'));cont.appendChild(c);return c;}
+  function drawCards(a,k){
+    cards4.textContent='';absent.textContent='';
+    // KPI row (after the input contract): time, speedup, roofline ring, budget
+    var ms=a?a.optimized_ms:baseMs,it=isInt(k),kN=Math.min(k,N);
+    var c1=kcard(bot,'Time per call','ko-kpi');
+    c1.appendChild(bigOf(koIsn(ms)?ms:null,function(v){return pfN(v,3)+' ms';},'Time per call',!a?'no baseline ms in the run data':'no optimized_ms in the verify section'));
+    c1.appendChild(el('div','ko-unit',it?'best #'+B:a?'node #'+a.node:'baseline'));
+    if(a&&koIsn(a.kernels_per_call))c1.appendChild(el('div','ko-sub',a.kernels_per_call+' K'));
+    var sp=a&&koIsn(a.speedup)?a.speedup:null;
+    var s2=el('div','ko-sub');s2.appendChild(document.createTextNode('Best so far: '));
+    var cv=Array.isArray(rv.best_curve)?rv.best_curve:[],bn=it?(N>0?atts[N-1].node:null):(a?a.node:null),here=bn===null?null:cv.filter(function(p){return p.node===bn;})[0];
+    if(here&&koIsn(here.best))s2.appendChild(document.createTextNode(koXs(here.best)));else s2.appendChild(na('Best so far','no best_curve entry for this node',!a&&!it));
+    var c2=kcard(bot,'Speedup vs node 0','ko-kpi','done');
+    c2.appendChild(bigOf(sp,koXs,'Speedup',!a?null:(a.verdict_reason)||'no speedup in the verify section',!a));
+    c2.appendChild(el('div','ko-unit','vs node 0'));
+    c2.appendChild(s2);
+    var upto=cv.filter(function(p){return it||!a||p.node<=a.node;}).filter(function(p){return k>0;});
+    if(upto.length){
+      var vs=[1];upto.forEach(function(p){if(koIsn(p.best))vs.push(p.best);});
+      var ym=Math.max.apply(null,vs)*1.1,n=Math.max(1,cv.length-1),pts=[];
+      var bests=[];
+      cv.forEach(function(p,i){if(upto.indexOf(p)>=0&&koIsn(p.best)){pts.push((4+i*(152/n)).toFixed(1)+','+(32-p.best/ym*28).toFixed(1));bests.push(p.best);}});
+      if(pts.length>=3){var sg=koSv('svg',{'class':'ko-curve',viewBox:'0 0 160 34',preserveAspectRatio:'none'});
+        sg.appendChild(koSv('polyline',{points:pts.join(' '),fill:'none',stroke:'#3fae6a','stroke-width':1.5}));
+        pts.forEach(function(q){var xy=q.split(',');sg.appendChild(koSv('circle',{cx:xy[0],cy:xy[1],r:2,fill:'#3fae6a'}));});
+        c2.appendChild(sg);}
+      else if(pts.length===2)c2.appendChild(el('div','ko-sub ko-cvt',bests.map(koXs).join(' → ')));}
+    var pct=a?a.roofline_pct:kr.baseline_pct,pr=a?a.roofline_reason:kr.baseline_reason;
+    var CR=2*Math.PI*40,p0=Math.max(0,Math.min(100,koIsn(pct)?pct:0));
+    var rg=koSv('svg',{'class':'ko-ring',viewBox:'0 0 96 96',width:96,height:96});
+    rg.appendChild(koSv('circle',{cx:48,cy:48,r:40,fill:'none',stroke:'#232c37','stroke-width':9}));
+    rg.appendChild(koSv('circle',{cx:48,cy:48,r:40,fill:'none',stroke:'#d4a017','stroke-width':9,'stroke-dasharray':(CR*p0/100).toFixed(2)+' '+CR.toFixed(2),transform:'rotate(-90 48 48)'}));
+    var c3=kcard(bot,'Kernel roofline','ko-kpi','run'),rgw=el('div','ko-rgw');rgw.appendChild(rg);
+    var rbig=el('div','ko-big ko-rbig');
+    if(koIsn(pct)){rbig.appendChild(document.createTextNode(pfN(pct,1)));rbig.appendChild(el('span','ko-rpc',' %'));}else rbig.appendChild(na('Kernel roofline',pr||'not in the run data'));
+    rgw.appendChild(rbig);c3.appendChild(rgw);
+    rgw.title='node roofline_pct';c3.appendChild(el('div','ko-unit','kernel roofline'));
+    var rs=[];if(kr.present){if(kr.bound)rs.push(kr.bound+'-bound');if(koIsn(kr.roofline_ms))rs.push('floor '+pfN(kr.roofline_ms,3)+' ms');}
+    if(rs.length)c3.appendChild(el('div','ko-sub',rs.join(' · ')));
+    if(kr.floor_note)gap('Kernel roofline',kr.floor_note);
+    gap('Kernel roofline',kr.best_reason&&!koIsn(kr.best_pct)?kr.best_reason:null);
+    var done=atts.slice(0,kN),micro=done.filter(function(x){return x.direction!=='macro';}).length,macro=done.length-micro;
+    // the number the run itself wrote after the shown node (the base step at node 0, the last attempt at the Integration step)
+    var wsrc=(a&&!it)?a:(it&&N>0?atts[N-1]:(rv.base_step||null));
+    var used=wsrc&&koIsn(wsrc.budget_written)?wsrc.budget_written:null;
+    var usedWhy=wsrc?(wsrc.budget_written_reason||'no budget_used written by the run'):'no budget_used written by the run';
+    var bud=el('div','ko-bud'),bi=el('i');bi.style.width=(cap&&cap>0&&used!==null?Math.min(100,used/cap*100):0)+'%';bud.appendChild(bi);
+    var bg=el('div','ko-big');if(used!==null)bg.appendChild(document.createTextNode(pfN(used,1).replace(/\.0$/,'')+' / '));else{bg.appendChild(na('Budget',usedWhy));bg.appendChild(document.createTextNode(' / '));}
+    if(cap!==null)bg.appendChild(document.createTextNode(String(cap)));else bg.appendChild(na('Budget','no budget_max in the run data'));
+    var c4=el('div','ko-card ko-kpi ko-bkpi'),hr=el('div','ko-chrow');hr.appendChild(acc(el('div','ko-ch','Budget'),'mid'));
+    var c4t=[];if(rv.budget_max_source)c4t.push('cap from '+rv.budget_max_source);if(used!==null&&wsrc.budget_written_src)c4t.push('written by the run in '+wsrc.budget_written_src);
+    if(c4t.length)c4.title=c4t.join('\n');
+    c4.appendChild(hr);c4.appendChild(bg);c4.appendChild(bud);c4.appendChild(el('div','ko-unit','used / cap'));
+    c4.appendChild(el('div','ko-sub','micro '+micro+' · macro '+macro));c4.appendChild(el('div','ko-sub ko-mem',(kN+1)+' nodes in memory'));bot.appendChild(c4);
+    // HW, stall reasons, asm: a card whose every value is absent collapses into one strip
+    var hw=hwOf(a),xve=hw&&hw.xve&&typeof hw.xve==='object'?hw.xve:null;
+    function hb(parent,label,v,quiet,why){var d=el('div','ko-hb');d.appendChild(el('span','ko-hl',label));var b=el('div','ko-hbar'),i=el('i');i.style.width=(koIsn(v)?Math.max(0,Math.min(100,v)):0)+'%';b.appendChild(i);d.appendChild(b);
+      var vv=el('span','ko-v');if(koIsn(v))vv.textContent=pc(v);else vv.appendChild(na('HW',why,quiet));d.appendChild(vv);parent.appendChild(d);}
+    var why5=hwReason(a),q5=!a,r0='step 0 is the baseline: hardware counters are per attempt',nAbs=0;
+    function collapse(title,view,why){var sx=na(view,a?why:r0,q5);sx.textContent=title+' —';sx.setAttribute('data-card',title);absent.appendChild(sx);nAbs++;}
+    var stObj=hw&&hw.stalls&&typeof hw.stalls==='object'?hw.stalls:null;
+    var asm=hw&&hw.asm&&typeof hw.asm==='object'?hw.asm:null;
+    var xveHas=!!xve&&['active_pct','stalled_pct','occupancy_pct','xmx_active_pct'].some(function(key){return koIsn(xve[key]);});
+    var stHas=!!stObj&&Object.keys(stObj).some(function(key){return koIsn(stObj[key]);});
+    var asmHas=!!asm&&(koIsn(asm.dpas_count)||koIsn(asm.send_count)||koIsn(asm.mov_count)||koIsn(asm.spill_fill)||typeof asm.spill_fill==='boolean'||(Array.isArray(asm.kernels)&&asm.kernels.length>0));
+    if(xveHas){
+      var c5=el('div','ko-card');c5.appendChild(acc(el('div','ko-ch','HW'),'done'));
+      [['XVE active','active_pct'],['stalled','stalled_pct'],['occupancy','occupancy_pct'],['XMX active','xmx_active_pct']].forEach(function(p){hb(c5,p[0],xve?xve[p[1]]:null,q5,why5);});
+      cards4.appendChild(c5);}
+    else collapse('HW','HW',why5);
+    if(stHas){
+      var c6=el('div','ko-card ko-stc');c6.appendChild(acc(el('div','ko-ch','Stall reasons'),'fail'));
+      Object.keys(stObj).forEach(function(key){hb(c6,key.replace(/_pct$/,'')+(key===hw.hot_stall?' (hot)':''),stObj[key],false,why5);});if(hw.stalls_note)c6.title=hw.stalls_note;
+      cards4.appendChild(c6);}
+    else collapse('Stall reasons','HW',(stObj&&hw.stalls_note)||why5);
+    if(asmHas){
+      var c7=el('div','ko-card');c7.appendChild(acc(el('div','ko-ch','Asm'),'mid'));
+      var ar=function(l,v,key){var d=el('div','ko-hb');d.appendChild(el('span','ko-hl',l));var vv=el('span','ko-v');
+        if(koIsn(v))vv.textContent=String(v);else if(typeof v==='boolean')vv.textContent=v?'yes':'no';else vv.appendChild(na('Asm',(hw&&hw.asm_reason)||'no '+key+' in hw.asm',q5));d.appendChild(vv);c7.appendChild(d);};
+      if(!koIsn(asm.dpas_count)&&!koIsn(asm.send_count)&&!koIsn(asm.mov_count)&&asm.spill_fill==null&&Array.isArray(asm.kernels)&&asm.kernels.length){
+        asm.kernels.slice(0,3).forEach(function(x){var d=el('div','ko-hb');d.appendChild(el('span','ko-hl',koCut(val(x.name),16)));d.appendChild(el('span','ko-v',val(x.dpas_count)+'/'+val(x.send_count)+'/'+val(x.mov_count)));c7.appendChild(d);});}
+      else{ar('dpas',asm.dpas_count,'dpas_count');ar('send',asm.send_count,'send_count');ar('mov',asm.mov_count,'mov_count');ar('spill/fill',asm.spill_fill,'spill_fill');}
+      if(asm.notes)c7.title=Array.isArray(asm.notes)?asm.notes.join('\n'):String(asm.notes);
+      cards4.appendChild(c7);}
+    else collapse('Asm','Asm',asm?((hw&&hw.asm_reason)||'no values in hw.asm'):why5);
+    absent.style.display=nAbs?'':'none';
+    if(!a){gap('HW',r0);gap('Asm',r0);}
+    // measurement: five rows from the run's trust facts; best perf and noise belong to the final best node
+    var c8=el('div','ko-card');c8.appendChild(acc(el('div','ko-ch','Measurement:'),'done'));
+    var tr=rv.trust&&typeof rv.trust==='object'?rv.trust:null;
+    var MI={clock:'◷',timing:'⧖',best_perf:'★',cache:'▤',noise:'≈'},ML={clock:'clock',timing:'timing',best_perf:'best perf',cache:'cache',noise:'noise'};
+    function mvput(mv,parts,why){parts.forEach(function(q){
+      if(typeof q==='string')mv.appendChild(document.createTextNode(q));
+      else if(q.v===null||q.v===undefined)mv.appendChild(na('Measurement',why));
+      else mv.appendChild(document.createTextNode(String(q.f?q.f(q.v):q.v)));});}
+    ['clock','timing','best_perf','cache','noise'].forEach(function(key){
+      var it=tr&&tr[key]||{},v=it.value,has=v!==null&&v!==undefined,d=el('div','ko-mr');
+      var late=(key==='best_perf'||key==='noise')&&k<M,why='no value in '+(it.source||key);
+      d.appendChild(el('span','ko-mi',MI[key]));d.appendChild(el('span','ko-ml',ML[key]));
+      var mv=el('span','ko-mv'+(late?' ko-ph':''));
+      if(late){var lna=el('span','ko-na','—');lna.title='shown at the last step';mv.appendChild(lna);}
+      else if(!has){mv.appendChild(na('Measurement',it.reason||(tr?key+' not in the run data':'no run located')));d.title=it.reason||'not in the run data';}
+      else{
+        if(it.source)d.title=it.source;
+        if(key==='clock')mvput(mv,[{v:v.measured_mhz,f:koG},' / ',{v:v.nominal_mhz,f:koG},' MHz'+(v.equal===true?' ✓':v.equal===false?' ✗':'')],why);
+        else if(key==='timing')mvput(mv,['warmup ',{v:v.warmup},' · iters ',{v:v.iterations}],why);
+        else if(key==='best_perf')mvput(mv,['warmup ',{v:v.warmup},' · iters ',{v:v.iters}],why);
+        else if(key==='cache')mvput(mv,['L3 flush ',{v:v.l3_flush,f:function(x){return x?'✓':'✗';}},' · shared ',{v:v.shared_inputs?v.shared_inputs.count:null}],why);
+        else mvput(mv,['gain ',{v:v.gain_pct,f:koG},'% · noise ',{v:v.noise_pct,f:koG},'%'],why);}
+      d.appendChild(mv);c8.appendChild(d);});
+    bot.appendChild(c8);   // the measurement card closes the bottom row, after the KPI cards
+  }
+  function drawContracts(k){
+    cw.textContent='';bot.textContent='';
+    var cc=rv.contract_card,oc=rv.output_card;if(cc===undefined&&oc===undefined)return;
+    function crd(title,isOut){var c=el('div','ko-cc'+(isOut?' ko-oc':''));c.oc=!!isOut;c.appendChild(acc(el('div','ko-kvt',title),'new'));cw.appendChild(c);return c;}
+    function rw(c,l,v,view,why){var d=el('div','ko-ocrow');d.appendChild(el('span','ko-ock',l+' '));var sv=el('span','ko-ocv');if(v===null||v===undefined)sv.appendChild(na(view,why));else sv.appendChild(document.createTextNode(v));d.appendChild(sv);c.appendChild(d);}
+    var kvt=function(o){return Object.keys(o).map(function(k){return k+' '+String(o[k]);}).join(' · ');};
+    var ic=el('div','ko-cc ko-ic');ic.appendChild(acc(el('div','ko-kvt','Input contract:'),'new'));bot.appendChild(ic);
+    function ir(l,v,why){var d=el('div','ko-icr');d.appendChild(el('span','ko-ick',l+' '));var sv=el('span','ko-icv');if(v===null||v===undefined)sv.appendChild(na('Input contract',why));else sv.appendChild(document.createTextNode(v));d.appendChild(sv);ic.appendChild(d);}
+    if(!cc||!cc.present){var d0=el('div');d0.appendChild(na('Input contract',cc&&cc.reason));ic.appendChild(d0);}
+    else{
+      ir('tolerance',cc.tolerance?kvt(cc.tolerance):null,cc.tolerance_reason);
+      ir('budget',cc.budget?kvt(cc.budget):null,cc.budget_reason);
+      ir('fusion_scope',cc.fusion_scope,cc.fusion_scope_reason);
+      ir('support',cc.support?(cc.support.length?cc.support.join(', '):'none listed'):null,cc.support_reason);
+      ir('source',cc.source,'no source');}
+    if(k<M)return;
+    var oo=crd('Output contract:',true);
+    var okp=!!(oc&&oc.present),OC=okp?oc:{},rs0=oc&&oc.reason;
+    if(okp&&oc.description)oo.title=String(oc.description);
+    rw(oo,'status',OC.status?OC.status:null,'Output contract',okp?OC.status_reason:rs0);
+    rw(oo,'applied',OC.applied===null||OC.applied===undefined?null:String(OC.applied),'Output contract',okp?'no pipeline.applied in the integration output':rs0);
+    var cm=OC.commit;
+    rw(oo,'commit',cm?(cm.sha?String(cm.sha).slice(0,7):'—')+' / '+val(cm.branch)+' / '+(koIsn(cm.files_changed)?cm.files_changed+' files':(Array.isArray(cm.files_changed)?cm.files_changed.length+' files':'— files')):null,'Output contract',okp?'no pipeline.commit in the integration output':rs0);
+    rw(oo,'ran',OC.ran===null||OC.ran===undefined?null:String(OC.ran)+' · bench_available '+val(OC.bench_available),'Output contract',okp?'no ran flag in the integration output':rs0);
+    var fu=kv.fused;
+    rw(oo,'kernels/call',fu?val(fu.base_kernels_per_call)+' -> '+val(fu.best_kernels_per_call):null,'Output contract','no fused kernel counts in the run');
+    rw(oo,'best speedup',koIsn(rv.best_speedup)?koXs(rv.best_speedup):null,'Output contract','no best speedup in the run data');
+    // tree size from the rendered rows: a branch is a later child of a base node (same rule as the tree columns)
+    var shownT={0:1},seenT={},nBr=0,rowsT=atts.slice(0,Math.min(k,N));
+    rowsT.forEach(function(x){if(koIsn(x.base)&&shownT[x.base]===1){if(seenT[x.base])nBr++;else seenT[x.base]=1;}shownT[x.node]=1;});
+    var otr=el('div','ko-octr','tree '+(rowsT.length+1)+' nodes · '+nBr+(nBr===1?' branch':' branches'));
+    otr.title='rows of the attempt tree; a branch is a later child of a base node';
+    oo.appendChild(otr);
+  }
+  function drawTree(k,rh){
+    tree.textContent='';
+    var seenK={},kinds=[];
+    atts.slice(0,Math.min(k,N)).forEach(function(x){koIcons(x).forEach(function(ic){if(!seenK[ic.key]){seenK[ic.key]=1;kinds.push(ic);}});});
+    if(kinds.length){var lg=el('div','ko-glg');lg.appendChild(el('span',null,'guided by:'));kinds.forEach(function(ic){var ls=el('span',null,ic.ch+' '+ic.title);ls.title=ic.source;lg.appendChild(ls);});tree.appendChild(lg);}
+    tree.appendChild(koTreeSvg(atts,Math.min(k,N),baseMs,bestAt(k),function(n){sel=n;drawDrawer(st.k);drawerEl.open=true;},bestChainAt(k),isInt(k)?B:undefined,rh,rvOf(k)));
+  }
+  // base row of a revisit: the shown attempt of an attempt step builds on that node, not on the best
+  function rvOf(k){var x=(k>0&&k<=N)?atts[k-1]:null;return (x&&x.revisit===true&&koIsn(x.base))?x.base:undefined;}
+  function drawDrawer(k){
+    var n=sel===null?(isInt(k)?B:(k>0?atts[k-1].node:0)):sel,a=n===0?null:atts.filter(function(x){return x.node===n;})[0];
+    drawerEl.textContent='';
+    drawerEl.appendChild(el('summary',null,a?'#'+a.node+' '+(a.change?koCut(a.change,80):'—'):'#0 baseline'));
+    function dr(t,title){var d=el('div','ko-dr',t);if(title)d.title=title;drawerEl.appendChild(d);return d;}
+    if(!a){dr('baseline'+(koIsn(baseMs)?' · '+pfN(baseMs,3)+' ms':''));return;}
+    var di=el('div','ko-dr');di.appendChild(document.createTextNode('design idea: '+(a.change||'—')+' · '+(a.direction||'—')+' · '+(a.phase||'—')+' · guided by: '));
+    if(a.guided_by)di.appendChild(document.createTextNode(a.guided_by));else di.appendChild(na('Node #'+a.node,a.guided_reason));
+    drawerEl.appendChild(di);
+    var tm=function(v){return koIsn(v)?pfN(v,3)+' ms':'—';};
+    var gmx=Math.max(koIsn(a.optimized_ms)?a.optimized_ms:0,koIsn(a.base_ms)?a.base_ms:0),gh=el('div','ko-ghost');
+    [['this node',a.optimized_ms,''],['base '+(koIsn(a.base)?'#'+a.base:'—'),a.base_ms,' base']].forEach(function(x){
+      var rw2=el('div','ko-gr'+x[2]);rw2.appendChild(el('span',null,x[0]+' '+tm(x[1])));
+      var b=el('div','ko-fb'),i=el('i');i.style.width=(koIsn(x[1])&&gmx>0?x[1]/gmx*100:0)+'%';b.appendChild(i);rw2.appendChild(b);gh.appendChild(rw2);});
+    drawerEl.appendChild(gh);
+    var h=hwOf(a);
+    if(h&&(h.xve||h.stalls)){
+      var dl=h.delta_to_base||{},ct=el('div','ko-dr','counters');
+      var crow=function(label,key,v){ct.appendChild(el('span','ko-ctr',label+' '+(koIsn(v)?koG(v)+' %':'—')+(koIsn(dl[key])?' ('+(dl[key]>0?'+':dl[key]<0?'-':'')+koG(Math.abs(dl[key]))+')':'')));};
+      Object.keys(h.xve||{}).forEach(function(key){crow('xve '+key.replace(/_pct$/,''),key,h.xve[key]);});
+      Object.keys(h.stalls||{}).forEach(function(key){crow('stall '+key.replace(/_pct$/,''),key,h.stalls[key]);});
+      drawerEl.appendChild(ct);}
+    if(koIsn(a.kernels_per_call))dr(a.kernels_per_call+' K'+(koIsn(a.max_kernels_per_call)?' (max '+a.max_kernels_per_call+')':'')+(a.kpc_compliant===true?' · compliant':a.kpc_compliant===false?' · not compliant':''));
+    else gap('Node #'+a.node,a.kpc_reason);
+    var it=el('div','ko-dr');it.appendChild(document.createTextNode('impl tries '));
+    if(koIsn(a.impl_tries)){it.appendChild(document.createTextNode(a.impl_tries+(koIsn(a.impl_tries_cap)?' / '+a.impl_tries_cap:'')));if(!koIsn(a.impl_tries_cap)&&a.impl_tries_cap_reason){it.title=a.impl_tries_cap_reason;gap('Node #'+a.node,a.impl_tries_cap_reason);}}
+    else it.appendChild(na('Node #'+a.node,a.impl_tries_reason));
+    drawerEl.appendChild(it);
+    if(a.roofline_note)dr('roofline note: '+a.roofline_note);
+    if(a.sweep)koSweepBlock(a.sweep,drawerEl);
+    else if(a.node_type==='sweep')gap('Node #'+a.node,a.sweep_reason);
+  }
+  function drawCaption(a,k){
+    cap_.textContent='';
+    var cls='neu';
+    function sp(c,t){cap_.appendChild(el('span',c,t));}
+    function tx(t){cap_.appendChild(document.createTextNode(t));}
+    if(isInt(k)){
+      var st2=oc&&oc.present?oc.status:null;
+      var cnI=el('span','ko-cn','Integration');cap_.appendChild(cnI);
+      if(st2){tx(' · status ');tx(String(st2));}else{var whySt=oc&&oc.present?(oc.status_reason||oc.reason):(oc&&oc.reason);if(whySt)cnI.title=String(whySt);}
+      if(oc&&oc.present&&typeof oc.applied==='boolean')tx(' · applied '+String(oc.applied));
+      cls=st2==='integrated'?'good':st2==='rejected'?'bad':'neu';
+      var bms=a?a.optimized_ms:baseMs,vdi=el('span','ko-vd '+cls,(a?'best #'+B+' ':'baseline ')+(koIsn(bms)?pfN(bms,3)+' ms':''));
+      if(!koIsn(bms))vdi.appendChild(na('Output contract','no ms in the run data',true));
+      tx(' · ');cap_.appendChild(vdi);
+      if(a&&koIsn(a.speedup))tx(' · '+koXs(a.speedup));
+    }
+    else if(!a)sp('ko-cn','#0 baseline · '+(koIsn(baseMs)?pfN(baseMs,3)+' ms':'—'));
+    else{
+      var guide=a.unmeasured===true?'no measured profile':a.node_type==='sweep'?'config sweep':(a.guided_by?'guided by '+koCut(a.guided_by,30):'');
+      cls=(a.verdict==='new_best'||a.kept===true)?'good':a.kept===false?'bad':'neu';
+      sp('ko-cn','#'+a.node);tx(' ');sp('ko-dir','('+(a.direction||'—')+')');tx(' · ');if(guide){sp('ko-guide',guide);tx(' · ');}
+      sp('ko-chg','"'+koCut(a.change||'—',40)+'"');tx(' · ');
+      var vdE=el('span','ko-vd '+cls);if(a.verdict_phrase)vdE.textContent=a.verdict_phrase;else vdE.appendChild(na('Caption',a.verdict_phrase_reason||'no verdict for the node',true));cap_.appendChild(vdE);}
+    cap_.className='ko-cap '+cls;
+  }
+  function drawGaps(){
+    gapEl.textContent='';
+    gapEl.appendChild(el('summary',null,'data gaps ('+gaps.length+')'));
+    var ul=el('ul');gaps.forEach(function(g){ul.appendChild(el('li',null,g));});gapEl.appendChild(ul);
+  }
+  function draw(){
+    var k=st.k,a=isInt(k)?bestAttAt(k):(k>0?atts[k-1]:null);
+    gaps=[];seen={};inl=false;h2=false;
+    grid.style.minHeight='';
+    sc.value=String(k);prev.disabled=k<=0;next.disabled=k>=M;
+    tickEls.forEach(function(t,i){t.classList.toggle('cur',i===k);});
+    drawCaption(a,k);drawHero(a,k);drawAgents(k);drawContracts(k);drawCards(a,k);drawTree(k);drawDrawer(k);drawGaps();
+    fit(a,k);
+  }
+  // Fill pass (display only): the dash reaches about 960 px, the hero bars and the tree rows take the free height; never past that target.
+  var KO_FILL_H=960;
+  function fit(a,k){
+    if(!dash.offsetHeight)return;
+    var dh=dash.offsetHeight;
+    function fillHero(){
+      dh=dash.offsetHeight;
+      if(dh<KO_FILL_H)grid.style.minHeight=(grid.offsetHeight+KO_FILL_H-dh)+'px';
+      var hs=hero.querySelector('svg.ko-tl,svg.ko-lanes');
+      if(hs){
+        // free height below the last hero element, plus the slack under the lanes when the side column is taller; the chart grows by it
+        var hb=hero.getBoundingClientRect().bottom,lc=hero.lastElementChild,free=hb-lc.getBoundingClientRect().bottom-7+(hs.parentNode!==hero?hs.parentNode.getBoundingClientRect().bottom-hs.getBoundingClientRect().bottom:0),vbH=hs.viewBox.baseVal.height,hh=hs.getBoundingClientRect().height;
+        if(free>16&&hh>0&&vbH>0)drawHero(a,k,(free-4)/(hh/vbH));}
+    }
+    fillHero();
+    // side column in the chart row: when it ends far from the chart bottom or the dash is too tall, a stacked side taller
+    // than the chart first puts the facts beside the config card; if that still does not fit, the side moves under the chart
+    function sideOff(){var sd=hero.querySelector('.ko-hside'),sv=hero.querySelector('svg.ko-tl,svg.ko-lanes');
+      if(!sd||!sv||sd.parentNode===hero)return 0;var sbm=0;Array.prototype.forEach.call(sd.children,function(c){sbm=Math.max(sbm,c.getBoundingClientRect().bottom);});
+      var d=sbm-sv.getBoundingClientRect().bottom;return dash.offsetHeight>1000||Math.abs(d)>24?(d>0?1:-1):0;}
+    var off=sideOff();
+    if(off>0&&!h2&&facts.rows.length>=4&&facts.parentNode===hero.querySelector('.ko-hside')){h2=true;grid.style.minHeight='';drawHero(a,k);fillHero();off=sideOff();}
+    if(off&&!inl){inl=true;h2=false;grid.style.minHeight='';drawHero(a,k);fillHero();}
+    var ts=tree.querySelector('svg.ko-svgtree');
+    if(ts){
+      var rows=Math.min(k,N)+1,cur=parseFloat(ts.getAttribute('data-rh'))||32,tw=ts.getBoundingClientRect().width,u=tw/540;
+      var tfree=tree.getBoundingClientRect().bottom-ts.getBoundingClientRect().bottom-11;
+      if(u>0&&tfree>0){
+        var nrh=Math.floor(Math.max(32,Math.min(48,((rows*cur+6)+tfree/u-6)/rows))*10)/10;
+        if(nrh>cur)drawTree(k,nrh);}}
+    placePill();
+  }
+  // the attempt pill is centred under the active agent box and kept inside the row
+  function placePill(){
+    var pl=ags.querySelector('.ko-pill[data-col]');if(!pl)return;
+    var row=pl.parentNode,rw=row.clientWidth,w=pl.offsetWidth,col=parseInt(pl.getAttribute('data-col'),10)||1;
+    if(!rw)return;
+    pl.style.marginLeft=Math.max(0,Math.min(rw-w,(col-0.5)/6*rw-w/2))+'px';
+  }
+  function setK(v){st.k=Math.max(0,Math.min(M,v));st.follow=(st.k===M);sel=null;draw();}
+  sc.addEventListener('input',function(){setK(parseInt(sc.value,10)||0);});
+  prev.addEventListener('click',function(){setK(st.k-1);});
+  next.addEventListener('click',function(){setK(st.k+1);});
+  draw();
+  return {root:dash,more:more};
+}
 // Tuning run line (perf.workflow): one line, the current stage label in bold; absent shows its reason.
+// True when the Now Panel shows the workflow run's full view (KPI row, kernel panel, tree); only then may
+// pfKernels leave that run out of its per-run blocks. Without an open tuning round the Now Panel has one line.
+function pfWfFull(pf){
+  var w=pf.workflow,o=pf.inprogress&&pf.inprogress.open_round,tu=o&&o.tuning;
+  return !!(tu&&tu.best_speedup!==undefined&&w&&w.present);}
 function pfWorkflow(pf,s){
   var box=el('div','epicline');box.setAttribute('id','perf-workflow');
   var w=pf.workflow,o=pf.inprogress&&pf.inprogress.open_round,tu=o&&o.tuning;
@@ -1906,7 +2852,7 @@ function pfWorkflow(pf,s){
       return c.name+' '+(c.status||'fail')+(c.latency_ms===null||c.latency_ms===undefined?'':' '+pfN(c.latency_ms,3)+(c.baseline_ms===null||c.baseline_ms===undefined?'':' vs '+pfN(c.baseline_ms,3))+' ms');});
     return t+(bad.length?' ['+bad.join('; ')+']':'');
   }
-  if(tu&&tu.best_speedup!==undefined&&w&&w.present){
+  if(pfWfFull(pf)){
     var now=Date.now()+skewMs;
     function mins(ms){var m=Math.max(0,Math.round(ms/60000));return m<60?m+' min':Math.round(m/6)/10+' h';}
     var kh=el('div','ko-head');kh.appendChild(el('b',null,'Kernel Optimizer (KO)'));
@@ -1926,17 +2872,6 @@ function pfWorkflow(pf,s){
     var axis=Math.max(Number(bx)||0,Number(tx)||0,1);atts.forEach(function(a){if(a.speedup)axis=Math.max(axis,a.speedup);});axis*=1.15;
     function bar(v,tgt,cls){var b=el('div','ko-bar'),f=el('span','f'+(cls?' '+cls:''));f.style.width=Math.max(0,Math.min(100,(Number(v)||0)/axis*100))+'%';b.appendChild(f);
       if(tgt){var m=el('span','m');m.style.left=Math.min(100,tgt/axis*100)+'%';b.appendChild(m);}return b;}
-    var kp=el('div','ko-kpi');
-    var k1=el('div','ko-k');k1.appendChild(el('h4',null,'Best speedup vs target'));
-    var b1=el('div','ko-big',xs(bx)||'-');if(xs(tx))b1.appendChild(el('small',null,' / '+xs(tx)));k1.appendChild(b1);
-    if(bx!==null&&bx!==undefined)k1.appendChild(bar(bx,tx,tu.target_met===true?'kept':''));
-    var s1=[];
-    if(tu.target_met===true)s1.push('target met');
-    else if(bx!==null&&bx!==undefined&&tx)s1.push((tu.finished?'not met, short by ':'short by ')+pfN(tx-bx,2)+'x');
-    else if(bx===null||bx===undefined)s1.push('no kept attempt yet');
-    if(tu.baseline_ms!==null&&tu.baseline_ms!==undefined)s1.push('baseline '+pfN(tu.baseline_ms,3)+' ms');
-    if(tu.mode)s1.push(tu.mode);
-    k1.appendChild(el('div','ko-sub',s1.join(' · ')));kp.appendChild(k1);
     var nk=typeof w.kept==='number'?w.kept:atts.filter(function(a){return a.kept===true;}).length;
     var nd=typeof w.dropped==='number'?w.dropped:atts.filter(function(a){return a.kept===false;}).length;
     var nt=typeof w.tries==='number'?w.tries:atts.length+(tu.attempts_more||0);
@@ -1945,44 +2880,14 @@ function pfWorkflow(pf,s){
     var nullK=atts.filter(function(a){return a.kept===null||a.kept===undefined;}).length;
     var nr=(!tu.finished&&nt>nk+nd&&((lastA&&(lastA.kept===null||lastA.kept===undefined))||nullK===0))?1:0;   // no attempt row yet: the open one is still counted
     var nn=Math.max(0,nt-nk-nd-nr),nfin=nk+nd+nn;
-    var bm=Number(tu.budget_max)||0,nb=Math.min(40,Math.max(bm,nfin+nr));
-    var k2=el('div','ko-k');k2.appendChild(el('h4',null,'Attempt budget'));
-    var b2=el('div','ko-big',String(nfin));b2.appendChild(el('small',null,' / '+val(tu.budget_max)+' used'));k2.appendChild(b2);
-    var bl=el('div','ko-blocks');
-    for(var bi=0;bi<nb;bi++)bl.appendChild(el('i',bi<nk?'k':bi<nk+nd?'d':bi<nfin?'n':bi<nfin+nr?'a':''));
-    k2.appendChild(bl);
-    k2.appendChild(el('div','ko-sub',nk+' kept · '+nd+' dropped'+(nn?' · '+nn+' no result':'')+(nr?' · '+nr+' running':'')));kp.appendChild(k2);
     var LOOP=['propose','write','test','keep'];
     var ac=(w.stages&&Object.keys(w.stages).filter(function(k){return w.stages[k]==='active';})[0])||null;
     var lab={};
     ((s.flow&&s.flow.nodes)||[]).forEach(function(n){if(String(n.id).indexOf('perfwf_')===0)lab[String(n.id).slice(7)]=n.label;});
-    var k3=el('div','ko-k');k3.appendChild(el('h4',null,'Now'));
-    k3.appendChild(el('div','ko-big',tu.finished?'finished':(ac?(lab[ac]||ac):'-')));
-    var s3=[];
-    if(tu.finished)s3.push('integration '+val(tu.integration));
-    else{if(ac&&LOOP.indexOf(ac)<0&&(w.notes||{})[ac])s3.push(w.notes[ac]);
-      if(tu.agent)s3.push(val(tu.agent.role)+(tu.agent.since?' since '+(pfHM(tu.agent.since)||''):''));
-      if(atts.length)s3.push('attempt #'+val(atts[atts.length-1].node));}
-    if(tu.report)s3.push('report.html');
-    k3.appendChild(el('div','ko-sub',s3.length?s3.join(' · '):'-'));kp.appendChild(k3);
-    box.appendChild(kp);
-    // run progress: finished attempts + (1-based loop stage index / 4) of the open attempt, over budget_max
     var li=ac?LOOP.indexOf(ac):-1;
-    var doneN=nfin,frac=(!tu.finished&&nr>0&&li>=0)?(li+1)/4:0;
-    var early=tu.finished&&tu.target_met===true&&bm>0&&nt<bm;
-    var pp=el('div','ko-sec');
-    var pbar=el('div','ko-prog'+(early?' met':''));
-    if(bm>0&&(typeof w.tries==='number'||atts.length)){
-      var pv=Math.min(100,Math.round((doneN+frac)/bm*100));
-      pp.appendChild(document.createTextNode('Run progress: '+(early?'target met, ended early':'budget used '+pv+' %')+' '));
-      pp.appendChild(el('span',null,'(max '+bm+' attempts'+(early?'; '+nt+' used':'; may end earlier when the target is met')+')'));
-      var pf2=el('span');pf2.style.width=pv+'%';pbar.appendChild(pf2);
-    }else{
-      pp.appendChild(document.createTextNode('Run progress: -'));
-      pp.appendChild(el('span',null,' (no '+(bm>0?'attempt count':'budget_max')+' in the run data)'));
-    }
-    box.appendChild(pp);box.appendChild(pbar);
-    box.appendChild(el('div','ko-sec','Where it is in the workflow'));
+    box.classList.add('ko-wide');
+    var dd=koDash(tu,box,{wf:true,more:true,baseMs:tu.baseline_ms,kv:tu.kernel_view||w.kernel_view});
+    var mb=dd.more;
     var BR={accept:['Accept','job'],reference:['Reference','run'],propose:['Propose','change'],write:['Write','kernel'],test:['Test and','time'],keep:['Keep or','drop'],engine:['Add to','engine'],summary:['Summary']};
     function chip(k){
       var st=(w.stages||{})[k]||'pending',nt2=(w.notes||{})[k],br=BR[k],txt=lab[k]||(br?br.join(' '):k);
@@ -1999,8 +2904,8 @@ function pfWorkflow(pf,s){
     lp.appendChild(el('span','u','↺ next attempt'));
     LOOP.forEach(function(k){lp.appendChild(chip(k));});strip.appendChild(lp);
     var o2=el('div','ko-once');['engine','summary'].forEach(function(k){o2.appendChild(chip(k));});strip.appendChild(o2);
-    box.appendChild(strip);
-    box.appendChild(el('div','ko-sec','Attempts (newest first)'));
+    mb.appendChild(strip);
+    mb.appendChild(el('div','ko-sec','Attempts (newest first)'));
     atts.slice().reverse().forEach(function(a,ai){
       var g=guardText(a.support),d=el('div','ko-att'),sp=a.speedup;
       d.appendChild(el('b',null,'#'+val(a.node)));
@@ -2019,8 +2924,8 @@ function pfWorkflow(pf,s){
       d.appendChild(sg);
       d.appendChild(el('div','ko-badge '+(a.kept===true?'kept':a.kept===false?'drop':live?'run':''),a.kept===true?'kept':a.kept===false?'dropped':live?'running':'no result'));
       if(a.support)d.title=(a.support.cases||[]).map(function(c){return c.name+' '+(c.ok?'ok':'fail')+' '+val(c.status)+' '+val(c.latency_ms)+' vs '+val(c.baseline_ms)+' ms';}).concat((a.support.missing||[]).map(function(m){return m+' not run';})).join('\n');
-      box.appendChild(d);});
-    if(tu.loop_back)box.appendChild(el('div','ko-why','last verify: '+tu.loop_back));
+      mb.appendChild(d);});
+    if(tu.loop_back)mb.appendChild(el('div','ko-why','last verify: '+tu.loop_back));
     return box;
   }
   if(tu&&(tu.for_round||(w&&w.present))){  // not for this round and no launch args at all: the absent line below carries the same reason
@@ -2077,6 +2982,19 @@ function pfKernels(pf){
       tr.appendChild(sk);bd.appendChild(tr);});
   });
   tb.appendChild(bd);box.appendChild(tb);
+  // every run whose full view is not in the Now Panel: its own tree, kernel roofline and kernel panel, collapsed
+  var full=pfWfFull(pf),cur=full?pf.workflow.run_id:null;
+  var openFirst=!full,nRun=0;
+  (k.runs||[]).forEach(function(r){
+    if(r.run_id!==undefined&&r.run_id!==null&&r.run_id===cur)return;
+    var dt=el('details','ko-run');
+    if(openFirst&&nRun===0)dt.open=true;
+    nRun++;
+    var sm=el('summary',null,'kernel '+(r.kernel||'-')+' · '+val(r.run_id)+': tree, kernel roofline, kernel panel');
+    dt.appendChild(sm);
+    koDash(r,dt,{baseMs:r.base_ms,kv:r.kernel_view});
+    box.appendChild(dt);
+  });
   return box;
 }
 // Accepted-regression reason (perf.ledger accepted_reason): the whole text, never cut; a "; "-separated list
@@ -3568,7 +4486,7 @@ function renderEpicBar(s){
 }
 function render(s){
   snap=s;fetchedAt=Date.now();
-  renderEpicBar(s);renderHeader(s);anchorOffset();renderFlow(s);renderGauges(s);renderLLM(s);renderStages(s);renderScope(s);renderMachineFacts(s);renderPrecheck(s);renderPrecedents(s);renderBoxes(s);renderEpic(s);renderPerf(s);renderSubtasks(s);renderScopeChanges(s);renderValidation(s);renderProblems(s);renderSkills(s);renderLive(s);renderCompactions(s);renderAgents(s);renderDebug(s);renderSnapshot(s);renderArtifacts(s);renderSkst(s);anchorJump();
+  renderEpicBar(s);renderHeader(s);anchorOffset();renderFlow(s);renderGauges(s);renderLLM(s);renderStages(s);renderScope(s);renderMachineFacts(s);renderPrecheck(s);renderPrecedents(s);renderFeatureGraph(s);renderBoxes(s);renderEpic(s);renderPerf(s);renderSubtasks(s);renderScopeChanges(s);renderValidation(s);renderProblems(s);renderSkills(s);renderLive(s);renderCompactions(s);renderAgents(s);renderDebug(s);renderSnapshot(s);renderArtifacts(s);renderSkst(s);anchorJump();
 }
 // server clock - viewer clock in ms from the response's X-Served-At (epoch s), else its Date header; `prev` when neither.
 function serverSkewMs(r,prev){

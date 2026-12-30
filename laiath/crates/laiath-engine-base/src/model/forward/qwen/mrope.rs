@@ -877,8 +877,10 @@ mod tests {
     /// the radix-hit suffix-replay branch: every pending image's absolute
     /// splice span must lie entirely before `snap_pos` or entirely at/after
     /// `prompt_len` (i.e. it must not intersect the replay window
-    /// `[snap_pos, prompt_len)` at all, since radix is force-disabled
-    /// whenever a request has a pending image).
+    /// `[snap_pos, prompt_len)` at all). This is the strict form of the
+    /// invariant; the engine relaxed it (issue #1417: a hit may now overlap
+    /// an image span as long as it does not land inside one image's synthetic
+    /// segment), so radix is not force-disabled for image requests.
     fn replay_window_invariant_holds(
         images: &[(usize, usize)], // (splice_start, splice_len)
         snap_pos: usize,

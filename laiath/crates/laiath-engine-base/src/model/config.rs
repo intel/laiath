@@ -25,6 +25,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::model::gguf::{GgufFile, GgufValue};
 use crate::model::weights::LayerType;
+use crate::spec_decode::request_kind::{request_kind_ar_reason, spec_route_line_reason};
 
 /// Peer architecture tag.
 ///
@@ -69,6 +70,10 @@ pub enum ModelArch {
     /// Inkling-2 mini (`general.architecture == "inkling2_loop"`): 24 physical
     /// layers, layers 6..18 applied in a loop, NVFP4 128-expert MoE, no RoPE.
     Inkling2Loop,
+    /// Muse-Glimmer 1.5 30B (`general.architecture == "muse-glimmer"`): 52 dense-attention
+    /// layers, sliding window 2048 with every 4th layer global and position-free (NoPE),
+    /// sandwich norms, sigmoid attention gate, IQ3_XXS weights.
+    MuseGlimmer,
     /// Architecture not yet onboarded onto the peer-arch enum. Carries the
     /// raw `general.architecture` string so existing string-keyed dispatch
     /// (chat template, blessed template hashes, etc.) can still resolve.
@@ -86,6 +91,7 @@ impl ModelArch {
             "llama" => ModelArch::Llama,
             "qwen4exp" => ModelArch::Qwen4Exp,
             "inkling2_loop" => ModelArch::Inkling2Loop,
+            "muse-glimmer" => ModelArch::MuseGlimmer,
             _ => ModelArch::Other,
         }
     }
@@ -141,6 +147,8 @@ pub struct ModelConfig {
     pub gemma4: Option<Gemma4Config>,
     /// Inkling-2 sub-config (`Some` only for `ModelArch::Inkling2Loop`).
     pub inkling2: Option<super::arch::inkling2_loop::config::Inkling2Config>,
+    /// Muse-Glimmer sub-config (`Some` only for `ModelArch::MuseGlimmer`).
+    pub muse_glimmer: Option<MuseGlimmerConfig>,
 
     // Index of the embedded NextN/MTP head block, when the GGUF embeds one as a
     // trailing `blk.<N>.nextn.*` block (Qwen3.6 UD-* packaging). This block is
@@ -167,6 +175,70 @@ pub struct ModelConfig {
     /// `prism.hadamard.*` activation-rotation spec (Ternary Bonsai). `None` when the GGUF
     /// has no `prism.hadamard.version`: every other model keeps the unrotated path (DA-3).
     pub hadamard: Option<super::hadamard::RotationSpec>,
+}
+
+/// Epsilon of the Muse-Glimmer post-attention / post-FFN norms: the HF config key
+/// `post_norm_eps` (1e-8). The GGUF carries only the pre-norm epsilon, so this is
+/// an arch constant.
+pub const MUSE_GLIMMER_POST_NORM_EPS: f32 = 1e-8;
+
+/// Muse-Glimmer per-arch parameters parsed from the GGUF header.
+#[derive(Debug, Clone)]
+pub struct MuseGlimmerConfig {
+    /// `attention.sliding_window` (2048).
+    pub sliding_window: usize,
+    /// Per layer: `true` = global (full, position-free) attention. The
+    /// `attention.sliding_window_pattern` entry is `false` for these layers.
+    pub layer_global: Vec<bool>,
+    /// RoPE base of the sliding layers (`rope.freq_base_swa`, else `rope.freq_base`).
+    /// Global layers never read `rope.freq_base`: they carry no RoPE.
+    pub rope_theta: f32,
+    /// `{arch}.logit_scale`: multiplier on the output logits.
+    pub logit_scale: f32,
+    /// `{arch}.final_logit_softcapping` (0.0 = absent).
+    pub final_softcap: f32,
+    /// Pre-norm epsilon (`attention.layer_norm_rms_epsilon`).
+    pub rms_eps: f32,
+    /// Epsilon of the post-attention / post-FFN norms ([`MUSE_GLIMMER_POST_NORM_EPS`]).
+    pub post_norm_eps: f32,
+}
+
+impl MuseGlimmerConfig {
+    fn from_gguf(gguf: &GgufFile, n_layers: usize) -> Result<Self> {
+        let key = |s: &str| format!("muse-glimmer.{s}");
+        let pat = gguf
+            .metadata
+            .get(&key("attention.sliding_window_pattern"))
+            .and_then(|v| v.as_bool_array())
+            .with_context(|| {
+                format!(
+                    "muse-glimmer: missing or non-bool-array KV {}",
+                    key("attention.sliding_window_pattern")
+                )
+            })?;
+        if pat.len() != n_layers {
+            bail!(
+                "muse-glimmer: sliding_window_pattern has {} entries, block_count is {n_layers}",
+                pat.len()
+            );
+        }
+        let opt_f32 = |s: &str| gguf.metadata.get(&key(s)).and_then(|v| v.as_f32());
+        let logit_scale = opt_f32("logit_scale")
+            .with_context(|| format!("muse-glimmer: missing or non-float KV {}", key("logit_scale")))?;
+        Ok(Self {
+            sliding_window: gguf
+                .get_u32(&key("attention.sliding_window"))
+                .context("muse-glimmer: missing attention.sliding_window")? as usize,
+            layer_global: pat.iter().map(|swa| !*swa).collect(),
+            rope_theta: opt_f32("rope.freq_base_swa")
+                .or_else(|| opt_f32("rope.freq_base"))
+                .unwrap_or(500_000.0),
+            logit_scale,
+            final_softcap: opt_f32("final_logit_softcapping").unwrap_or(0.0),
+            rms_eps: opt_f32("attention.layer_norm_rms_epsilon").unwrap_or(1e-6),
+            post_norm_eps: MUSE_GLIMMER_POST_NORM_EPS,
+        })
+    }
 }
 
 /// Rotary position embedding parameters for one layer-type arm.
@@ -523,6 +595,10 @@ impl ModelConfig {
                 gguf.get_u32(&k("attention.key_length"))
                     .context("inkling2_loop missing attention.key_length")? as usize
             }
+            // Muse-Glimmer head_dim is 128 unless the GGUF says otherwise.
+            ModelArch::MuseGlimmer => {
+                gguf.get_u32(&k("attention.key_length")).unwrap_or(128) as usize
+            }
             // Missing key = load error, never a default.
             ModelArch::MiniCpm5 => {
                 gguf.get_u32(&k("attention.key_length"))
@@ -763,9 +839,17 @@ impl ModelConfig {
         // (sliding_window_pattern: [True, True, True, True, True, False, ...]
         // where True = SWA, False = FA). Other archs derive layer types from
         // gdn presence + fa_layer_interval as before.
-        let gemma4_swa_pattern: Option<Vec<bool>> = gguf.metadata
-            .get(&k("attention.sliding_window_pattern"))
-            .and_then(|v| v.as_bool_array());
+        // Muse-Glimmer also ships the key, but every one of its 52 layers owns a full-length
+        // paged-KV slot (`FullAttention`); the sliding band lives in `MuseGlimmerConfig::layer_global`
+        // and the kernel window. A `SlidingWindow` type here would make the non-Gemma rank count
+        // (FullAttention only) alias each sliding layer onto a global layer's KV slot.
+        let gemma4_swa_pattern: Option<Vec<bool>> = if matches!(ModelArch::from_arch_str(&arch), ModelArch::MuseGlimmer) {
+            None
+        } else {
+            gguf.metadata
+                .get(&k("attention.sliding_window_pattern"))
+                .and_then(|v| v.as_bool_array())
+        };
 
         let layer_types: Vec<LayerType> = (0..n_layers).map(|i| {
             if let Some(pat) = gemma4_swa_pattern.as_ref() {
@@ -927,11 +1011,17 @@ impl ModelConfig {
             None
         };
 
+        let muse_glimmer = if ModelArch::from_arch_str(&arch) == ModelArch::MuseGlimmer {
+            Some(MuseGlimmerConfig::from_gguf(gguf, n_layers)?)
+        } else {
+            None
+        };
+
         Ok(Self {
             arch, name, hidden_size, n_layers, vocab_size, rms_eps,
             n_heads, n_kv_heads, head_dim,
             fa_layer_interval, layer_types, prompt_bidirectional,
-            rope, gdn, moe, gemma4, inkling2,
+            rope, gdn, moe, gemma4, inkling2, muse_glimmer,
             mtp_block_idx,
             expert_weights_scale, expert_gating_sigmoid, leading_dense_blocks,
             dense_ffn_intermediate,
@@ -1020,6 +1110,11 @@ impl ModelConfig {
     /// Whether this model is Inkling-2 (`general.architecture == "inkling2_loop"`).
     pub fn is_inkling2_loop(&self) -> bool {
         matches!(self.arch_tag(), ModelArch::Inkling2Loop)
+    }
+
+    /// Whether this model is Muse-Glimmer (`general.architecture == "muse-glimmer"`).
+    pub fn is_muse_glimmer(&self) -> bool {
+        matches!(self.arch_tag(), ModelArch::MuseGlimmer)
     }
 
     /// Whether this model is the dense all-full-attention Llama family.
@@ -1161,6 +1256,23 @@ pub fn dspark_route_eligible(
         && !want_logprobs
 }
 
+/// The `reason=` of the `SPEC-ROUTE` line of a DSpark request: `Some` only when DSpark is loaded and the request kind
+/// alone keeps it off the path [`dspark_route_eligible`] admits.
+pub fn dspark_kind_reason(
+    loaded: bool,
+    needs_grammar: bool,
+    disable_mtp: bool,
+    has_images: bool,
+    temperature: f32,
+    want_logprobs: bool,
+) -> Option<&'static str> {
+    spec_route_line_reason(
+        loaded,
+        !needs_grammar && !disable_mtp && !has_images,
+        request_kind_ar_reason(temperature <= 0.0, want_logprobs),
+    )
+}
+
 #[cfg(test)]
 mod dspark_route_tests {
     use super::*;
@@ -1202,12 +1314,40 @@ mod dspark_route_tests {
         assert_eq!(rows.len(), 9);
         assert_eq!(unexpected, 0);
     }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dspark", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dspark_kind_reason_table() {
+        // (loaded, grammar, disable_mtp, images, temp, logprobs, reason): the rows of `dspark_route_table`.
+        let rows = [
+            (true, false, false, false, 0.0, false, None),
+            (false, false, false, false, 0.0, false, None),
+            (true, true, false, false, 0.0, false, None),
+            (true, false, true, false, 0.0, false, None),
+            (true, false, false, true, 0.0, false, None),
+            (true, false, false, false, 0.7, false, Some("sampling")),
+            (true, false, false, true, 0.0, false, None),
+            (true, false, false, false, 0.0, true, Some("logprobs")),
+            (true, false, false, false, 0.7, true, Some("sampling")),
+        ];
+        for (l, g, d, i, t, lp, want) in rows {
+            assert_eq!(dspark_kind_reason(l, g, d, i, t, lp), want, "{l} {g} {d} {i} {t} {lp}");
+            let kind = request_kind_ar_reason(t <= 0.0, lp);
+            assert_eq!(
+                dspark_route_eligible(l, g, d, i, t, lp),
+                l && !g && !d && !i && kind.is_none(),
+                "{l} {g} {d} {i} {t} {lp}"
+            );
+        }
+    }
 }
 
-/// Pure DFlash2 admission decision for the request's sampling temperature. `true` = refuse
-/// the request (400-class admission rejection) instead of running DFlash2 or falling back.
-/// The DFlash2 driver is greedy-only and ignores the request's sampling params, so a sampled
-/// request is refused. Greedy matches the engine's own rule (`Sampling::from_request`:
+/// Pure sampled test of a request temperature. `true` = the request is sampled. Greedy matches the
+/// engine's own rule (`Sampling::from_request`:
 /// `temperature <= 0.0` is greedy); an omitted API temperature arrives here as 0.0.
 pub fn dflash2_sampling_refused(temperature: f32) -> bool {
     temperature.is_nan() || temperature > 0.0
@@ -1386,20 +1526,19 @@ pub enum DSpineRoute {
     Ar(&'static str),
 }
 
-/// DSpine route decision. Precedence grammar > disable_mtp > sampled > slot_busy; `Spec`
-/// otherwise. `slot_free` is `pool.free_count() > 0` over the init-time slot pool (A6). Sampled follows `dflash2_sampling_refused`.
+/// DSpine route decision. Precedence grammar > disable_mtp > slot_busy; `Spec` otherwise.
+/// `slot_free` is `pool.free_count() > 0` over the init-time slot pool (A6). Sampled requests are
+/// served by the spec path, so `_temperature` does not change the route.
 pub fn dspine_route(
     needs_grammar: bool,
     disable_mtp: bool,
-    temperature: f32,
+    _temperature: f32,
     slot_free: bool,
 ) -> DSpineRoute {
     if needs_grammar {
         DSpineRoute::Ar("grammar")
     } else if disable_mtp {
         DSpineRoute::Ar("disable_mtp")
-    } else if dflash2_sampling_refused(temperature) {
-        DSpineRoute::Ar("sampled")
     } else if !slot_free {
         DSpineRoute::Ar("slot_busy")
     } else {
@@ -1425,9 +1564,9 @@ mod dspine_route_tests {
             (false, false, -0.0, true, Spec),
             (false, false, -1.0, true, Spec),
             (false, false, 0.0, false, Ar("slot_busy")),
-            (false, false, 0.7, true, Ar("sampled")),
-            (false, false, 0.7, false, Ar("sampled")),
-            (false, false, f32::NAN, true, Ar("sampled")),
+            (false, false, 0.7, true, Spec),
+            (false, false, 0.7, false, Ar("slot_busy")),
+            (false, false, f32::NAN, true, Spec),
             (false, true, 0.0, true, Ar("disable_mtp")),
             (false, true, 0.7, false, Ar("disable_mtp")),
             (true, false, 0.0, true, Ar("grammar")),
@@ -1437,14 +1576,12 @@ mod dspine_route_tests {
         // Full grid over the plan's temperatures, expected written as a lookup by cell.
         for (gi, g) in [false, true].into_iter().enumerate() {
             for (di, d) in [false, true].into_iter().enumerate() {
-                for (ti, t) in [0.0f32, 1e-9, 0.7].into_iter().enumerate() {
+                for t in [0.0f32, 1e-9, 0.7] {
                     for (si, s) in [true, false].into_iter().enumerate() {
                         let want = if gi == 1 {
                             Ar("grammar")
                         } else if di == 1 {
                             Ar("disable_mtp")
-                        } else if ti > 0 {
-                            Ar("sampled")
                         } else if si == 1 {
                             Ar("slot_busy")
                         } else {
@@ -1752,6 +1889,87 @@ mod llama_tests {
         // Non-divisible: derivation error.
         let e = gate_err(&llama_gguf(2050, 16, 2, None, 128));
         assert!(e.contains("cannot derive head_dim"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod muse_glimmer_config_tests {
+    use super::*;
+
+    fn muse_glimmer_gguf(pattern_len: usize) -> GgufFile {
+        let mut metadata = std::collections::HashMap::new();
+        let mut put = |k: &str, v: GgufValue| {
+            metadata.insert(format!("muse-glimmer.{k}"), v);
+        };
+        put("embedding_length", GgufValue::U32(6656));
+        put("block_count", GgufValue::U32(52));
+        put("attention.head_count", GgufValue::U32(52));
+        put("attention.head_count_kv", GgufValue::U32(8));
+        put("attention.key_length", GgufValue::U32(128));
+        put("attention.sliding_window", GgufValue::U32(2048));
+        put("attention.layer_norm_rms_epsilon", GgufValue::F32(1e-5));
+        put("rope.dimension_count", GgufValue::U32(128));
+        put("rope.freq_base", GgufValue::F32(500000.0));
+        put("logit_scale", GgufValue::F32(0.196_116_13));
+        put("final_logit_softcapping", GgufValue::F32(20.0));
+        let pattern: Vec<GgufValue> =
+            (0..pattern_len).map(|i| GgufValue::Bool(i % 4 != 3)).collect();
+        put("attention.sliding_window_pattern", GgufValue::Array(pattern));
+        metadata.insert(
+            "general.architecture".to_string(),
+            GgufValue::String("muse-glimmer".to_string()),
+        );
+        GgufFile {
+            path: std::path::PathBuf::new(),
+            version: 3,
+            metadata,
+            tensors: vec![],
+            tensor_map: std::collections::HashMap::new(),
+            data_offset: 0,
+            alignment: 32,
+            shards: Vec::new(),
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn muse_glimmer_config_from_gguf_header() {
+        assert_eq!(ModelArch::from_arch_str("muse-glimmer"), ModelArch::MuseGlimmer);
+        let cfg = ModelConfig::from_gguf(&muse_glimmer_gguf(52)).expect("from_gguf");
+        assert!(cfg.is_muse_glimmer());
+        assert_eq!(cfg.n_layers, 52);
+        assert_eq!(cfg.head_dim, 128);
+        let mg = cfg.muse_glimmer.as_ref().expect("muse_glimmer sub-config");
+        assert_eq!(mg.sliding_window, 2048);
+        let globals: Vec<usize> = (0..52).filter(|&i| mg.layer_global[i]).collect();
+        assert_eq!(globals, (3..52).step_by(4).collect::<Vec<_>>());
+        assert_eq!(globals.len(), 13);
+        // Every layer owns a paged-KV slot: all 52 are FullAttention (the sliding band is
+        // `layer_global` + the kernel window, never a `SlidingWindow` layer type).
+        assert_eq!(
+            cfg.layer_types.iter().filter(|t| **t == LayerType::FullAttention).count(),
+            52
+        );
+        assert_eq!(mg.rope_theta, 500000.0);
+        assert_eq!(mg.final_softcap, 20.0);
+        assert_eq!(mg.rms_eps, 1e-5);
+        assert_eq!(mg.post_norm_eps, 1e-8);
+        assert!((mg.logit_scale - 0.196_116_13).abs() < 1e-7);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn muse_glimmer_config_refuses_short_pattern() {
+        // Positive control of the test above: a mutated pattern length is refused.
+        assert!(ModelConfig::from_gguf(&muse_glimmer_gguf(51)).is_err());
     }
 }
 

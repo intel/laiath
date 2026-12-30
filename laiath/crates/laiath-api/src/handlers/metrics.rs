@@ -1311,7 +1311,8 @@ pub fn pull_engine_moe_offload(
 
 /// Render the engine-resolved `moe_offload` object
 /// (`enabled`, `source`, `reason`, `substitution`, `prefill_arena`, and the
-/// optional `smoe_subs` / `host_demand` counters) as Prometheus gauges.
+/// optional `smoe_subs` / `host_demand` counters) as Prometheus gauges,
+/// then the optional `stream` object through [`emit_moe_stream`].
 pub fn emit_moe_offload(out: &mut String, mo: &serde_json::Value) {
     let flag = |k: &str| mo.get(k).and_then(|v| v.as_bool()).unwrap_or(false) as u64;
     let text = |k: &str| mo.get(k).and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
@@ -1367,6 +1368,145 @@ pub fn emit_moe_offload(out: &mut String, mo: &serde_json::Value) {
             emit_gauge(out, &format!("laiath_moe_offload_prefetch_{key}"), help, n);
         }
     }
+    if let Some(st) = mo.get("stream").filter(|s| s.is_object()) {
+        emit_moe_stream(out, st);
+    }
+}
+
+/// `(stream group, family, type, help, [(line field, label set)])` of the
+/// `stream` families whose samples are one scalar line field each.
+type MoeStreamFamily = (&'static str, &'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
+
+const MOE_STREAM_FAMILIES: &[MoeStreamFamily] = &[
+    ("tiers", "laiath_moe_tier_lookups_total", "counter", "Expert lookups by the tier that served them",
+        &[("vram_hits", "source=\"vram\""), ("host_hits", "source=\"host\""), ("ssd_reads", "source=\"ssd\"")]),
+    ("tiers", "laiath_moe_tier_ssd_rereads_total", "counter", "SSD reads of an expert already read before", &[("ssd_rereads", "")]),
+    ("tiers", "laiath_moe_tier_copy_bytes_total", "counter", "Expert bytes copied between host and device",
+        &[("h2d_bytes", "dir=\"h2d\""), ("d2h_bytes", "dir=\"d2h\"")]),
+    ("tiers", "laiath_moe_tier_demotions_total", "counter", "Experts paged out of VRAM to the host tier", &[("demotions", "")]),
+    ("tiers", "laiath_moe_tier_host_drops_total", "counter", "Experts dropped from the host tier", &[("host_drops", "")]),
+    ("tiers", "laiath_moe_tier_occupancy", "gauge", "Experts held per tier",
+        &[("vram_used", "tier=\"vram\""), ("host_used", "tier=\"host\"")]),
+    ("tiers", "laiath_moe_tier_distinct_cached", "gauge", "Distinct experts cached in VRAM or host", &[("distinct_cached", "")]),
+    ("tiers", "laiath_moe_tier_accounting_ok", "gauge", "Tier occupancy accounting check (1 = consistent)", &[("accounting_ok", "")]),
+    ("paging", "laiath_moe_tier_ssd_read_seconds_total", "counter", "Time spent reading experts from SSD", &[("ssd_read_us", "")]),
+    ("paging", "laiath_moe_page_ins_open_forward", "gauge", "Page-ins of the forward still open", &[("fwd_open", "")]),
+    ("hot", "laiath_moe_reuse_episodes", "gauge", "Expert residency episodes by number of uses",
+        &[
+            ("b1", "state=\"closed\",uses=\"1\""), ("b2", "state=\"closed\",uses=\"2\""),
+            ("b3", "state=\"closed\",uses=\"3\""), ("b4", "state=\"closed\",uses=\"4\""),
+            ("b5_8", "state=\"closed\",uses=\"5_8\""), ("b9p", "state=\"closed\",uses=\"9p\""),
+            ("o1", "state=\"open\",uses=\"1\""), ("o2", "state=\"open\",uses=\"2\""),
+            ("o3", "state=\"open\",uses=\"3\""), ("o4", "state=\"open\",uses=\"4\""),
+            ("o5_8", "state=\"open\",uses=\"5_8\""), ("o9p", "state=\"open\",uses=\"9p\""),
+        ]),
+    ("hot", "laiath_moe_reuse_gap_total", "counter", "Expert reuses by forward gap since the previous use",
+        &[("gap1", "gap=\"1\""), ("gap2_4", "gap=\"2_4\""), ("gap5_16", "gap=\"5_16\""), ("gap17_64", "gap=\"17_64\""), ("gap65p", "gap=\"65p\"")]),
+    ("hot", "laiath_moe_reuse_closed_total", "counter", "Closed residency episodes by the tier the expert came from",
+        &[("closed_host", "from=\"host\""), ("closed_ssd", "from=\"ssd\"")]),
+    ("hot", "laiath_moe_hot_gate_promotions_total", "counter", "Experts promoted by the hot gate", &[("gate_promotions", "")]),
+    ("cpu", "laiath_moe_cpu_experts_total", "counter", "Experts computed by device",
+        &[("experts_cpu", "device=\"cpu\""), ("experts_gpu", "device=\"gpu\"")]),
+    ("cpu", "laiath_moe_cpu_windows_total", "counter", "CPU expert windows", &[("windows", "")]),
+    ("cpu", "laiath_moe_cpu_combines_total", "counter", "CPU result combines", &[("combines", "")]),
+    ("cpu", "laiath_moe_cpu_combine_skipped_total", "counter", "CPU result combines skipped", &[("combine_skipped", "")]),
+    ("cpu", "laiath_moe_cpu_join_timeouts_total", "counter", "CPU worker join timeouts", &[("join_timeouts", "")]),
+    ("cpu", "laiath_moe_cpu_abandoned_total", "counter", "CPU windows abandoned", &[("abandoned", "")]),
+    ("cpu", "laiath_moe_cpu_us_per_expert_median", "gauge", "Median CPU microseconds per expert", &[("cpu_us_med", "")]),
+    ("bubble", "laiath_moe_bubble_calls_total", "counter", "Host-side expert bubble calls", &[("calls", "")]),
+    ("bubble", "laiath_moe_bubble_rows_total", "counter", "Rows handled by the expert bubble", &[("rows", "")]),
+    ("bubble", "laiath_moe_bubble_d2h_wait_seconds_total", "counter", "Bubble time waiting for device-to-host data", &[("d2h_wait_us", "")]),
+    ("bubble", "laiath_moe_bubble_host_seconds_total", "counter", "Bubble time on the host", &[("host_us", "")]),
+];
+
+/// One `stream` family; `samples` are `(label set, value)`. No samples, no family.
+fn emit_moe_family(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, String)]) {
+    if samples.is_empty() {
+        return;
+    }
+    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} {kind}\n"));
+    for (labels, value) in samples {
+        if labels.is_empty() {
+            out.push_str(&format!("{name} {value}\n"));
+        } else {
+            out.push_str(&format!("{name}{{{labels}}} {value}\n"));
+        }
+    }
+}
+
+/// A comma-list line field: an array, or a plain number for a one-item list.
+fn moe_stream_list(group: &serde_json::Value, key: &str) -> Vec<u64> {
+    match group.get(key) {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_u64()).collect(),
+        Some(v) => v.as_u64().into_iter().collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Render `moe_offload.stream`: the engine's last published counter lines,
+/// parsed into `tiers` / `paging` / `hot` / `cpu` / `bubble` objects. All
+/// counters are cumulative since server start. A missing group or field, or a
+/// non-numeric value (`na`, `none`, `off`), emits no sample. `*_us` fields of
+/// `*_seconds_total` families are rendered in seconds.
+pub fn emit_moe_stream(out: &mut String, st: &serde_json::Value) {
+    for &(group, name, kind, help, fields) in MOE_STREAM_FAMILIES {
+        let Some(g) = st.get(group) else { continue };
+        let samples: Vec<(String, String)> = fields
+            .iter()
+            .filter_map(|&(field, labels)| {
+                let v = g.get(field).filter(|v| v.is_number())?;
+                let value = if name.ends_with("_seconds_total") {
+                    (v.as_f64()? / 1e6).to_string()
+                } else {
+                    v.to_string()
+                };
+                Some((labels.to_string(), value))
+            })
+            .collect();
+        emit_moe_family(out, name, kind, help, &samples);
+    }
+    if let Some(p) = st.get("paging") {
+        emit_moe_page_in_histogram(out, p);
+        let mut samples = Vec::new();
+        for (field, source) in [("layer_host", "host"), ("layer_ssd", "ssd")] {
+            for (layer, n) in moe_stream_list(p, field).into_iter().enumerate() {
+                samples.push((format!("layer=\"{layer}\",source=\"{source}\""), n.to_string()));
+            }
+        }
+        emit_moe_family(out, "laiath_moe_layer_page_ins_total", "counter", "Expert page-ins per layer by source", &samples);
+    }
+    // `rows_hist` is `rows:count,...`.
+    if let Some(hist) = st.get("cpu").and_then(|c| c.get("rows_hist")).and_then(|v| v.as_str()) {
+        let samples: Vec<(String, String)> = hist
+            .split(',')
+            .filter_map(|item| {
+                let (rows, count) = item.split_once(':')?;
+                let (rows, count) = (rows.parse::<u64>().ok()?, count.parse::<u64>().ok()?);
+                Some((format!("rows=\"{rows}\""), count.to_string()))
+            })
+            .collect();
+        emit_moe_family(out, "laiath_moe_cpu_rows_windows_total", "counter", "CPU expert windows by row count", &samples);
+    }
+}
+
+/// `laiath_moe_page_ins_per_forward`: the engine's eight per-bucket counts of
+/// closed forwards as a cumulative Prometheus histogram.
+fn emit_moe_page_in_histogram(out: &mut String, paging: &serde_json::Value) {
+    const LE: [&str; 8] = ["0", "4", "16", "32", "64", "128", "256", "+Inf"];
+    let buckets = moe_stream_list(paging, "fwd_hist");
+    let field = |k: &str| paging.get(k).and_then(|v| v.as_u64());
+    let (Some(sum), Some(count)) = (field("fwd_page_ins"), field("fwds")) else { return };
+    if buckets.len() != LE.len() {
+        return;
+    }
+    let name = "laiath_moe_page_ins_per_forward";
+    out.push_str(&format!("# HELP {name} Expert page-ins per closed forward\n# TYPE {name} histogram\n"));
+    let mut cumulative = 0u64;
+    for (le, n) in LE.iter().zip(buckets) {
+        cumulative += n;
+        out.push_str(&format!("{name}_bucket{{le=\"{le}\"}} {cumulative}\n"));
+    }
+    out.push_str(&format!("{name}_sum {sum}\n{name}_count {count}\n"));
 }
 
 /// Pull the engine-side TurboQuant kernel counters via the ABI v0.8
@@ -2113,6 +2253,104 @@ mod cov_tests_w2 {
         emit_moe_offload(&mut out2, &serde_json::json!({"prefetch": {}}));
         assert!(out2.contains("laiath_moe_offload_prefetch_enabled 0\n"));
         assert!(out2.contains("laiath_moe_offload_prefetch_wasted 0\n"));
+    }
+
+    /// Every `stream` group renders its families: values, labels, cumulative histogram, seconds.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="OpenAI:/v1/metrics",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn moe_stream_renders_every_family() {
+        let mo = serde_json::json!({"stream": {
+            "tiers": {"vram_hits": 100, "host_hits": 20, "ssd_reads": 10, "ssd_rereads": 3, "smoe_subs": 0,
+                "h2d_bytes": 4096, "d2h_bytes": 2048, "demotions": 5, "host_drops": 2, "vram_used": 128,
+                "host_used": 64, "distinct_cached": 192, "accounting_ok": 1},
+            "paging": {"fwds": 8, "fwd_page_ins": 28, "fwd_open": 2, "fwd_hist": [1, 2, 3, 1, 0, 0, 0, 1],
+                "ssd_read_us": 2500000, "layer_host": [12, 8], "layer_ssd": [4, 6]},
+            "hot": {"b1": 11, "b9p": 12, "o1": 13, "o5_8": 14, "gap1": 15, "gap65p": 16,
+                "closed_host": 17, "closed_ssd": 18, "promote_after": "off", "gate_promotions": 19},
+            "cpu": {"windows": 6, "experts_cpu": 30, "experts_gpu": 40, "combines": 5, "combine_skipped": 1,
+                "join_timeouts": 0, "abandoned": 0, "cpu_us_med": 812.5, "rows_hist": "1:4,3:2"},
+            "bubble": {"calls": 7, "rows": 9, "d2h_wait_us": 1500000, "host_us": 250000},
+        }});
+        let mut out = String::new();
+        emit_moe_offload(&mut out, &mo);
+        for line in [
+            "laiath_moe_tier_lookups_total{source=\"vram\"} 100",
+            "laiath_moe_tier_lookups_total{source=\"host\"} 20",
+            "laiath_moe_tier_lookups_total{source=\"ssd\"} 10",
+            "laiath_moe_tier_ssd_rereads_total 3",
+            "laiath_moe_tier_copy_bytes_total{dir=\"h2d\"} 4096",
+            "laiath_moe_tier_copy_bytes_total{dir=\"d2h\"} 2048",
+            "laiath_moe_tier_demotions_total 5",
+            "laiath_moe_tier_host_drops_total 2",
+            "laiath_moe_tier_occupancy{tier=\"vram\"} 128",
+            "laiath_moe_tier_occupancy{tier=\"host\"} 64",
+            "laiath_moe_tier_distinct_cached 192",
+            "laiath_moe_tier_accounting_ok 1",
+            "# TYPE laiath_moe_page_ins_per_forward histogram",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"0\"} 1",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"4\"} 3",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"16\"} 6",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"32\"} 7",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"256\"} 7",
+            "laiath_moe_page_ins_per_forward_bucket{le=\"+Inf\"} 8",
+            "laiath_moe_page_ins_per_forward_sum 28",
+            "laiath_moe_page_ins_per_forward_count 8",
+            "laiath_moe_page_ins_open_forward 2",
+            "laiath_moe_layer_page_ins_total{layer=\"0\",source=\"host\"} 12",
+            "laiath_moe_layer_page_ins_total{layer=\"1\",source=\"ssd\"} 6",
+            "laiath_moe_tier_ssd_read_seconds_total 2.5",
+            "laiath_moe_reuse_episodes{state=\"closed\",uses=\"1\"} 11",
+            "laiath_moe_reuse_episodes{state=\"closed\",uses=\"9p\"} 12",
+            "laiath_moe_reuse_episodes{state=\"open\",uses=\"1\"} 13",
+            "laiath_moe_reuse_episodes{state=\"open\",uses=\"5_8\"} 14",
+            "laiath_moe_reuse_gap_total{gap=\"1\"} 15",
+            "laiath_moe_reuse_gap_total{gap=\"65p\"} 16",
+            "laiath_moe_reuse_closed_total{from=\"host\"} 17",
+            "laiath_moe_reuse_closed_total{from=\"ssd\"} 18",
+            "laiath_moe_hot_gate_promotions_total 19",
+            "laiath_moe_cpu_experts_total{device=\"cpu\"} 30",
+            "laiath_moe_cpu_experts_total{device=\"gpu\"} 40",
+            "laiath_moe_cpu_windows_total 6",
+            "laiath_moe_cpu_combines_total 5",
+            "laiath_moe_cpu_combine_skipped_total 1",
+            "laiath_moe_cpu_join_timeouts_total 0",
+            "laiath_moe_cpu_abandoned_total 0",
+            "laiath_moe_cpu_us_per_expert_median 812.5",
+            "laiath_moe_cpu_rows_windows_total{rows=\"1\"} 4",
+            "laiath_moe_cpu_rows_windows_total{rows=\"3\"} 2",
+            "laiath_moe_bubble_calls_total 7",
+            "laiath_moe_bubble_rows_total 9",
+            "laiath_moe_bubble_d2h_wait_seconds_total 1.5",
+            "laiath_moe_bubble_host_seconds_total 0.25",
+        ] {
+            assert!(out.contains(&format!("{line}\n")), "missing {line} in:\n{out}");
+        }
+    }
+
+    /// No `stream` key: nothing is added. Non-numeric values emit no sample.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="OpenAI:/v1/metrics",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn moe_stream_absent_or_non_numeric_adds_nothing() {
+        let mut base = String::new();
+        emit_moe_offload(&mut base, &serde_json::json!({"enabled": true}));
+        assert!(!base.contains("laiath_moe_tier_"));
+        for stream in [
+            serde_json::json!({}),
+            serde_json::json!(3),
+            serde_json::json!({"cpu": {"cpu_us_med": "na", "rows_hist": "none"}}),
+        ] {
+            let mut out = String::new();
+            emit_moe_offload(&mut out, &serde_json::json!({"enabled": true, "stream": stream}));
+            assert_eq!(out, base);
+        }
     }
 }
 

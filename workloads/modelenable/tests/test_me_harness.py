@@ -138,6 +138,15 @@ def manifest_selftest():
                                           "<|content_thinking|><|end_message|><|content_model_end_sampling|>"}
     ik = me_manifest.build(ik_meta, **kw)
     assert ik["think_markers"] == ["<|content_thinking|>"] and ik["thinking_default"] is True, ik
+    # Muse-Glimmer-style template: reasoning_effort default level, reasoning as a `to=self` header turn, no think markers
+    mg_tpl = ("{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}"
+              "<|start|>assistant to=self<|message|><|eom|><|eot|>")
+    mg_meta = {"tokenizer.ggml.tokens": ["<|eot|>", "<|eom|>", "a"], "tokenizer.ggml.token_type": [3, 3, 1],
+               "tokenizer.ggml.eos_token_id": 0, "tokenizer.chat_template": mg_tpl}
+    mg = me_manifest.build(mg_meta, **kw)
+    assert mg["think_markers"] == [] and mg["thinking_default"] is True, mg
+    mg_off = me_manifest.build(dict(mg_meta, **{"tokenizer.chat_template": mg_tpl.replace("'xhigh'", "'none'")}), **kw)
+    assert mg_off["thinking_default"] is False, mg_off
     assert ik["stop_ids"] == [0], ik["stop_ids"]
     assert "<|end_message|>" in ik["control_markers"]
     print("MANIFEST_SELFTEST PASS")
@@ -263,7 +272,12 @@ def thresh_selftest():
         "2b1.qwen4_35b_a3b.c64.kl_max_confident", "2b2.iq2_xxs.kl_p99", "2b2.q4_k.kl_mean", "2b2.q4_k.kl_p99", "2b2.q4_k.top1_lo95",
         "2b2.q5_k.kl_mean", "2b2.q5_k.kl_p99", "2b2.q5_k.top1_lo95", "2b2.q3_k.kl_mean", "2b2.q3_k.kl_p99", "2b2.q3_k.top1_lo95",
         "2b2.qwen4_35b_a3b.shape_frac", "2b1.inkling2_mini.kl_mean.prefill_pair", "2b1.inkling2_mini.kl_max",
-        "2b2.nvfp4.kl_mean", "2b2.nvfp4.kl_p99", "2b2.nvfp4.top1_lo95"]
+        "2b2.nvfp4.kl_mean", "2b2.nvfp4.kl_p99", "2b2.nvfp4.top1_lo95",
+        # Muse-Glimmer PROXY rows appended to thresholds.json (iq3_xxs and dequant-parity 2b2 bounds)
+        "2b2.iq3_xxs.kl_mean", "2b2.iq3_xxs.kl_p99", "2b2.iq3_xxs.top1_lo95", "2b2.iq3_xxs.ppl_ratio", "2b2.iq3_xxs.top1_expected",
+        "2b2.muse_glimmer_dequant.kl_mean", "2b2.muse_glimmer_dequant.kl_p99",
+        "2b2.muse_glimmer_dequant.top1_lo95", "2b2.muse_glimmer_dequant.ppl_ratio",
+        "2b2.muse_glimmer_dequant.top1_expected"]
     with tempfile.TemporaryDirectory() as d:
         bad = Path(d) / "t.json"
         bad.write_text(json.dumps([{"key": "k", "value": 1, "source": " "}]), encoding="utf-8")
@@ -790,6 +804,24 @@ def test_wait_ready_server_tail():
             with contextlib.redirect_stdout(buf):
                 assert srv.wait_ready() is True
             assert "SERVER_TAIL" not in buf.getvalue() and "SERVER_EXIT" not in buf.getvalue(), buf.getvalue()
+        with tempfile.TemporaryDirectory() as d:  # cause line first, even when an unrelated line ends the log
+            me_client.wait_ready = lambda base, proc: False
+            code = ("import sys; print('engine_init failed: Error: draft load'); print('unrelated tail line'); "
+                    "sys.exit(1)")
+            srv = make(d, code)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                assert srv.wait_ready() is False
+            out = buf.getvalue().splitlines()
+            assert out.index("SERVER_CAUSE engine_init failed: Error: draft load") < out.index(
+                "SERVER_TAIL unrelated tail line"), out
+        with tempfile.TemporaryDirectory() as d:  # positive control: no failure line, no cause line
+            me_client.wait_ready = lambda base, proc: False
+            srv = make(d, "import sys; print('plain'); sys.exit(1)")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                srv.wait_ready()
+            assert "SERVER_CAUSE" not in buf.getvalue(), buf.getvalue()
     finally:
         me_client.wait_ready, me_client.echo_phase, me_client.http_json = real
     print("SERVER_TAIL_SELFTEST PASS")
@@ -1323,6 +1355,16 @@ def torn_tail_selftest():
     print("TORN_TAIL_SELFTEST PASS")
 
 
+def test_manifest_server_args_no_max_ctx():
+    """me_2a_smoke / me_2b / me_2c_e2e append --max-ctx from the manifest `max_ctx` key; the server's clap parser
+    refuses a second --max-ctx (exit 2), so no committed manifest may carry it in `server_args`."""
+    mdir = Path(__file__).resolve().parents[1] / "manifests"
+    for p in sorted(mdir.glob("*.json")):
+        args = [str(x) for x in json.loads(p.read_text(encoding="utf-8")).get("server_args", [])]
+        assert "--max-ctx" not in args, f"{p.name}: --max-ctx in server_args (set the max_ctx key instead)"
+    print("MANIFEST_ARGS_SELFTEST PASS")
+
+
 if __name__ == "__main__":
     env_echo_selftest()
     manifest_selftest()
@@ -1347,3 +1389,4 @@ if __name__ == "__main__":
     bcids_selftest()
     test_me2b_bgload_filter()
     torn_tail_selftest()
+    test_manifest_server_args_no_max_ctx()

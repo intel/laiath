@@ -37,7 +37,7 @@ RECORD_HINT = (
     "written for a not_clear; a clear takes no --fix.\n"
     "  mode gate + clear is refused unless validation-status.json summary.gate_clear is true at <sha>.\n"
     "  mode gate + clear is also refused (REFUSED repo-ult-not-green) unless repo-ult-runs.jsonl has a "
-    "green or exempt record for <sha> (validation_status.py repo-ult <task>, run by the execution agent (runner or executor)) (not for an FL / DL testset).\n"
+    "green or exempt record for <sha> (validation_status.py repo-ult <task>, run by the execution agent (runner)) (not for an FL / DL testset).\n"
     "  Fix-loop cap: after 2 consecutive not_clear the 3rd is refused (REFUSED fix-loop-cap); write no "
     "new FIX brief and record escalate instead (--verdict escalate --reason \"<open FINDINGs>\"); "
     "main then spawns plan.\n"
@@ -461,7 +461,7 @@ def _record(a) -> int:
         if not repo_ult.REPO_ULT_SKIPPED:
             st = repo_ult.state_at(task, sha)
             if st not in repo_ult.GREEN_STATES:
-                print(f"REFUSED repo-ult-not-green: repo-ult-runs.jsonl has {st} for {sha[:12]}; dispatch the execution agent (runner or executor) "
+                print(f"REFUSED repo-ult-not-green: repo-ult-runs.jsonl has {st} for {sha[:12]}; dispatch the execution agent (runner) "
                       f"for validation_status.py repo-ult {a.task_dir}")
                 return 6
     if a.mode == "gate" and a.verdict == "clear" and gate_clear is False:

@@ -251,26 +251,26 @@ void launch(sycl::queue& q, const float* x,
 // launch of ng * N_TILES / TPW work-groups. WG g runs tile pair g / ng for row group g % ng (the ng groups of one
 // tile pair are adjacent WGs, so the weight tile they share is read from DRAM once and served from cache to the
 // others); full groups run the M = GROUP body, the last group the M = T body.
-template <int T>
+template <int T, int G = GROUP>
 void launch_g(sycl::queue& q, int ng, const float* x,
               const sycl::half* qkv_sc, const int8_t* qkv_va, const sycl::half* a_sc, const int8_t* a_va,
               const sycl::half* b_sc, const int8_t* b_va, const sycl::half* g_sc, const int8_t* g_va,
               float* qkv, float* alpha, float* beta, float* gate) {
-  static_assert(T >= 1 && T <= GROUP, "last row group of 1..GROUP rows");
+  static_assert(T >= 1 && T <= G, "last row group of 1..G rows");
   constexpr int n_wg = N_TILES / TPW;
   constexpr int wg_size = TPW * KS * SG;
   q.parallel_for(
       sycl::nd_range<1>(sycl::range<1>((size_t)n_wg * ng * wg_size), sycl::range<1>(wg_size)),
       [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(SG)]] {
-        auto& part = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[GROUP * KS * TPW * SG]>(it.get_group());
+        auto& part = *sycl::ext::oneapi::group_local_memory_for_overwrite<float[G * KS * TPW * SG]>(it.get_group());
         const int g = (int)it.get_group_linear_id();
         const int wg = g / ng;
         const int gg = g - wg * ng;
         if (gg < ng - 1)
-          inproj_body<GROUP>(it, wg, part, gg * GROUP, x, qkv_sc, qkv_va, a_sc, a_va, b_sc, b_va, g_sc, g_va, qkv,
-                             alpha, beta, gate);
+          inproj_body<G>(it, wg, part, gg * G, x, qkv_sc, qkv_va, a_sc, a_va, b_sc, b_va, g_sc, g_va, qkv,
+                         alpha, beta, gate);
         else
-          inproj_body<T>(it, wg, part, gg * GROUP, x, qkv_sc, qkv_va, a_sc, a_va, b_sc, b_va, g_sc, g_va, qkv,
+          inproj_body<T>(it, wg, part, gg * G, x, qkv_sc, qkv_va, a_sc, a_va, b_sc, b_va, g_sc, g_va, qkv,
                          alpha, beta, gate);
       });
 }
@@ -303,17 +303,35 @@ int laiath_qwen4moe_gdn_inproj_rows_dgpu(
         auto* qs = reinterpret_cast<const sycl::half*>(qkv_sc);
         auto* as = reinterpret_cast<const sycl::half*>(alpha_sc);
         auto* bs = reinterpret_cast<const sycl::half*>(beta_sc);
-        auto* gs = reinterpret_cast<const sycl::half*>(gate_sc);
-        if (m <= GROUP) {
+        auto* gs_ = reinterpret_cast<const sycl::half*>(gate_sc);
+        // q4m-dec-H LAIATH_H_GDNIN_GS=<4|6> (default 5 = unchanged): rows per row group at m = 6..8. Every row runs the
+        // m = 1 chain in inproj_body<M> whatever the grouping -> bit-identical outputs. GS 6: m 6 = one 6-row grid,
+        // m 7 = 6 + 1, m 8 = 6 + 2; GS 4: 4 + 2 / 4 + 3 / 4 + 4. (One 7- or 8-row grid is 2.6x slower: GRF.)
+        static const int gs = [] { const char* e = laiath_diag_getenv("LAIATH_H_GDNIN_GS"); return e ? std::atoi(e) : 5; }();
+        if ((gs == 4 || gs == 6) && m > GROUP && m <= 8) {
+            if (gs == 6) {
+                switch (m) {
+                    case 6: launch<6>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                    case 7: launch_g<1, 6>(q, 2, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                    default: launch_g<2, 6>(q, 2, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                }
+            } else {
+                switch (m) {
+                    case 6: launch_g<2, 4>(q, 2, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                    case 7: launch_g<3, 4>(q, 2, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                    default: launch_g<4, 4>(q, 2, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                }
+            }
+        } else if (m <= GROUP) {
             switch (m) {
-                case 2: launch<2>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs, gate_va, qkv, alpha, beta, gate); break;
-                case 3: launch<3>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs, gate_va, qkv, alpha, beta, gate); break;
-                case 4: launch<4>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs, gate_va, qkv, alpha, beta, gate); break;
-                default: launch<5>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs, gate_va, qkv, alpha, beta, gate); break;
+                case 2: launch<2>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                case 3: launch<3>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                case 4: launch<4>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
+                default: launch<5>(q, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, qkv, alpha, beta, gate); break;
             }
         } else {
             const int ng = (m + GROUP - 1) / GROUP;
-#define Q4M_GVR_INPROJ_G(TT) case TT: launch_g<TT>(q, ng, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs, gate_va, \
+#define Q4M_GVR_INPROJ_G(TT) case TT: launch_g<TT>(q, ng, x, qs, qkv_va, as, alpha_va, bs, beta_va, gs_, gate_va, \
                                                    qkv, alpha, beta, gate); break;
             switch (m - GROUP * (ng - 1)) {
                 Q4M_GVR_INPROJ_G(1)

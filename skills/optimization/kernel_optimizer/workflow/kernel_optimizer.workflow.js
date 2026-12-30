@@ -207,6 +207,9 @@ const RUN_CHECKS = {
   design_profile_violations: [],
   required_profile_missing: [],
   clock_locked: null,
+  // Caller control (user_discipline.md Rule 16): every budget change / stop
+  // request read from <RUN_DIR>/control.json and applied between rounds.
+  caller_control: [],
 };
 
 // Bump args.resume_epoch by 1 (any string/number the caller controls) on every
@@ -884,8 +887,14 @@ const VERIFY_SCHEMA = withDescription({
             low_min_pct: { type: 'number' },
             mid_min_pct: { type: 'number' },
             tier: { type: 'string', enum: ['low', 'mid', 'high'] },
+            table_category: { type: 'string' },
+            table_low_min_pct: { type: 'number' },
+            table_mid_min_pct: { type: 'number' },
+            latency_floor: { type: 'object', description: 'roofline_calc.py --tier record: us_per_sync (5), sync_stages, floor_ms, applied, node_sync_count (skills/roofline/SKILL.md "Latency floor").' },
           },
         },
+        sync_count: { type: 'integer', minimum: 1, description: 'Serialized grid-wide syncs per call: kernel launches on the critical path + in-kernel all-work-group barriers (feeds the latency floor via roofline_calc.py --tier --sync-count).' },
+        sync_count_basis: { type: 'string' },
       },
     },
     hw_profile: {
@@ -1556,7 +1565,9 @@ const IS_RESUME = RESUME_EPOCH !== ''
   || nodeCounter > 0
   || !!(resumeState && typeof resumeState.budget_used === 'number' && resumeState.budget_used > 0);
 const LITE = LITE_REQUESTED && !BUDGET_EXPLICIT && !IS_RESUME;
-const MAX_ATTEMPTS = BUDGET_EXPLICIT ? INPUT_CONTRACT.meta.budget.attempts : (LITE ? LITE_MAX_ATTEMPTS : FULL_MAX_ATTEMPTS);
+// `let`, not `const`: the caller may change the budget mid-run through
+// <RUN_DIR>/control.json (readCallerControl below, user_discipline.md Rule 16).
+let MAX_ATTEMPTS = BUDGET_EXPLICIT ? INPUT_CONTRACT.meta.budget.attempts : (LITE ? LITE_MAX_ATTEMPTS : FULL_MAX_ATTEMPTS);
 const IMPL_INTERNAL_BUDGET = LITE ? LITE_IMPL_INTERNAL_BUDGET : FULL_IMPL_INTERNAL_BUDGET;
 // Macro attempts cost 2x in full mode; in lite mode 1x, so a lite budget of 2
 // always means two real attempts instead of one macro attempt consuming it all.
@@ -1584,7 +1595,7 @@ let budgetUsed = (resumeState && typeof resumeState.budget_used === 'number') ? 
 // of burning the remaining budget. Reset by any correctness-passed attempt.
 let consecutive_incorrect = (resumeState && typeof resumeState.consecutive_incorrect === 'number') ? resumeState.consecutive_incorrect : 0;
 let had_any_correct = !!(resumeState && resumeState.had_any_correct);
-const MAX_NODE_CREATIONS = nodeCounter + MAX_ATTEMPTS * 5;
+let MAX_NODE_CREATIONS = nodeCounter + MAX_ATTEMPTS * 5;
 // Lightweight reconstructed entries stand in for prior passes' nodes in
 // winner/best-partial selection and ledger-anchor stats; design/impl are null
 // stubs (never needed again -- Tier-1 env-drift reads base_recheck, not
@@ -2518,7 +2529,85 @@ if (!rooflineCeilingWinner && bestPriorNodeFull && bestPriorNodeFull.verify
   }
 }
 
+// ---------------------------------------------------------------------------
+// Caller control (user_discipline.md Rule 16): a softer alternative to killing
+// the run. The upstream caller writes <RUN_DIR>/control.json at any time:
+//   {"budget": <number>}  -> new attempt budget; the loop keeps going until
+//                            budget_used >= budget, then the normal end
+//                            (pick best per optimization_strategy, integrate).
+//   {"stop": true}        -> no new round; pick the best node so far and run
+//                            only the integration wrap-up.
+// Both may carry "reason" / "by". The driver has no filesystem access, so a
+// small agent reads the file at the top of every round, i.e. after the
+// previous round (design -> impl -> verify -> drift / ceiling checks) has
+// finished: the round in flight always completes and its node takes part in
+// the best-node pick. Killing the run stays the caller's third option (no
+// wrap-up; the caller cleans up, e.g. restores a locked clock).
+// ---------------------------------------------------------------------------
+const CONTROL_FILE = `${RUN_DIR}/control.json`;
+const CALLER_CONTROL_SCHEMA = {
+  type: 'object',
+  required: ['present'],
+  properties: {
+    present: { type: 'boolean', description: 'true when control.json exists and parses as a JSON object' },
+    budget: { type: 'number', description: 'the file\'s "budget" value, when present and numeric' },
+    stop: { type: 'boolean', description: 'the file\'s "stop" value, when present' },
+    reason: { type: 'string' },
+    by: { type: 'string' },
+    parse_error: { type: 'string', description: 'set when the file exists but is not a JSON object' },
+  },
+};
+let callerStop = null;
+async function readCallerControl(nextNodeId) {
+  let c = null;
+  try {
+    c = await agent(
+      `Read-only check of the caller control file for the kernel_optimizer driver, before round ${nextNodeId} `
+      + `(budget used ${budgetUsed}/${MAX_ATTEMPTS}).${EPOCH_TAG}\n`
+      + `Run exactly: cat ${CONTROL_FILE} 2>/dev/null || echo CONTROL_ABSENT\n`
+      + `If it prints CONTROL_ABSENT or nothing, return {"present": false}. Otherwise parse the content as JSON and return `
+      + `present=true plus its "budget" (number), "stop" (boolean), "reason" and "by" (strings) fields verbatim when they `
+      + `exist; omit fields the file does not have. If it is not a JSON object, return present=false and parse_error. `
+      + `Do not create, modify or delete any file.${EXEC_NOTE}`,
+      { schema: compactSchema(CALLER_CONTROL_SCHEMA), label: 'caller_control', phase: 'Optimization Track' },
+    );
+  } catch (e) {
+    log(`caller control read failed (non-fatal, run continues): ${e}`);
+    return;
+  }
+  if (!c || c.present !== true) {
+    if (c && c.parse_error) log(`caller control: ${CONTROL_FILE} ignored -- ${c.parse_error}`);
+    return;
+  }
+  const who = [c.by, c.reason].filter(Boolean).join(': ');
+  if (typeof c.budget === 'number' && c.budget > 0 && c.budget !== MAX_ATTEMPTS) {
+    const entry = { kind: 'budget', before_node: nextNodeId, budget_used: budgetUsed, from: MAX_ATTEMPTS, to: c.budget, by: c.by || null, reason: c.reason || null };
+    RUN_CHECKS.caller_control.push(entry);
+    log(`caller control: budget ${MAX_ATTEMPTS} -> ${c.budget} before node ${nextNodeId} (budget used ${budgetUsed})${who ? ` -- ${who}` : ''}`);
+    MAX_ATTEMPTS = c.budget;
+    RUN_MODE.max_budget = MAX_ATTEMPTS;
+    MAX_NODE_CREATIONS = Math.max(MAX_NODE_CREATIONS, nodeCounter + Math.ceil(Math.max(0, MAX_ATTEMPTS - budgetUsed) * 5));
+  }
+  if (c.stop === true && !callerStop) {
+    callerStop = { kind: 'stop', before_node: nextNodeId, budget_used: budgetUsed, max_budget: MAX_ATTEMPTS, by: c.by || null, reason: c.reason || null };
+    RUN_CHECKS.caller_control.push(callerStop);
+    log(`caller control: STOP requested before node ${nextNodeId} (budget used ${budgetUsed}/${MAX_ATTEMPTS})${who ? ` -- ${who}` : ''}: no new round; picking the best node and running the integration wrap-up`);
+  }
+}
+function controlFields() {
+  return RUN_CHECKS.caller_control.length
+    ? { caller_control: { applied: RUN_CHECKS.caller_control, stopped_by_caller: !!callerStop, initial_budget: INITIAL_MAX_ATTEMPTS, final_budget: MAX_ATTEMPTS } }
+    : {};
+}
+const INITIAL_MAX_ATTEMPTS = MAX_ATTEMPTS;
+
 while (!rooflineCeilingWinner && budgetUsed < MAX_ATTEMPTS && nodeCounter < MAX_NODE_CREATIONS) {
+  await readCallerControl(nodeCounter + 1);
+  if (callerStop) break;
+  if (budgetUsed >= MAX_ATTEMPTS) {
+    log(`caller control: budget used ${budgetUsed} >= new budget ${MAX_ATTEMPTS} -- ending the Design Loop (normal budget end)`);
+    break;
+  }
   if (START_STATE && START_STATE.mode === 'port_pending' && START_STATE.port_fails >= START_PORT_MAX_TRIES) {
     return await haltStartPortFailed(`${START_STATE.port_fails} port attempt(s) of ${START_KERNEL.source_path} failed correctness`);
   }
@@ -2901,6 +2990,7 @@ while (!rooflineCeilingWinner && budgetUsed < MAX_ATTEMPTS && nodeCounter < MAX_
     return {
       final_status: 'halted_no_correct_attempt',
       ...profilingFields(),
+      ...controlFields(),
       consecutive_incorrect,
       nodes_created: nodeCounter,
       budget_used: budgetUsed,
@@ -2999,6 +3089,7 @@ while (!rooflineCeilingWinner && budgetUsed < MAX_ATTEMPTS && nodeCounter < MAX_
       return {
         final_status: 'halted_environment_drift',
         ...profilingFields(),
+        ...controlFields(),
         nodes_created: nodeCounter,
         budget_used: budgetUsed,
         max_budget: MAX_ATTEMPTS,
@@ -3096,6 +3187,7 @@ if (!verify || (verify.meta.verified !== true && !rooflineCeilingWinner)) {
     return {
       final_status: 'no_gain_over_start',
       ...profilingFields(),
+      ...controlFields(),
       start_reference: { ...startReferenceSummary(), ...(START_STATE.at_ceiling ? { at_roofline_ceiling: true } : {}) },
       nodes_created: nodeCounter,
       budget_used: budgetUsed,
@@ -3107,8 +3199,9 @@ if (!verify || (verify.meta.verified !== true && !rooflineCeilingWinner)) {
     };
   }
   return {
-    final_status: 'design_loop_exhausted',
+    final_status: callerStop ? 'stopped_by_caller' : 'design_loop_exhausted',
     ...profilingFields(),
+    ...controlFields(),
     ...(START_STATE ? { start_reference: startReferenceSummary() } : {}),
     nodes_created: nodeCounter,
     budget_used: budgetUsed,
@@ -3165,6 +3258,7 @@ return {
   // functional-integration verdict) is still available inside output_contract below.
   final_status: rooflineCeilingWinner ? 'stopped_roofline_ceiling' : integration.meta.status,
   ...profilingFields(),
+  ...controlFields(),
   ...(START_STATE ? { start_reference: startReferenceSummary(), winner_speedup_over_start: verify.meta.perf.speedup_over_baseline, winner_speedup_over_chain: verify.meta.perf.speedup_over_chain || null } : {}),
   nodes_created: nodeCounter,
   budget_used: budgetUsed,

@@ -25,6 +25,9 @@ Your discovery surface is the **kernel skill index**, not the global one:
 - **`skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/SKILL.md`** — human-readable entry point.
   Read this FIRST. It links the three kernel skill families
   (kernel_basic_skills, kernel_toolchain_skills, kernel_specific_skills).
+- For a perf-round brief (G0-G3) that names a mandatory item id (`PF-n` / `DC-n` / `SD-n`), read that item's
+  row in `skills/pipeline/references/mandatory-items-<phase>.md` (where the existing kernel lives, the traps)
+  before writing code; the mini-test for the item is the one named in the brief's epic plan.
 - **`.harness/INDEX-kernel.md`** — the machine index (54 kernel-developing
   skills across kernel-basic / kernel-specific / kernel-toolchain). The YAML column is the
   authoritative pointer; open a skill's yaml for its `scope`, `prerequisites`,

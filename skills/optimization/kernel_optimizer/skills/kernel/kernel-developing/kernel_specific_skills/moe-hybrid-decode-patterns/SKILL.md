@@ -178,6 +178,13 @@ Measured on B70 (Qwen4-35B-A3B, m = 5, ~22 experts per layer, 2026-12-22):
 - Fusing the combine into the down kernel cost **+11..14 us** there (the publish fence/evict), and
   inter-WG spin waits in a fused down + combine have caused hangs before. If you fuse, use a
   last-arriver ticket (atomic counter, the last WG does the combine), not a spin.
+- IQ4_XS on XMX does not help when the decode is lookup-bound (m = 7, real routing, B70,
+  2026-12-23): L2 gate/up 95.2 -> 99.1 µs although ALU0 instructions halved; the kernel was bound by
+  the SLM codebook lookups (30.4M byte lookups in 89 µs ≈ 341 G lookups/s, the rate measured in
+  `gemv-mx-quant/mxfp4`), not by FMA. Count lookups per second before moving such a kernel to DPAS.
+- At **prefill** m (4096) a last-arriver down + combine was bitwise but slower (+540..640 µs vs a
+  575 µs separate combine): the rows had left L3 before the last arriver summed them
+  (`moe-kernels/moe-prefill-gguf-grouped/references/long-prompt-round-2.md` §3).
 - Get the real baseline first: event-profiled engine timings showed this block at ~55% of
   roofline; the standalone bench showed 72%
   (`kernel_basic_skills/hw-profile-and-asm-analysis/references/serving-step-measurement-traps.md`).

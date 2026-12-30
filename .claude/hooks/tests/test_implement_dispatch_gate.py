@@ -1721,7 +1721,7 @@ class TestTaskTypeGate(Round6Base):
         # HOOK-CHANGE-TRIAGE 2026-12-03: task_types._AGENTS["debug"] gains plan and kernel-design-impl (WP33, d-lite-debug-default, d-lite-kernel-allowed); failure was "scope-light-task deny listed only debug, runner"; verdict: TEST-WRONG; evidence: task_types.py _AGENTS; action: expected list updated; FIX4: + implement, check (debug-lite Build+ULT and check gate).
         # HOOK-CHANGE-TRIAGE 2026-12-03 (plan-lite): task_types._AGENTS["debug"] names plan-lite in place of plan (plan-lite plan C1, d-plan-lite-cases); failure was "debug, plan-lite, ... not found"; verdict: TEST-WRONG; evidence: .laiath/scripts/task_types.py:22; action: expected list updated.
         # HOOK-CHANGE-TRIAGE 2026-12-23: task_types._AGENTS gains `executor` after `runner` for debug and experiment (executor-vs-runner alignment); failure was "debug, plan-lite, ... runner, kernel-design-impl not found"; verdict: TEST-WRONG; evidence: .laiath/scripts/task_types.py:25-29; action: expected lists updated.
-        for t, ags in (("debug", "debug, plan-lite, implement, check, runner, executor, kernel-design-impl"), ("doc", "implement, check"), ("experiment", "runner, executor, debug")):
+        for t, ags in (("debug", "debug, plan-lite, implement, check, runner, kernel-design-impl"), ("doc", "implement, check"), ("experiment", "runner, debug")):
             self.typed(t)
             d = self.raw("scope it\n", agent="scope")[0]
             self.assertIn("light `%s` task" % t, d)

@@ -33,7 +33,7 @@ use laiath_core::cache::Session;
 use laiath_core::model::forward::int4::{decode_step_fast_logprobs, GpuSessionCache};
 use laiath_core::model::forward::qwen4moe_batched::{
     batched_decode_n_sessions_qwen4moe, batched_verify_n_sessions_m_qwen4moe, q4m_cb_expected_tally, q4m_cb_row_cap,
-    q4m_cb_draft_tally, q4m_cb_tally_reset, q4m_cb_tally_snapshot,
+    q4m_cb_draft_tally, q4m_cb_tally_reset, q4m_cb_tally_snapshot, q4m_verify_logits_dev,
 };
 use laiath_core::model::forward::qwen4moe_mtp::{
     batched_draft_qwen4moe, batched_draft_qwen4moe_with, mtp_forward_qwen4moe, DraftSessionIn, DraftStream, HcIn, MtpNeed,
@@ -314,7 +314,7 @@ fn batched_pass(
     let id_refs: Vec<&[u32]> = ids.iter().map(|v| v.as_slice()).collect();
     let snap_refs: Vec<&Qwen4MoeRowSnaps> = ord.iter().map(|&p| &snaps[p]).collect();
     let (mut sr, mut cr) = pick(&mut lives, ord);
-    let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+    let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
         .expect("batched_verify_n_sessions_m_qwen4moe");
     let mut out = vec![Vec::new(); n];
     for (row, &p) in ord.iter().enumerate() {
@@ -360,6 +360,61 @@ fn test_q4m_verify_n_m_equiv() {
             eprintln!("[q4m-cb-nm] N={n} M={mm} PASS: batched == per-session verify at every (session, position), rotated too");
         }
     }
+}
+
+/// The logits rows a `want_logits` verify keeps on the device are the rows its argmax came from, and keeping them
+/// does not change the argmax. (The D2H here is the test's oracle; the served path draws from the device rows.)
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="none", tier="T3", status="ignored", needs_gpu="inference",
+    model="qwen4-35b-a3b", feature="qwen4moe-batched-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+#[ignore] // requires a qwen4moe GGUF (LAIATH_TEST_GGUF) + a real GPU
+fn verify_logits_rows_match_argmax() {
+    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    init_env();
+    let m = load_model();
+    let (goldens, max_ctx, eos) = setup(&m, 2);
+    const N: usize = 2;
+    const MM: usize = 3;
+    let vocab = m.weights.vocab_size;
+    let wins: Vec<usize> = (0..N).map(|p| find_window(&goldens[p], MM, &format!("prompt {p}"))).collect();
+
+    // One batched verify over fresh sessions: the per-session argmax lists and, when asked, the host copy of the rows.
+    let run = |want_logits: bool| -> (Vec<Vec<u32>>, Option<Vec<f32>>) {
+        let rig = build_rig(&m.weights, &m.gpu, max_ctx, N + 1);
+        let mut lives: Vec<Live> = (0..N).map(|p| live_at(&m, &rig, &goldens[p], wins[p], max_ctx, eos)).collect();
+        let mut snaps: Vec<Qwen4MoeRowSnaps> = (0..N).map(|_| Qwen4MoeRowSnaps::new()).collect();
+        for p in 0..N {
+            ensure_range(&rig, &mut lives[p], MM);
+            snaps[p].ensure(&m.gpu, &lives[p].gc, MM - 1).expect("snaps ensure");
+        }
+        let ids: Vec<Vec<u32>> = (0..N).map(|p| window_ids(&goldens[p], wins[p], MM)).collect();
+        let id_refs: Vec<&[u32]> = ids.iter().map(|v| v.as_slice()).collect();
+        let snap_refs: Vec<&Qwen4MoeRowSnaps> = snaps.iter().collect();
+        let (mut sr, mut cr) = pick(&mut lives, &[0, 1]);
+        let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, want_logits)
+            .expect("batched_verify_n_sessions_m_qwen4moe");
+        let rows = want_logits.then(|| {
+            let ptr = q4m_verify_logits_dev(&*cr[0], 0, N * MM, vocab).expect("verify logits rows");
+            d2h_f32(ptr, N * MM * vocab)
+        });
+        (r.into_iter().map(|v| v.argmax).collect(), rows)
+    };
+
+    let (with, rows) = run(true);
+    let rows = rows.expect("rows asked");
+    for s in 0..N {
+        for t in 0..MM {
+            let row = &rows[(s * MM + t) * vocab..(s * MM + t + 1) * vocab];
+            // Lowest index of the maximum.
+            let best = (1..vocab).fold(0, |b, i| if row[i] > row[b] { i } else { b });
+            assert_eq!(best as u32, with[s][t], "session {s} row {t}: logits argmax != device argmax");
+        }
+    }
+    let (without, _) = run(false);
+    assert_eq!(with, without, "keeping the logits rows changed the greedy argmax");
 }
 
 #[laiath_test_macros::laiath_test(
@@ -414,7 +469,7 @@ fn test_q4m_verify_mixed_accept_rollback() {
                 let id_refs: Vec<&[u32]> = ord.iter().map(|&p| ids1[p].as_slice()).collect();
                 let snap_refs: Vec<&Qwen4MoeRowSnaps> = ord.iter().map(|&p| &snaps[p]).collect();
                 let (mut sr, mut cr) = pick(&mut lives, &ord);
-                let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+                let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
                     .expect("batched verify (round 1)");
                 for (row, &p) in ord.iter().enumerate() {
                     a1[p] = r[row].argmax.clone();
@@ -454,7 +509,7 @@ fn test_q4m_verify_mixed_accept_rollback() {
                 }
                 let snap_refs: Vec<&Qwen4MoeRowSnaps> = ord.iter().map(|&p| &snaps[p]).collect();
                 let (mut sr, mut cr) = pick(&mut lives, &ord);
-                let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+                let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
                     .expect("batched verify (round 2)");
                 for (row, &p) in ord.iter().enumerate() {
                     a2[p] = r[row].argmax.clone();
@@ -577,7 +632,7 @@ fn test_q4m_cb_tally_constant() {
         let ord: Vec<usize> = (0..n).collect();
         let (mut sr, mut cr) = pick(&mut lives, &ord);
         q4m_cb_tally_reset();
-        batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+        batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
             .expect("batched verify");
         q4m_cb_tally_snapshot()
     };
@@ -645,7 +700,7 @@ fn test_q4m_cb_tally_constant() {
         let id_refs: Vec<&[u32]> = vec![ids.as_slice()];
         let snap_refs: Vec<&Qwen4MoeRowSnaps> = vec![&snaps[p]];
         let (mut sr, mut cr) = pick(&mut lives, &[p]);
-        batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+        batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
             .expect("single-session verify call");
     }
     let _ = &rig;
@@ -739,7 +794,7 @@ fn launch_probe(mm: usize) {
         let snap_refs: Vec<&Qwen4MoeRowSnaps> = snaps.iter().collect();
         let (mut sr, mut cr) = pick(&mut lives, &[0, 1, 2, 3]);
         q4m_cb_tally_reset();
-        let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false)
+        let r = batched_verify_n_sessions_m_qwen4moe(&m.weights, &id_refs, &mut sr, &mut cr, &m.gpu, &snap_refs, false, false)
             .expect("batched_verify_n_sessions_m_qwen4moe (launch probe)");
         println!("LAUNCH-PROBE-RUN m={mm} {label} rows={} tally={:?}", 4 * mm, q4m_cb_tally_snapshot());
         for (f, v) in firsts.iter_mut().zip(r.iter()) {

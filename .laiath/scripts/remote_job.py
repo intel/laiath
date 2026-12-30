@@ -227,7 +227,7 @@ def run_from_wrapper(wrapper, runner=None, timeout_s=None):
 
     Every call has a timeout (T_call, `LAIATH_REMOTE_JOB_CALL_TIMEOUT_S`, default 20 s) enforced on every host by
     killing the process tree (`_bounded_call`); its expiry is rc 255 plus the moment line
-    `REMOTE-JOB call-timeout ...` (site remote_job.call_timeout). A `runner` callable (tests; not the runner or executor agent) goes through exec_adapter."""
+    `REMOTE-JOB call-timeout ...` (site remote_job.call_timeout). A `runner` callable (tests; not the runner agent) goes through exec_adapter."""
     import subprocess
     t = call_timeout_s() if timeout_s is None else timeout_s
     if runner is not None:

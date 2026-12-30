@@ -247,9 +247,14 @@ def test_launch_non_loopback_without_tls_child_refuses(tmp_path):
     """The child server exits 2 on a non-loopback host without TLS, so launch fails fast instead of serving plain HTTP."""
     orig = launch.registry_dir
     launch.registry_dir = lambda: tmp_path
+    # HOOK-CHANGE-TRIAGE 2026-12-29 the launcher now stops a non-loopback host without TLS (exit 6) before spawning; bypass
+    # that gate so the child's own refusal (server.py) is still covered, and it now surfaces its error line. verdict: TEST-WRONG
+    orig_lb = launch._is_loopback
+    launch._is_loopback = lambda h: True
     try:
         with pytest.raises(SystemExit) as e:
             launch.main(['--host', '0.0.0.0', '--port', '0', '--state-dir', str(tmp_path)])
     finally:
         launch.registry_dir = orig
-    assert 'exit code 2' in str(e.value)
+        launch._is_loopback = orig_lb
+    assert 'refusing to bind' in str(e.value)

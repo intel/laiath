@@ -346,7 +346,7 @@ def _valid_pause_hit(payload, role):
             sid = payload.get("session_id")
             append_event(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or "",
                          {"event_name": "valid_pause.hit", "timestamp": time.time(), "session_id": sid if isinstance(sid, str) else "",
-                          "hook": NAME, "role": role, "kind": p.kind})
+                          "hook": NAME, "role": role, "kind": p.kind, **(getattr(p, "extra", None) or {})})
         except Exception:
             pass
         return True
@@ -431,7 +431,7 @@ def main() -> None:
         ru_state = "green" if (ru.REPO_ULT_SKIPPED or _lite_testset(task_dir)) else ru.state_at(task_dir, head)  # skipped or lite: no repo-ult step
         if ru_state not in ru.GREEN_STATES:
             if ru_state == "missing":
-                steps.insert(0, f"REPO-ULT: no repo-wide record at {head[:12]}: dispatch `runner` (or `executor` for a run at or above the executor threshold, see docs/harness/waiting-time-playbook.md) with a line "
+                steps.insert(0, f"REPO-ULT: no repo-wide record at {head[:12]}: dispatch `runner` with a line "
                                 f"`REPO-ULT: {t}` for `validation_status.py repo-ult {t} --detach`")
             else:
                 steps.insert(0, f"REPO-ULT: {ru_state} at {head[:12]}: send the newest repo-ult record's log and "

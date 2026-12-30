@@ -736,7 +736,10 @@ fn hc_combine_norm_bits_eq_ref() {
 /// 8, 9 (the KS = 4 limit) and 2048, at the engine's verify config (COMBINE, xn_f32 + inj_out; gamma and W_inject cold: distinct copies
 /// whose footprint is >= 96 MB per sweep, as the WP-S1q27a kbench). Method (C-KBENCH): T(blocker + N calls) -
 /// T(blocker) on the in-order queue, so host submit is hidden; 5 repeats per arm, arms interleaved;
-/// us = median, spread_us = max - min. Asserts new us <= ref us + max(spread_new, spread_ref).
+/// us = median, spread_us = max - min. Asserts new us <= ref us + max(spread_new, spread_ref, 3% of ref us): the
+/// relative floor absorbs run-to-run drift at the bandwidth-bound ntok = 2048 point, where both bodies take about
+/// the same time (one run measured a spread of 1.6% of the median there); a slowdown of the new body by more than
+/// 3% (or more than the measured spread) still fails.
 #[laiath_test_macros::laiath_test(
     wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
     model="model-agnostic", feature="dgpu-moe-3tier", exe="none", api="none",
@@ -832,8 +835,9 @@ fn hc_combine_norm_old_new_us() {
                 println!("KH1A-US nch={nch} ntok={ntok} arm={name} us={u:.3} spread_us={s:.3}");
             }
             lines += 1;
-            if nu > ru + ns.max(rs) {
-                failures.push(format!("nch={nch} ntok={ntok} new={nu:.3} ref={ru:.3} spread={:.3}", ns.max(rs)));
+            let tol = ns.max(rs).max(0.03 * ru);
+            if nu > ru + tol {
+                failures.push(format!("nch={nch} ntok={ntok} new={nu:.3} ref={ru:.3} tol={tol:.3}"));
             }
         }
     }

@@ -44,6 +44,11 @@ pub fn advise_willneed_range(_ptr: *const u8, _len: usize) -> std::io::Result<()
     Ok(())
 }
 
+/// No-op on Windows (q4m_dec G populate knob).
+pub fn populate_read_range(_ptr: *const u8, _len: usize) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// No-op on Windows (no `madvise`; the system budget manages mmap pages).
 pub fn advise_random_range(_mmap: &memmap2::Mmap, _start: usize, _len: usize) -> std::io::Result<()> {
     Ok(())

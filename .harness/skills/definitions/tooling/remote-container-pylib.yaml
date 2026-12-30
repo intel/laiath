@@ -1,0 +1,22 @@
+---
+id: S-615
+name: remote-container-pylib
+description: "Install pure-Python or manylinux wheels into a running container on a box with no PyPI route: download the wheels on the dev box, scp them over, unpack into /out/pylib and set PYTHONPATH; an install on a box is an authorization asked first."
+domain: tooling
+scope:
+  read: []
+  write: []
+prerequisites:
+  knowledge: []
+  tools:
+    - "ssh"
+    - "docker (on the box)"
+    - "python"
+tags:
+  - remote
+  - container
+  - python
+  - wheel
+status: active
+source: "skills/pipeline/remote-container-pylib.md"
+---

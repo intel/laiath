@@ -45,7 +45,7 @@ Classification: IMPLEMENTED for still images (not video). Not implemented: video
 | ViT output cache | `vit_output_cache.rs`; built at `lib.rs` | |
 | Radix key | `state.rs` `radix_key_view`, `hash_image_bytes` | |
 
-Supported archs: `ModelConfig::supports_vision()` = `Qwen35Moe | Qwen35Dense` (`laiath-engine-base/src/model/config.rs`). Gemma 4 is rejected at admission.
+Supported archs: `ModelConfig::supports_vision()` = `Qwen35Moe | Qwen35Dense | Qwen4Moe | Inkling2Loop` (`laiath-engine-base/src/model/config.rs`). Gemma 4 is rejected at admission.
 
 ## 3. Mechanism
 
@@ -163,7 +163,7 @@ Does not exist (names the old doc listed): `laiath_vision_encoder_forward_second
 - `smart_resize` `assert!`s on an aspect ratio over 200 and is called on the driver thread inside `handle_open`; `run_driver` wraps the whole `driver_loop` in a single `catch_unwind` (`state.rs`), so such an image would end the driver loop rather than return a 400. Code-evident, not reproduced.
 - Only one ViT forward at a time (driver thread, single queue). A 16384-token image stalls other sessions' decode for the ViT duration; there is no budget or deferral.
 - A multi-megapixel image holds `pixel_values` on the host (up to 65536 rows x 1536 f32) per image for the request lifetime, plus the host embedding cache.
-- `mrope_position_delta` is assigned only in cold chunk-1 prefill (`prefill.rs`); no other code path found sets it. After a radix hit on an image-bearing prefix the session starts with delta 0 and replays from `snap_pos`. Whether decode positions are then correct was not verified in code or by a run. UNVERIFIED (checked: grep of all `mrope_position_delta =` assignments across `laiath/crates`). A stale comment at `generate.rs` still claims radix is force-disabled for image requests, which is no longer true.
+- `mrope_position_delta` is set by the cold prefill and, on a radix hit, rebuilt by `resume_mrope_delta` (Qwen4Moe: `prefill_qwen4moe_vit`). Verified on Qwen4-35B-A3B for image and video re-sent hits: the hit request's greedy output equals the cold output (`radix_hit=true`, `matched` 242 image / 233 video), see section 12.6.
 - A workload runner that prepends an anti-cache prefix to `first["content"]` assumes string content; with list-valued (image) content and anti-cache on it would raise `TypeError`. Not exercised by the WL-13 runs.
 - WL-13 has 11 case ids (quant `Q4_K_M-RADIX-MTP-VIT`); the catalogued ones are `doc-classify-9img-synthetic`, `ocr-extract-1img-synthetic`, `circle-position-desc-base64`, `multi-turn-9img-radix-hit`. The other 7 are collectible via `test_wl_13` but have no catalog row.
 
@@ -210,7 +210,8 @@ Radix replay (S1, path `ar`): a hit on a video prefix restores the snapshot and 
 
 | request | server | route |
 |---|---|---|
-| video | DFlash2, DSpark or DSpine draft | AR, logs `video_route_ar reason=spec_path_unverified` |
+| video | DSpark or DSpine draft, or a DFlash2 draft on a target other than Qwen4Moe | AR, logs `video_route_ar reason=spec_path_unverified` |
+| video | DFlash2 draft on a Qwen4Moe target at `--max-concurrent 1` | DFlash2 speculation (`route=spec`; see `docs/models/qwen4-35b-a3b/qwen4-35b-a3b.vision.md`) |
 | video | `--max-concurrent` above 1 | AR solo decode, logs `reason=batched_decode_unverified` |
 | video + Qwen MTP head at mc = 1 | MTP head loaded | scheduler MTP route (S2): the head drafts with the session M-RoPE delta, the main model verifies (`scheduler_mtp_route_open` in `state.rs`; `docs/features/qwen36-35b-a3b-video-mtp-radix.md` section 7) |
 | video, legacy blocking MTP bypass | `mtp_mode.pool_size() <= 1` | stays closed to video (it would skip the chunk cut and the slot radix replay) |
@@ -225,36 +226,13 @@ Task `12-24-qwen3-6-35b-a3b-vision-image-video-with-mtp-and-radix-cache` (video 
 
 ## 12. Qwen4-35B-A3B (engine arch `Qwen4Moe`)
 
-Qwen4-35B-A3B serves images and video through the same admission, ViT splice and M-RoPE path as sections 1 to 11, with `--mmproj` pointing at its own mmproj GGUF. Numbers below come from the task's validation run logs at commit `b00b564f0`; the Qwen4 vision checks, including the Qwen3.6 vision regression check, all passed there.
+Qwen4-35B-A3B reuses the vision path described above. Its routing, memory budget, oracle criteria, test commands, coverage gaps and the post-vision verification of radix, batch decode, MTP and DFlash2 are in `docs/models/qwen4-35b-a3b/qwen4-35b-a3b.vision.md`.
 
-### 12.1 Routing and arch
+Coverage follow-up (measured on the 32 GB Panther Lake box with `workloads/modelenable/vision/q4v_matrix.py`, catalog rows `q4v_*`; the verdicts stay in the model file above):
 
-- Routed quant: `UD-Q4_K_M` only. `UD-IQ4_NL` is not routed.
-- The GGUF arch string `qwen4exp` is shared with Qwen3.8 Flash Next. `ModelArch::from_gguf` selects `Qwen4Moe` on the fused tensor `blk.0.attn_qkv_gate.weight`; Flash Next keeps vision off.
-- Video keeps the chat template's outer `<|vision_start|>` / `<|vision_end|>` and replaces only the `<|video_pad|>` token, with no newline after image or video placeholders (section 11.2). The change is shared with Qwen3.5/3.6, and the Qwen3.6 vision regression check passed. That check needs the Qwen3.6 mmproj at `models/Qwen3.6-35B-A3B-mmproj-BF16.gguf` (from `unsloth/Qwen3.6-35B-A3B-GGUF`, 902822624 bytes).
-- Radix on `Qwen4Moe`: GDN snapshot reuse happens only at prefill-chunk-end rungs (`RADIX_CHUNK = 256`).
-- Batch limitation: a Qwen4 server with several slots routes an image request to the solo AR path; this is proven by the unit test `q4m_image_routes_solo_ar` only. The end-to-end batch leg needs a box of at least 40 GB (`--route-mode mtp,batch`) and was not run: a 4-slot batch server does not fit on the 32 GB test box (an accepted limitation; see `mem_guard_run.py`).
-
-### 12.2 Memory on the 32 GB UMA iGPU box (Panther Lake)
-
-- The kernel `ttm pages_limit` must be at least 5.78M pages (6.2M was used; a runtime write that reverts at reboot).
-- Resident weights are about 23.7 GB and headroom is thin: a solo Q4_K_M server peaks near 28.7 of 28.9 GB.
-- An xe `VM worker error: -12` (ENOMEM) kills the GPU VM and surfaces as `DEVICE_LOST`. It was seen once as a first-run failure of the vision smoke check and passed on a rerun on unchanged code. The mechanism is unproven (no memory trace was taken).
-
-### 12.3 Oracle and criteria
-
-- HF reference: loaded text-first; video uses `video_metadata` with `do_sample_frames=False`; the rope index and the ViT come from `Qwen4MoeForConditionalGeneration` -> `model.model`; the ViT is built on CPU in f32.
-- The box oracle dependencies (torch CPU, transformers, safetensors, PIL, numpy, tiktoken, xgrammar, torchvision, pytest, requests) live in a user venv; the driver has an oracle-deps preflight.
-- ViT criterion: `min_cos >= 0.95`, `p50_cos >= 0.997`, fraction of rows below 0.99 at most 2%, `max_rel <= 0.40`. Measured worst case: 0.9808 / 0.9998 / 0.5% / 0.2253.
-- Chunk-equivalence rule (smoke driver): only the first divergent token is judged, and its top-2 logprob margin must be below `NEAR_TIE_MARGIN = 3.5` on both sides. The constant is borrowed from the Qwen3.6 text checks and was not measured on vision.
-- Video group counting: `video_groups` counts only a `<|vision_start|>` immediately followed by the `<|video_pad|>` token.
-
-### 12.4 Running the tests
-
-- Cargo tests for the Qwen4 builders need `--features sycl`; the `gguf_guard` integration test does not. A run that executes 0 tests is not a pass.
-- The guard test reads `LAIATH_GUARD_QWEN4_35B_A3B_GGUF`; export it so every test sees it.
-
-### 12.5 Not covered
-
-- Q5_K device-vs-host embedding equivalence and the argmax leg of the host-embedding round-trip check are not covered.
-- The batch image leg (section 12.1).
+- MTP on image requests at `--max-concurrent 1` takes the speculative route (3 prompts: 2 equal, 1 near-tie to AR; drafted 57, accepted 40, rejected 17, accept rate 0.702 against 0.692 on text). MTP on 4-frame video: 3 of 3 equal, drafted 64, accepted 45.
+- DFlash2 (`--no-mtp`) on image requests: 2 equal, 1 near-tie, `accept_len_mean` 2.258 against 2.526 on text; on video: 3 of 3 equal, 2.333 at the PR head. The acceptance histogram is printed and captured (text run: `accept_len_mean` 2.370, `per_pos` 0.741, 0.444, 0.148, 0.037, then 0).
+- Multi-slot: MTP on text at 2, 3 and 4 slots equals solo; MTP-on image+text and image+video+text at 2 and 3 slots equals solo with visual rows on the AR route. DFlash2 at `--max-concurrent 3` routes to AR (`DF2-ROUTE route=ar`), not speculation.
+- Frames: 8-frame (468 prompt tokens) and 16-frame (900) videos equal the AR reference.
+- Context: 4 slots at `--max-ctx` 8192 equal solo; MTP-on 4 slots at 8192 and 12288 (prompts of about 6.3k and 9.4k tokens) equal solo only with `--prefill-chunk-size 1024` and `LAIATH_POOL_CUSHION=1`.
+- Qwen3.6 vision regression sweep (the `q36-sweep` leg of `workloads/modelenable/vision/q4v_matrix.py`, 32 GB Panther Lake box): 4 of 4 checks pass at the PR head: image, video radix, MTP on video through the embedded draft head, and DFlash2 refused by design for this architecture (box logs `q36-image.log`, `q36-video-radix.log`, `q36-mtp-video.log`, `q36-df2-n1-refused.log`). Earlier runs of the same leg were inconclusive for missing fixtures or inputs; that is why this line once said it had no verdict. Batched decode with vision input and MTP on image input are not measured on Qwen3.6.

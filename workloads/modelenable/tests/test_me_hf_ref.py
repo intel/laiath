@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +25,7 @@ except ImportError:
     sys.exit(0)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import hf_ref_muse_glimmer as mg  # noqa: E402
 import hf_ref_qwen4moe as q4  # noqa: E402
 import me_hf_ref  # noqa: E402
 import me_metrics  # noqa: E402
@@ -523,6 +525,202 @@ def q4_tests(root):
     test_q4_end_to_end(root)
 
 
+# --------------------------------------------------------------------------------------------- muse_glimmer
+MG_V, MG_H, MG_I, MG_L, MG_NH, MG_NKV, MG_HD, MG_WIN = 40, 16, 24, 4, 4, 2, 8, 4
+MG_THETA = 10000.0
+
+
+def mg_text_cfg():
+    return dict(vocab_size=MG_V, hidden_size=MG_H, intermediate_size=MG_I, num_hidden_layers=MG_L,
+                num_attention_heads=MG_NH, num_key_value_heads=MG_NKV, head_dim=MG_HD, rms_norm_eps=1e-5,
+                post_norm_eps=1e-8, qk_scale_factor=3.87, output_multiplier=0.5, final_logit_softcapping=5.0,
+                sliding_window=MG_WIN, rope_parameters={"rope_theta": MG_THETA, "rope_type": "default"},
+                layer_types=["sliding_attention"] * 3 + ["full_attention"],
+                layer_rope_theta=[MG_THETA] * 3 + [0], eos_token_id=1)
+
+
+def mg_weights(seed=5):
+    """Checkpoint-named random f32 weights (layer norm w around 0: gamma = 1 + w)."""
+    rng = np.random.default_rng(seed)
+    r = lambda *s: (rng.standard_normal(s) / math.sqrt(s[-1])).astype(np.float32)
+    nw = lambda: (rng.standard_normal(MG_H) * 0.3).astype(np.float32)
+    W = {"embed": rng.standard_normal((MG_V, MG_H)).astype(np.float32), "head": r(MG_V, MG_H), "norm": nw(),
+         "layers": []}
+    for _ in range(MG_L):
+        W["layers"].append({
+            "input_layernorm": nw(), "post_attention_layernorm": nw(), "pre_feedforward_layernorm": nw(),
+            "post_feedforward_layernorm": nw(),
+            "q": r(MG_NH * MG_HD, MG_H), "k": r(MG_NKV * MG_HD, MG_H), "v": r(MG_NKV * MG_HD, MG_H),
+            "g": r(MG_NH * MG_HD, MG_H), "o": r(MG_H, MG_NH * MG_HD),
+            "gate": r(MG_I, MG_H), "up": r(MG_I, MG_H), "down": r(MG_H, MG_I)})
+    return W
+
+
+MG_NAMES = {"input_layernorm": "input_layernorm.weight", "post_attention_layernorm": "post_attention_layernorm.weight",
+            "pre_feedforward_layernorm": "pre_feedforward_layernorm.weight",
+            "post_feedforward_layernorm": "post_feedforward_layernorm.weight", "q": "self_attn.q_proj.weight",
+            "k": "self_attn.k_proj.weight", "v": "self_attn.v_proj.weight", "g": "self_attn.gate_proj.weight",
+            "o": "self_attn.o_proj.weight", "gate": "mlp.gate_proj.weight", "up": "mlp.up_proj.weight",
+            "down": "mlp.down_proj.weight"}
+
+
+def mg_write_bf16_dir(d, W):
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "config.json").write_text(json.dumps({"model_type": "muse_glimmer", "dtype": "bfloat16",
+                                               "text_config": mg_text_cfg()}), encoding="utf-8")
+    t = {"model.language_model.embed_tokens.weight": W["embed"], "lm_head.weight": W["head"],
+         "model.language_model.norm.weight": W["norm"]}
+    for i, lw in enumerate(W["layers"]):
+        for k, n in MG_NAMES.items():
+            t[f"model.language_model.layers.{i}.{n}"] = lw[k]
+    st.save_file({k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in t.items()}, str(d / "model.safetensors"))
+
+
+def mg_qk_permute(a, n_head):
+    """The GGUF converter's q/k row permute (llama `permute`): HF row h*hd + j*hd/2 + i -> h*hd + 2*i + j."""
+    a = np.asarray(a)
+    return a.reshape(n_head, 2, a.shape[0] // n_head // 2, a.shape[1]).swapaxes(1, 2).reshape(a.shape)
+
+
+def mg_write_gguf(path, W, qk_perturb=None, qk_permute=True):
+    import gguf
+    w = gguf.GGUFWriter(str(path), "muse-glimmer")
+    perm = {"q": MG_NH, "k": MG_NKV} if qk_permute else {}
+    add = lambda n, a: w.add_tensor(n, np.ascontiguousarray(a, dtype=np.float32))
+    add("token_embd.weight", W["embed"])
+    add("output.weight", W["head"])
+    add("output_norm.weight", W["norm"])  # the final norm is stored plain
+    for i, lw in enumerate(W["layers"]):
+        p = f"blk.{i}."
+        for g, h in (("attn_norm", "input_layernorm"), ("post_attention_norm", "post_attention_layernorm"),
+                     ("ffn_norm", "pre_feedforward_layernorm"), ("post_ffw_norm", "post_feedforward_layernorm")):
+            add(p + g + ".weight", lw[h] + 1.0)  # layer norms store 1 + w
+        for g, h in (("attn_q", "q"), ("attn_k", "k"), ("attn_v", "v"), ("attn_gate", "g"), ("attn_output", "o"),
+                     ("ffn_gate", "gate"), ("ffn_up", "up"), ("ffn_down", "down")):
+            add(p + g + ".weight", mg_qk_permute(lw[h], perm[h]) if h in perm else lw[h])
+        qn = np.full(MG_HD, 3.87, dtype=np.float32)
+        if qk_perturb == i:
+            qn[2] += 0.01
+        add(p + "attn_q_norm.weight", qn)
+        add(p + "attn_k_norm.weight", np.ones(MG_HD, dtype=np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+
+
+def mg_numpy_forward(W, ids, theta_on=(1, 1, 1, 0), window=MG_WIN, gate=True):
+    """Independent dense f64 forward: full TxT attention with an explicit mask, no blocking."""
+    f = lambda a: np.asarray(a, dtype=np.float64)
+    ms = lambda x, e: x / np.sqrt((x * x).mean(-1, keepdims=True) + e)
+    cn = lambda x, w, e: ms(x, e) * (1.0 + f(w))
+    sg = lambda x: 1.0 / (1.0 + np.exp(-x))
+    t = len(ids)
+    h = ms(f(W["embed"])[ids], 1e-5)
+    inv = 1.0 / MG_THETA ** (np.arange(0, MG_HD, 2) / MG_HD)
+    ang = np.arange(t)[:, None] * inv[None]
+    cos, sin = np.concatenate([np.cos(ang)] * 2, -1)[:, None], np.concatenate([np.sin(ang)] * 2, -1)[:, None]
+    rot = lambda x: x * cos + np.concatenate([-x[..., MG_HD // 2:], x[..., :MG_HD // 2]], -1) * sin
+    for i, lw in enumerate(W["layers"]):
+        x = cn(h, lw["input_layernorm"], 1e-5)
+        q = (x @ f(lw["q"]).T).reshape(t, MG_NH, MG_HD)
+        k = (x @ f(lw["k"]).T).reshape(t, MG_NKV, MG_HD)
+        v = (x @ f(lw["v"]).T).reshape(t, MG_NKV, MG_HD)
+        q, k = ms(q, 1e-5) * 3.87, ms(k, 1e-5)
+        if theta_on[i]:
+            q, k = rot(q), rot(k)
+        k, v = np.repeat(k, MG_NH // MG_NKV, 1), np.repeat(v, MG_NH // MG_NKV, 1)
+        sc = np.einsum("thd,shd->hts", q, k) / math.sqrt(MG_HD)
+        ti, si = np.arange(t)[:, None], np.arange(t)[None, :]
+        ok = si <= ti
+        if i < 3:
+            ok = ok & (ti - si < window)
+        sc = np.where(ok[None], sc, -np.inf)
+        pr = np.exp(sc - sc.max(-1, keepdims=True))
+        pr /= pr.sum(-1, keepdims=True)
+        ctx = np.einsum("hts,shd->thd", pr, v).reshape(t, -1)
+        if gate:
+            ctx = ctx * sg(x @ f(lw["g"]).T)
+        h = h + cn(ctx @ f(lw["o"]).T, lw["post_attention_layernorm"], 1e-8)
+        m = cn(h, lw["pre_feedforward_layernorm"], 1e-5)
+        a = m @ f(lw["gate"]).T
+        m = ((a * sg(a)) * (m @ f(lw["up"]).T)) @ f(lw["down"]).T
+        h = h + cn(m, lw["post_feedforward_layernorm"], 1e-8)
+    lg = (ms(h, 1e-5) * f(W["norm"])) @ f(W["head"]).T * 0.5
+    return np.tanh(lg / 5.0) * 5.0
+
+
+def mg_logits(d, seqs, weights="bf16", **cfg_set):
+    cfg = mg.load_cfg(d)
+    for k, v in cfg_set.items():
+        setattr(cfg, k, v)
+    return list(mg.iter_logits(d, seqs, weights, cfg))
+
+
+def test_mg_all(root):
+    W = mg_weights()
+    d = Path(root) / "mg_bf16"
+    mg_write_bf16_dir(d, W)
+    assert mg.available(d) is None
+    assert mg.weights_source_id("bf16") == "bf16" and mg.weights_source_id("gguf:/a/b/x.gguf") == "gguf:x.gguf"
+    ids = [3, 9, 1, 17, 5, 22, 8, 30, 2, 11, 6]  # 11 tokens > window 4
+    want = mg_numpy_forward(W, ids)
+    got = mg_logits(d, [ids])[0][1]
+    assert got.shape == (11, MG_V) and float(np.abs(got - want).max()) <= 1e-4, float(np.abs(got - want).max())
+    old = mg.QBLOCK
+    mg.QBLOCK = 3  # block boundaries inside the window
+    try:
+        assert float(np.abs(mg_logits(d, [ids])[0][1] - want).max()) <= 1e-4
+    finally:
+        mg.QBLOCK = old
+    # each branch flips the output when mutated (positive controls of the equality above)
+    muts = {"nope": dict(layer_rope_theta=[MG_THETA] * MG_L), "window": dict(window=100), "gate": dict(gate=False),
+            "softcap": dict(softcap=1.0)}
+    for name, kw in muts.items():
+        alt = mg_logits(d, [ids], **kw)[0][1]
+        assert float(np.abs(alt - got).max()) > 1e-2, f"{name} mutation did not change the output"
+    assert float(np.abs(mg_numpy_forward(W, ids, theta_on=(1, 1, 1, 1)) - want).max()) > 1e-2
+    # generator: one unpadded sequence per step
+    seqs = [ids[:5], ids]
+    g = mg.iter_logits(d, seqs, "bf16")
+    assert iter(g) is g
+    rows = list(g)
+    assert [r[0] for r in rows] == [0, 1] and [r[1].shape for r in rows] == [(5, MG_V), (11, MG_V)]
+    assert len(rows[0][2]) == MG_L and rows[0][2][0].shape == (MG_H,)
+    assert float(np.abs(rows[0][1] - mg_logits(d, [ids[:5]])[0][1]).max()) <= 1e-5
+    full, hidden, n_layers, peak = mg.run_logits(d, seqs)
+    assert full.shape == (2, 11, MG_V) and n_layers == MG_L and peak > 0 and (full[0, 5:] == 0).all()
+    # gguf source: same logits, the QKNORM line once; one perturbed q-norm element is rc 2
+    gp = Path(root) / "mg.gguf"
+    mg_write_gguf(gp, W)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        gg = list(mg.iter_logits(d, [ids], f"gguf:{gp}"))
+    assert buf.getvalue().count(f"QKNORM layers={MG_L} q=3.87 k=1 const=true") == 1, buf.getvalue()
+    assert float(np.abs(gg[0][1] - want).max()) <= 1e-4
+    # positive control of the q/k un-permute: a GGUF holding the HF row order (no converter permute) differs
+    np_path = Path(root) / "mg_noperm.gguf"
+    mg_write_gguf(np_path, W, qk_permute=False)
+    with contextlib.redirect_stdout(io.StringIO()):
+        gn = list(mg.iter_logits(d, [ids], f"gguf:{np_path}"))
+    assert float(np.abs(gn[0][1] - want).max()) > 1e-2, "q/k un-permute had no effect"
+    bad = Path(root) / "mg_bad.gguf"
+    mg_write_gguf(bad, W, qk_perturb=2)
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = mg.main(["--hf-dir", str(d), "--weights", f"gguf:{bad}", "--probe-layer", "0"])
+    assert rc == 2 and "HF_REF error: qk norm not constant layer=2" in err.getvalue(), (rc, err.getvalue())
+    # CLI: probe lines, a LAYER-TIME per layer, PEAK-RSS with the head tail
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = mg.main(["--hf-dir", str(d), "--probe-layer", "0,3", "--tokens", "8", "--head"])
+    text = out.getvalue()
+    assert rc == 0 and text.count("LAYER-TIME layer=") == 2 and text.count("PROBE-LAYER layer=") == 2, text
+    assert "layer=3 kind=full_attention nope=1" in text
+    assert re.search(r"PEAK-RSS bytes=\d+ tokens=8 layer=3 head=1\s*$", text), text
+
+
 def main():
     torch.manual_seed(0)
     with tempfile.TemporaryDirectory() as root:
@@ -591,6 +789,7 @@ def main():
         assert len(a) == len(b) == 5 and (np.asarray(a[0][1]) == np.asarray(b[0][1])).all()
         del a, b
         q4_tests(root)
+        test_mg_all(root)
     print("HF_REF_SELFTEST PASS")
 
 

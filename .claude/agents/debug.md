@@ -32,7 +32,7 @@ edit.
 test, assertion, or error message is itself code that can be wrong. Verify the
 symptom against raw ground truth before theorizing a cause — do not propagate the
 reproducer's or the failing tool's own false premise. If the main agent /
-`runner`/`executor` handed you artifacts, treat them as UNPROCESSED evidence (full logs,
+`runner` handed you artifacts, treat them as UNPROCESSED evidence (full logs,
 exact stderr + exit codes, objdump/section dumps, raw output), not a pre-digested
 interpretation.
 
@@ -43,6 +43,7 @@ A target-down / `INFRA` input is not a code bug: reply `NEXT: run <same command>
 Before debugging, read:
 - `docs/architecture/authoritative-architecture.md` - Architecture reference
 - Error messages / issue descriptions / raw artifacts provided
+- Server launch and probe: use `tools/server/laiath_server.sh` (rule: `.claude/commands/laiath/start-laiath-api.md`, Agent launch rule; pitfalls: `docs/harness/pitfall-registry.md`); never hand-write one.
 
 ## Skill read channel
 
@@ -62,7 +63,7 @@ nothing). The lines:
 
 ## `debug-graph.json` Schema
 
-One JSON file per debug session, shared by `debug`/`runner`/`executor`/the main agent
+One JSON file per debug session, shared by `debug`/`runner`/the main agent
 across resume cycles (see Step 4/6 for when it's created, and Resume
 Protocol below for how `debug` consumes it). Every field below is defined
 exactly once here — Step 4/6/Resume Protocol reference this schema rather
@@ -122,7 +123,7 @@ Field ownership (who writes what, when):
   before producing any output), the main agent flips `status` to `"failed"`
   and fills `failure_reason` with a short summary of what the execution agent reported,
   instead of `"done"`/`raw_data_path`.
-  The `debug-graph-autoflip` SubagentStop hook does this flip when the execution-agent prompt (runner or executor) names
+  The `debug-graph-autoflip` SubagentStop hook does this flip when the execution-agent prompt (runner) names
   `experiment <id> in <graph>`; main does it by hand when the hook skipped (the entry is still `running`).
 - The execution agent never edits this file — it only returns the raw path (or the
   failure it hit) in its own report (see `runner.md`'s "Debug-graph
@@ -214,7 +215,7 @@ In a DL (debug-lite) task, `NEXT:` lines never name `--stale`, `--remaining`, ti
   model limit or engine bug, so make it before any fix attempt and never decide either without it.
   - `validation_status.py terminal <task>` already prints `MODEL-LIMIT <id> evidence=<log>` (an accepted model limit still
     holds for this FAIL): return `CANNOT-FIX <id>: model-limit oracle=<log>` with that log; no new oracle run.
-  - The case has a `model_limit:` block (S-590 Model-limit block): the oracle run is a long execution (cap 60 minutes by default, `ORACLE_CAP_MIN`): do not run it (see "Scope: no long execution"); report `NEXT: executor validation_status.py oracle-run <task> <id> --detach` with its expected minutes, and main runs it and re-dispatches you with the result. Same
+  - The case has a `model_limit:` block (S-590 Model-limit block): the oracle run is a long execution (cap 60 minutes by default, `ORACLE_CAP_MIN`): do not run it (see "Scope: no long execution"); report `NEXT: runner validation_status.py oracle-run <task> <id> --detach` with its expected minutes, and main runs it and re-dispatches you with the result. Same
     answers: return `CANNOT-FIX <id>: model-limit oracle=<log>` (the `log` of the new `oracle-runs.jsonl` row); main dispatches `check` `CHECK-MODE: gate`. Different
     answers: it is an engine bug; diagnose and fix it like any FAIL.
   - No `model_limit:` block, or the run log has no `MCQ-ROW` rows: return
@@ -276,7 +277,7 @@ For `DIAGNOSE-ONLY: <case>` (pr-review read-only diagnosis, `DRIVER-FIX`, `gap_r
 
 Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
 
-You are not given a command expected to run at or above the executor threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `executor`. A `pending` debug-graph entry plus `WAITING ON EXPERIMENT` (below) is such a final report, not a wait.
+You are not given a command expected to run at or above the long-run threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `runner`. A `pending` debug-graph entry plus `WAITING ON EXPERIMENT` (below) is such a final report, not a wait.
 
 ## Trade-off Escalation (Rule 2 from `.laiath/workflow.md` §Decision Discipline; `python .laiath/scripts/context_load.py more "Rule 2"`)
 
@@ -517,7 +518,7 @@ md under `laiath/`, `docs/` or `tools/` is a repo-ult input, so such a fix never
 runs are `python .laiath/scripts/validation_status.py run <task> <id>` on the
 final working tree, never the raw `run.cmd` (it records nothing, so the runner
 would run the case again). Validation runs: `validation_status.py run|probe ... --detach`, then `validation_status.py wait <task>` to `WAIT-DONE` (wait method: playbook section 4.4).
-A local case below the executor threshold: run that `--detach` line and its `wait` calls yourself.
+A local case below the long-run threshold: run that `--detach` line and its `wait` calls yourself.
 `machine: gpu` or longer: the debug-graph
 entry's command is that same `run ... --detach` line and main has the execution agent run it (continuation after `JOB-RUNNING`: `docs/harness/executor-vs-runner.md` section 5, main's duty). Run each case to its `passes_needed`
 (`passes: 2` cases twice; a prior FAIL on the same code makes it two). Diagnosis runs
@@ -733,3 +734,5 @@ Claim-audit mechanism: docs/harness/claim-audit-hook-gate-mechanism.md (Consult 
 A decision you made yourself while working (a default you picked, a trade-off you settled, a choice among options) is recorded by you with `python .laiath/scripts/decide.py record ...` before your final report: one record per decision, and the report names each `d-` id (under `### Trade-offs / decisions made` when this card has that section).
 The command prints any flag it needs. Do not leave a decision of your own for the main agent to record: the stop check of a subagent holds a report that lists a decision with no record. A choice you cannot settle yourself stays an open option set in the report, as stated above.
 A credential, secret, resource-access or authorization question is recorded with `--escalate` and returned as `ask-user <d-id>: <question>`.
+
+When the failure is an agent not following a rule it was given, attribute it with `docs/harness/failure-attribution.md` before concluding "agent error".

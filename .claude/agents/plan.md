@@ -310,7 +310,7 @@ The checks run once, before the first implement WP, through `validation_status.p
 An RA `cmd` that starts Python picks the interpreter by running it (e.g. `P=$(python3 -V >/dev/null 2>&1 && echo python3 || echo python)`), never a bare `python` or `python3`, because the local box and the GPU image differ; an rc 127 is recorded `inconclusive`. A row with a malformed form is reported as `RT-OPEN RA-FORM plan`.
 **RA environment template (a `cmd` that builds, runs the engine or uses the GPU).** Agent shells and execution-agent shells do not source the box environment, so start the `cmd` with `. ~/.config/laiath/env.sh &&` (it puts `cargo`, oneAPI and `libsycl` on the path), and for a command that loads `liblaiath_kernels.so` also set `LD_LIBRARY_PATH=laiath/target/release:$LD_LIBRARY_PATH`.
 **Install order:** an RA whose `cmd` imports a task dependency (for example `torch`, `transformers`, `safetensors`) is written only when an approved install runs before the RA (the install is its own step before the `ra` execution-agent dispatch);
-otherwise the row is `check: none` with the reason "dependency installed later by WP<n>" and the dependency is checked in that WP. Dry-run each `cmd` once on the base tree with `validation_status.py ra <task> --id RA-<n>` before the plan returns when the box is reachable. Never copy the table into briefs; cite `RA-<n>` ids.
+otherwise the row is `check: none` with the reason "dependency installed later by WP<n>" and the dependency is checked in that WP. Dry-run each `cmd` once on the base tree with `validation_status.py ra <task> --id RA-<n>` before the plan returns when the box is reachable. Never copy the table into briefs; cite `RA-<n>` ids. Server launch and probe: use `tools/server/laiath_server.sh` (rule: `.claude/commands/laiath/start-laiath-api.md`, Agent launch rule; pitfalls: `docs/harness/pitfall-registry.md`); never hand-write one.
 
 **Isolation RA.** An RA that claims isolation checks the isolation property itself: the isolated resource is disjoint from its competitors (no shared pool, queue, memory tier or reclaim domain), shown by a read of the resource's own placement or ownership. That the mechanism is permitted or configured is not the claim.
 
@@ -367,6 +367,9 @@ For an ME task, or an FE task with own weights, only; any other task skips this 
 1. Per epic, run `python .laiath/scripts/acceptance_catalog.py guards --type <t> --caps <epic caps> --arch <arch>`. A model-bound guard (empty caps) applies in the first stage only. Write the result to `target.guard` and `mandatory.guards`.
 2. Read each applicable guard's catalog `design` record and the sites it names against `gguf-analysis.md`. Record the result as `## Guard key points` in plan.md: `| guard | site file:line | finding | WP |`. A guard whose sites show nothing writes `none found: read <files>` as its finding.
 3. Copy each finding into the owning WP `## Contracts` as `Key point (guard <id>): <finding> at <file:line>`, so the implementer sees the design point without reading the guard.
+
+### Step 3c: Support matrix and external inputs
+Before a case or WP asks a model to run a feature (a speculative mode, a vision path, a batch mode), cite the supported-architecture line of the feature doc and the engine guard site (`file:line`) for that model-and-feature pair; a pair the engine refuses by design is not a case, it is an expected refusal. For every external input a case driver reads (weights, draft or MTP files, fixtures env var, page-cache state), add a `## Runtime assumptions` row with a check, and set the env var in the case `cmd` or in that row.
 
 ### Step 4: Claim Formulation (MANDATORY)
 

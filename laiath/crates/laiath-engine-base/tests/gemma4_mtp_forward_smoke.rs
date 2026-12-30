@@ -23,6 +23,12 @@
 #![cfg(feature = "sycl")]
 
 use std::path::Path;
+use std::sync::Mutex;
+
+/// Dropping an owning `GpuDevice` runs `laiath_gpu_shutdown`, which deletes the
+/// process-wide queue; the test harness runs tests on parallel threads, so tests that
+/// create one run one at a time. Take the guard before the device.
+static GPU_LOCK: Mutex<()> = Mutex::new(());
 
 /// Resolve the MTP head GGUF: `LAIATH_TEST_GEMMA4_MTP_GGUF` env override when that file
 /// exists, else the file under the model root `$LAIATH_MODEL_DIR`.
@@ -30,7 +36,7 @@ fn mtp_gguf_path() -> String {
     if let Ok(p) = std::env::var("LAIATH_TEST_GEMMA4_MTP_GGUF") {
         if Path::new(&p).exists() { return p; }
     }
-    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-MTP.gguf")
+    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/mtp-gemma-4-26B-A4B-it.gguf")
 }
 
 fn maybe_skip() -> Option<String> {
@@ -59,6 +65,7 @@ fn gemma4_mtp_forward_synthetic_kv_smoke() {
     // ----------------------------------------------------------------
     // 0. Init SYCL device + load MTP head.
     // ----------------------------------------------------------------
+    let _lock = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = GpuDevice::init().expect("init SYCL device");
     let mtp = MtpHeadWeightsGemma4Soa::load(&mtp_gguf_path(), &gpu)
         .expect("load gemma4_mtp head");
@@ -173,13 +180,14 @@ fn gemma4_mtp_batched_draft_n2_smoke() {
     }
 
     use laiath_engine_base::model::drafts::gemma4_mtp::{
-        batched_mtp_draft_step_gemma4_n_sessions, Gemma4BatchedDraftInput,
+        batched_mtp_draft_step_gemma4_n_sessions, Gemma4BatchedDraftInput, Gemma4DraftPrevHidden,
         Gemma4MtpEmbedSource, MtpBatchedScratchGemma4, MtpMainKvSideChannel,
     };
     use laiath_engine_base::model::mtp_gemma4::MtpHeadWeightsGemma4Soa;
     use laiath_engine_base::model::shared_kv_backing::SharedKvBacking;
     use laiath_kernels::gpu::GpuDevice;
 
+    let _lock = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = GpuDevice::init().expect("init SYCL device");
     let mtp = MtpHeadWeightsGemma4Soa::load(&mtp_gguf_path(), &gpu).expect("load gemma4_mtp head");
     let c = &mtp.config;
@@ -238,11 +246,11 @@ fn gemma4_mtp_batched_draft_n2_smoke() {
 
     let inputs = vec![
         Gemma4BatchedDraftInput {
-            prev_hidden: &ph0, prev_token_id: 1234, draft_pos: 5,
+            prev_hidden: Gemma4DraftPrevHidden::Host(&ph0), prev_token_id: 1234, draft_pos: 5,
             kv_seq_k: Some(6), side_channel: &sc0,
         },
         Gemma4BatchedDraftInput {
-            prev_hidden: &ph1, prev_token_id: 4321, draft_pos: 7,
+            prev_hidden: Gemma4DraftPrevHidden::Host(&ph1), prev_token_id: 4321, draft_pos: 7,
             kv_seq_k: Some(8), side_channel: &sc1,
         },
     ];

@@ -517,6 +517,39 @@ def test_add_brief_duplicate_rejected_unless_cancelled(ledger_path, repo):
     assert add(ledger_path, "b", brief=BRIEF1) == "t2"
 
 
+def test_add_brief_unique_per_owner(ledger_path, repo):
+    research = add(ledger_path, "facts card", brief=BRIEF1, owner="research", kind="design")
+    impl = add(ledger_path, "wp1", brief=BRIEF1)  # owner implement: allowed beside the research item
+    items = _items(ledger_path)
+    assert (items[research]["owner"], items[impl]["owner"]) == ("research", "implement")
+    assert items[research]["brief"] == items[impl]["brief"] == BRIEF1
+    rc, _, err = run_cli(["add", "--title", "wp1 again", "--brief", BRIEF1])
+    assert rc != 0 and f"already registered on {impl} (owner implement)" in err
+
+
+def test_edit_brief_checks_the_items_owner(ledger_path, repo):
+    add(ledger_path, "facts card", brief=BRIEF1, owner="research")
+    impl = add(ledger_path, "wp1", owner="implement")
+    rc, _, err = run_cli(["edit", impl, "--brief", BRIEF1])
+    assert rc == 0, err
+    other = add(ledger_path, "wp1 b", owner="implement")
+    rc, _, err = run_cli(["edit", other, "--brief", BRIEF1])
+    assert rc != 0 and "already registered" in err
+
+
+def test_find_item_by_brief_owner_and_open_first(ledger_path, repo):
+    research = add(ledger_path, "facts card", brief=BRIEF1, owner="research")
+    run_cli(["set", research, "--status", "completed"])
+    impl = add(ledger_path, "wp1", brief=BRIEF1)
+    data = json.loads(ledger_path.read_text(encoding="utf-8"))
+    assert subtasks.find_item_by_brief(data, BRIEF1)["id"] == impl  # the open item wins
+    assert subtasks.find_item_by_brief(data, BRIEF1, owner="research")["id"] == research
+    assert subtasks.find_item_by_brief(data, BRIEF1, owner="debug") is None
+    run_cli(["set", impl, "--status", "completed"])
+    data = json.loads(ledger_path.read_text(encoding="utf-8"))
+    assert subtasks.find_item_by_brief(data, BRIEF1)["id"] == research  # none open: first match, as before
+
+
 def test_add_split_from_unknown_rejected(ledger_path, repo):
     rc, _, err = run_cli(["add", "--title", "x", "--split-from", "t9"])
     assert rc != 0 and "unknown split-from" in err
@@ -524,7 +557,7 @@ def test_add_split_from_unknown_rejected(ledger_path, repo):
 
 def test_edit_brief_and_est_calls(ledger_path, repo):
     a = add(ledger_path, "a", brief=BRIEF1)
-    b = add(ledger_path, "b")
+    b = add(ledger_path, "b", owner="implement")  # same owner as a: the brief stays unique
     rc, _, err = run_cli(["edit", b, "--brief", BRIEF1])
     assert rc != 0 and "already registered" in err
     rc, _, err = run_cli(["edit", b, "--brief", "./" + BRIEF2, "--est-calls", "12"])

@@ -2978,3 +2978,116 @@ pub unsafe fn laiath_q5k_blocks_to_f32(packed: *const u8, out: *mut f32, nblocks
     crate::trace::record("laiath_q5k_blocks_to_f32", "q5_k", "f32", &shape, t0, dur);
     rc
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// q4m_dec D: DFlash2 drafter small-op fusion (sycl/dgpu_df2_draft_fuse.cpp). Bit-identical to the unfused chains
+// (laiath_esimd_rms_norm x2; laiath_rope_neox_asymmetric + laiath_f32_to_bf16_transpose_thd_to_htd). < 0 = shape
+// not supported, caller keeps the unfused chain.
+// ---------------------------------------------------------------------------------------------------------------
+#[cfg(feature = "sycl")]
+pub mod df2_fuse {
+    mod ffi {
+        unsafe extern "C" {
+            pub fn laiath_df2_rms_norm2(xa: *mut f32, wa: *const f32, na: i32, xb: *mut f32, wb: *const f32, nb: i32, ncols: i32, eps: f32) -> i32;
+            pub fn laiath_df2_rope_tr(
+                q: *const f32, q_dst: *mut u16, hq: i32, q_stride: i32,
+                k: *const f32, k_dst0: *mut u16, k_dst1: *mut u16,
+                v: *const f32, v_dst0: *mut u16, v_dst1: *mut u16,
+                hk: i32, t: i32, d: i32, n_rot: i32, s0: i32, s1: i32, theta: f32, pos_offset: i32) -> i32;
+            pub fn laiath_df2_conv_add_rms_norm_bf16out(hidden: *mut f32, sub: *const f32, dyn_: *const f32, base: *const f32, weight: *const f32,
+                normed: *mut u16, nrows: i32, ncols: i32, group_size: i32, kernel_size: i32, eps: f32) -> i32;
+            pub fn laiath_df2_rms_norm_mt(x: *const f32, w: *const f32, out_f32: *mut f32, out_bf16: *mut u16, nrows: i32, ncols: i32, eps: f32) -> i32;
+            pub fn laiath_df2_conv_dyn_prepare(h_bf16: *const u16, conv_proj: *const u16, dyn_: *mut f32, base: *const f32,
+                out_bf16: *mut u16, q_len: i32, hidden: i32, group_size: i32, kernel_size: i32) -> i32;
+            pub fn laiath_df2_rms_norm_multi(regs: *const super::NormRegions, ncols: i32, eps: f32) -> i32;
+            pub fn laiath_df2_rope_tr_multi(lay: *const super::RopeLayers, hk: i32, t: i32, d: i32, n_rot: i32, s0: i32,
+                theta: f32, pos_offset: i32) -> i32;
+        }
+    }
+    /// q4m_dec G4: at most this many regions / layers per multi launch.
+    pub const MULTI_MAX: usize = 8;
+    /// `laiath_df2_rms_norm_multi` regions (C layout of `LaiathDf2NormRegions`).
+    #[repr(C)]
+    pub struct NormRegions { pub x: [*mut f32; MULTI_MAX], pub w: [*const f32; MULTI_MAX], pub rows: [i32; MULTI_MAX], pub n: i32 }
+    /// `laiath_df2_rope_tr_multi` layers (C layout of `LaiathDf2RopeLayers`).
+    #[repr(C)]
+    pub struct RopeLayers { pub k: [*const f32; MULTI_MAX], pub v: [*const f32; MULTI_MAX], pub kd: [*mut u16; MULTI_MAX], pub vd: [*mut u16; MULTI_MAX], pub n: i32 }
+    /// q4m_dec G4: in-place RMSNorm of up to 8 regions in one launch, per row bit-identical to `rms_norm2`.
+    /// # Safety
+    /// Device pointers sized as stated in `regs`.
+    pub unsafe fn rms_norm_multi(regs: &NormRegions, ncols: i32, eps: f32) -> i32 {
+        traced("laiath_df2_rms_norm_multi", || format!("n={} ncols={ncols}", regs.n),
+               || unsafe { ffi::laiath_df2_rms_norm_multi(regs, ncols, eps) })
+    }
+    /// q4m_dec G4: `rope_tr` (hq 0, one destination each) for up to 8 layers in one launch, bit-identical per element.
+    /// # Safety
+    /// Device pointers sized as in `rope_tr` for every layer.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn rope_tr_multi(lay: &RopeLayers, hk: i32, t: i32, d: i32, n_rot: i32, s0: i32, theta: f32, pos_offset: i32) -> i32 {
+        traced("laiath_df2_rope_tr_multi", || format!("n={} hk={hk} t={t} d={d}", lay.n),
+               || unsafe { ffi::laiath_df2_rope_tr_multi(lay, hk, t, d, n_rot, s0, theta, pos_offset) })
+    }
+    #[inline]
+    fn traced(name: &'static str, shape: impl FnOnce() -> String, f: impl FnOnce() -> i32) -> i32 {
+        if !crate::trace::enabled() {
+            return f();
+        }
+        let t0 = crate::trace::now_ns();
+        let rc = f();
+        crate::trace::sync_if_enabled();
+        let dur = crate::trace::now_ns() - t0;
+        crate::trace::record(name, "f32", "f32", &shape(), t0, dur);
+        rc
+    }
+    /// RMSNorm (in place) over rows `xa[na, ncols]` with weight `wa` and `xb[nb, ncols]` with `wb`, one launch.
+    /// # Safety
+    /// Device pointers sized as stated.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn rms_norm2(xa: *mut f32, wa: *const f32, na: i32, xb: *mut f32, wb: *const f32, nb: i32, ncols: i32, eps: f32) -> i32 {
+        traced("laiath_df2_rms_norm2", || format!("na={na} nb={nb} ncols={ncols}"),
+               || unsafe { ffi::laiath_df2_rms_norm2(xa, wa, na, xb, wb, nb, ncols, eps) })
+    }
+    /// Neox RoPE of q `[t, hq, d]` / k `[t, hk, d]` (row r at position `pos_offset + r`, full rotation) and bf16
+    /// thd->htd stores: q -> `q_dst` (head stride `q_stride`), k -> `k_dst0` (`s0`) and `k_dst1` (`s1`, nullable),
+    /// v (nullable, not rotated) -> `v_dst0` (`s0`) and `v_dst1` (`s1`, nullable).
+    /// # Safety
+    /// Device pointers sized as stated.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn rope_tr(
+        q: *const f32, q_dst: *mut u16, hq: i32, q_stride: i32,
+        k: *const f32, k_dst0: *mut u16, k_dst1: *mut u16,
+        v: *const f32, v_dst0: *mut u16, v_dst1: *mut u16,
+        hk: i32, t: i32, d: i32, n_rot: i32, s0: i32, s1: i32, theta: f32, pos_offset: i32,
+    ) -> i32 {
+        traced("laiath_df2_rope_tr", || format!("hq={hq} hk={hk} t={t} d={d}"),
+               || unsafe { ffi::laiath_df2_rope_tr(q, q_dst, hq, q_stride, k, k_dst0, k_dst1, v, v_dst0, v_dst1, hk, t, d, n_rot, s0, s1, theta, pos_offset) })
+    }
+    /// Conv "finish" (phase 1 of `laiath_dflash2_grouped_dyn_conv_f32` on `sub`) + residual add into `hidden` +
+    /// RMSNorm -> bf16 `normed`, one launch, bit-identical to the 2-launch chain.
+    /// # Safety
+    /// Device pointers sized as in the two replaced kernels.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn conv_add_rms_norm_bf16out(hidden: *mut f32, sub: *const f32, dyn_: *const f32, base: *const f32, weight: *const f32,
+        normed: *mut u16, nrows: i32, ncols: i32, group_size: i32, kernel_size: i32, eps: f32) -> i32 {
+        traced("laiath_df2_conv_add_rms_norm_bf16out", || format!("nrows={nrows} ncols={ncols}"),
+               || unsafe { ffi::laiath_df2_conv_add_rms_norm_bf16out(hidden, sub, dyn_, base, weight, normed, nrows, ncols, group_size, kernel_size, eps) })
+    }
+    /// q4m_dec G3: RMSNorm with 8 threads per row, optional f32 (may alias `x`) and bf16 outputs; draft-only
+    /// (not bit-identical to `laiath_esimd_rms_norm`). `ncols % 64 != 0` returns < 0.
+    /// # Safety
+    /// Device pointers sized `[nrows, ncols]` / `[ncols]`.
+    pub unsafe fn rms_norm_mt(x: *const f32, w: *const f32, out_f32: *mut f32, out_bf16: *mut u16, nrows: i32, ncols: i32, eps: f32) -> i32 {
+        traced("laiath_df2_rms_norm_mt", || format!("nrows={nrows} ncols={ncols}"),
+               || unsafe { ffi::laiath_df2_rms_norm_mt(x, w, out_f32, out_bf16, nrows, ncols, eps) })
+    }
+    /// q4m_dec G3: conv dyn projection (`h @ conv_proj^T` -> all of `dyn_`) + phase-0 grouped dynamic conv -> bf16,
+    /// one launch (draft-only: dyn summation order differs from oneDNN). < 0 = unsupported shape, nothing submitted.
+    /// # Safety
+    /// Device pointers sized as for the oneDNN matmul + `laiath_dflash2_grouped_dyn_conv_bf16` pair.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn conv_dyn_prepare(h_bf16: *const u16, conv_proj: *const u16, dyn_: *mut f32, base: *const f32,
+        out_bf16: *mut u16, q_len: i32, hidden: i32, group_size: i32, kernel_size: i32) -> i32 {
+        traced("laiath_df2_conv_dyn_prepare", || format!("q_len={q_len} hidden={hidden}"),
+               || unsafe { ffi::laiath_df2_conv_dyn_prepare(h_bf16, conv_proj, dyn_, base, out_bf16, q_len, hidden, group_size, kernel_size) })
+    }
+}

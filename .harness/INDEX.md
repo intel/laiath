@@ -4,7 +4,7 @@
 > to get `name`, `description`, `scope`, `prerequisites`, `tags`, and the
 > `source:` field that points at the human-readable SKILL.md.
 
-**Total: 69 skills, 4 categories** (kernel skills are in `.harness/INDEX-kernel.md`)
+**Total: 71 skills, 4 categories** (kernel skills are in `.harness/INDEX-kernel.md`)
 
 > **Kernel skills** live in a separate index: **`.harness/INDEX-kernel.md`**
 > (entry point `skills/optimization/kernel_optimizer/skills/kernel/kernel-developing/SKILL.md`), loaded only by the
@@ -18,7 +18,7 @@
 > `kernel-toolchain` by domain but is a brainstorm-phase analysis tool (empty
 > scope), so it is filed under `tooling` in this index.
 
-## inference (15)
+## inference (17)
 
 | ID | Name | YAML |
 |----|------|------|
@@ -37,6 +37,8 @@
 | S-611 | laiath-new-arch-prefill-playbook | .harness/skills/definitions/inference/new-arch-prefill-playbook.yaml |
 | S-612 | laiath-qwen4moe-model-internals | .harness/skills/definitions/inference/qwen4moe-model-internals.yaml |
 | S-613 | laiath-kernel-reuse-levels | .harness/skills/definitions/inference/kernel-reuse-levels.yaml |
+| S-615 | laiath-optimization-mandatory-items | .harness/skills/definitions/inference/optimization-mandatory-items.yaml |
+| S-616 | laiath-optimization-lessons-qwen4 | .harness/skills/definitions/inference/optimization-lessons-qwen4.yaml |
 
 ## meta (9)
 
@@ -52,7 +54,7 @@
 | S-608 | telemetry-forensics | .harness/skills/definitions/meta/telemetry-forensics.yaml |
 | S-614 | design-alignment-playbook | .harness/skills/definitions/meta/design-alignment-playbook.yaml |
 
-## tooling (13)
+## tooling (14)
 
 | ID | Name | YAML |
 |----|------|------|
@@ -69,6 +71,7 @@
 | S-600 | platform-profile | .harness/skills/definitions/tooling/platform-profile.yaml |
 | S-609 | prefill-clock-and-acceptance | .harness/skills/definitions/tooling/prefill-clock-and-acceptance.yaml |
 | S-610 | xe-gpu-fault | .harness/skills/definitions/inference/xe-gpu-fault.yaml |
+| S-615 | remote-container-pylib | .harness/skills/definitions/tooling/remote-container-pylib.yaml |
 
 ## commands (32)
 

@@ -8,13 +8,13 @@ Fetch, parse, audit, root-cause and fix a LAIATH or Claude Code telemetry source
 
 | Stage | Playbook | Runs as (agent type) | Output artifact | Template |
 | :-- | :-- | :-- | :-- | :-- |
-| 01 fetch | [01-fetch](references/01-fetch.md) | `runner`/`executor` | extracted scratch dir, source manifest | [evidence-index](templates/evidence-index.md) |
-| 02 parse | [02-parse](references/02-parse.md) | `runner`/`executor` | `forensics-report.json`, digest, recount table | [evidence-index](templates/evidence-index.md) |
+| 01 fetch | [01-fetch](references/01-fetch.md) | `runner` | extracted scratch dir, source manifest | [evidence-index](templates/evidence-index.md) |
+| 02 parse | [02-parse](references/02-parse.md) | `runner` | `forensics-report.json`, digest, recount table | [evidence-index](templates/evidence-index.md) |
 | 03 audit | [03-audit](references/03-audit.md) | `research`, cold-start `check` | finding rows, lane returns | [lane-charter](templates/lane-charter.md), [finding-ledger-row](templates/finding-ledger-row.md) |
 | 04 root cause | [04-rca](references/04-rca.md) | `debug` | RCA rows (layer, cause, origin rule) | [finding-ledger-row](templates/finding-ledger-row.md) |
 | 05 fix | [05-fix](references/05-fix.md) | `plan`, then `implement` / `debug` | policy-gated fix plan | [fix-plan](templates/fix-plan.md) |
 | 06 close | [06-close](references/06-close.md) | `check` | open-work ledger at zero open, checkpoint | [checkpoint](templates/checkpoint.md) |
-| pause/stop verify | [pause-stop-verify-replay](references/pause-stop-verify-replay.md) | `runner`/`executor` + `check` | per-stop class table (TP/FP/IB/VB) | none |
+| pause/stop verify | [pause-stop-verify-replay](references/pause-stop-verify-replay.md) | `runner` + `check` | per-stop class table (TP/FP/IB/VB) | none |
 
 Agent cards: [fetch-parse](templates/agents/fetch-parse.md), [auditor](templates/agents/auditor.md), [rca](templates/agents/rca.md), [verifier](templates/agents/verifier.md). Appendices: [agreements](references/appendix-agreements.md), [glossary](references/appendix-glossary.md), [failure patterns](references/appendix-failure-patterns.md), [decisions](references/appendix-decisions.md). Policies: [fix-plan-policies](references/fix-plan-policies.md).
 

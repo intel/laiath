@@ -108,6 +108,46 @@ class C6BypassRequest(unittest.TestCase):
         g = gate(["Yes", "No"])
         self.assertEqual((g["result"], g["why"], g["ids"]), ("allow", None, ["d-bypass-x"]))
 
+class HostKeyAndApprovalsList(unittest.TestCase):
+    # HOOK-CHANGE-TRIAGE 2026-12-29: _option_pipeline.py gains the host key / known_hosts action noun and decide.py gains approvals-list; failure was "none (new coverage)"; verdict: ADDED; evidence: hook diff; action: test added.
+    def test_host_key_change_is_an_accepted_action(self):
+        legal = ("May I add the box host key to known_hosts?", "May I run ssh-keyscan and add the host key?")
+        refused = ("Should I rename the known hosts helper?", "May I add a key to the dict?")
+        for t in legal:
+            self.assertTrue(LIB.auth_action_named(t), t)
+        for t in refused:                                   # positive control: ordinary engineering text stays unnamed
+            self.assertFalse(LIB.auth_action_named(t), t)
+        self.assertIn("known_hosts", LIB._ACCEPTED_ACTIONS)
+
+    def test_approvals_list_prints_only_approved_authorizations(self):
+        import argparse
+        import contextlib
+        import io
+        spec = importlib.util.spec_from_file_location("decide_under_test_approvals", DECIDE_CLI)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        root = os.path.join(tempfile.mkdtemp(prefix="appr-list-"), ".option-pipeline")
+        self.addCleanup(shutil.rmtree, os.path.dirname(root), True)
+        os.makedirs(root)
+
+        def dec(did, answer, reason="authorization"):
+            d = {"id": did, "subject": "May I do %s?" % did, "escalated_to_user": True, "user_only_reason": reason,
+                 "resolved_by": "user", "user_answer": answer}
+            return json.dumps({"v": 1, "ts": "2026-12-29T01:02:03Z", "session_id": SID, "decision": d}) + "\n"
+
+        with open(os.path.join(root, "ledger.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write(dec("ok-one", "Allow") + dec("declined-one", "Cancel") + dec("cred-one", "Allow", "credential") + dec("maybe-one", "Maybe later"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = mod.cmd_approvals_list(argparse.Namespace(hooks_dir=None, root=root, session=SID))
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn("ok-one | May I do ok-one? | 2026-12-29", text)
+        self.assertNotIn("declined-one", text)                   # declined answer
+        self.assertNotIn("maybe-one", text)                    # no approve word
+        self.assertNotIn("cred-one", text)                     # not an authorization record
+        self.assertLessEqual(len(text.splitlines()), 20)
+
 
 if __name__ == "__main__":
     unittest.main()

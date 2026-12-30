@@ -1520,6 +1520,7 @@ dependencies = [
  "laiath-core",
  "laiath-diag",
  "laiath-model",
+ "laiath-sampling",
  "laiath-test-macros",
  "laiath-test-meta",
  "linkme",
@@ -1532,6 +1533,7 @@ name = "laiath-model"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "half",
  "image",
  "laiath-test-macros",

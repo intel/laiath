@@ -7,12 +7,16 @@
 Usage:
     python roofline_calc.py <input_contract.json> <hw_numbers.json>
     python roofline_calc.py --rescale <roofline.json> <measured_clock_mhz>
+    python roofline_calc.py <input_contract.json> <hw_numbers.json> --sync-stages N
+    python roofline_calc.py --tier <roofline.json> <optimized_ms> [--sync-count N] [--roofline-ms X]
 
 Prints one JSON object to stdout:
     {"ai": ..., "ridge_point": ..., "roofline_ms": ...,
      "compute_ms": ..., "compute_ms_xmx": ..., "compute_ms_xve": ...,
      "memory_ms": ..., "bound": "compute"|"memory",
-     "kernel_roofline_roi": {"category": ..., "low_min_pct": ..., "mid_min_pct": ...},
+     "kernel_roofline_roi": {"category": ..., "low_min_pct": ..., "mid_min_pct": ...,
+                             "table_category": ..., "table_low_min_pct": ..., "table_mid_min_pct": ...,
+                             "latency_floor": {"us_per_sync": 5.0, "sync_stages": N, "floor_ms": ..., "applied": ...}},
      "lite_mode_fit": {"simple": ..., "dominance_ratio": ..., "bound": ..., "rule": ...},
      "inputs_used": {...}}
 
@@ -1101,6 +1105,87 @@ def classify_roi(compute_ms, memory_ms, xmx_ms, xve_ms):
     return {"category": category, "low_min_pct": low, "mid_min_pct": mid_low}
 
 
+# Latency floor (skills/roofline/SKILL.md "Latency floor"). Below a few
+# microseconds a kernel is pure latency: launch, first-wave ramp, the final
+# write-back and the grid-wide drain dominate, and roofline_pct stops meaning
+# anything. Every serialized grid-wide synchronization (a kernel launch on the
+# critical path, or an in-kernel barrier across all work-groups) costs about
+# this much on every platform measured so far.
+LATENCY_FLOOR_US_PER_SYNC = 5.0
+
+
+def default_sync_stages(contract):
+    """Upper-bound estimate of serialized grid-wide syncs per call when
+    director_agent passes no --sync-stages: one per declared stage of a module
+    (kernel.stages), otherwise one (a single op = one launch)."""
+    stages = (contract.get("kernel") or {}).get("stages") or []
+    return max(1, len(stages))
+
+
+def apply_latency_floor(roi, roofline_ms, sync_stages, source="default"):
+    """Lower the ROI thresholds so that a node at or under the latency floor
+    (LATENCY_FLOOR_US_PER_SYNC x serialized syncs) is "low" ROI whatever its
+    roofline_pct. Equivalent rule: low iff optimized_ms <= max(roofline_ms /
+    table_low, floor_ms). Kernels whose whole roofline sits under the floor
+    get the category "latency_floor". Never raises a threshold."""
+    n = max(1, int(sync_stages))
+    floor_ms = LATENCY_FLOOR_US_PER_SYNC * n / 1000.0
+    out = dict(roi)
+    table_low, table_mid = roi["low_min_pct"], roi["mid_min_pct"]
+    out["table_category"] = roi["category"]
+    out["table_low_min_pct"] = table_low
+    out["table_mid_min_pct"] = table_mid
+    floor_pct = 100.0 * roofline_ms / floor_ms if floor_ms > 0 else 100.0
+    applied = floor_pct < table_low
+    if applied:
+        out["low_min_pct"] = floor_pct
+        out["mid_min_pct"] = floor_pct * table_mid / table_low
+    if roofline_ms < floor_ms:
+        out["category"] = "latency_floor"
+    out["latency_floor"] = {
+        "us_per_sync": LATENCY_FLOOR_US_PER_SYNC,
+        "sync_stages": n,
+        "sync_stages_source": source,
+        "floor_ms": floor_ms,
+        "applied": applied,
+        "rule": "low ROI iff optimized_ms <= max(roofline_ms * 100 / table_low_min_pct, floor_ms); "
+                "floor_ms = 5 us x serialized grid-wide syncs (launches on the critical path + in-kernel all-WG barriers)",
+    }
+    return out
+
+
+def tier_main(argv):
+    """--tier <roofline.json> <optimized_ms> [--sync-count N] [--roofline-ms X]:
+    verify_agent's per-node ROI tier. The node's floor uses min(director's
+    sync_stages, the node's own measured sync count): a design that removes
+    syncs (math-equivalent restructuring) lowers its own floor, one that adds
+    syncs never earns an easier target."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="roofline_calc.py --tier")
+    ap.add_argument("roofline_json")
+    ap.add_argument("optimized_ms", type=float)
+    ap.add_argument("--sync-count", type=int, default=None)
+    ap.add_argument("--roofline-ms", type=float, default=None,
+                    help="roofline_ms used for roofline_pct (default: roofline.json roofline_ms)")
+    a = ap.parse_args(argv)
+    with open(a.roofline_json) as f:
+        r = json.load(f)
+    roi = r["kernel_roofline_roi"]
+    base = {k: roi[k] for k in ("category", "low_min_pct", "mid_min_pct")}
+    if "table_category" in roi:
+        base = {"category": roi["table_category"], "low_min_pct": roi["table_low_min_pct"], "mid_min_pct": roi["table_mid_min_pct"]}
+    est = (roi.get("latency_floor") or {}).get("sync_stages", 1)
+    n = min(est, a.sync_count) if a.sync_count else est
+    roofline_ms = a.roofline_ms if a.roofline_ms else r["roofline_ms"]
+    node_roi = apply_latency_floor(base, roofline_ms, n,
+                                   "node_measured" if a.sync_count and a.sync_count < est else "director_estimate")
+    pct = 100.0 * roofline_ms / a.optimized_ms
+    tier = "low" if pct >= node_roi["low_min_pct"] else ("mid" if pct >= node_roi["mid_min_pct"] else "high")
+    node_roi["tier"] = tier
+    node_roi["latency_floor"]["node_sync_count"] = a.sync_count
+    print(json.dumps({"roofline_pct": pct, "kernel_roofline_roi": node_roi}, indent=2))
+
+
 def measured_view(compute_ms, memory_ms, nominal_mhz, measured_mhz, source="hw_numbers", comm_ms=0.0):
     """Roofline at the clock actually seen: compute scales with 1/clock, memory and the TP comm term do not."""
     c = compute_ms * float(nominal_mhz) / float(measured_mhz)
@@ -1215,11 +1300,21 @@ def _self_test_decoder_layer_mixers():
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--self-test":
         sys.exit(_self_test_decoder_layer_mixers())
+    if len(sys.argv) >= 2 and sys.argv[1] == "--tier":
+        tier_main(sys.argv[2:])
+        return
+    sync_stages, sync_source = None, "default"
+    if "--sync-stages" in sys.argv:
+        i = sys.argv.index("--sync-stages")
+        sync_stages, sync_source = int(sys.argv[i + 1]), "director_estimate"
+        del sys.argv[i:i + 2]
     if len(sys.argv) == 4 and sys.argv[1] == "--rescale":
         rescale_main(sys.argv[2], sys.argv[3])
         return
     if len(sys.argv) != 3:
-        print("Usage: roofline_calc.py <input_contract.json> <hw_numbers.json>", file=sys.stderr)
+        print("Usage: roofline_calc.py <input_contract.json> <hw_numbers.json> [--sync-stages N]\n"
+              "       roofline_calc.py --rescale <roofline.json> <measured_clock_mhz>\n"
+              "       roofline_calc.py --tier <roofline.json> <optimized_ms> [--sync-count N] [--roofline-ms X]", file=sys.stderr)
         sys.exit(2)
 
     with open(sys.argv[1]) as f:
@@ -1249,6 +1344,9 @@ def main():
     ridge_point = (dominant_peak_tflops * 1e12) / (bw_gbps * 1e9) if dominant_peak_tflops else None
 
     roi = classify_roi(compute_ms, memory_ms, xmx_ms, xve_ms)
+    roi = apply_latency_floor(roi, roofline_ms,
+                              sync_stages if sync_stages is not None else default_sync_stages(contract),
+                              sync_source)
 
     result = {
         "ai": ai,

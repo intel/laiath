@@ -658,7 +658,7 @@ def build_pgrep_deny_text(pat: str, debug_agent: bool = False) -> str:
     if debug_agent:
         # run_in_background and a self-poll wait loop are both barred for the debug agent (debug.md): a long run is a graph entry
         nxt = ("NEXT: " + WAIT + "bracket-escape the first character for a one-off check (e.g. pgrep -f '[c]argo ...'); run_in_background and "
-               "wait loops are barred for the debug agent, so hand a long run to the execution agent (executor or runner: see docs/harness/waiting-time-playbook.md) as a debug-graph entry (WAITING ON EXPERIMENT).")
+               "wait loops are barred for the debug agent, so hand a long run to the execution agent (runner: see docs/harness/waiting-time-playbook.md) as a debug-graph entry (WAITING ON EXPERIMENT).")
         stop = ("STOP: " + NEVER + "never poll pgrep -f inside while/until/for + sleep; "
                 "adjust the command once or report the blocked work.")
         return "\n".join([head, nxt, stop])

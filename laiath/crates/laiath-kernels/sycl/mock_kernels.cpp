@@ -220,6 +220,114 @@ LAIATH_API int laiath_esimd_gemm_ptq1_0_lgrf_shape(int, int, int) {
     return 0;
 }
 
+// Muse-Glimmer prefill IQ3_XXS GEMM (LGRF): 1 = not served, the caller runs the shared IQ entry.
+LAIATH_API int laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in(int, const void*, const float*, void*, int, int, int, int) {
+    return 1;
+}
+
+// Muse-Glimmer IQ3_XXS decode attn q + attn output gate pair GEMV: -1 = not served, the caller runs the two
+// laiath_dequant_matvec_iq3_xxs calls.
+LAIATH_API int laiath_muse_glimmer_iq3xxs_decode_m1_pair(const void*, const void*, const float*, float*, float*, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer IQ3_XXS decode attn output GEMV: -1 = not served, the caller runs laiath_dequant_matvec_iq3_xxs.
+LAIATH_API int laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(const void*, const float*, float*, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer IQ3_XXS decode FFN gate + FFN up pair GEMV: -1 = not served, the caller runs the two
+// laiath_dequant_matvec_iq3_xxs calls.
+LAIATH_API int laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(const void*, const void*, const float*, float*, float*, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer IQ3_XXS m-row verify GEMVs: -1 = declined (nothing launched), the verify forward reports the decline.
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_qgate_pair(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_attn_out(const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_down(const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+// The four entries on the LGRF DLL in the real build: -1 = declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+// The four DPAS verify entries on the LGRF DLL in the real build: -1 = declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(const void*, const void*, const float*, float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(const void*, const float*, float*, float*, int, int, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer DFlash2 drafter Q4_K m-row GEMV and its input pack: -1 = declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_draft_q4k_m16_lgrf(const void*, const void*, const void*, const void*, const uint16_t*, const uint16_t*, float*, int, int, int) {
+    return -1;
+}
+
+LAIATH_API int laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(const uint16_t*, uint16_t*, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer Q4_K lm_head m-row verify GEMV: -1 = declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_verify_q4k_lm_head(const void*, const void*, const void*, const void*, const float*, float*, int, int, int) {
+    return -1;
+}
+
+// Muse-Glimmer verify K/V m-row Q8_0 GEMV and verify hidden RMSNorm: declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_verify_q8_0_kv_soa(const void*, const void*, const float*, float*, int, int, int) {
+    return -4;
+}
+
+LAIATH_API int laiath_muse_glimmer_verify_rms_norm_f32_6656(const float*, const float*, float*, int, int, float) {
+    return -1;
+}
+
+// Muse-Glimmer m-row verify attention (LGRF in the real build): -1 = declined (nothing launched).
+LAIATH_API int laiath_muse_glimmer_verify_attn_gated_lgrf(const float*, float*, float*, float*, float*, int, int, int,
+                                                          int, int, float, int, const uint16_t*, const uint16_t*,
+                                                          const int32_t*, int, int, const float*) {
+    return -1;
+}
+LAIATH_API int laiath_muse_glimmer_verify_attn_rows_gated_lgrf(const float*, float*, float*, float*, float*, int, int,
+                                                               int, int, int, float, int, const uint16_t*,
+                                                               const uint16_t*, const int32_t*, int, int, const float*) {
+    return -1;
+}
+
 LAIATH_API void laiath_esimd_gemm_ptq1_0_seed_x(const float*, int, int, uint8_t*, uint64_t) {}
 
 LAIATH_API uint8_t* laiath_pgq_staging_scratch(size_t) {
@@ -619,6 +727,7 @@ LAIATH_API void laiath_onednn_shutdown(void) {}
 LAIATH_API int laiath_dequant_matvec_iq4_xs(const void*, const float*, float*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_dequant_matvec_iq4_nl(const void*, const float*, float*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_dequant_matvec_iq3_s(const void*, const float*, float*, int, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_dequant_matvec_iq3_xxs(const void*, const float*, float*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_dequant_iq_to_bf16(int, const void*, void*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_dequant_iq_rows_f32(int, const void*, const int32_t*, float*, int, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_onednn_prefill_dense_iq_f32in(int, const void*, const float*, void*, int, int, int, int) { submit_noop(); return 0; }
@@ -720,6 +829,8 @@ LAIATH_API int laiath_qwen4exp_idx_q_prep_m(float*, const float*, int, int, int,
 LAIATH_API int laiath_qwen4exp_idx_score_m(const float*, const uint16_t*, const int32_t*, int, int, int, int, int, float*, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4exp_idx_select_m(const float*, int, int, int, int, int32_t*, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4exp_idx_score2_m(const float*, const uint16_t*, const int32_t*, int, int, int, int, int, float*, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_qwen4exp_idx_score3_m(const float*, const uint16_t*, const int32_t*, int, int, int, int, int, float*, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_qwen4exp_idx_score4_m(const float*, const uint16_t*, const int32_t*, int, int, int, int, int, float*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4exp_idx_select2_m(const float*, int, int, int, int, int32_t*, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4exp_sparse_fa_m(const float*, const uint16_t*, const uint16_t*, const int32_t*, int, int, int, int, const int32_t*, int, int, int, int, int, int, float, float*, float*, float*) { submit_noop(); return 0; }
 
@@ -736,6 +847,10 @@ LAIATH_API int laiath_qwen4moe_moe_q5k_decode_rows_dgpu(const float*, const uint
 LAIATH_API int laiath_qwen4moe_gdn_inproj_rows_dgpu(const float*, const uint16_t*, const int8_t*, const uint16_t*, const int8_t*, const uint16_t*, const int8_t*, const uint16_t*, const int8_t*, float*, float*, float*, float*, int, int, int, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4moe_fa_verify_glue_dgpu(int, const float*, float*, float*, float*, const float*, const float*, const float*, const int*, const int*, uint16_t*, uint16_t*, const int32_t*, int, int, int, int, int, int, int, int, float, float) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4moe_lm_head_rows_q8_0_dgpu(const uint16_t*, const int8_t*, const float*, float*, int32_t*, int, int, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_qwen4moe_lm_head_rows_q8_0_dpas_dgpu(const uint16_t*, const int8_t*, const float*, float*, int32_t*, int, int, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_q8_0_dpas_rows_bf16in_dgpu(const void*, const void*, const uint16_t*, float*, int, int, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_q8_0_dpas_rows_bf16io_f32_dgpu(const void*, const void*, const uint16_t*, uint16_t*, float*, int, int, int) { submit_noop(); return 0; }
+LAIATH_API int laiath_q8_0_dpas_rows_bf16in_kv_dgpu(const void*, const void*, const void*, const void*, const uint16_t*, float*, float*, int, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4moe_hc_mix_mrow_q8_dgpu(int, int, float*, const float*, const float*, const float*, const uint16_t*, const int8_t*, const uint16_t*, const int8_t*, const uint16_t*, const int8_t*, float*, float*, float*, int, int, int, float) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4moe_q5k_mrow_dgpu(const void*, const void*, const void*, const void*, const void*, float*, int, const void*, const void*, const void*, const void*, const void*, float*, int, const void*, const void*, const void*, const void*, const void*, float*, int, const float*, int, int) { submit_noop(); return 0; }
 LAIATH_API int laiath_qwen4moe_mtp_moe_q5k_dgpu(const void* const*, const void* const*, const float*, const float*, const float*, float*, int, float*, int*, float*, float*, float*, float*, float*, float*, uint32_t*, int, int, int, int) { submit_noop(); return 0; }

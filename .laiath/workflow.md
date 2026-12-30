@@ -270,7 +270,7 @@ python3 ./.laiath/scripts/task.py create "<title>" --slug <task-name>
 5b. Repo-wide ULT (result gate only) — skipped by default (`repo_ult.REPO_ULT_SKIPPED = True`): main dispatches no `REPO-ULT:` execution agent and `summary.gate_clear` does not read the record. When the constant is False: once `summary.gate_ready` is true at HEAD and before finish, main dispatches ONE execution agent with a line `REPO-ULT: <task>` for `validation_status.py repo-ult <task> --detach` (+ `wait`):
     the CI tooling registry set (T1 unit tests of all crates, the sycl Kernel ULT on the GPU only when the diff touches a Kernel ULT input: `laiath/**` non-md or `workloads/test_markers.yaml`), or an exempt record when the task diff touches no file under `laiath/**`, `workloads/**`, `docs/**` or `tools/**` (md included); the HEAD-keyed record in `<task>/repo-ult-runs.jsonl` is a `summary.gate_clear` input.
     Nothing else runs it (tier sweeps, Build+ULT, loop Build+ULT, fix-verify never do). Red (exit 1 / 5) -> `debug` with the raw log and exit code; fix proof = `repo-ult <task> --partial` (no record); after the fix commit and `run <task> --stale`, ONE full run at the new HEAD. Any commit leaves HEAD without a record.
-    A first `fail` at a HEAD whose cause `debug` names as not code (environment, or a flaky test it names) gets ONE full re-run at that HEAD on debug's `NEXT: runner REPO-ULT: <task>` (or `NEXT: executor REPO-ULT: <task>`);
+    A first `fail` at a HEAD whose cause `debug` names as not code (environment, or a flaky test it names) gets ONE full re-run at that HEAD on debug's `NEXT: runner REPO-ULT: <task>` ;
     a pass after a `fail` is recorded `not_green` (`confirm-pending`) and one more full run decides; a second `fail` at that HEAD is final until a commit (`fail-final`); no waiver.
     A green full record of an ancestor carries to HEAD when the delta touches no repo-ult input (`REPO-ULT-CARRY`, shown by `repo-ult <task> --show-base`); a `fail` or `not_green` record never carries, and md under `laiath/`, `docs/` or `tools/` is an input.
 
@@ -314,7 +314,7 @@ What a fresh clone or a fresh box may lack. Each item says whether it is require
 ### Research Flow (research-only tasks)
 
 A research-only task studies a paper, survey or design comparison and changes no code. Its marker is `task.json` `meta.workflow: "research"` (`python ./.laiath/scripts/task.py create "<title>" --slug <s> --workflow research`).
-It follows `/laiath:research-flow` instead of the Task Development Flow: no scope, plan, WP briefs, testset, implement, Build+ULT, runner/executor or check. The flow is interactive only (refuse under `LAIATH_HEADLESS_GOAL=1`).
+It follows `/laiath:research-flow` instead of the Task Development Flow: no scope, plan, WP briefs, testset, implement, Build+ULT, runner or check. The flow is interactive only (refuse under `LAIATH_HEADLESS_GOAL=1`).
 Run `python ./.laiath/scripts/task.py start <task dir>` right after create and again in every new session (it binds only this session's pointer `.laiath/.sessions/<sid>.task`; a session never inherits another's); `task.py finish` at the end.
 The line `REQUIRED NEXT STEP: Launch Task Force` that `task.py start` prints for a research task does not apply: the parallel reading agents of step R2 below replace it (`/laiath:research-flow` owns the steps).
 
@@ -330,9 +330,9 @@ R6 Promote    only on user request: main writes the report with `type: report` f
 ### General Tasks (type `general`)
 
 Any work that is not engine model/feature enablement (harness or tooling changes, investigations, small edits) is a `general` task: no scope stage, no fixed pipeline, and no per-case table.
-Main composes the pipeline for the work at hand from the agents it has (`research`, `plan`, `implement`, `check`, `debug`, `runner`, `executor`, `red-team`, `task-done-audit`) and states it in one line before starting. Principles, not cases:
+Main composes the pipeline for the work at hand from the agents it has (`research`, `plan`, `implement`, `check`, `debug`, `runner`, `red-team`, `task-done-audit`) and states it in one line before starting. Principles, not cases:
 
-- Spend model strength where an error is expensive: a design or root-cause decision goes to `plan` / `debug` (opus), reading and mechanical work to `research` / `implement` (sonnet), and to `runner` (haiku by default); `runner` defaults to haiku (judgment-free); main may pass an explicit `model: "sonnet"` for a command whose output needs more care; `executor` is always haiku. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
+- Spend model strength where an error is expensive: a design or root-cause decision goes to `plan` / `debug` (opus), reading and mechanical work to `research` / `implement` (sonnet), and to `runner` (haiku by default); `runner` defaults to haiku (judgment-free); main may pass an explicit `model: "sonnet"` for a command whose output needs more care; every execution run goes to `runner`. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
 - Understand before deciding, decide before writing, review before committing: add only the steps the work needs (a task with no open design question skips `plan`; one that changes no code skips `implement`).
 - Whatever changes behaviour gets an independent `check`; a change to hooks, gates or `.laiath/scripts` always does.
 - Task reports name no phase, stage or part label unless prd.md defines it; report against the Definition of done.
@@ -610,11 +610,11 @@ For validation runs, the task's validation-testset.yaml (pass criteria,
 fail_followup) plus its validation-status.json (per-case commit/state) IS
 this record — cite them by path in the execution-agent brief.
 
-### Rule 4 — One `laiath-api` server at a time; serialize runner/executor/kernel-design-impl dispatches
+### Rule 4 — One `laiath-api` server at a time; serialize runner/kernel-design-impl dispatches
 
 > Established 2026-07-19: two parallel server-launching repros both stalled 30+ min on a box that supports ONE loaded `laiath-api` server (~12-13GB); `tasklist` showed two orphaned servers, zero GPU activity.
 
-**Never dispatch two `runner` / `executor` / `kernel-design-impl` agents that each launch a
+**Never dispatch two `runner` / `kernel-design-impl` agents that each launch a
 server in parallel.** Before spawning any agent that starts `laiath-api`,
 confirm (or have the agent confirm) zero `laiath-api.exe` processes are
 running first. If a second server-touching run is queued, run it strictly
@@ -622,13 +622,13 @@ AFTER the first one reports completion and confirms its server is shut down
 — never fan them out together, even when the two repros are logically
 independent (e.g. "compare model A vs model B").
 
-**Long executions are split out.** Main keeps every command at or above the executor threshold out of an `implement`, `debug` or `check` brief and runs it through its own `executor` (docs/harness/executor-vs-runner.md section 12). Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
+**Long executions are split out.** Main keeps every command at or above the long-run threshold out of an `implement`, `debug` or `check` brief and runs it through its own `runner` item (docs/harness/executor-vs-runner.md section 12). Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
 
-**If a `runner` or `executor` dispatch repeatedly stalls / goes unresponsive
+**If a `runner` dispatch repeatedly stalls / goes unresponsive
 across multiple direct nudges** (not just slow model-load — no report at all
 after several follow-ups): stop the stuck task (`TaskStop`), confirm via
 `tasklist` whether an orphaned server needs cleanup, then re-dispatch the
-SAME task. `runner` and `executor` default to haiku (`docs/harness/executor-vs-runner.md`). If a stall recurs
+SAME task. `runner` defaults to haiku (`docs/harness/executor-vs-runner.md`). If a stall recurs
 anyway, capture what made a retry work (exact command sequence, launch
 method, timing) into a skill update (via `add-skill-or-knowledge`) so future
 dispatches don't hit the same stall.

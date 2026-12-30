@@ -383,6 +383,15 @@ unsafe fn iq3_s_matvec_wrap(
     laiath_kernels::dequant_iq::laiath_dequant_matvec_iq3_s(packed, input, output, nrows, ncols)
 }
 
+unsafe fn iq3_xxs_matvec_wrap(
+    packed: *const u8, _soa: &Option<(DeviceView<u8>, DeviceView<u8>)>,
+    input: *const f32, output: *mut f32, nrows: i32, ncols: i32,
+) -> i32 {
+    static T: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    iq_tier_once(&T, "IQ3_XXS");
+    laiath_kernels::dequant_iq::laiath_dequant_matvec_iq3_xxs(packed, input, output, nrows, ncols)
+}
+
 // ---- the table -----------------------------------------------------------
 
 /// All Rust-side supported per-row matvec kernels, keyed by GGML dtype.
@@ -493,6 +502,14 @@ pub static QUANT_KERNELS: &[QuantKernel] = &[
     QuantKernel {
         id: 21, name: "IQ3_S", bytes_per_256: Some(110),
         matvec: iq3_s_matvec_wrap,
+        matvec_bf16: None,
+        matvec_bf16in_f32out: None,
+        matvec_kquant_bf16io: None,
+        supports_soa: false,
+    },
+    QuantKernel {
+        id: 18, name: "IQ3_XXS", bytes_per_256: Some(98),
+        matvec: iq3_xxs_matvec_wrap,
         matvec_bf16: None,
         matvec_bf16in_f32out: None,
         matvec_kquant_bf16io: None,

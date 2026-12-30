@@ -1166,6 +1166,25 @@ def _ko_eff(d):
     return n if n.is_dir() else Path(d)
 
 
+def _ko_launch_files(td, root):
+    """Every launch file of the task: `.laiath/tmp/<task>/` (and one subdir level) plus `<task>/scratch/ko-r*/`."""
+    tmp = Path(root) / '.laiath' / 'tmp'
+    found = (sorted((tmp / td.name).glob('kernel_optimizer_launch_args*.json'))
+             + sorted((tmp / td.name).glob('*/kernel_optimizer_launch_args*.json'))
+             + sorted((Path(td) / 'scratch').glob('ko-r*/kernel_optimizer_launch_args*.json')))
+    return [f for f in found if f.is_file()]
+
+
+def _ko_local_copy(launch, run_id):
+    """A run dir copied next to its launch file (`<launch dir>/run/<run_id>/`) that holds memory nodes, else None."""
+    if not isinstance(run_id, str) or not re.match(r'^[A-Za-z0-9._-]+$', run_id) or run_id in ('.', '..'):
+        return None
+    d = Path(launch).parent / 'run' / run_id
+    if d.is_dir() and _ko_nodes(_ko_eff(d)):
+        return d
+    return None
+
+
 def _ko_locate(td, root):
     """-> (loc, reason). loc = dict(args, run_dir, run_id, launch, launched_at, runs_root, tmp, absent) or None with
     the absent reason. The newest launch file (by mtime, ties the lexically last path) of `.laiath/tmp/<task>/` and its
@@ -1173,9 +1192,7 @@ def _ko_locate(td, root):
     trace while the run is on a remote box."""
     tmp = Path(root) / '.laiath' / 'tmp'
     cands = []
-    found = (sorted((tmp / td.name).glob('kernel_optimizer_launch_args*.json'))
-             + sorted((tmp / td.name).glob('*/kernel_optimizer_launch_args*.json'))
-             + sorted((Path(td) / 'scratch').glob('ko-r*/kernel_optimizer_launch_args*.json')))
+    found = _ko_launch_files(td, root)
     for f in found:
         try:
             if f.is_file():
@@ -1217,6 +1234,11 @@ def _ko_locate(td, root):
         absent = f"tuning run {run_id} runs on {et.get('ssh_host')}; run directory not copied back (ko_exec.sh get)"
     local_absent = absent
     run_dir = _ko_eff(rd) if absent is None else None
+    local_copy = None
+    if absent is not None:
+        local_copy = _ko_local_copy(launch, run_id)
+        if local_copy is not None:
+            run_dir, absent = _ko_eff(local_copy), None
     mirror_at = mirror_error = None
     mirror_root = tmp / td.name / 'ko-mirror'
     if absent is not None and et and isinstance(run_id, str) and re.match(r'^[A-Za-z0-9._-]+$', run_id) \
@@ -1234,7 +1256,8 @@ def _ko_locate(td, root):
                 absent = f'{absent} · box copy failed: {err}'
     return dict(args=args, run_dir=run_dir, runs_root=runs_root, run_id=run_id,
                 launch=launch, launched_at=launched_at, tmp=tmp, absent=absent, local_absent=local_absent,
-                mirror_root=mirror_root, mirror_at=mirror_at, mirror_error=mirror_error), None
+                mirror_root=mirror_root, mirror_at=mirror_at, mirror_error=mirror_error,
+                local_copy=local_copy, launches=_ko_launch_files(td, root)), None
 
 
 def _ko_nodes(run):
@@ -1316,37 +1339,636 @@ def _sec(d, k):
     return v if isinstance(v, dict) else {}
 
 
+def _ko_roofline(run, nodes, best_node, baseline_ms=None):
+    """Kernel roofline of a run: roofline.json floor plus the nodes' own roofline_pct (never recomputed)."""
+    def pct(nid):
+        n = next((x for x in nodes if x['node_id'] == nid), None)
+        return _num(_sec(_sec(n, 'verify'), 'perf').get('roofline_pct')) if n else None
+    out = dict(present=False, reason=None, roofline_ms=None, bound=None, baseline_pct=pct(0), baseline_reason=None,
+               best_pct=None, best_reason=None, source=None, floor_label=None, best_note=None,
+               floor_above_baseline=None, floor_note=None)
+    rf = _read(Path(run) / 'trace' / 'roofline.json')
+    ms = _num(rf.get('roofline_ms')) if isinstance(rf, dict) else None
+    if not isinstance(rf, dict):
+        out['reason'] = 'no trace/roofline.json in the run dir'
+    elif ms is None or ms <= 0:
+        out['reason'] = 'trace/roofline.json has no positive roofline_ms'
+    else:
+        out.update(present=True, roofline_ms=ms, bound=rf.get('bound') if isinstance(rf.get('bound'), str) else None,
+                   source='trace/roofline.json', floor_label='trace/roofline.json floor')
+        if baseline_ms is not None:
+            out['floor_above_baseline'] = ms > baseline_ms
+            if out['floor_above_baseline']:
+                out['floor_note'] = ('floor %.3f ms is above the measured baseline %.3f ms: the node roofline_pct '
+                                     'uses its own basis (see note)' % (ms, baseline_ms))
+    if out['baseline_pct'] is None:
+        out['baseline_reason'] = 'no roofline_pct on node 0'
+    if best_node is None:
+        out['best_reason'] = 'no kept attempt'
+    else:
+        out['best_pct'] = pct(best_node)
+        bn = next((x for x in nodes if x['node_id'] == best_node), None)
+        note = _sec(_sec(bn, 'verify'), 'perf').get('note')
+        out['best_note'] = note if isinstance(note, str) and note.strip() else None
+        if out['best_pct'] is None:
+            out['best_reason'] = 'no roofline_pct on node %s' % best_node
+    return out
+
+
+def _ko_budget_lite(meta, args=None):
+    """True when the driver applies lite mode: no explicit budget.attempts and no resume_epoch launch arg."""
+    explicit = bool(_sec(meta, 'budget').get('attempts'))
+    resume = bool(args.get('resume_epoch')) if isinstance(args, dict) else False
+    return isinstance(meta, dict) and meta.get('lite_mode') is True and not explicit and not resume
+
+
+def _ko_budget_cost(n, lite):
+    """Driver budget cost of one node: 0 for the baseline, an unbuilt, unverified or unchecked node; 1 passed, 0.5
+    failed; doubled for a macro direction outside lite mode."""
+    if n['node_id'] <= 0 or not _sec(n, 'impl') or not _sec(n, 'verify'):
+        return 0.0
+    cor = _sec(_sec(n, 'verify'), 'correctness')
+    if cor.get('checked') is False:
+        return 0.0
+    c = 1.0 if cor.get('passed') else 0.5
+    if _sec(n, 'design').get('direction_class') == 'macro' and not lite:
+        c *= 2
+    return c
+
+
 def _ko_budget(nodes, meta, args=None):
     """(used, max) by the driver rules (kernel_optimizer.workflow.js:110-120, 151, 1217): lite applies only when no
     explicit budget.attempts and no top-level resume_epoch launch arg (the on-disk resume signal is not observable)."""
     bud = _sec(meta, 'budget')
-    explicit = bool(bud.get('attempts'))
-    resume = bool(args.get('resume_epoch')) if isinstance(args, dict) else False
-    lite = meta.get('lite_mode') is True and not explicit and not resume
-    if explicit:
+    lite = _ko_budget_lite(meta, args)
+    if bud.get('attempts'):
         mx = bud['attempts']
     elif lite:
         mx = 2
     else:
         mx = 10
-    used = 0.0
-    for n in nodes:
-        if n['node_id'] <= 0 or not _sec(n, 'impl') or not _sec(n, 'verify'):
-            continue
-        cor = _sec(_sec(n, 'verify'), 'correctness')
-        if cor.get('checked') is False:
-            continue
-        c = 1.0 if cor.get('passed') else 0.5
-        if _sec(n, 'design').get('direction_class') == 'macro' and not lite:
-            c *= 2
-        used += c
-    return used, mx
+    return sum(_ko_budget_cost(n, lite) for n in nodes), mx
 
 
 def _ko_speedup(n):
     perf = _sec(_sec(n, 'verify'), 'perf')
     return _num(perf.get('speedup_over_baseline')) if perf.get('speedup_over_baseline') is not None \
         else _num(perf.get('speedup_over_original_baseline'))
+
+
+def _ko_verdict_phrase(a, best_id):
+    """(phrase, reason) of an attempt in the prototype wording; the reason is set only when the phrase is None."""
+    v, base = a.get('verdict'), ('-' if a.get('base') is None else a['base'])
+    if v == 'new_best':
+        return 'new best', None
+    if v == 'kept_not_best':
+        ob = a.get('over_base')
+        if ob is not None and ob > 1.0:
+            return 'beats base #%s, below best #%s \u2192 kept as a branch' % (base, best_id), None
+        return 'kept, below best #%s' % best_id, None
+    if v == 'rejected':
+        rc = a.get('reject_class')
+        if rc == 'slower':
+            return 'slower than base #%s \u2192 rejected, kept as a leaf' % base, None
+        if rc == 'noise_bound':
+            g, nz = a.get('noise_gain_pct'), a.get('noise_pct')
+            if g is None or nz is None:
+                return 'within noise \u2192 noise-bound, rejected', None
+            return 'gain %.3g%% vs noise %.3g%% \u2192 noise-bound, rejected' % (g, nz), None
+        if rc == 'correctness':
+            return 'wrong result \u2192 rejected, kept as a leaf', None
+        if rc == 'support':
+            return 'support cases failed \u2192 rejected, kept as a leaf', None
+        return ('rejected: ' + rc) if rc else 'rejected', None
+    return None, 'no verdict for the node'
+
+
+def _ko_tree(attempts, best_node):
+    """Add best_then / revisit / verdict / on_best_path to the attempt dicts (in place); return the best path, root first."""
+    best_id, best_sp = 0, None
+    for a in sorted(attempts, key=lambda x: x['node']):
+        a['best_then'] = best_id
+        a['revisit'] = (a['base'] != best_id) if a['base'] is not None else None
+        a['verdict'] = a['verdict_text'] = a['verdict_reason'] = None
+        new_best = a['kept'] is True and a['speedup'] is not None and (best_sp is None or a['speedup'] > best_sp)
+        if a['kept'] is False:
+            a['verdict'] = 'rejected'
+            a['verdict_text'] = ('rejected: ' + a['reject_class']) if a['reject_class'] else 'rejected'
+        elif a['kept'] is True and a['speedup'] is None:
+            a['verdict_reason'] = 'no speedup in the verify section'
+        elif new_best:
+            a['verdict'], a['verdict_text'] = 'new_best', 'new best'
+        elif a['kept'] is True:
+            a['verdict'] = 'kept_not_best'
+            ob = a.get('over_base')
+            if ob is not None and ob > 1.0:
+                a['verdict_text'] = 'faster than base #%s, best is still #%s' % (
+                    '-' if a['base'] is None else a['base'], best_id)
+            else:
+                a['verdict_text'] = 'kept, best is still #%s' % best_id
+        else:
+            a['verdict_reason'] = 'not tested (no verify section)'
+        a['verdict_phrase'], a['verdict_phrase_reason'] = _ko_verdict_phrase(a, best_id)
+        if new_best:
+            best_id, best_sp = a['node'], a['speedup']
+    path = []
+    if best_node is not None:
+        by = {a['node']: a for a in attempts}
+        cur, seen = best_node, set()
+        while cur is not None and cur not in seen and cur in by:
+            seen.add(cur)
+            path.append(cur)
+            cur = by[cur]['base']
+            if cur == 0:
+                path.append(0)
+                break
+        path.reverse()
+    for a in attempts:
+        a['on_best_path'] = a['node'] in path
+    return path
+
+
+_KO_STALLS = ('instruction_fetch_pct', 'barrier_pct', 'sbid_pct', 'dist_or_acc_pct', 'send_pct', 'pipe_pct',
+              'control_pct')
+_KO_FUSED_SCOPES = ('mega', 'one_kernel', 'keep_stages')
+
+
+_KO_FIXED_ROLES = ('director', 'benchmark', 'design', 'impl', 'verify', 'integration')
+
+
+def _ko_role(f):
+    """Role of a trace file name (`10_impl_agent_output` -> `impl`), None when the name has no `_agent_`."""
+    m = re.match(r'\d+_(.+?)_agent_', Path(f).name)
+    return m.group(1) if m else None
+
+
+def _ko_output_node(f):
+    """The `node_id` an agent output file names (top level, else `output.node_id`), None when it names none."""
+    d = _read(f)
+    if not isinstance(d, dict):
+        return None
+    v = d.get('node_id')
+    if v is None and isinstance(d.get('output'), dict):
+        v = d['output'].get('node_id')
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _ko_budget_written(design_outs, node):
+    """(value, source file name, reason) of the `budget_used` the run wrote after `node`: the design agent input that
+    produced node `node + 1` carries it (the run writes the number only there). `design_outs` is [(node id, file)] of
+    the design agent outputs. Nothing is computed from the cost formula."""
+    f = next((x for nd, x in design_outs if nd == node + 1), None)
+    if f is None:
+        return None, None, ("the run writes budget_used only in the next node's design input; none after node %s"
+                            % node)
+    inp = f.with_name(f.name[:-len('_output.json')] + '_input.json')
+    if not inp.is_file():
+        return None, None, 'no design input next to ' + f.name
+    d = _read(inp)
+    v = d.get('budget_used') if isinstance(d, dict) else None
+    if v is None and isinstance(d, dict) and isinstance(d.get('inputs'), dict):
+        v = d['inputs'].get('budget_used')
+    if isinstance(v, str):
+        m = re.match(r'\s*(-?\d+(?:\.\d+)?)\s*/', v)
+        v = float(m.group(1)) if m else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None, None, 'design input %s has no budget_used' % inp.name
+    return v, inp.name, None
+
+
+def _ko_design_outputs(run):
+    """[(node id, file)] of `trace/*_design_agent_output.json` that name a node, in step order."""
+    tdir = Path(run) / 'trace'
+    out = []
+    if tdir.is_dir():
+        for f in sorted(tdir.glob('*_design_agent_output.json'), key=_ko_step_key):
+            nd = _ko_output_node(f)
+            if nd is not None:
+                out.append((nd, f))
+    return out
+
+
+def _ko_agents(run, active):
+    """One row per agent role of the run trace; `active` is the `_ko_trace_active` dict. Absent roles carry a reason."""
+    tdir = Path(run) / 'trace'
+    outs, steps, files = {}, {}, {}
+    if tdir.is_dir():
+        for f in tdir.glob('*_agent_*.json'):
+            role = _ko_role(f)
+            if role is None:
+                continue
+            outs.setdefault(role, 0)
+            steps.setdefault(role, None)
+            if f.name.endswith('_agent_output.json'):
+                outs[role] += 1
+                files.setdefault(role, []).append(f)
+            st = _ko_step_key(f)[0]
+            if st < (1 << 30) and (steps[role] is None or st > steps[role]):
+                steps[role] = st
+    roles = list(_KO_FIXED_ROLES) + sorted(r for r in outs if r not in _KO_FIXED_ROLES)
+    act = active.get('role') if isinstance(active, dict) else None
+    act = act[:-len('_agent')] if isinstance(act, str) and act.endswith('_agent') else act
+    rows = []
+    for r in roles:
+        n = outs.get(r, 0)
+        state = 'active' if act == r else ('done' if n >= 1 else 'not_run')
+        reason = None
+        if r in _KO_FIXED_ROLES and r not in outs:
+            reason = 'no trace file for this role' if tdir.is_dir() else 'no trace/ directory in the run'
+        fl = sorted(files.get(r, []), key=_ko_step_key)
+        at_steps = [_ko_step_key(f)[0] if _ko_step_key(f)[0] < (1 << 30) else None for f in fl]
+        at_nodes = [_ko_output_node(f) for f in fl]
+        rows.append(dict(role=r, label=r.capitalize(), outputs=n, last_step=steps.get(r), state=state, reason=reason,
+                         at_nodes=at_nodes, at_steps=at_steps))
+    return rows
+
+
+def _ko_impl_outputs(run):
+    """Parsed `trace/*_impl_agent_output.json` files, [(file stem, dict)] in step order."""
+    out = []
+    for f in sorted((Path(run) / 'trace').glob('*_impl_agent_output.json'), key=_ko_step_key):
+        d = _read(f)
+        if isinstance(d, dict):
+            out.append((f.stem, d))
+    return out
+
+
+def _ko_int(x):
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+
+
+def _ko_impl_tries(node, impl_outputs, contract):
+    """Inner build tries of the impl agent for one node: first int in the node impl keys, then the trace impl
+    output of that node. `contract` is the contract-card dict (lite_mode)."""
+    imp = _sec(node, 'impl')
+    nid = node.get('node_id')
+    cands = [('node impl.' + k, imp.get(k)) for k in ('build_attempts', 'internal_attempts_used', 'attempts')]
+    for stem, d in impl_outputs or []:
+        out_ = _sec(d, 'output')
+        if d.get('node_id', out_.get('node_id')) != nid:
+            continue
+        cands += [('trace %s build.attempts' % stem, _sec(d, 'build').get('attempts')),
+                  ('trace %s build.internal_attempts_used' % stem, _sec(d, 'build').get('internal_attempts_used')),
+                  ('trace %s output.internal_attempts_used' % stem, out_.get('internal_attempts_used'))]
+    tries = src = None
+    for key, v in cands:
+        if _ko_int(v) is not None:
+            tries, src = v, key
+            break
+    lm = contract.get('lite_mode') if isinstance(contract, dict) else None
+    cap = 10 if lm is True else (40 if lm is False else None)
+    return dict(impl_tries=tries, impl_tries_source=src,
+                impl_tries_reason=None if tries is not None else 'no impl tries in the node or its impl trace output',
+                impl_tries_cap=cap,
+                impl_tries_cap_reason=None if cap is not None else 'input contract carries no lite_mode')
+
+
+def _ko_best_curve(attempts):
+    """Best-so-far speedup over node order (node 0 counts as kept; strict `>` like the tree)."""
+    out, best = [], None
+    for a in sorted(attempts, key=lambda x: x['node']):
+        sp = a.get('speedup')
+        if a.get('kept') is True and sp is not None and (best is None or sp > best):
+            best = sp
+        out.append(dict(node=a['node'], speedup=sp, kept=a.get('kept'), best=best))
+    return out
+
+
+def _ko_trust(run, nodes, best_node, bench):
+    """Measurement trust facts; each item is {value, reason, source}, exactly one of value / reason set."""
+    tr = Path(run) / 'trace'
+
+    def item(value, reason, source):
+        return dict(value=value, reason=None if value is not None else reason,
+                    source=source if value is not None else None)
+    hwn = _read(tr / 'hw_numbers.json')
+    nom, mea = (_num(hwn.get('nominal_clock_mhz')), _num(hwn.get('measured_clock_mhz'))) if isinstance(hwn, dict) \
+        else (None, None)
+    cv = None
+    if nom is not None or mea is not None:
+        cv = dict(nominal_mhz=nom, measured_mhz=mea)
+        if nom is not None and mea is not None:
+            cv['equal'] = nom == mea
+    clock = item(cv, 'no clock in trace/hw_numbers.json', 'trace/hw_numbers.json')
+    tc = _read(Path(run) / 'memory' / 'timing_convention.json')
+    w, it = (tc.get('warmup'), tc.get('iterations')) if isinstance(tc, dict) else (None, None)
+    timing = item(dict(warmup=w, iterations=it) if (w is not None or it is not None) else None,
+                  'no memory/timing_convention.json', 'memory/timing_convention.json')
+    bn = next((x for x in nodes if x['node_id'] == best_node), None) if best_node is not None else None
+    bv = _sec(bn, 'verify')
+    pf = _sec(bv, 'perf')
+    bw, bi = pf.get('warmup'), pf.get('iters')
+    best_perf = item(dict(warmup=bw, iters=bi) if (bw is not None or bi is not None) else None,
+                     'best node verify.perf has no warmup/iters', 'node #%s verify.perf' % best_node)
+    cs = _sec(bench, 'cache_state')
+    si = cs.get('shared_inputs')
+    cval = None
+    if cs:
+        lst = [x.get('status') for x in si if isinstance(x, dict)] if isinstance(si, list) else None
+        cval = dict(l3_flush=cs.get('l3_flush'),
+                    shared_inputs=dict(count=len(lst), status=lst) if lst is not None else None,
+                    counter_check=cs.get('counter_check'), cache_lint_ok=cs.get('cache_lint_ok'))
+    cache = item(cval, 'benchmark output has no perf.cache_state', 'benchmark agent output perf.cache_state')
+    nc = _sec(bv, 'noise_check')
+    nv = dict(pairs=nc.get('pairs'), gain_pct=_num(nc.get('gain_pct')), noise_pct=_num(nc.get('noise_pct'))) \
+        if nc else None
+    noise = item(nv, 'best node has no verify.noise_check', 'node #%s verify.noise_check' % best_node)
+    return dict(clock=clock, timing=timing, best_perf=best_perf, cache=cache, noise=noise)
+
+
+def _ko_contract_card(run, launch_contract):
+    """Input contract card: trace/meta.json, then trace/contract_meta.json, then the launch input_contract meta."""
+    tr = Path(run) / 'trace'
+    src = meta = None
+    for name in ('meta.json', 'contract_meta.json'):
+        d = _read(tr / name)
+        if isinstance(d, dict) and d:
+            src, meta = name, d
+            break
+    if meta is None and isinstance(launch_contract, dict) and launch_contract:
+        src, meta = 'launch input_contract', launch_contract
+    if meta is None:
+        return dict(present=False, reason='no input contract meta in the run')
+    out = dict(present=True, reason=None, source=src)
+    tol = meta.get('tolerance') if isinstance(meta.get('tolerance'), dict) else None
+    bud = meta.get('budget') if isinstance(meta.get('budget'), dict) else None
+    fs = _sec(meta, 'kernel').get('fusion_scope')
+    sc = meta.get('support_cases')
+    names = [c.get('name') if isinstance(c, dict) else c for c in sc] if isinstance(sc, list) else None
+    lm = meta.get('lite_mode') if isinstance(meta.get('lite_mode'), bool) else None
+    for key, val in (('tolerance', tol), ('budget', bud), ('fusion_scope', fs if isinstance(fs, str) else None),
+                     ('support', names), ('lite_mode', lm)):
+        out[key] = val
+        out[key + '_reason'] = None if val is not None else 'not in ' + src
+    return out
+
+
+def _ko_output_card(trace_dir):
+    """Integration agent output of the run (newest `trace/*_integration_agent_output.json`)."""
+    fs = sorted(Path(trace_dir).glob('*_integration_agent_output.json'), key=_ko_step_key)
+    d = _read(fs[-1]) if fs else None
+    if not isinstance(d, dict):
+        return dict(present=False, reason='no integration_agent output in trace/')
+    m = _sec(d, 'meta')
+
+    def pick(k):
+        return m[k] if k in m else d.get(k)
+    pipe = _sec(m, 'pipeline') or _sec(d, 'pipeline')
+    com = _sec(pipe, 'commit')
+    st = pick('status')
+    st = st if st in ('integrated', 'rejected', 'flagged') else None
+    fc = com.get('files_changed')
+    desc = pick('description')
+    return dict(present=True, reason=None, source=fs[-1].name, status=st,
+                status_reason=None if st else 'integration output has no status',
+                applied=pipe.get('applied') if isinstance(pipe.get('applied'), bool) else None,
+                commit=dict(sha=com.get('sha'), branch=com.get('branch'),
+                            files_changed=len(fc) if isinstance(fc, list) else None) if com else None,
+                ran=pick('ran'), bench_available=pick('bench_available'),
+                description=desc if isinstance(desc, str) else None)
+
+
+def _ko_hw(node, nid):
+    """Profiler counters of one node (`verify.hw_profile`) with the reason when absent; nothing is derived."""
+    ver = _sec(node, 'verify')
+    prof = _sec(ver, 'hw_profile')
+    xve = _sec(prof, 'xve')
+    nref = 'node #%s' % nid
+    status, sreason = ver.get('hw_profile_status'), ver.get('hw_profile_reason')
+    stalls = {k: _num(_sec(prof, 'stalls').get(k)) for k in _KO_STALLS} if _sec(prof, 'stalls') else None
+    hx = dict(active_pct=_num(xve.get('active_pct')), stalled_pct=_num(xve.get('stalled_pct')),
+              occupancy_pct=_num(xve.get('occupancy_pct')), xmx_active_pct=_num(xve.get('xmx_active_pct'))) if xve else None
+    absent = None
+    if isinstance(status, str) and status and status != 'collected':
+        absent = 'hw_profile_status %s: %s' % (status, sreason)
+    elif not prof and not status:
+        absent = 'no hw_profile and no hw_profile_status on ' + nref
+    elif not (stalls or hx):
+        absent = 'no stalls or xve counters in the hw_profile of ' + nref
+    asm, asm_reason = None, None
+    pa = prof.get('asm')
+    if isinstance(pa, dict):
+        krows = []
+        for k in (pa.get('kernels') if isinstance(pa.get('kernels'), list) else [])[:8]:
+            if isinstance(k, dict):
+                krows.append(dict(name=k.get('name'), asm_lines=_num(k.get('asm_lines')),
+                                  dpas_count=_num(k.get('dpas_count')), send_count=_num(k.get('send_count')),
+                                  mov_count=_num(k.get('mov_count'))))
+        sf = pa.get('spill_fill_detected')
+        asm = dict(dpas_count=_num(pa.get('dpas_count')), send_count=_num(pa.get('send_count')),
+                   mov_count=_num(pa.get('mov_count')), spill_fill=sf if isinstance(sf, bool) else None,
+                   kernels=krows, notes=pa.get('notes') if isinstance(pa.get('notes'), str) else None)
+    else:
+        asm_reason = 'no hw_profile.asm on ' + nref
+    sn = prof.get('stalls_note')
+    return dict(node=nid, status=status if isinstance(status, str) else None,
+                reason=sreason if isinstance(sreason, str) else None, stalls=stalls, xve=hx,
+                absent_reason=absent, asm=asm, asm_reason=asm_reason,
+                stalls_note=sn if isinstance(sn, str) else None)
+
+
+def _ko_kernel_view(run, nodes, best_node, contract_meta):
+    """Kernel-class panel data from run files only; every absent part carries its reason, nothing is derived."""
+    tr = Path(run) / 'trace'
+    rf, hwn, tmeta = _read(tr / 'roofline.json'), _read(tr / 'hw_numbers.json'), _read(tr / 'meta.json')
+    rf, hwn = rf if isinstance(rf, dict) else None, hwn if isinstance(hwn, dict) else None
+    ksec, ksrc = _sec(tmeta, 'kernel'), 'trace/meta.json'
+    if not ksec:
+        ksec, ksrc = _sec(_read(tr / 'contract_meta.json'), 'kernel'), 'trace/contract_meta.json'
+    if not ksec:
+        ksec, ksrc = _sec(contract_meta, 'kernel'), 'input contract meta'
+    bf = sorted(tr.glob('*_benchmark_agent_output.json'), key=_ko_step_key)
+    bd = _read(bf[-1]) if bf else None
+    bench = _sec(bd, 'perf') or _sec(_sec(bd, 'meta'), 'perf')
+    nid = best_node if best_node is not None else 0
+    node = next((x for x in nodes if x['node_id'] == nid), None)
+    ver = _sec(node, 'verify')
+    if not (rf or hwn or ksec or bench or ver):
+        return dict(present=False, reason='no trace/roofline.json, hw_numbers.json, meta.json, benchmark perf or '
+                                          'node verify in the run dir')
+    classes, csrc, creason = [], {}, None
+    bound = rf.get('bound') if rf else None
+    if bound in ('compute', 'memory'):
+        classes.append(bound)
+        csrc[bound] = 'trace/roofline.json bound'
+    else:
+        creason = 'no bound in trace/roofline.json'
+    stages, fscope = ksec.get('stages'), ksec.get('fusion_scope')
+    if isinstance(stages, list) and len(stages) >= 2:
+        classes.append('fused')
+        csrc['fused'] = 'kernel.stages'
+    elif fscope in _KO_FUSED_SCOPES:
+        classes.append('fused')
+        csrc['fused'] = 'kernel.fusion_scope'
+    elif ksec.get('mega') is True or ksec.get('mono') is True:
+        classes.append('fused')
+        csrc['fused'] = 'kernel.mega' if ksec.get('mega') is True else 'kernel.mono'
+    kname, opk = ksec.get('name'), ksec.get('op_kind')
+    kname = kname if isinstance(kname, str) and kname else None
+    opk = opk if isinstance(opk, str) and opk else None
+    if opk is not None and opk.lower() == 'moe':
+        classes.append('moe')
+        csrc['moe'] = 'kernel.op_kind'
+    elif opk is None and kname is not None and 'moe' in kname.lower().split('_'):
+        classes.append('moe')
+        csrc['moe'] = 'kernel.name'
+    out = dict(present=True, reason=None, classes=classes, class_source=csrc, class_reason=creason)
+    out['kernel'] = dict(name=kname, op_kind=opk, source=ksrc) if ksec else dict(
+        reason='no kernel section in trace/meta.json, trace/contract_meta.json or the input contract')
+    if rf:
+        iu = _sec(rf, 'inputs_used')
+        out['roof'] = dict(ai=_num(rf.get('ai')), ridge_point=_num(rf.get('ridge_point')),
+                           compute_ms=_num(rf.get('compute_ms')), compute_ms_xmx=_num(rf.get('compute_ms_xmx')),
+                           compute_ms_xve=_num(rf.get('compute_ms_xve')), memory_ms=_num(rf.get('memory_ms')),
+                           bound=bound if isinstance(bound, str) else None,
+                           flops_total=_num(iu.get('flops_total')), bytes_total=_num(iu.get('bytes_total')),
+                           source='trace/roofline.json')
+    else:
+        out['roof'] = dict(reason='no trace/roofline.json in the run dir')
+    if hwn:
+        clk = _num(hwn.get('measured_clock_mhz'))
+        out['peaks'] = dict(xmx_tflops=_num(hwn.get('xmx_tflops')), xve_tflops=_num(hwn.get('xve_tflops')),
+                            bw_gbps=_num(hwn.get('bw_gbps')),
+                            clock_mhz=clk if clk is not None else _num(hwn.get('nominal_clock_mhz')),
+                            source='trace/hw_numbers.json')
+    else:
+        out['peaks'] = dict(reason='no trace/hw_numbers.json in the run dir')
+    prof = _sec(ver, 'hw_profile')
+    xve, hmem = _sec(prof, 'xve'), _sec(prof, 'memory')
+    vperf = _sec(ver, 'perf')
+    nref = 'node #%s' % nid
+    if 'compute' in classes:
+        xmx, dpas = _num(xve.get('xmx_active_pct')), _num(_sec(prof, 'asm').get('dpas_count'))
+        c = dict(xmx_active_pct=xmx, dpas_count=dpas, node=nid,
+                 achieved_reason='the run writes no achieved TFLOP/s; the monitor does not derive it')
+        if xmx is None:
+            c['xmx_reason'] = 'no hw_profile.xve.xmx_active_pct on ' + nref
+        if dpas is None:
+            c['dpas_reason'] = 'no hw_profile.asm.dpas_count on ' + nref
+        out['compute'] = c
+    if 'memory' in classes:
+        dp, gbs, l3 = (_num(vperf.get('dram_bw_pct_of_peak')), _num(hmem.get('dram_bandwidth_gbs')),
+                       _num(hmem.get('l3_hit_rate_pct')))
+        m = dict(dram_bw_pct_of_peak=dp, dram_bandwidth_gbs=gbs, l3_hit_rate_pct=l3, node=nid,
+                 achieved_reason='the run writes no achieved GB/s; the monitor does not derive it')
+        if dp is None:
+            m['dram_pct_reason'] = 'no verify.perf.dram_bw_pct_of_peak on ' + nref
+        if gbs is None:
+            m['dram_gbs_reason'] = 'no hw_profile.memory.dram_bandwidth_gbs on ' + nref
+        if l3 is None:
+            m['l3_reason'] = 'no hw_profile.memory.l3_hit_rate_pct on ' + nref
+        out['memory'] = m
+    if 'fused' in classes:
+        st = []
+        for s_ in bench.get('stages') if isinstance(bench.get('stages'), list) else []:
+            if isinstance(s_, dict):
+                st.append(dict(name=s_.get('name'), device_ms=_num(s_.get('device_ms')),
+                               kernels=_num(s_.get('kernels')), share=_num(s_.get('share'))))
+        fc = _sec(ver, 'fusion_check')
+        f = dict(fusion_scope=fscope if isinstance(fscope, str) else None, stages=st, gap_ms=_num(bench.get('gap_ms')),
+                 base_kernels_per_call=_num(bench.get('kernels_per_call')),
+                 best_kernels_per_call=_num(fc.get('kernels_per_call')),
+                 max_kernels_per_call=_num(fc.get('max_kernels_per_call')),
+                 compliant=fc.get('compliant') if isinstance(fc.get('compliant'), bool) else None,
+                 source='trace/*_benchmark_agent_output.json perf' if bench else None,
+                 launch_gaps_reason='the run writes only the total gap_ms, no per-launch gaps')
+        if not st:
+            f['stages_reason'] = 'no perf.stages in the benchmark agent output'
+        if not fc:
+            f['fusion_reason'] = 'no fusion_check in the verify section of ' + nref
+        out['fused'] = f
+    if 'moe' in classes:
+        out['moe'] = dict(expert_reason='the run writes no per-expert load (no KO contract field)')
+    out['hw'] = _ko_hw(node, nid)
+    return out
+
+
+_KO_CASE_NAME = re.compile(r'^[A-Za-z0-9_.-]+$')
+
+
+def _ko_case_floor(tdir, name, bcase, listname):
+    """Floor of one shape case: (floor_ms, bound, src, reason); the case's own roofline file, else the benchmark's value."""
+    if not (isinstance(name, str) and _KO_CASE_NAME.match(name)):
+        return None, None, None, 'case name not usable as a file name'
+    rf = _read(tdir / ('roofline_case_%s.json' % name))
+    ms = _num(rf.get('roofline_ms')) if isinstance(rf, dict) else None
+    if ms is not None:
+        return ms, rf.get('bound') if isinstance(rf.get('bound'), str) else None, 'trace/roofline_case_%s.json' % name, None
+    ms = _num(bcase.get('roofline_ms')) if isinstance(bcase, dict) else None
+    if ms is not None:
+        return ms, None, 'benchmark %s[].roofline_ms' % listname, None
+    return None, None, None, 'no trace/roofline_case_%s.json and roofline_ms is null in the benchmark case' % name
+
+
+def _ko_case_base(tdir):
+    """(case_base, reason): support and boundary cases of the last benchmark output that lists any."""
+    for f in sorted(tdir.glob('*_benchmark_agent_output.json'), key=_ko_step_key, reverse=True):
+        bd = _read(f)
+        perf = _sec(bd, 'perf')
+        mperf = _sec(_sec(bd, 'meta'), 'perf')
+        for src in (perf, mperf):
+            if any(isinstance(src.get(k), list) and src.get(k) for k in ('support_cases', 'boundary_cases')):
+                out = []
+                for lst, role in (('support_cases', 'support'), ('boundary_cases', 'boundary')):
+                    for c in src.get(lst) or []:
+                        if not isinstance(c, dict):
+                            continue
+                        fl, bound, fsrc, why = _ko_case_floor(tdir, c.get('name'), c, lst)
+                        out.append(dict(name=c.get('name'), role=role, base_ms=_num(c.get('latency_ms')),
+                                        floor_ms=fl, floor_bound=bound, floor_src=fsrc, floor_reason=why))
+                return out, None
+    return [], 'the benchmark output lists no support_cases or boundary_cases'
+
+
+def _ko_run_view(run, nodes, contract_meta, args=None):
+    """Per-run pass shared by the workflow and every kernels run: attempts (K1/K4), best node and path,
+    kernel roofline, kernel view."""
+    names = _ko_support_names(contract_meta)
+    tries = [n for n in nodes if n['node_id'] > 0]
+    tdir = Path(run) / 'trace'
+    card = _ko_contract_card(run, contract_meta)
+    by_id = {n['node_id']: n for n in nodes}
+    outs = _ko_impl_outputs(run)
+    atts = [_ko_attempt(n, names, by_id, outs, card) for n in tries]
+    case_base, case_base_reason = _ko_case_base(tdir)
+    floors = {c['name']: c for c in case_base}
+    for a in atts:
+        for c in (a['support'] or {}).get('cases') or []:
+            f = floors.get(c['name'])
+            c['floor_ms'] = f['floor_ms'] if f else None
+            c['floor_src'] = f['floor_src'] if f else None
+            c['floor_reason'] = f['floor_reason'] if f else 'case not in the benchmark support or boundary cases'
+            c['floor_above'] = (c['floor_ms'] > c['latency_ms']
+                                if c['floor_ms'] is not None and c['latency_ms'] is not None else None)
+    accepted = [(sp, n['node_id']) for n in tries if _sec(n, 'verify').get('accepted') is True
+                for sp in [_ko_speedup(n)] if sp is not None]
+    best_node = max(accepted, key=lambda x: x[0])[1] if accepted else None
+    path = _ko_tree(atts, best_node)
+    lite = _ko_budget_lite(contract_meta, args)
+    cum = 0.0
+    for a, n in zip(atts, tries):
+        cum += _ko_budget_cost(n, lite)
+        a['budget_used'] = round(cum, 2)
+    douts = _ko_design_outputs(run)
+    for a in atts:
+        a['budget_written'], a['budget_written_src'], a['budget_written_reason'] = _ko_budget_written(douts, a['node'])
+    bw = _ko_budget_written(douts, 0)
+    base_step = dict(budget_written=bw[0], budget_written_src=bw[1], budget_written_reason=bw[2])
+    used, mx = _ko_budget(nodes, contract_meta, args)
+    bsrc = 'budget.attempts' if _sec(contract_meta, 'budget').get('attempts') else ('lite_mode' if lite else 'driver default')
+    base = next((n for n in nodes if n['node_id'] == 0), None)
+    base_ms = _num(_sec(_sec(base, 'verify'), 'perf').get('optimized_ms')) if base else None
+    bf = sorted(tdir.glob('*_benchmark_agent_output.json'), key=_ko_step_key)
+    bd = _read(bf[-1]) if bf else None
+    bench = _sec(bd, 'perf') or _sec(_sec(bd, 'meta'), 'perf')
+    return dict(attempts=atts, best_node=best_node, best_path=path, base_step=base_step,
+                budget_used=round(used, 2), budget_max=mx, budget_max_source=bsrc,
+                kernel_roofline=_ko_roofline(run, nodes, best_node, base_ms),
+                case_base=case_base, case_base_reason=case_base_reason,
+                kernel_view=_ko_kernel_view(run, nodes, best_node, contract_meta),
+                agents=_ko_agents(run, None if (Path(run) / 'report.html').is_file() else _ko_trace_active(run)),
+                best_curve=_ko_best_curve(atts), trust=_ko_trust(run, nodes, best_node, bench),
+                contract_card=card, output_card=_ko_output_card(tdir))
 
 
 def _ko_workflow(loc, rounds, root):
@@ -1357,7 +1979,13 @@ def _ko_workflow(loc, rounds, root):
                current=None, tries=0, budget_used=0, budget_max=10, kept=0, dropped=0, baseline_ms=None,
                integration=None, report=False, sources=[], agent=None, best_speedup=None, best_node=None,
                target_speedup=None, mode=None, target_met=None, finished=False, finished_at=None, loop_back=None,
-               attempts=[], mirror_at=None, mirror_error=None)
+               attempts=[], mirror_at=None, mirror_error=None, best_path=[],
+               kernel_roofline=dict(present=False, reason='no run located'),
+               case_base=[], case_base_reason='no run located',
+               kernel_view=dict(present=False, reason='no run located'),
+               agents=[], best_curve=[], trust=None, contract_card=dict(present=False, reason='no run located'),
+               output_card=dict(present=False, reason='no run located'),
+               base_step=dict(budget_written=None, budget_written_src=None, budget_written_reason='no run located'))
     last = rounds[-1] if rounds else None
     if isinstance(last, dict) and last.get('optimize') in ('declined', 'waived', 'none'):
         out['stages'] = {k: 'skipped' for k in _WF_STAGES}
@@ -1389,7 +2017,13 @@ def _ko_workflow(loc, rounds, root):
     out.update(best_speedup=best[0] if best else None, best_node=best[1] if best else None,
                target_speedup=tgt if tgt is not None else _KO_DEFAULT_TARGET,
                mode=mode if isinstance(mode, str) and mode else None,
-               attempts=[_ko_attempt(n, _ko_support_names(meta)) for n in tries])
+               )
+    view = _ko_run_view(run, nodes, meta, args)
+    out.update(attempts=view['attempts'], best_path=view['best_path'], kernel_roofline=view['kernel_roofline'],
+               case_base=view['case_base'], case_base_reason=view['case_base_reason'],
+               kernel_view=view['kernel_view'], agents=view['agents'], best_curve=view['best_curve'],
+               trust=view['trust'], contract_card=view['contract_card'], output_card=view['output_card'],
+               budget_max_source=view['budget_max_source'], base_step=view['base_step'])
     if best:
         out['target_met'] = best[0] >= out['target_speedup']
     lb = _sec(trace.get('verify_agent'), 'loop_back').get('reason')
@@ -1507,7 +2141,44 @@ def _ko_support(v, names):
     return dict(ok=ok if isinstance(ok, bool) else None, cases=cases, missing=[x for x in names if x not in seen])
 
 
-def _ko_attempt(n, support_names=()):
+def _ko_fact_value(x):
+    if isinstance(x, list) and x and all(isinstance(i, dict) for i in x):
+        return ', '.join(str(i.get('name')) for i in x if i.get('name') is not None)
+    if isinstance(x, dict):
+        return json.dumps(x, separators=(',', ':'))
+    return x
+
+
+def _ko_facts(n, d, v, perf):
+    """Design facts of one node copied from its file as {label, value, source}; the labels it lacks with the reason."""
+    nref = 'node #%s' % n.get('node_id')
+    bc = v.get('best_config') if isinstance(v.get('best_config'), dict) else None
+    cfg = ' '.join('%s=%s' % (k, x) for k, x in bc.items() if k != 'config_id') if bc is not None else None
+    tun = d.get('tunable_params')
+    tun = (', '.join(str(i.get('name')) for i in tun if isinstance(i, dict) and i.get('name') is not None)
+           if isinstance(tun, list) and tun else None)
+    both = perf.get('warmup') is not None and perf.get('iters') is not None
+    rows = (('GRF', 'verify.perf.grf_mode', perf.get('grf_mode'), True),
+            ('tunables', 'design.tunable_params[].name', tun, False),
+            ('grid', 'design.grid_geometry_change', d.get('grid_geometry_change'), False),
+            ('phase', 'design.search_phase', d.get('search_phase'), False),
+            ('clock MHz', 'verify.perf.act_freq_mhz', perf.get('act_freq_mhz'), True),
+            ('power', 'verify.perf.power_state', perf.get('power_state'), True),
+            ('GRF spill', 'impl.grf_spill', _sec(n, 'impl').get('grf_spill'), False),
+            ('warmup / iters', 'verify.perf.warmup and verify.perf.iters',
+             '%s / %s' % (perf.get('warmup'), perf.get('iters')) if both else None, True),
+            ('config', 'verify.best_config', cfg if cfg else None, True))
+    facts, absent = [], []
+    for label, src, val, is_verify in rows:
+        if val is None or val == '' or val == []:
+            absent.append(dict(label=label, reason='node #%s has no verify section' % n.get('node_id') if (is_verify and not v)
+                               else 'no %s on %s' % (src, nref)))
+        else:
+            facts.append(dict(label=label, value=_ko_fact_value(val), source=src))
+    return facts, absent
+
+
+def _ko_attempt(n, support_names=(), by_id=None, impl_outputs=(), contract=None):
     d, v = _sec(n, 'design'), _sec(n, 'verify')
     pat = _sec(d, 'pattern')
     change = pat.get('name') if isinstance(pat.get('name'), str) and pat.get('name') else None
@@ -1530,11 +2201,133 @@ def _ko_attempt(n, support_names=()):
         why.append('no verify section (attempt not tested)')
     elif _ko_speedup(n) is None:
         why.append('no speedup in the verify section')
-    return dict(node=n['node_id'], change=change, direction=d.get('direction_class'), phase=d.get('search_phase'),
-                kept=kept if isinstance(kept, bool) else None, speedup=_ko_speedup(n), skills=skills,
+    kept = kept if isinstance(kept, bool) else None
+    perf, cor = _sec(v, 'perf'), _sec(v, 'correctness')
+
+    def isint(x):
+        return isinstance(x, int) and not isinstance(x, bool)
+    if isint(d.get('base_node_id')) and d['base_node_id'] >= 0:
+        base, base_source, base_reason = d['base_node_id'], 'design', None
+    elif isint(n.get('parent_id')) and n['parent_id'] >= 0:
+        base, base_source, base_reason = n['parent_id'], 'parent_id', None
+    else:
+        base, base_source = None, None
+        base_reason = 'no base_node_id in the design section and no parent_id in the node'
+    rpct = _num(perf.get('roofline_pct'))
+    rreason = None
+    if rpct is None:
+        rreason = ('not tested (no verify section)' if not v
+                   else 'no roofline_pct in the verify section (run older than the per-node roofline)')
+    ps = d.get('profiling_summary')
+    if isinstance(ps, dict) and isinstance(ps.get('bottleneck_summary'), str) and ps['bottleneck_summary'].strip():
+        guided_by, unmeasured, guided_reason = (ps['bottleneck_summary'].strip(),
+                                                ps.get('designed_without_measurement') is True, None)
+    else:
+        guided_by, unmeasured = None, None
+        guided_reason = 'no design section' if not d else 'no profiling_summary in the design section'
+    la = d.get('ledger_action')
+    graft = la.get('ledger_node_id') if (isinstance(la, dict) and la.get('action') == 'graft_comeback'
+                                         and isint(la.get('ledger_node_id'))) else None
+    rc = rd = rr = None
+    if cor.get('checked') is not False and isinstance(cor.get('passed'), bool):
+        correct, correct_reason = cor['passed'], None
+    else:
+        correct = None
+        correct_reason = ('correctness not checked' if cor.get('checked') is False
+                          else 'no verify.correctness.passed in the node')
+    ncheck = _sec(v, 'noise_check')
+    sob = _num(_sec(v, 'perf').get('speedup_over_base'))
+    rnote, rbasis = perf.get('note'), perf.get('roofline_basis')
+    rnote = rnote if isinstance(rnote, str) and rnote.strip() else None
+    rbasis = rbasis if isinstance(rbasis, str) and rbasis.strip() else None
+    if kept is False:
+        sup = v.get('support_check')
+        bf = v.get('boundary_failures')
+        if cor.get('checked') is False:
+            rc, rd = 'correctness', 'no runnable build (correctness not checked)'
+        elif cor.get('passed') is False:
+            rc, rd = 'correctness', 'correctness failed'
+            if cor.get('metric') is not None and cor.get('measured') is not None:
+                rd += ' (%s %s)' % (cor['metric'], cor['measured'])
+        elif isinstance(sup, dict) and sup.get('ok') is False:
+            rc, rd = 'support', 'support cases failed'
+        elif isinstance(bf, list) and bf:
+            rc, rd = 'support', 'boundary cases failed: ' + ', '.join(str(x) for x in bf)
+        elif v.get('noise_bound') is True:
+            rc, rd = 'noise_bound', 'gain within measurement noise'
+            nc = _sec(v, 'noise_check')
+            g, nz = _num(nc.get('gain_pct')), _num(nc.get('noise_pct'))
+            if g is not None and nz is not None:
+                rd += ' (gain %.3g %% <= 2 x noise %.3g %%)' % (g, nz)
+        elif sob is not None and sob < 1.0:
+            rc, rd = 'slower', '%.2fx vs base' % sob
+        else:
+            rr = ('dropped; verify names no class (no correctness or support failure, no noise_bound, '
+                  'no speedup_over_base below 1)')
+    ntype = d.get('node_type') if isinstance(d.get('node_type'), str) and d.get('node_type') else n.get('node_type')
+    ntype = ntype if isinstance(ntype, str) and ntype else None
+    sweep, sweep_reason = None, None
+    sr = v.get('sweep_results')
+    if ntype != 'sweep':
+        sweep_reason = 'not a sweep node'
+    elif not (isinstance(sr, list) and sr):
+        sweep_reason = 'sweep node has no verify.sweep_results'
+    else:
+        bc = v.get('best_config') if isinstance(v.get('best_config'), dict) else {}
+        cells = []
+        bid = bc.get('config_id')
+        bcfg = {k: x for k, x in bc.items() if k != 'config_id'}
+        for c in sr:
+            if not isinstance(c, dict):
+                continue
+            cfg = c.get('config')
+            if bid is not None and c.get('config_id') is not None:
+                hit = c.get('config_id') == bid
+            else:
+                hit = (bool(bcfg) and isinstance(cfg, dict) and 'config_id' not in cfg and cfg == bcfg
+                       and (c.get('grf') == bcfg.get('grf') if 'grf' in bcfg else True))
+            cells.append(dict(config=cfg, grf=c.get('grf'), build_ok=c.get('build_ok'),
+                              correctness_passed=c.get('correctness_passed'),
+                              optimized_ms=_num(c.get('optimized_ms')), best=hit,
+                              spill_bytes=_num(c.get('spill_bytes'))))
+        sweep = dict(cells=cells, best_config=v.get('best_config') if isinstance(v.get('best_config'), dict) else None)
+    hw = _ko_hw(n, n['node_id'])
+    stalls = {k: x for k, x in (hw['stalls'] or {}).items() if x is not None}
+    hw['hot_stall'] = max(stalls, key=lambda k: stalls[k]) if stalls else None
+    bnode = (by_id or {}).get(base) if base is not None else None
+    delta = {}
+    if bnode is not None:
+        bhw = _ko_hw(bnode, base)
+        for grp in ('stalls', 'xve'):
+            for k, x in (hw[grp] or {}).items():
+                y = (bhw[grp] or {}).get(k)
+                if x is not None and y is not None:
+                    delta[k] = round(x - y, 6)
+    hw['delta_to_base'] = delta
+    fcheck = _sec(v, 'fusion_check')
+    kpc, kmax, kcomp = _num(fcheck.get('kernels_per_call')), _num(fcheck.get('max_kernels_per_call')), fcheck.get('compliant')
+    bperf = _sec(_sec(bnode, 'verify'), 'perf') if bnode is not None else {}
+    tries = _ko_impl_tries(n, impl_outputs, contract)
+    facts, facts_absent = _ko_facts(n, d, v, perf)
+    bcf = v.get('best_config')
+    config = {k: x for k, x in bcf.items() if k != 'config_id'} if isinstance(bcf, dict) else None
+    return dict(node=n['node_id'], facts=facts, facts_absent=facts_absent, config=config, change=change, direction=d.get('direction_class'), phase=d.get('search_phase'),
+                kept=kept, speedup=_ko_speedup(n), skills=skills,
                 skills_reason=None if skills else ('no skill: pattern source novel' if pat.get('source') == 'novel'
                                                   else 'no skill recorded'),
-                reason='; '.join(why) or None, support=_ko_support(v, support_names))
+                reason='; '.join(why) or None, support=_ko_support(v, support_names),
+                base=base, base_source=base_source, base_reason=base_reason,
+                roofline_pct=rpct, roofline_reason=rreason,
+                guided_by=guided_by, unmeasured=unmeasured, guided_reason=guided_reason,
+                graft_from=graft, reject_class=rc, reject_detail=rd, reject_reason=rr,
+                over_base=sob, roofline_note=rnote, roofline_basis=rbasis,
+                correct=correct, correct_reason=correct_reason,
+                noise_gain_pct=_num(ncheck.get('gain_pct')), noise_pct=_num(ncheck.get('noise_pct')),
+                node_type=ntype, sweep=sweep, sweep_reason=sweep_reason, hw=hw,
+                kernels_per_call=kpc, max_kernels_per_call=kmax,
+                kpc_compliant=kcomp if isinstance(kcomp, bool) else None,
+                kpc_reason=None if fcheck else 'no verify.fusion_check in the node',
+                optimized_ms=_num(perf.get('optimized_ms')), base_ms=_num(bperf.get('optimized_ms')), **tries)
 
 
 def _ko_kname(contract):
@@ -1616,6 +2409,28 @@ def _ko_kernels(loc, rounds, tables):
                 found[d.name] = (d.stat().st_mtime, d)
             except OSError:
                 continue
+    launch_contracts = {}
+    for lf in loc.get('launches') or []:
+        largs = _sec(_read(lf), 'args')
+        lrid = largs.get('run_id') if isinstance(largs.get('run_id'), str) else None
+        if isinstance(largs.get('run_dir'), str) and largs['run_dir']:
+            lsrc = [_ko_path(largs['run_dir'], loc['tmp'].parents[1])]
+        elif isinstance(largs.get('workflow_dir'), str) and largs['workflow_dir'] and lrid:
+            lsrc = [_ko_path(largs['workflow_dir'], loc['tmp'].parents[1]) / '.runs' / lrid]
+        else:
+            lsrc = []
+        lsrc.append(_ko_local_copy(lf, lrid))
+        for d in lsrc:
+            if d is None:
+                continue
+            d = _ko_eff(d) if d.is_dir() else d
+            if d.is_dir() and _ko_nodes(d):
+                try:
+                    found[d.name] = (d.stat().st_mtime, d)
+                except OSError:
+                    continue
+                if lrid and _ko_kname(largs.get('input_contract')):
+                    launch_contracts[d.name] = largs['input_contract']
     cands = list(found.values())
     if not cands:
         return dict(present=False, reason='no run has memory nodes yet', runs=[])
@@ -1640,6 +2455,9 @@ def _ko_kernels(loc, rounds, tables):
             kernel = _ko_kname(contract)
         if kernel is None:
             contract = _read(d / 'input_contract.json')
+            kernel = _ko_kname(contract)
+        if kernel is None and d.name in launch_contracts:
+            contract = launch_contracts[d.name]
             kernel = _ko_kname(contract)
         if kernel is None and isinstance(loc.get('launch'), Path):
             if others is None:
@@ -1666,8 +2484,8 @@ def _ko_kernels(loc, rounds, tables):
         else:
             share_reason = f'kernel name not in any table row ({kernel})'
         cmeta = _sec(contract, 'meta')
-        names = _ko_support_names(cmeta)
-        atts = [_ko_attempt(n, names) for n in nodes if n['node_id'] > 0]
+        rv = _ko_run_view(d, nodes, cmeta)
+        atts = rv['attempts']
         strat = _sec(cmeta, 'optimization_strategy')
         tgt = _num(strat.get('target_speedup'))
         kept_sp = [a['speedup'] for a in atts if a['kept'] is True and a['speedup'] is not None]
@@ -1681,7 +2499,13 @@ def _ko_kernels(loc, rounds, tables):
                          share_pct=share,
                          share_reason=share_reason,
                          base_ms=base_ms, best_ms=best, speedup=sp, speed_reason=sreason,
-                         attempts=atts))
+                         attempts=atts, best_node=rv['best_node'], best_path=rv['best_path'],
+                         kernel_roofline=rv['kernel_roofline'], kernel_view=rv['kernel_view'],
+                         case_base=rv['case_base'], case_base_reason=rv['case_base_reason'],
+                         agents=rv['agents'], best_curve=rv['best_curve'], trust=rv['trust'],
+                         contract_card=rv['contract_card'], output_card=rv['output_card'],
+                         budget_used=rv['budget_used'], budget_max=rv['budget_max'],
+                         budget_max_source=rv['budget_max_source'], base_step=rv['base_step']))
     return dict(present=True, reason=None, runs=runs)
 
 
@@ -1702,9 +2526,10 @@ def _ko_runs(task_dir, rounds, hotspot_tables):
                 combination=_ko_combination(loc['args'].get('input_contract')), remote_host=host,
                 launched_at=datetime.fromtimestamp(loc['launched_at'], timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
     rr = loc['runs_root']
-    kernels = (_ko_kernels(loc, rounds, hotspot_tables)
-               if (rr is not None and Path(rr).is_dir()) or (loc.get('mirror_root') is not None and Path(loc['mirror_root']).is_dir())
-               else dict(present=False, reason=loc['absent'] or 'no run directory', runs=[]))
+    kernels = _ko_kernels(loc, rounds, hotspot_tables)
+    if not kernels['present'] and not ((rr is not None and Path(rr).is_dir())
+                                       or (loc.get('mirror_root') is not None and Path(loc['mirror_root']).is_dir())):
+        kernels = dict(present=False, reason=loc['absent'] or 'no run directory', runs=[])
     if declined:
         return _ko_workflow(None, rounds, root), kernels
     if isinstance(last, dict) and last.get('optimize') == 'run' and last.get('state') == 'pending':
@@ -2870,7 +3695,9 @@ def _inprogress(td, root, rounds_raw, rows, metrics, loop, steps, workflow, reus
                     atts = w.get('attempts') or []
                     tuning.update({k: w.get(k) for k in (
                         'agent', 'best_speedup', 'target_speedup', 'target_met', 'mode', 'budget_used', 'budget_max',
-                        'baseline_ms', 'finished', 'finished_at', 'integration', 'report', 'loop_back')})
+                        'baseline_ms', 'finished', 'finished_at', 'integration', 'report', 'loop_back',
+                        'best_node', 'best_path', 'kernel_roofline', 'kernel_view', 'agents', 'best_curve', 'trust',
+                        'contract_card', 'output_card', 'base_step', 'case_base', 'case_base_reason')})
                     tuning.update(attempts=atts)
             elif not ((cur_ := (reuse or {}).get('current') or {}).get('round_n') == row['n']
                       and cur_.get('ko') is False):

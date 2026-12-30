@@ -1279,6 +1279,18 @@ sycl::event launch1fm(sycl::queue& q, const float* x, const RT* router, const vo
 // kv[v & 15] (low int16) | kv[v >> 4] (high int16), replicated per lane so a 16-lane gather is bank-conflict free.
 constexpr uint32_t KV_TBO = 16 * MP * 64;                 // after the launch-2 reduce area
 constexpr uint32_t KV_TBYTES = 256 * 16 * 4;
+// q4m-dec-H ALU decode of IQ4_XS codes (hybrid with the SLM LUT, KO gemv-mx-quant/mxfp4 "DQ=3 hybrid": part of the
+// bytes of every dword decoded on the ALU pipes, the rest by slm_gather, so the lookup-rate bound is shared):
+// kv[q] = rnde(P4(q)), P4 = the degree-4 least-squares fit of the 16 grid values (max |P4(q) - kv[q]| = 0.476 < 0.5,
+// Horner with explicit fma; exhaustively checked for q = 0..15). Exact integer floats = the LUT values bit for bit.
+ESIMD_INLINE simd<float, 16> h_kv_alu(simd<uint16_t, 16> q) {
+    const simd<float, 16> f = convert<float>(q);
+    simd<float, 16> p = xe::fma(f, simd<float, 16>(0.0013247202150523663f), simd<float, 16>(0.04121682420372963f));
+    p = xe::fma(p, f, simd<float, 16>(-1.5001835823059082f));
+    p = xe::fma(p, f, simd<float, 16>(24.74324607849121f));
+    p = xe::fma(p, f, simd<float, 16>(-127.0436019897461f));
+    return rnde<float>(p);
+}
 ESIMD_INLINE void kv_table_fill(int lid) {
     constexpr int16_t kvt[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
 #pragma unroll
@@ -1289,7 +1301,7 @@ ESIMD_INLINE void kv_table_fill(int lid) {
     }
 }
 
-template <int M>
+template <int M, int HY = 0>
 ESIMD_INLINE void l2_fm(int grp, int lid, const uint8_t* gate, const uint8_t* up, const float* x, const int* idx, float* act,
                         const void* shd_s, const void* shd_v, const float* sha, float* P, int nsh) {
     if (grp < nsh) { shdown_fm<M>(grp, lid, shd_s, shd_v, sha, P); return; }
@@ -1334,15 +1346,22 @@ ESIMD_INLINE void l2_fm(int grp, int lid, const uint8_t* gate, const uint8_t* up
         for (int i = 0; i < 4; ++i) {
             simd<uint32_t, 16> dw = q[ib >> 1].template select<16, 1>(((ib & 1) * 4 + i) * 16);
             simd<uint8_t, 64> by = dw.template bit_cast_view<uint8_t>();
-#pragma unroll
-            for (int bb = 0; bb < 4; ++bb) {
+            // bb is a compile-time index so the decode choice is resolved per instantiation (HY = 0 has no ALU bytes)
+            sfor<0, 4>([&](auto BB) {
+                constexpr int bb = decltype(BB)::value;
                 const int j = 4 * i + bb;                    // byte j: low nibble -> k = j, high -> k = 16 + j
+                if constexpr (bb >= 4 - HY) {                // q4m-dec-H hybrid: ALU decode (same float values)
+                    simd<uint16_t, 16> bw = by.template select<16, 4>(bb);
+                    wf.template select<16, 1>(j * 16) = h_kv_alu(bw & (uint16_t)15);
+                    wf.template select<16, 1>((16 + j) * 16) = h_kv_alu(bw >> 4);
+                } else {
                 simd<uint32_t, 16> off = simd<uint32_t, 16>(by.template select<16, 4>(bb)) * 64u + lane4;
                 simd<uint32_t, 16> pr = slm_gather<uint32_t, 16>(off);
                 simd<int16_t, 32> pv = pr.template bit_cast_view<int16_t>();
                 wf.template select<16, 1>(j * 16) = convert<float>(simd<int16_t, 16>(pv.template select<16, 2>(0)));
                 wf.template select<16, 1>((16 + j) * 16) = convert<float>(simd<int16_t, 16>(pv.template select<16, 2>(1)));
-            }
+                }
+            });
         }
         sfor<0, M>([&](auto R) {
             constexpr int r = decltype(R)::value;
@@ -1359,7 +1378,136 @@ ESIMD_INLINE void l2_fm(int grp, int lid, const uint8_t* gate, const uint8_t* up
     l2_epilogue<M>(lid, n0, cov, cslot, acc, act);
 }
 
-template <int M>
+// q4m-dec-H XMX launch 2 (variant 1: LAIATH_H_IQ4_DPAS=1 or laiath_h_iq4_l2_variant_dgpu(1)). Same work-group / thread
+// mapping, weight gathers, scales and epilogue as l2_fm; the per-row 32-k dot products of every sub-block run on XMX:
+//   B = the 16 weight rows' codes of the sub-block as their exact bf16 grid values (SLM table entry of code byte j =
+//       (bf16 kv[lo nibble], bf16 kv[hi nibble]) = the VNNI pair (k = j, k = j + 16)), two 8-pair DPAS k-steps;
+//   A = the 8 rows' x of the sub-block in the same k pairing, f32 split into three bf16 parts hi + mid + lo (each
+//       product exact; ~24 bits of x kept); rows the expert does not cover (and rows >= M) are zero A rows.
+//   One DPAS chain from zero per sub-block in the fixed order (hi k0, hi k1, mid k0, mid k1, lo k0, lo k1), then
+//   acc[r] = fma(c[r], dl, acc[r]) (one explicit fma over all 8 rows).
+// Row contract (verify contract, tolerance vs m = 1): row r's value is its own DPAS C row + per-element XVE ops, independent
+// of M, of its position and of the other rows (a zero / other row only feeds its own C row); run-to-run deterministic.
+ESIMD_INLINE void kv_table_fill_bf(int lid) {
+    constexpr int16_t kvt[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
+#pragma unroll
+    for (int i = 0; i < 16; ++i) {
+        const int v = lid * 16 + i;
+        const uint32_t lo = sycl::bit_cast<uint32_t>((float)kvt[v & 15]) >> 16;   // exact: |kv| <= 127
+        const uint32_t hi = sycl::bit_cast<uint32_t>((float)kvt[v >> 4]) >> 16;
+        slm_block_store<uint32_t, 16>(KV_TBO + (uint32_t)v * 64u, simd<uint32_t, 16>(lo | (hi << 16)));
+    }
+}
+template <int N>
+ESIMD_INLINE simd<uint16_t, N> h_cvbf(simd<float, N> v) {
+    simd<sycl::ext::oneapi::bfloat16, N> b = convert<sycl::ext::oneapi::bfloat16>(v);
+    return b.template bit_cast_view<uint16_t>();
+}
+template <int N>
+ESIMD_INLINE simd<float, N> h_bf2f(simd<uint16_t, N> b) {
+    simd<uint32_t, N> u = convert<uint32_t>(b);
+    u = u << 16;
+    return u.template bit_cast_view<float>();
+}
+
+template <int M, int HY = 0>
+ESIMD_INLINE void l2_fm_dp(int grp, int lid, const uint8_t* gate, const uint8_t* up, const float* x, const int* idx, float* act,
+                           const void* shd_s, const void* shd_v, const float* sha, float* P, int nsh) {
+    namespace xmx = sycl::ext::intel::esimd::xmx;
+    using bf16 = sycl::ext::oneapi::bfloat16;
+    if (grp < nsh) { shdown_fm<M>(grp, lid, shd_s, shd_v, sha, P); return; }
+    grp -= nsh;
+    const int p = grp / NT2, nt = grp % NT2;
+    int e;
+    uint32_t cslot[M];
+    if (!pair_owner<M>(idx, p, e, cslot)) return;          // uniform per work-group
+    uint32_t cov = 0;
+#pragma unroll
+    for (int r = 0; r < M; ++r) cov |= (cslot[r] != 0u ? 1u : 0u) << r;
+    const int mat = lid & 1, b = lid >> 1;
+    const uint8_t* wbase = mat ? up : gate;
+    const int n0 = nt * T2;
+    const simd<uint32_t, 16> lane(0, 1);
+    const simd<uint32_t, 16> boff = (((uint32_t)e * FFN + (uint32_t)n0 + lane) * 8u + (uint32_t)b) * 136u;
+    simd<uint32_t, 32> hd = gv<2>(wbase, boff);
+    simd<uint32_t, 128> q[4];
+#pragma unroll
+    for (int c = 0; c < 4; ++c) q[c] = g8(wbase, boff + (uint32_t)(8 + c * 32));
+    const simd<uint32_t, 16> h0 = hd.template select<16, 1>(0), h1 = hd.template select<16, 1>(16);
+    simd<uint16_t, 16> dh = h0 & 0xffffu;
+    simd<float, 16> d = convert<float>(dh.template bit_cast_view<sycl::half>().read());
+    const simd<uint32_t, 16> sh = h0 >> 16;
+    kv_table_fill_bf(lid);
+    barrier();
+    const simd<uint32_t, 16> lane4 = lane * 4u + KV_TBO;
+    simd<float, 128> acc = 0.0f;                             // [8 rows][16 lanes]
+    sfor<0, 8>([&](auto IB) {
+        constexpr int ib = decltype(IB)::value;
+        const simd<uint32_t, 16> ls = ((h1 >> (8 * (ib >> 1) + 4 * (ib & 1))) & 15u) | (((sh >> (2 * ib)) & 3u) << 4);
+        const simd<float, 16> dl = d * convert<float>(simd<int32_t, 16>(ls) - 32);
+        simd<uint16_t, 256> ap[3];                           // part p: [k-step h][row][16] bf16 bits
+#pragma unroll
+        for (int pp = 0; pp < 3; ++pp) ap[pp] = 0;
+        sfor<0, M>([&](auto R) {
+            constexpr int r = decltype(R)::value;
+            if ((cov >> r) & 1u) {
+                simd<float, 32> xv = block_load<float, 32>(x + (size_t)r * HIDDEN + b * 256 + ib * 32, properties{alignment<16>});
+                simd<float, 32> xpm;                         // pair t = (k = t, k = t + 16)
+                xpm.template select<16, 2>(0) = xv.template select<16, 1>(0);
+                xpm.template select<16, 2>(1) = xv.template select<16, 1>(16);
+                simd<uint16_t, 32> hi = h_cvbf<32>(xpm);
+                simd<float, 32> r1 = xpm - h_bf2f<32>(hi);
+                simd<uint16_t, 32> mid = h_cvbf<32>(r1);
+                simd<float, 32> r2 = r1 - h_bf2f<32>(mid);
+                simd<uint16_t, 32> lo = h_cvbf<32>(r2);
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    ap[0].template select<16, 1>(h * 128 + r * 16) = hi.template select<16, 1>(h * 16);
+                    ap[1].template select<16, 1>(h * 128 + r * 16) = mid.template select<16, 1>(h * 16);
+                    ap[2].template select<16, 1>(h * 128 + r * 16) = lo.template select<16, 1>(h * 16);
+                }
+            }
+        });
+        simd<uint32_t, 256> bt;                              // [k-step h][pair t][lane]
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            simd<uint32_t, 16> dw = q[ib >> 1].template select<16, 1>(((ib & 1) * 4 + i) * 16);
+            simd<uint8_t, 64> by = dw.template bit_cast_view<uint8_t>();
+            // compile-time bb: the decode choice is resolved per instantiation (HY = 0 has no ALU bytes)
+            sfor<0, 4>([&](auto BB) {
+                constexpr int bb = decltype(BB)::value;
+                const int j = 4 * i + bb;
+                if constexpr (bb >= 4 - HY) {                // hybrid: ALU decode, bf16 bits of the exact integer floats
+                    simd<uint16_t, 16> bw = by.template select<16, 4>(bb);
+                    simd<float, 16> vl = h_kv_alu(bw & (uint16_t)15), vh = h_kv_alu(bw >> 4);
+                    simd<uint32_t, 16> ul = vl.template bit_cast_view<uint32_t>(), uh = vh.template bit_cast_view<uint32_t>();
+                    bt.template select<16, 1>(j * 16) = (ul >> 16) | (uh & 0xffff0000u);
+                } else {
+                simd<uint32_t, 16> off = simd<uint32_t, 16>(by.template select<16, 4>(bb)) * 64u + lane4;
+                bt.template select<16, 1>(j * 16) = slm_gather<uint32_t, 16>(off);
+                }
+            });
+        }
+        simd<float, 128> c;
+#pragma unroll
+        for (int pp = 0; pp < 3; ++pp) {
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                simd<uint32_t, 128> bh = bt.template select<128, 1>(h * 128);
+                simd<bf16, 256> bv = bh.template bit_cast_view<bf16>();
+                simd<uint16_t, 128> ah = ap[pp].template select<128, 1>(h * 128);
+                simd<bf16, 128> av = ah.template bit_cast_view<bf16>();
+                if (pp == 0 && h == 0) c = xmx::dpas<8, 8, float, bf16, bf16>(bv, av);
+                else c = xmx::dpas<8, 8, float, float, bf16, bf16>(c, bv, av);
+            }
+        }
+        acc = xe::fma(c, dl.template replicate<8>(), acc);
+    });
+    simd<float, M * 16> accm = acc.template select<M * 16, 1>(0);
+    l2_epilogue<M>(lid, n0, cov, cslot, accm, act);
+}
+
+template <int M, int HY = 0>
 sycl::event launch2_fm(sycl::queue& q, const uint8_t* gate, const uint8_t* up, const float* x, const int* idx, float* act,
                        const void* sds, const void* sdv, const float* sha, uint8_t* ws, bool with_shdown = true) {
     float* P = (float*)(ws + WS_P);
@@ -1367,9 +1515,41 @@ sycl::event launch2_fm(sycl::queue& q, const uint8_t* gate, const uint8_t* up, c
     return q.submit([&](sycl::handler& h) {
         h.parallel_for(sycl::nd_range<1>((size_t)(nsh + M * TOPK * NT2) * 16, 16), [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
             slm_init<KV_TBO + KV_TBYTES>();
-            l2_fm<M>((int)it.get_group(0), (int)it.get_local_id(0), gate, up, x, idx, act, sds, sdv, sha, P, nsh);
+            l2_fm<M, HY>((int)it.get_group(0), (int)it.get_local_id(0), gate, up, x, idx, act, sds, sdv, sha, P, nsh);
         });
     });
+}
+// q4m-dec-H: launch 2 variant (0 = l2_fm, 1 = l2_fm_dp XMX); LAIATH_H_IQ4_DPAS=1 sets 1, the bench setter overrides.
+inline int& h_l2_var() {
+    static int v = [] { const char* e = laiath_diag_getenv("LAIATH_H_IQ4_DPAS"); return e ? (std::atoi(e) & 7) : 0; }();
+    return v;
+}
+template <int M, int HY = 0>
+sycl::event launch2_fm_dp(sycl::queue& q, const uint8_t* gate, const uint8_t* up, const float* x, const int* idx, float* act,
+                          const void* sds, const void* sdv, const float* sha, uint8_t* ws, bool with_shdown = true) {
+    float* P = (float*)(ws + WS_P);
+    const int nsh = with_shdown ? NT3 : 0;
+    return q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>((size_t)(nsh + M * TOPK * NT2) * 16, 16), [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+            slm_init<KV_TBO + KV_TBYTES>();
+            l2_fm_dp<M, HY>((int)it.get_group(0), (int)it.get_local_id(0), gate, up, x, idx, act, sds, sdv, sha, P, nsh);
+        });
+    });
+}
+
+// q4m-dec-H launch-2 variant dispatch: 0 XVE (shipped), 1 XMX, 2 XVE + hybrid decode (2 of 4 bytes ALU), 3 XMX + hybrid 2,
+// 4 XVE + hybrid 1, 5 XMX + hybrid 1. 0 / 2 / 4 give the same bits; 1 / 3 / 5 give the same bits.
+template <int M>
+inline void h_launch2(sycl::queue& q, const uint8_t* gate, const uint8_t* up, const float* x, const int* idx, float* act,
+                      const void* sds, const void* sdv, const float* sha, uint8_t* ws, bool with_shdown) {
+    switch (h_l2_var()) {
+        case 1: launch2_fm_dp<M, 0>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+        case 2: launch2_fm<M, 2>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+        case 3: launch2_fm_dp<M, 2>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+        case 4: launch2_fm<M, 1>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+        case 5: launch2_fm_dp<M, 1>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+        default: launch2_fm<M, 0>(q, gate, up, x, idx, act, sds, sdv, sha, ws, with_shdown); break;
+    }
 }
 
 // ---------------- launch 3: routed down (Q5_K SOA), union-major (q4k file's l3_fm) ----------------
@@ -1520,7 +1700,7 @@ int laiath_qwen4moe_moe_iq4xs_decode_rows_dgpu(
 #define Q4M_IQ4_FM_CASE(MM) case MM: \
             if (g_launch_mask & 1) fm::launch1fm<MM, float, false, 1>(q, x, router_w, sh_gate_sc, sh_gate_va, sh_up_sc, sh_up_va, \
                 shexp_gate_inp, logits, idx, wgt, sha, ssc, nullptr, ctr, ws); \
-            if (g_launch_mask & 2) fm::launch2_fm<MM>(q, gate_exps, up_exps, x, idx, act, sh_down_sc, sh_down_va, sha, ws, \
+            if (g_launch_mask & 2) fm::h_launch2<MM>(q, gate_exps, up_exps, x, idx, act, sh_down_sc, sh_down_va, sha, ws, \
                 !(fm::fm_var() & 2)); \
             if (g_launch_mask & 4) { if (fm::fm_var() & 2) launch3<MM>(q, H(down_d), H(down_dmin), down_scales, down_qh, down_qs, \
                 sh_down_sc, sh_down_va, idx, wgt, act, sha, ssc, out); \
@@ -1663,6 +1843,12 @@ int laiath_qwen4moe_moe_iq4xs_experts_dgpu(
 }
 
 // Test-only setters: launch mask 1..7 sets it (other values only read); fm variant v >= 0 sets it. Both return the old value.
+// q4m-dec-H TEST/bench: launch-2 variant of the union-major path (0 XVE, 1 XMX); returns the previous one.
+extern "C" LAIATH_API int laiath_h_iq4_l2_variant_dgpu(int v) {
+    const int old = q4m_moe_iq4_rows_dgpu::fm::h_l2_var();
+    if (v >= 0 && v <= 5) q4m_moe_iq4_rows_dgpu::fm::h_l2_var() = v;
+    return old;
+}
 extern "C" LAIATH_API int laiath_qwen4moe_moe_iq4_rows_launch_mask_dgpu(int mask) {
     const int old = q4m_moe_iq4_rows_dgpu::g_launch_mask;
     if (mask >= 1 && mask <= 7) q4m_moe_iq4_rows_dgpu::g_launch_mask = mask;

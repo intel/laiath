@@ -11,7 +11,8 @@
 use crate::protocol::openai::schema::{Tool, ToolCall, FunctionCall};
 use crate::tool_parser::{
     new_call_id, parse_tool_calls, strip_tool_call_tags, uses_qwen_envelope, Gemma4ToolCallParser,
-    InvokeToolJsonParser, MiniCpm5XmlToolCallParser, QwenXmlToolCallParser, ToolCallParser,
+    InvokeToolJsonParser, MiniCpm5XmlToolCallParser, QwenXmlToolCallParser, RecipientHeaderParser,
+    ToolCallParser,
 };
 use std::collections::HashMap;
 
@@ -26,6 +27,7 @@ pub fn parser_for_arch(
         "minicpm5" | laiath_model::arches::MINICPM5_DENSE => Box::new(MiniCpm5XmlToolCallParser::with_tool_schemas(tool_schemas)),
         "gemma4" => Box::new(Gemma4ToolCallParser::with_tool_schemas(tool_schemas)),
         "inkling2_loop" => Box::new(InvokeToolJsonParser::with_tool_schemas(tool_schemas)),
+        "muse-glimmer" => Box::new(RecipientHeaderParser::with_tool_schemas(tool_schemas)),
         _ => Box::new(QwenXmlToolCallParser::with_tool_schemas(tool_schemas)),
     }
 }

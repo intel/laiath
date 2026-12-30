@@ -89,6 +89,55 @@ fn expert_union_probe(
     Ok(())
 }
 
+/// q4m-dec-A diag (never a timing run): `LAIATH_Q4M_MOE_XDUMP=<file>` appends the input rows of the first 20000
+/// Q4_K m-row MoE calls as records `[layer u32][m u32][m * hidden f32]` (blocking sync + D2H per call), so the
+/// standalone kernel bench replays the real routing of a serving run.
+fn q4k_rows_xdump(il: usize, x: *const f32, m: usize, hidden: usize) {
+    use std::io::Write;
+    static FILE: std::sync::OnceLock<Option<std::sync::Mutex<(std::fs::File, usize)>>> = std::sync::OnceLock::new();
+    let Some(f) = FILE.get_or_init(|| {
+        let p = laiath_diag::diag_env!("LAIATH_Q4M_MOE_XDUMP").ok()?;
+        std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(|f| std::sync::Mutex::new((f, 0usize)))
+    }) else { return };
+    let mut g = f.lock().unwrap();
+    if g.1 >= 20000 { return; }
+    g.1 += 1;
+    let mut h = vec![0f32; m * hidden];
+    unsafe {
+        laiath_kernels::gpu::laiath_gpu_sync();
+        laiath_kernels::gpu::laiath_gpu_memcpy_d2h(h.as_mut_ptr() as *mut u8, x as *const u8, (m * hidden * 4) as i64);
+    }
+    let mut buf = Vec::with_capacity(8 + h.len() * 4);
+    buf.extend_from_slice(&(il as u32).to_le_bytes());
+    buf.extend_from_slice(&(m as u32).to_le_bytes());
+    for v in &h { buf.extend_from_slice(&v.to_le_bytes()); }
+    let _ = g.0.write_all(&buf);
+}
+
+/// q4m-dec-H diag (never a timing run): `LAIATH_H_IQ4_XDUMP=<file>` appends the input rows of the first 2400 IQ4_XS
+/// m-row MoE calls (layers 0..7) in the `LAIATH_Q4M_MOE_XDUMP` record format, for the IQ4_XS kernel bench.
+fn h_iq4_rows_xdump(il: usize, x: *const f32, m: usize, hidden: usize) {
+    use std::io::Write;
+    static FILE: std::sync::OnceLock<Option<std::sync::Mutex<(std::fs::File, usize)>>> = std::sync::OnceLock::new();
+    let Some(f) = FILE.get_or_init(|| {
+        let p = laiath_diag::diag_env!("LAIATH_H_IQ4_XDUMP").ok()?;
+        std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(|f| std::sync::Mutex::new((f, 0usize)))
+    }) else { return };
+    let mut g = f.lock().unwrap();
+    if g.1 >= 2400 { return; }
+    g.1 += 1;
+    let mut h = vec![0f32; m * hidden];
+    unsafe {
+        laiath_kernels::gpu::laiath_gpu_sync();
+        laiath_kernels::gpu::laiath_gpu_memcpy_d2h(h.as_mut_ptr() as *mut u8, x as *const u8, (m * hidden * 4) as i64);
+    }
+    let mut buf = Vec::with_capacity(8 + h.len() * 4);
+    buf.extend_from_slice(&(il as u32).to_le_bytes());
+    buf.extend_from_slice(&(m as u32).to_le_bytes());
+    for v in &h { buf.extend_from_slice(&v.to_le_bytes()); }
+    let _ = g.0.write_all(&buf);
+}
+
 /// Device scratch of the IQ4_XS decode route (and the shared expert), for up to `MOE_M_MAX` rows.
 pub struct Qwen4MoeMoeScratch {
     pub(super) logits: DeviceBuffer<f32>,
@@ -351,7 +400,7 @@ pub(crate) fn moe_decode_layer(
     }
     // C-GATE: an offloaded trunk layer fetches its experts through the host pool (never block 40: il >= n_layers).
     if weights.qwen4_offload.as_ref().is_some_and(|o| o.is_offloaded(il, &weights.layers)) {
-        return super::qwen4moe_moe_offload::moe_offload(moe, weights, il, x, out, m, s, "decode");
+        return super::qwen4moe_moe_offload::moe_offload_rows(moe, weights, il, x, out, m, s, "decode");
     }
     if m > 1 && expert_union_on() {
         expert_union_probe(moe, weights, il, x, m, s)?;
@@ -615,9 +664,22 @@ pub(crate) fn moe_prefill_layer(
     if m == 0 {
         bail!("qwen4moe moe layer={il}: prefill with m == 0");
     }
-    // C-GATE: an offloaded trunk layer stages the whole layer from the store into one reusable device image and
-    // runs the resident prefill below on a staged view (never block 40: il >= n_layers).
+    // C-GATE: an offloaded trunk layer (never block 40: il >= n_layers) takes one of two arms. A short chunk
+    // (m <= prefill_ondemand_max_m()) loads only the routed experts through the offload route + experts pair; it
+    // never touches the prefill prefetch pool, so no whole-layer read starts. A longer chunk stages the whole layer
+    // from the store into one reusable device image and runs the resident prefill below on a staged view.
     if weights.qwen4_offload.as_ref().is_some_and(|o| o.is_offloaded(il, &weights.layers)) {
+        H_DEFER_REQ.with(|r| r.set(false));
+        if m <= prefill_ondemand_max_m()? {
+            crate::model::kernels::kernel_tier_once("q4m_prefill_moe", verify_moe_dtype_name(moe.gate_exp_dtype), "ondemand");
+            let hidden = weights.hidden_size;
+            super::qwen4moe_moe_offload::prefill_cpu_boundary(weights, il)?;
+            for (r0, len) in kd1::q4m_rows_ranges(m, Some(kd1::MOE_OFFLOAD_M_MAX)) {
+                let (xt, ot) = unsafe { (x.add(r0 * hidden), out.add(r0 * hidden)) };
+                super::qwen4moe_moe_offload::moe_offload(moe, weights, il, xt, ot, len, s, "prefill")?;
+            }
+            return Ok(());
+        }
         return super::qwen4moe_moe_stage::moe_prefill_staged(moe, weights, il, x, out, m, s, buf, gpu);
     }
     moe_prefill_resident(moe, weights, il, x, x_bf16, out, m, s, buf, gpu)
@@ -633,32 +695,39 @@ pub(super) fn moe_prefill_resident(
     m: usize,
     s: &mut Qwen4MoeMoeScratch, buf: &mut ScratchBuffers, gpu: &GpuDevice,
 ) -> Result<()> {
+    // q4m-dec-H4 LAIATH_H_MOE_DEFER: the caller asked to defer the routed combine (see h_moe_defer_request); only when
+    // the shared expert takes the glue path (its down GEMM can write S alone) and one routed call covers all m rows.
+    let want = H_DEFER_REQ.with(|r| r.replace(false)) && crate::model::utils::prefill_onednn_rows(m) && m <= ROUTED_ROWS_MAX && shexp_glue_enabled()
+        && moe.down_shexp_dtype == 8 && matches!(&moe.down_shexp_kq_soa, Some(crate::model::weights::KQuantSoa::Q8_0 { .. }));
     match moe.gate_exp_dtype {
         DTYPE_Q4_K => {
             note_route(il, "kquant", "prefill");
             // Routed experts (bf16 router, top-k, grouped Q4_K gate/up + Q5_K down, weighted sum) over all `m` rows
             // into `out` ...
-            routed_rows(weights, x, out, m, |xs, os, mi| moe_q4k_prefill_routed(moe, weights, il, xs, os, mi, s, gpu))?;
-            // ... then the gated shared expert once over all `m` rows (the m > 64 Q8_0 GEMM arm), added into `out`.
+            let d = h_defer_routed(want, m, || routed_rows(weights, x, out, m, |xs, os, mi| moe_q4k_prefill_routed(moe, weights, il, xs, os, mi, s, gpu)))?;
+            // ... then the gated shared expert once over all `m` rows (the prefill Q8_0 GEMM arm), added into `out`.
             let p = s.pf_sh_ptrs(m, gpu)?;
-            moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu)
+            h_defer_done(d, moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu, d.as_ref())?);
+            Ok(())
         }
         DTYPE_Q5_K => {
             note_route(il, "kquant", "prefill");
             // Routed experts (bf16 router, top-k, grouped Q5_K gate/up + Q6_K down, weighted sum) over all `m` rows
             // into `out` ...
-            routed_rows(weights, x, out, m, |xs, os, mi| moe_q5k_prefill_routed(moe, weights, il, xs, os, mi, s, gpu))?;
-            // ... then the gated shared expert once over all `m` rows (the m > 64 Q8_0 GEMM arm), added into `out`.
+            let d = h_defer_routed(want, m, || routed_rows(weights, x, out, m, |xs, os, mi| moe_q5k_prefill_routed(moe, weights, il, xs, os, mi, s, gpu)))?;
+            // ... then the gated shared expert once over all `m` rows (the prefill Q8_0 GEMM arm), added into `out`.
             let p = s.pf_sh_ptrs(m, gpu)?;
-            moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu)
+            h_defer_done(d, moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu, d.as_ref())?);
+            Ok(())
         }
         DTYPE_IQ4_XS => {
             note_route(il, "iq4xs", "prefill");
             // Routed experts (router, top-k, grouped gate/up + down, weighted sum) over all `m` rows into `out` ...
-            routed_rows(weights, x, out, m, |xs, os, mi| moe_iq4xs_prefill_routed(moe, weights, il, xs, os, mi, s, gpu))?;
-            // ... then the gated shared expert once over all `m` rows (the m > 64 Q8_0 GEMM arm), added into `out`.
+            let d = h_defer_routed(want, m, || routed_rows(weights, x, out, m, |xs, os, mi| moe_iq4xs_prefill_routed(moe, weights, il, xs, os, mi, s, gpu)))?;
+            // ... then the gated shared expert once over all `m` rows (the prefill Q8_0 GEMM arm), added into `out`.
             let p = s.pf_sh_ptrs(m, gpu)?;
-            moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu)
+            h_defer_done(d, moe_shexp_q8(moe, weights, il, x, x_bf16, out, m, &p, gpu, d.as_ref())?);
+            Ok(())
         }
         d => bail!("qwen4moe moe layer={il} dtype={d} op=route: gate/up dtype has no route"),
     }
@@ -669,6 +738,49 @@ pub(super) fn moe_prefill_resident(
 pub(crate) fn verify_perrow_moe() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LAIATH_Q4M_VERIFY_PERROW_MOE").map_or(true, |v| v != "0"))
+}
+
+/// Default of `LAIATH_Q4M_PREFILL_ONDEMAND_M`.
+const PREFILL_ONDEMAND_M_DEFAULT: usize = 256;
+
+/// Value of `LAIATH_Q4M_PREFILL_ONDEMAND_M`: unset = [`PREFILL_ONDEMAND_M_DEFAULT`], `0` = stage every chunk; an
+/// unparsable value is an error.
+fn parse_prefill_ondemand_m(v: Option<&str>) -> Result<usize> {
+    let Some(v) = v else {
+        return Ok(PREFILL_ONDEMAND_M_DEFAULT);
+    };
+    match v.parse::<usize>() {
+        Ok(n) => Ok(n),
+        Err(e) => bail!("LAIATH_Q4M_PREFILL_ONDEMAND_M={v:?}: not a row count ({e})"),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test override of [`prefill_ondemand_max_m`] (replaces the env read on this thread).
+    static PREFILL_ONDEMAND_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Set (`Some`) or clear (`None`) the test override; returns the previous value.
+#[cfg(test)]
+pub(super) fn set_prefill_ondemand_override(v: Option<usize>) -> Option<usize> {
+    PREFILL_ONDEMAND_OVERRIDE.with(|o| o.replace(v))
+}
+
+/// `LAIATH_Q4M_PREFILL_ONDEMAND_M` (default 256, read once): the largest prefill chunk of an offloaded layer that
+/// loads only the routed experts instead of staging the whole layer; `0` = always stage.
+fn prefill_ondemand_max_m() -> Result<usize> {
+    #[cfg(test)]
+    if let Some(v) = PREFILL_ONDEMAND_OVERRIDE.with(|o| o.get()) {
+        return Ok(v);
+    }
+    static MAX: std::sync::OnceLock<std::result::Result<usize, String>> = std::sync::OnceLock::new();
+    MAX.get_or_init(|| {
+        let v = std::env::var_os("LAIATH_Q4M_PREFILL_ONDEMAND_M").map(|v| v.to_string_lossy().into_owned());
+        parse_prefill_ondemand_m(v.as_deref()).map_err(|e| e.to_string())
+    })
+    .clone()
+    .map_err(anyhow::Error::msg)
 }
 
 /// Lowercase dtype name of a verify MoE gate/up dtype for the `q4m_verify_moe` KERNEL-TIER lines (C-VERIFY).
@@ -698,10 +810,11 @@ pub(crate) fn moe_verify_rows(
     }
     let hidden = weights.hidden_size;
     let dtype = moe.gate_exp_dtype;
-    // C-GATE: an offloaded layer runs the pool-fed route + experts pair for all m rows (m = 1 and 2..=5).
+    // C-GATE: an offloaded layer runs the pool-fed route + experts pair for all m rows, one call per range of at most
+    // MOE_OFFLOAD_M_MAX rows (a DFlash2 verify is up to VERIFY_M_MAX = 8 rows wide).
     if weights.qwen4_offload.as_ref().is_some_and(|o| o.is_offloaded(il, &weights.layers)) {
         crate::model::kernels::kernel_tier_once("q4m_verify_moe", verify_moe_dtype_name(dtype), "offload");
-        return super::qwen4moe_moe_offload::moe_offload(moe, weights, il, x, out, m, s, "verify");
+        return super::qwen4moe_moe_offload::moe_offload_rows(moe, weights, il, x, out, m, s, "verify");
     }
     // WP-S1p12: the solo snapshot verify enters here, not `moe_decode_layer` (which only tests call with m > 1).
     if m > 1 && expert_union_on() {
@@ -782,11 +895,7 @@ pub(crate) fn moe_rows_fused(
     // C-GATE (main #337): an offloaded trunk layer has no resident routed views; it runs the pool-fed route + experts
     // pair per range of at most MOE_OFFLOAD_M_MAX rows (each row bit-equal to the m = 1 kernel, as for decode).
     if weights.qwen4_offload.as_ref().is_some_and(|o| o.is_offloaded(il, &weights.layers)) {
-        for (r0, len) in kd1::q4m_rows_ranges(rows, Some(kd1::MOE_OFFLOAD_M_MAX)) {
-            let (xt, ot) = unsafe { (x.add(r0 * hidden), out.add(r0 * hidden)) };
-            super::qwen4moe_moe_offload::moe_offload(moe, weights, il, xt, ot, len, s, "decode")?;
-        }
-        return Ok(());
+        return super::qwen4moe_moe_offload::moe_offload_rows(moe, weights, il, x, out, rows, s, "decode");
     }
     // The rows kernels take up to MOE_Q4K_DECODE_ROWS_M_MAX (80) rows; a range never exceeds the scratch rows.
     for (r0, len) in kd1::q4m_rows_ranges(rows, Some(kd1::MOE_Q4K_DECODE_ROWS_M_MAX.min(s.rows))) {
@@ -855,6 +964,7 @@ pub(super) fn moe_q4k_decode_rows_fused(
         bail!("qwen4moe moe layer={il} dtype={dtype} op=moe_q4k_decode_rows: shared expert dtypes {} / {} / {} not Q8_0",
               moe.shexp_dtype, moe.up_shexp_dtype, moe.down_shexp_dtype);
     }
+    q4k_rows_xdump(il, x, m, hidden);
     check_rc(il, dtype, "moe_q4k_decode_rows", unsafe {
         kd1::laiath_qwen4moe_moe_q4k_decode_rows(
             x, router.as_ptr(),
@@ -905,6 +1015,7 @@ pub(super) fn moe_iq4xs_decode_rows_fused(
         bail!("qwen4moe moe layer={il} dtype={dtype} op=moe_iq4xs_decode_rows: shared expert dtypes {} / {} / {} not Q8_0",
               moe.shexp_dtype, moe.up_shexp_dtype, moe.down_shexp_dtype);
     }
+    h_iq4_rows_xdump(il, x, m, hidden);
     check_rc(il, dtype, "moe_iq4xs_decode_rows", unsafe {
         kd1::laiath_qwen4moe_moe_iq4xs_decode_rows(
             x, moe.gate_inp.as_ptr() as *const f32, moe.gate_exps.as_ptr(), moe.up_exps.as_ptr(),
@@ -1170,7 +1281,7 @@ fn moe_iq4xs_rows(
 ) -> Result<()> {
     moe_iq4xs_routed(moe, weights, il, x, out, m, s)?;
     let p = s.sh_ptrs();
-    moe_shexp_q8(moe, weights, il, x, None, out, m, &p, gpu)
+    moe_shexp_q8(moe, weights, il, x, None, out, m, &p, gpu, None).map(|_| ())
 }
 
 /// KD1 B.0 steps 1-4 (router, top-k softmax, E1, Q5_K down, weighted sum) over `m <= MOE_M_MAX` rows: writes
@@ -1246,11 +1357,12 @@ fn shexp_glue_enabled() -> bool {
 }
 
 /// KD1 B.0 step 5: shared expert (Q8_0 trio) with the sigmoid gate over `m` rows of `x`, added into `out`.
-/// `p` holds at least `m` rows. `quant_matvec_batched_soa_kq` takes its oneDNN Q8_0 GEMM arm at `m > 64`.
+/// `p` holds at least `m` rows. `quant_matvec_batched_soa_kq` takes its oneDNN Q8_0 GEMM arm when
+/// `prefill_onednn_rows(m)` holds (`m > 64`, or `m >= LAIATH_QWEN4_SMALLM_ONEDNN` in a small-m prefill scope).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 /// `LAIATH_Q4M_PAIR_GEMM=0`: shared-expert gate / up as two single GEMMs (default: one batched pair GEMM,
-/// bit-identical, m > 64, both Q8_0 with the bf16 input).
+/// bit-identical, `prefill_onednn_rows(m)`, both Q8_0 with the bf16 input).
 pub(crate) fn pair_gemm_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LAIATH_Q4M_PAIR_GEMM").ok().as_deref() != Some("0"))
@@ -1258,8 +1370,8 @@ pub(crate) fn pair_gemm_enabled() -> bool {
 
 fn moe_shexp_q8(
     moe: &MoeWeights, weights: &ModelWeights, il: usize, x: *const f32, x_bf16: Option<*const u16>, out: *mut f32,
-    m: usize, p: &ShexpPtrs, gpu: &GpuDevice,
-) -> Result<()> {
+    m: usize, p: &ShexpPtrs, gpu: &GpuDevice, defer: Option<&laiath_kernels::hc_mix::MoeDeferred>,
+) -> Result<bool> {
     let hidden = weights.hidden_size;
     let shared_ffn = weights.intermediate_size;
     let mi = m as i32;
@@ -1280,7 +1392,7 @@ fn moe_shexp_q8(
     let pair_done = match (x_bf16, &moe.gate_shexp_kq_soa, &moe.up_shexp_kq_soa) {
         (Some(xb), Some(crate::model::weights::KQuantSoa::Q8_0 { scales: s0, values: v0 }),
          Some(crate::model::weights::KQuantSoa::Q8_0 { scales: s1, values: v1 }))
-            if m > 64 && pair_gemm_enabled() && moe.shexp_dtype == 8 && moe.up_shexp_dtype == 8 =>
+            if crate::model::utils::prefill_onednn_rows(m) && pair_gemm_enabled() && moe.shexp_dtype == 8 && moe.up_shexp_dtype == 8 =>
         {
             let rc = unsafe {
                 laiath_kernels::onednn::laiath_onednn_prefill_dense_q8_0_pair(
@@ -1302,10 +1414,10 @@ fn moe_shexp_q8(
         sh("shexp up", moe.up_shexp_dtype, moe.up_shexp.as_ptr(), &moe.up_shexp_soa, &moe.up_shexp_kq_soa,
            x, p.up, shared_ffn, hidden)?;
     }
-    // Glue path (m > 64, Q8_0 down): gate = sigmoid(row dot) first, swiglu straight to RNE bf16 in the `act`
+    // Glue path (`prefill_onednn_rows(m)`, Q8_0 down): gate = sigmoid(row dot) first, swiglu straight to RNE bf16 in the `act`
     // buffer (= the down GEMM's own staging, bit-identical), and the down GEMM adds `scalar[t] * down[t, :]` into
     // `out` in its epilogue (oneDNN binary_mul + sum post-ops). rc -5 (WOQ arm / K % 256) -> the old chain.
-    if m > 64 && shexp_glue_enabled() && moe.down_shexp_dtype == 8 {
+    if crate::model::utils::prefill_onednn_rows(m) && shexp_glue_enabled() && moe.down_shexp_dtype == 8 {
         if let Some(crate::model::weights::KQuantSoa::Q8_0 { scales, values }) = &moe.down_shexp_kq_soa {
             let dbg = laiath_diag::diag_env!("LAIATH_Q4M_SHEXP_GLUE_DBG").is_ok_and(|v| v == "1");
             let ds = |tag: &str| if dbg { let t = std::time::Instant::now(); gpu.sync(); eprintln!("[shexp_glue_dbg] il={il} {tag} sync_ms={:.2}", t.elapsed().as_secs_f64() * 1e3); };
@@ -1319,18 +1431,29 @@ fn moe_shexp_q8(
                 kd1::laiath_qwen4moe_swiglu_bf16(p.gate as *const f32, p.up as *const f32, act_bf16, (m * shared_ffn) as i32)
             })?;
             ds("swiglu_bf16");
+            // q4m-dec-H4 deferred routed combine: out gets S alone (no sum post-op); the next hc combine adds C.
             let rc = unsafe {
-                laiath_kernels::onednn::laiath_onednn_prefill_dense_q8_0_rowscale_acc(
-                    scales.as_ptr() as *const u16, values.as_ptr() as *const i8, act_bf16 as *const u16, out,
-                    p.scalar as *const f32, mi, hidden as i32, shared_ffn as i32)
+                if defer.is_some() {
+                    laiath_kernels::onednn::laiath_onednn_prefill_dense_q8_0_rowscale_set(
+                        scales.as_ptr() as *const u16, values.as_ptr() as *const i8, act_bf16 as *const u16, out,
+                        p.scalar as *const f32, mi, hidden as i32, shared_ffn as i32)
+                } else {
+                    laiath_kernels::onednn::laiath_onednn_prefill_dense_q8_0_rowscale_acc(
+                        scales.as_ptr() as *const u16, values.as_ptr() as *const i8, act_bf16 as *const u16, out,
+                        p.scalar as *const f32, mi, hidden as i32, shared_ffn as i32)
+                }
             };
             ds("down_acc");
             if rc != -5 {
-                return check_rc(il, moe.down_shexp_dtype, "shexp down rowscale_acc", rc);
+                return check_rc(il, moe.down_shexp_dtype, "shexp down rowscale_acc", rc).map(|_| defer.is_some());
             }
             static FB: std::sync::Once = std::sync::Once::new();
             FB.call_once(|| eprintln!("[moe] qwen4moe shexp glue: rowscale_acc rc -5, old down chain"));
         }
+    }
+    // q4m-dec-H4: a deferred routed combine that the glue path did not take is materialised here (normal kernel).
+    if let Some(d) = defer {
+        check_rc(il, moe.shexp_dtype, "h moe defer flush", unsafe { laiath_kernels::hc_mix::h_moe_defer_flush(d, out) })?;
     }
     check_rc(il, moe.shexp_dtype, "shexp swiglu", unsafe {
         elementwise::laiath_esimd_swiglu(p.gate as *const f32, p.up as *const f32, p.act, (m * shared_ffn) as i32)
@@ -1345,7 +1468,57 @@ fn moe_shexp_q8(
     })?;
     check_rc(il, moe.shexp_dtype, "shexp scaled_add", unsafe {
         elementwise::laiath_scaled_add_ptr_m(out, p.down as *const f32, p.scalar as *const f32, mi, hidden as i32)
-    })
+    })?;
+    Ok(false)
+}
+
+// ---- q4m-dec-H4 LAIATH_H_MOE_DEFER (default off) ----
+// The prefill layer loop asks the next moe_prefill to skip the routed combine (h_moe_defer_request); the routed call
+// records down / pos / wgt instead of writing C, the shared expert writes S = its gated down alone into `out`, and the
+// next layer's hc combine computes block_out = fl(C + S) in-kernel (laiath_esimd_hc_combine_norm_rms_moe), bit-equal to
+// the combine + sum post-op chain. h_moe_defer_take hands the record to the loop (None: nothing deferred, out = C + S).
+thread_local! {
+    static H_DEFER_REQ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static H_DEFER_OUT: std::cell::Cell<Option<laiath_kernels::hc_mix::MoeDeferred>> = const { std::cell::Cell::new(None) };
+}
+
+/// `LAIATH_H_MOE_DEFER=1` (default off).
+pub(crate) fn h_moe_defer_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_H_MOE_DEFER").is_ok_and(|v| v == "1"))
+}
+
+/// Ask the next [`moe_prefill`] (this thread) to defer its routed combine.
+pub(crate) fn h_moe_defer_request(on: bool) {
+    H_DEFER_REQ.with(|r| r.set(on));
+    H_DEFER_OUT.with(|o| o.set(None));
+}
+
+/// The deferred combine of the last [`moe_prefill`] (once), or None (then `out` holds the full MoE output).
+pub(crate) fn h_moe_defer_take() -> Option<laiath_kernels::hc_mix::MoeDeferred> {
+    H_DEFER_OUT.with(|o| o.take())
+}
+
+fn h_defer_routed(
+    want: bool, m: usize, f: impl FnOnce() -> Result<()>,
+) -> Result<Option<laiath_kernels::hc_mix::MoeDeferred>> {
+    if !want {
+        return f().map(|_| None);
+    }
+    laiath_kernels::hc_mix::h_moe_defer_arm(true);
+    let r = f();
+    let d = laiath_kernels::hc_mix::h_moe_defer_pending();   // also disarms
+    r?;
+    if let Some(d) = d.as_ref().filter(|d| d.m != m) {
+        bail!("qwen4moe moe: deferred combine rows {} != m {m}", d.m);
+    }
+    Ok(d)
+}
+
+fn h_defer_done(d: Option<laiath_kernels::hc_mix::MoeDeferred>, s_only: bool) {
+    if s_only {
+        H_DEFER_OUT.with(|o| o.set(d));
+    }
 }
 
 #[cfg(test)]
@@ -1584,6 +1757,20 @@ mod tests {
 #[cfg(test)]
 mod pf_routed_bytes_tests {
     use super::*;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn prefill_ondemand_knob_parse() {
+        assert_eq!(parse_prefill_ondemand_m(None).expect("unset"), 256);
+        assert_eq!(parse_prefill_ondemand_m(Some("0")).expect("zero"), 0);
+        assert_eq!(parse_prefill_ondemand_m(Some("38")).expect("38"), 38);
+        let err = parse_prefill_ondemand_m(Some("abc")).expect_err("unparsable").to_string();
+        assert!(err.contains("LAIATH_Q4M_PREFILL_ONDEMAND_M"), "error does not name the variable: {err}");
+    }
 
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",

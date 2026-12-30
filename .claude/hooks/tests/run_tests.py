@@ -188,6 +188,10 @@ MANIFEST = {
         "covers": (".claude/hooks/_rule_card.json", ".claude/hooks/_option_pipeline_conduct.json"), "est_s": 3},
     "core_gates/test_hook_change_provenance.py": {
         "covers": (), "est_s": 3},
+    # HOOK-CHANGE-TRIAGE 2026-12-28 new reach test needs a MANIFEST key; failure was "changed files not covered by any MANIFEST entry"; verdict: ADDED.
+    "core_gates/test_failure_attribution_reach.py": {
+        "covers": ("docs/harness/failure-attribution.md", ".claude/agents/debug.md", ".claude/agents/check.md",
+                   ".claude/hooks/_option_pipeline.py", ".laiath/scripts/gap_record.py"), "est_s": 2},
     # HOOK-CHANGE-TRIAGE 2026-12-22 new total-budget test needs a MANIFEST key; failure was "changed files not covered by any MANIFEST entry"; verdict: ADDED.
     "core_gates/test_injection_budget.py": {
         "covers": (".claude/hooks/injection-budget.json", ".claude/settings.json",
@@ -234,6 +238,8 @@ MANIFEST = {
     "plan_gates/test_plan_write_gate_symlink.py": {
         "covers": (".claude/hooks/plan-write-gate.py", ".claude/hooks/_agent_types.py"), "est_s": 4},
     "plan_gates/test_plan_write_gate_pr_review.py": {
+        "covers": (".claude/hooks/plan-write-gate.py", ".claude/hooks/_agent_types.py"), "est_s": 2},
+    "plan_gates/test_plan_write_gate_feature_graph.py": {
         "covers": (".claude/hooks/plan-write-gate.py", ".claude/hooks/_agent_types.py"), "est_s": 2},
     "plan_gates/test_plan_brief_budget_step.py": {
         "covers": (".claude/hooks/plan-explore-budget.py", ".claude/agents/plan.md", ".claude/hooks/_agent_types.py"), "est_s": 1},
@@ -475,6 +481,14 @@ MANIFEST = {
                    ".claude/hooks/debug-capture-gate.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/_entry_capture.py", ".claude/hooks/_agent_types.py"), "est_s": 4},
     "core_gates/test_plain_pytest_gate.py": {
         "covers": (".claude/hooks/plain-pytest-gate.py", ".claude/hooks/_hook_errors.py"), "est_s": 2},
+    "core_gates/test_pitfalls_registry.py": {
+        "covers": (".claude/hooks/_pitfalls.py", "docs/harness/pitfalls.yaml"), "est_s": 2},
+    "core_gates/test_pitfall_advisor.py": {
+        "covers": (".claude/hooks/pitfall-advisor.py", ".claude/hooks/_pitfalls.py", ".claude/hooks/_hook_errors.py",
+                   ".claude/hooks/injection-budget.json", ".claude/settings.json", "docs/harness/pitfalls.yaml"), "est_s": 12},
+    "core_gates/test_pitfall_replay.py": {
+        "covers": (".claude/hooks/pitfall-advisor.py", ".claude/hooks/_pitfalls.py", "docs/harness/pitfalls.yaml",
+                   ".claude/hooks/tests/core_gates/fixtures/pitfall_incidents.json"), "est_s": 8},
     "core_gates/test_bash_background_guard.py": {
         "covers": (".claude/hooks/bash-background-guard.py", ".claude/hooks/_hook_errors.py"), "est_s": 2},
     "core_gates/test_bg_idle_notice.py": {
@@ -597,9 +611,13 @@ MANIFEST = {
         "covers": (".claude/hooks/_option_pipeline_conduct.json", ".claude/hooks/_valid_pause.py", ".claude/hooks/session-start.py", "CLAUDE.md", "AGENTS.md"), "est_s": 1},
     "test_stop_liveness.py": {
         "covers": (".claude/hooks/_task_pointer.py", ".claude/hooks/_subagent_live.py", ".claude/hooks/_option_pipeline.py", ".claude/hooks/stop-audit-enforcer.py", ".claude/hooks/phase-audit-enforcer.py", ".claude/hooks/ralph-loop.py", ".claude/hooks/implement-tests-gate.py", ".claude/hooks/debug-capture-gate.py", ".claude/hooks/claim-author-register-gate.py", ".claude/hooks/check-gate-enforcer.py", ".claude/hooks/_hook_errors.py", ".claude/hooks/_sidechain.py", ".claude/hooks/_claim_schema.py", ".claude/hooks/claim_schema.json", ".claude/hooks/_claim_author.py", ".claude/hooks/_claim_fold.py", ".claude/hooks/_claim_ledger.py", ".claude/hooks/_claim_record.py", ".claude/hooks/_claim_register.py", ".claude/hooks/_claim_render.py", ".claude/hooks/_claim_stdin.py", ".claude/hooks/_handback.py", ".claude/hooks/_rule_card.py", ".claude/hooks/_safe_io.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/_entry_capture.py", ".claude/hooks/_run_registry.py"), "est_s": 8},
+    "test_valid_pause_emitters_static.py": {
+        "covers": (".claude/hooks/audit-loop-enforcer.py", ".claude/hooks/check-gate-enforcer.py", ".claude/hooks/claim-author-register-gate.py", ".claude/hooks/debug-capture-gate.py", ".claude/hooks/implement-tests-gate.py", ".claude/hooks/phase-audit-enforcer.py", ".claude/hooks/ralph-loop.py", ".claude/hooks/stop-audit-enforcer.py", ".claude/hooks/stop-gate.py", ".claude/hooks/tests/test_valid_pause_emitters_static.py"), "est_s": 1},
     "test_valid_pause_step3.py": {
         "covers": (".claude/hooks/_task_pointer.py", ".claude/hooks/ralph-loop.py", ".claude/hooks/implement-tests-gate.py", ".claude/hooks/debug-capture-gate.py", ".claude/hooks/audit-loop-enforcer.py", ".claude/hooks/claim-author-register-gate.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/_entry_capture.py", ".claude/hooks/_hook_errors.py",
                    ".claude/hooks/_claim_author.py", ".claude/hooks/_claim_fold.py", ".claude/hooks/_claim_ledger.py", ".claude/hooks/_claim_record.py", ".claude/hooks/_claim_register.py", ".claude/hooks/_claim_render.py", ".claude/hooks/_claim_schema.py", ".claude/hooks/_claim_stdin.py", ".claude/hooks/_handback.py", ".claude/hooks/_option_pipeline.py", ".claude/hooks/_rule_card.py", ".claude/hooks/_safe_io.py", ".claude/hooks/_sidechain.py", ".claude/hooks/_subagent_live.py", ".claude/hooks/_run_registry.py"), "est_s": 3},
+    "test_valid_pause_telemetry.py": {
+        "covers": (".claude/hooks/stop-gate.py", ".claude/hooks/stop-audit-enforcer.py", ".claude/hooks/phase-audit-enforcer.py", ".claude/hooks/check-gate-enforcer.py", ".claude/hooks/audit-loop-enforcer.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/_hook_errors.py"), "est_s": 3},
     "test_valid_pause_step4.py": {
         "covers": (".claude/hooks/stop-gate.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/_hook_errors.py", ".claude/hooks/_option_pipeline.py"), "est_s": 3},
     "test_valid_pause_step5.py": {
@@ -991,11 +1009,21 @@ MANIFEST = {
                    ".laiath/scripts/task_cmds.py", ".laiath/scripts/task_laiath.py"), "est_s": 1},
     "meta/test_runner_manifest.py": {
         "covers": (".claude/hooks/tests/run_tests.py",), "est_s": 8},
+    # HOOK-CHANGE-TRIAGE 2026-12-28 MANIFEST row added for test_pitfall_alignment.py; failure was "none (new coverage)"; verdict: ADDED.
+    "meta/test_pitfall_alignment.py": {
+        "covers": ("docs/harness/pitfall-reachability-audit.md", "docs/harness/pitfalls.yaml",
+                   "docs/harness/runner-error-playbook.md", ".claude/commands/laiath/start-laiath-api.md",
+                   ".claude/agents/debug.md", ".claude/agents/runner.md", ".claude/agents/executor.md",
+                   ".claude/agents/plan.md", ".claude/agents/check.md"), "est_s": 2},
     # HOOK-CHANGE-TRIAGE 2026-12-22 MANIFEST row added for test_restrictive_wording_lint.py; failure was "none (new coverage)"; verdict: ADDED.
     "meta/test_restrictive_wording_lint.py": {
         "covers": (".claude/agents/claim-audit-dispatcher.md", ".claude/agents/kernel-implement.md", ".claude/agents/kernel-design-impl.md", ".claude/commands/laiath/rules-reminder.md", ".laiath/workflow.md", "CLAUDE.md", "AGENTS.md"), "est_s": 2},
     # HOOK-CHANGE-TRIAGE 2026-12-22 MANIFEST row added for test_inject_doc_resolve.py; failure was "none (new coverage)"; verdict: ADDED.
     # HOOK-CHANGE-TRIAGE 2026-12-22 step 3/5: covers gain the resolver check test, the reachability test and its baseline; failure was "changed files not covered by any MANIFEST entry (full run)"; verdict: TEST-WRONG.
+    # HOOK-CHANGE-TRIAGE 2026-12-28 MANIFEST row added for test_pitfall_dispatch.py; failure was "none (new coverage)"; verdict: ADDED.
+    "inject_suites/test_pitfall_dispatch.py": {
+        "covers": (".claude/hooks/inject-subagent-context.py", ".claude/hooks/_pitfalls.py",
+                   "docs/harness/pitfalls.yaml", "docs/harness/hook-injection-methodology.md"), "est_s": 8},
     "inject_suites/test_inject_doc_resolve.py": {
         "covers": (".claude/hooks/inject-subagent-context.py", ".laiath/scripts/doc_resolve.py",
                    ".laiath/scripts/tests/test_doc_resolve_check.py", ".laiath/scripts/tests/test_doc_reachability.py",
@@ -1445,6 +1473,8 @@ MANIFEST = {
         "covers": (".claude/hooks/stop-gate.py", ".claude/hooks/_option_pipeline.py", ".claude/hooks/_valid_pause.py"), "est_s": 10},
     "option_pipeline/test_stop_release_paths.py": {
         "covers": (".claude/hooks/_option_pipeline.py", ".claude/hooks/stop-gate.py"), "est_s": 5},
+    "option_pipeline/test_user_msg_binding.py": {
+        "covers": (".claude/hooks/_option_pipeline.py", ".claude/hooks/_valid_pause.py", ".claude/hooks/stop-gate.py"), "est_s": 4},
     "option_pipeline/test_stop_audit_user_pause_caps.py": {
         "covers": (".claude/hooks/_option_pipeline.py", ".claude/hooks/stop-gate.py", ".claude/hooks/_valid_pause.py"), "est_s": 5},
     "option_pipeline/test_stop_ready_items_and_item_binding.py": {

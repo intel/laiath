@@ -78,7 +78,7 @@ Not yet measured: the 32768 and 262144 context cases had no recorded result when
 - Context on the Intel Arc B390 Windows machine is capped at 262144 by memory, below the model limit.
 - Weight licence: Apache-2.0 per the upstream model card (see section 1).
 - mtp_spec is served by DSpark, not MTP (the GGUF has no MTP tensors). Enable it with `--dspark-draft <draft gguf> --dspark-block-size 7 --dspark-verify-k 7` (width 8); the CLI default block size 3 gives width 4. See `docs/features/dspark-speculative-decoding.md` (minicpm5 section).
-- DSpark limits on this model: single session (`--max-concurrent 1`), greedy only (temperature > 0 goes to AR), logprobs requests go to AR, tool/grammar and image requests go to AR. The speed-up and accept rates are not measured in this document.
+- DSpark limits on this model: single session (`--max-concurrent 1`); tool/grammar and image requests go to AR. Sampled and logprobs requests are served on the DSpark path (issue 375); this has not been run on this model. The speed-up and accept rates are not measured in this document.
 
 ## 8. Correctness Contract
 

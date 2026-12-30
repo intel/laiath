@@ -457,6 +457,47 @@ def _cap_inline_entries(entries: list[tuple[str, str]]) -> list[tuple[str, str]]
     return out
 
 
+PITFALL_BLOCK_MAX_ROWS = 3
+PITFALL_BLOCK_MAX_CHARS = 1200
+
+
+def pitfall_stage_block(repo_root: str, subagent_type: str, prompt: str) -> str:
+    """`## Pitfalls for this stage`: registry rows whose dispatch.agents and dispatch.prompt_re match.
+
+    At most 3 rows and 1,200 chars (whole rows only, formatted by _pitfalls.format_advisory); "" when none.
+    Owner doc: docs/harness/pitfall-registry.md. Never raises (the dispatch stays unchanged on any error).
+    """
+    try:
+        import _pitfalls
+        head = "## Pitfalls for this stage"
+        lines: list[str] = []
+        for row in _pitfalls.load(repo_root):
+            d = row.get("dispatch")
+            if not isinstance(d, dict) or not d.get("prompt_re"):
+                continue
+            if d.get("agents") and subagent_type not in d["agents"]:
+                continue
+            if not _pitfalls._search(d["prompt_re"], prompt or ""):
+                continue
+            line = _pitfalls.format_advisory(row)
+            if len(head) + sum(len(x) + 1 for x in lines) + len(line) + 1 > PITFALL_BLOCK_MAX_CHARS:
+                break
+            lines.append(line)
+            if len(lines) >= PITFALL_BLOCK_MAX_ROWS:
+                break
+        return head + "\n" + "\n".join(lines) if lines else ""
+    except Exception:
+        return ""
+
+
+def _append_pitfall_block(context: str, block: str) -> str:
+    """Append block only when the whole result stays within TOTAL_INJECT_MAX_CHARS; else drop it whole."""
+    if not block:
+        return context
+    combined = f"{context}\n\n{block}" if context else block
+    return combined if len(combined) <= TOTAL_INJECT_MAX_CHARS else context
+
+
 def _cap_total_context(context: str) -> tuple[str, list[str]]:
     """Enforce TOTAL_INJECT_MAX_CHARS across assembled context sections.
 
@@ -2352,7 +2393,7 @@ def write_path_advisory(subagent_type, prompt, repo_root):
 
 
 def multibox_advisory(subagent_type, prompt, repo_root):
-    """For a runner or executor prompt that starts a sweep (`validation_status.py run <task> --tier|--stale|--remaining`)
+    """For a runner prompt that starts a sweep (`validation_status.py run <task> --tier|--stale|--remaining`)
     while the task's gpu-target names boxes the prompt does not cover and that run no job, the
     `MULTIBOX-DISPATCH` lines of sweep_state.dispatch_note (rule owner: validation-testset section 8 rule 7).
     Never denies: any problem yields None."""
@@ -2548,6 +2589,7 @@ def main():
             context = _prepend_author_block(context, author_block)
         if context:
             context = f"{context}\n\n{MESSAGE_AUTHORITY_NOTE}"
+        context = _append_pitfall_block(context, pitfall_stage_block(repo_root, subagent_type, original_prompt))
         claimed_prompt = _insert_after_first_line(original_prompt, _claim_requirement_line(repo_root, task_dir, subagent_type))
         new_prompt = builder(claimed_prompt, context)
 

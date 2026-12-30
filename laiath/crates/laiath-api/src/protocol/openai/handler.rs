@@ -610,7 +610,7 @@ pub(super) fn streaming_response(
                 // client can distinguish "server at capacity" from a normal
                 // length/stop finish. Capacity exhaustion fails at prefill
                 // before any content token, so no partial output precedes this.
-                let dummy_usage = Usage { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+                let dummy_usage = Usage::default();
                 let dummy_metrics = LaiathMetrics {
                     prefill_ms: 0, decode_ms: 0, decode_tps: 0.0,
                     decode_tps_sys: 0.0, sys_decode_active_ms: 0, sys_decode_tokens: 0,
@@ -676,7 +676,7 @@ pub(super) fn streaming_response(
                 // finish_reason_detail and surface the engine error string in
                 // warnings[] so callers can distinguish this from a real
                 // client-disconnect cancellation.
-                let dummy_usage = Usage { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+                let dummy_usage = Usage::default();
                 let dummy_metrics = LaiathMetrics {
                     prefill_ms: 0, decode_ms: 0, decode_tps: 0.0,
                     decode_tps_sys: 0.0, sys_decode_active_ms: 0, sys_decode_tokens: 0,
@@ -812,11 +812,7 @@ fn plan_hint_response(
             finish_reason: FinishReason::Stop,
             logprobs: None,
         }],
-        usage: Usage {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            total_tokens: 0,
-        },
+        usage: Usage::default(),
         laiath_metrics: m,
     }
 }
@@ -910,6 +906,8 @@ fn usage_from(o: &Outcome) -> Usage {
         prompt_tokens: o.prompt_tokens,
         completion_tokens: o.completion_tokens,
         total_tokens: o.prompt_tokens + o.completion_tokens,
+        route: o.features.route.clone(),
+        route_reason: o.features.route_reason.clone(),
     }
 }
 
@@ -1480,6 +1478,12 @@ mod cov_tests {
         // usage_from.
         let u = usage_from(&outcome(1, 1));
         assert_eq!((u.prompt_tokens, u.completion_tokens, u.total_tokens), (40, 7, 47));
+        assert_eq!((u.route, u.route_reason), (None, None));
+        let mut routed = outcome(1, 1);
+        routed.features.route = Some("df2_batch".into());
+        routed.features.route_reason = Some("ok".into());
+        let u = usage_from(&routed);
+        assert_eq!((u.route.as_deref(), u.route_reason.as_deref()), (Some("df2_batch"), Some("ok")));
 
         // content_logprob_to_schema: lossy token repr, exact bytes, top-logprob bytes of the token text.
         let lp = content_logprob_to_schema(

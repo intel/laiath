@@ -3,9 +3,9 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""SubagentStop hook: flip the debug-graph entry a returning `runner` or `executor` ran.
+"""SubagentStop hook: flip the debug-graph entry a returning `runner` ran.
 
-Acts only for agent type `runner` or `executor` whose dispatch prompt names `experiment <id> in <graph>`.
+Acts only for agent type `runner` whose dispatch prompt names `experiment <id> in <graph>`.
 The entry must be `running` with no `conclusion`. Decision by log existence, not exit code:
 the first `exp-*.log` path of the final report that exists on disk -> `done` + `raw_data_path`
 (as written); none -> `failed` + `failure_reason`. Atomic write (temp file + os.replace).

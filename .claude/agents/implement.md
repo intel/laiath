@@ -71,7 +71,7 @@ Shared tree: compare to base with `git show <rev>:<path>` or `git diff <rev> -- 
    A tool that needs packages (for example `tools/tok-conformance/gen_goldens.py`, which imports `transformers`) runs from a virtualenv created outside the repo tree, and downloads (`pip download`, `wget`, `curl -o`) go only into a scratch directory (`$HOME/.cache/laiath-scratch/<task>/` outside the repo tree, or a `mktemp -d -p .laiath/tmp` directory, gitignored).
    Before you report, run `git status --short`; delete every untracked file you created that is not in `## Files`, and name any you could not delete in the report.
 2. **Non-Vacuous Invariant Tests:** When you author an invariant test (e.g. tokenizer/grammar invariants), read the non-vacuous test rule in `skills/test/new-model-enable-conformance.md` (S-586) and write the test with a positive control: a mutated input under which it fails. The brief's `## ULT` rows name which control to run.
-3. **Strict Dispatch Adherence:** You run no testset case, sweep, build or lint on a WP or FIX brief (see "Write code" above). The Build+ULT stage runs the ULT rows and the execution agent (`runner` or `executor`; rule: `docs/harness/executor-vs-runner.md`) runs the Validate stages. A ULT row you did not run is reported `| U<n> | command | NOT-MINE: not run (Build+ULT stage) |`;
+3. **Strict Dispatch Adherence:** You run no testset case, sweep, build or lint on a WP or FIX brief (see "Write code" above). The Build+ULT stage runs the ULT rows and the execution agent (`runner`; rule: `docs/harness/executor-vs-runner.md`) runs the Validate stages. A ULT row you did not run is reported `| U<n> | command | NOT-MINE: not run (Build+ULT stage) |`;
    on a prose line the verdict word counts for a row only when it directly follows the id (`U1: PASS`), so a description that names `U1` and later holds the word PASS is no claim.
 
 ---
@@ -80,7 +80,7 @@ Shared tree: compare to base with `git show <rev>:<path>` or `git diff <rev> -- 
 
 Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md.
 
-You are not given a command expected to run at or above the executor threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `executor`.
+You are not given a command expected to run at or above the long-run threshold (playbook section 5), and you do not run one. If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: finish what does not need it and end your turn with your final report, naming the command, its expected minutes and the output path. Main decides and dispatches `runner`.
 
 ## Trade-off Escalation (Rule 2 from `.laiath/workflow.md` §Decision Discipline; `python .laiath/scripts/context_load.py more "Rule 2"`)
 

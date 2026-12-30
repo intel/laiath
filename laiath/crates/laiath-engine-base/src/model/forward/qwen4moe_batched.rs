@@ -327,6 +327,8 @@ pub struct RowsExtra<'a> {
     /// One [`Qwen4MoeRowSnaps`] per session: slots `0..m - 1` get the GDN state and conv state after row t (m >= 2).
     pub snaps: Option<&'a [&'a Qwen4MoeRowSnaps]>,
     pub want_hc_rows: bool,
+    /// Keep the `[rows, vocab]` logits of every row in the call scratch, read with [`q4m_verify_logits_dev`].
+    pub want_logits: bool,
 }
 
 /// Device scratch of the N-row FA / GDN ops of one call: views of the grow-only [`RowsTmp`] of the call's
@@ -529,6 +531,7 @@ fn inner_ar(
 /// `0..M - 1` hold the state after each row (the contract of `verify_qwen4moe_snap`; rollback is the caller's). The
 /// caller made the paged KV cover every range. M == 1 runs the AR arithmetic (rows_body keys every route on m): the
 /// served path sends a batch with no draft to the AR wrapper instead. `snaps` may be empty only at M == 1.
+/// `want_logits` keeps every row's logits on the device ([`q4m_verify_logits_dev`]) for a sampled session's draw.
 #[allow(clippy::too_many_arguments)]
 pub fn batched_verify_n_sessions_m_qwen4moe(
     weights: &ModelWeights,
@@ -538,9 +541,10 @@ pub fn batched_verify_n_sessions_m_qwen4moe(
     gpu: &GpuDevice,
     snaps: &[&Qwen4MoeRowSnaps],
     want_hc_rows: bool,
+    want_logits: bool,
 ) -> Result<Vec<VerifyOut>> {
     let advanced = std::cell::Cell::new(false);
-    inner_verify(weights, ids, sessions, caches, gpu, snaps, want_hc_rows, &advanced)
+    inner_verify(weights, ids, sessions, caches, gpu, snaps, want_hc_rows, want_logits, &advanced)
         .map_err(|e| super::qwen::batched_err::attach_advanced(e, advanced.get()))
 }
 
@@ -554,6 +558,20 @@ pub fn q4m_verify_hc_rows_dev(cache0: &GpuSessionCache) -> Option<(*const f32, u
     Some((s.res.as_ptr() as *const f32, s.res.len()))
 }
 
+/// Device pointer of the verify logits rows `[row0, row0 + n)` (`vocab` f32 each, row `r = s * m + t`) of the last
+/// [`batched_verify_n_sessions_m_qwen4moe`] call with `want_logits` whose session 0 cache is `cache0`. Valid until the
+/// next such call on `cache0`'s scratch or the cache's drop. `None` when the buffer does not hold the range.
+pub fn q4m_verify_logits_dev(cache0: &GpuSessionCache, row0: usize, n: usize, vocab: usize) -> Option<*const f32> {
+    let s = cache0.chunked_scratch.as_ref()?.qwen4moe_pf.as_ref()?;
+    let buf = s.rows_tmp.vlogits.as_ref()?;
+    let end = row0.checked_add(n)?.checked_mul(vocab)?;
+    if end > buf.len() {
+        return None;
+    }
+    // SAFETY: `row0 * vocab <= end <= buf.len()`.
+    Some(unsafe { buf.as_ptr().add(row0 * vocab) })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn inner_verify(
     weights: &ModelWeights,
@@ -563,6 +581,7 @@ fn inner_verify(
     gpu: &GpuDevice,
     snaps: &[&Qwen4MoeRowSnaps],
     want_hc_rows: bool,
+    want_logits: bool,
     advanced: &std::cell::Cell<bool>,
 ) -> Result<Vec<VerifyOut>> {
     let n = ids.len();
@@ -578,7 +597,7 @@ fn inner_verify(
     let mask = vec![false; rows];
     let want_lp = vec![false; rows];
     let head = RowsHead { eos_id: 0, mask_eos: &mask, want_logprobs: &want_lp, top_k: 1 };
-    let extra = RowsExtra { snaps: (m >= 2).then_some(snaps), want_hc_rows };
+    let extra = RowsExtra { snaps: (m >= 2).then_some(snaps), want_hc_rows, want_logits };
     let out = forward_rows_inner(weights, ids, sessions, caches, gpu, &head, "verify", advanced, &extra)?;
     for s in sessions.iter_mut() {
         s.pos += m;
@@ -763,6 +782,10 @@ fn rows_body_tmp(
     RowsTmp::grow(&mut tmp.lse, gpu, logits_rows, false)?;
     RowsTmp::grow(&mut tmp.ids, gpu, logits_rows * k, false)?;
     RowsTmp::grow(&mut tmp.tlg, gpu, logits_rows * k, false)?;
+    if extra.want_logits {
+        // Sized for the longest round of these sessions: a shorter or longer draft does not reallocate.
+        RowsTmp::grow(&mut tmp.vlogits, gpu, n * VERIFY_M_MAX * vocab, false)?;
+    }
     let tmp: &RowsTmp = tmp;
     let rs = RowsScratch {
         gdn_conv: RowsTmp::get(&tmp.gdn_conv),
@@ -946,14 +969,20 @@ fn rows_body_tmp(
     };
     let any_masked_or_lp = (0..rows).any(|r| head.want_logprobs[r] || head.mask_eos[r]);
     // `[range rows][vocab]` logits of one call, only when some row needs a top-k pass (else the kernel skips the write).
-    let head_logits = if any_masked_or_lp { Some(gpu.alloc::<f32>(logits_rows * vocab)?) } else { None };
+    // With `want_logits` the rows go to `vlogits`, which the top-k pass then reads.
+    let head_logits = if any_masked_or_lp && !extra.want_logits { Some(gpu.alloc::<f32>(logits_rows * vocab)?) } else { None };
     let (lse_buf, ids_buf, tlg_buf) = (RowsTmp::get(&tmp.lse), RowsTmp::get(&tmp.ids), RowsTmp::get(&tmp.tlg));
     for &(r0, nr) in &lm_ranges {
         let rr = r0..r0 + nr;
         let need_logits = rr.clone().any(|r| head.want_logprobs[r] || head.mask_eos[r]);
-        let lg_ptr = match (&head_logits, need_logits) {
-            (Some(b), true) => b.as_mut_ptr(),
-            _ => std::ptr::null_mut(),
+        let lg_ptr = if extra.want_logits {
+            // SAFETY: `vlogits` holds `rows * vocab` f32 or more, and `r0 + nr <= rows`.
+            unsafe { RowsTmp::get(&tmp.vlogits).as_mut_ptr().add(r0 * vocab) }
+        } else {
+            match (&head_logits, need_logits) {
+                (Some(b), true) => b.as_mut_ptr(),
+                _ => std::ptr::null_mut(),
+            }
         };
         let rc = unsafe {
             laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(

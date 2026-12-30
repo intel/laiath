@@ -76,8 +76,21 @@ this agent definition.
 
 ### Step 0b — Reuse level and re-visit (every perf point, decode and prefill; required before the contract)
 
-Follow `skills/pipeline/laiath-kernel-reuse-levels.md`:
+Follow `skills/pipeline/laiath-kernel-reuse-levels.md` and `skills/pipeline/laiath-optimization-mandatory-items.md`:
 
+0. **Mandatory items and the round's batch budget.** Each `perf-followup` round implements one optimization
+   batch with budget 1.0 (reuse-levels §6: G0-G1 0.1, G2-G3 0.2, G4 0.5, G5-G7 1.0, non-kernel 0.5; the epic is the
+   whole task, not the round). A KO item is re-charged by the run's actual `budget_used` when it ends (<= 2 units ->
+   0.5, else 1.0) and the freed balance returns to the batch; a running KO run is shortened through its
+   `control.json` (new budget, or stop) rather than killed (reuse-levels §6 step 1). Open mandatory items (PF / DC / SD) may be taken without waiting for a profile;
+   otherwise they compete with the profiled hotspots by remaining e2e ms, and the gap picks the G. In the first round
+   every mandatory item gets a ledger decision (G, `non-kernel`, or `n/a` + reason). An item's G only goes up across
+   rounds (re-doing it at the same or a lower G is refused; an item a bisect-revert cleared comes back at its
+   previous G); a combined item takes the highest G of its parts. Write `<task>/perf-batch-r<round>.md` (item / G /
+   cost / mini-test / result, total <= 1.0), run a light mini-test after each item and one full test at the end; the
+   accuracy part is md5 + equivalence tests for a bitwise batch and the near-tie logit flip check
+   (`docs/features/model-forward-contract.md` §5.6) otherwise, never BFCL inside a round. On a failed full test
+   bisect-revert the items by switches (halves, then one by one), rerunning only the failing part.
 1. **Scan** both trees for the op: LAIATH kernels (`laiath/crates/laiath-kernels/sycl/` + call sites in
    `laiath-engine-base`: entry, formats, guards, GRF / DLL) **and** every KO skill and asset (KO
    `kernel_specific_skills/SKILL.md`, for prefill its `references/prefill-routing-by-op.md`, routed skills'
@@ -254,7 +267,10 @@ directory back, then re-spawns you with the result for Steps 3+ below.
 
 ### Step 3 — Interpret `final_status` (on re-spawn, after the main agent hands you the result)
 
-Two are success (`integrated`, `stopped_roofline_ceiling`) — go to Step 4.
+Two are success (`integrated`, `stopped_roofline_ceiling`) — go to Step 4. A result with
+`caller_control.stopped_by_caller: true` (the batch stopped it through `control.json`) is still judged by its
+status; `stopped_by_caller` (stopped before any node qualified) is not a defect: record the best partial node and
+re-charge the item by `budget_used` (reuse-levels §6 step 1).
 Everything else is a caller-action halt (`refused`, `rejected_baseline_incorrect`,
 `halted_reference_suspected`, `halted_no_correct_attempt`,
 `halted_environment_drift`, `design_loop_exhausted`, integration `flagged`/
@@ -316,7 +332,13 @@ Before reporting this round complete to the main agent:
    round report names the full-domain check that shows it (test name and
    result) or the off-by-default knob; a change that restricts the domain or
    differs between solo and batched paths by default is a regression whatever
-   the speed.
+   the speed. "Differs" is judged as in `docs/features/model-forward-contract.md`
+   §5.6: a greedy flip above the near-tie margin. Bit-equality is required only
+   where §5.6 names a determinism contract (row r inside one launch independent
+   of the width and the other rows, batched AR decode under `DecodeOrderM`, run
+   to run). A batched path that picks a different kernel by row count (e.g. a
+   fast kernel above the solo verify width) is allowed when the §5.6 flip check
+   passes.
 
 6. **Profiling level (report it).** When the level is not `full` (or
    `profiling_report_required` is true), the round report ends with a section
@@ -423,6 +445,7 @@ Persist Input Contracts, launch-args JSON, and run artifacts to disk first; keep
 
 ### Target
 - Reuse level: G0-G7 + reason, candidates checked (LAIATH + KO), ledger row; re-opened ops that outrank this point
+- Batch plan: `<task>/perf-batch-r<round>.md` (items, G, cost, total <= 1.0, mini-test results, accuracy check used); mandatory items decided this round (first round: all)
 - G0-G3: no KO run; hand-off to `kernel-design-impl` (candidate, KO skills to read); acceptance per `skills/kernel/kernel_validation_skill.md`
 - Kernel: <name/symbol> · Baseline: <device time / BW% from profiling report>
 - Contract: <path or inline summary> · run_id: <id>

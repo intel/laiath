@@ -1,4 +1,4 @@
-Agent type: runner, or executor when the run is expected to take about 4 minutes or more (rule: docs/harness/executor-vs-runner.md)
+Agent type: runner (rule: docs/harness/executor-vs-runner.md)
 
 # Card: fetch-parse (judgment-free command runner)
 
@@ -14,7 +14,7 @@ Run the commands named below, in order, and report the exit code and the raw out
 Raw logs: one file per command, `<work directory>/cmd-<n>.log`, holding stdout, stderr and the exit code on the last line.
 
 ## Write allow-list
-None beyond the scratch work directory above, written only by the commands you run. The runner and executor types have no write tool of its own. Never `/tmp`; write only inside `.laiath/tmp/` or `<task>/scratch/`.
+None beyond the scratch work directory above, written only by the commands you run. The runner type has no write tool of its own. Never `/tmp`; write only inside `.laiath/tmp/` or `<task>/scratch/`.
 
 ## Read first
 The two playbook files named under Task, only the steps you were handed.

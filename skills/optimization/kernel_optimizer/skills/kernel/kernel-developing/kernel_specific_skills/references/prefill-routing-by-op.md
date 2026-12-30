@@ -13,6 +13,8 @@ Qwen4-35B-A3B GGUF 4K prefill on one B70 (2026-12, 1155 → 265 ms).
 | Attention, HD 128/256, sycl-tla | `sycl-tla-sdp-prefill` | tile config + GRF budget; D256 subgroup split |
 | Token-sparse attention (DSA / QSA), long context | `dsa-qsa-sparse-attention` (Form A, assets winner 89.2%) | GQA group on M, sort-and-coalesce, direct 2D-VNNI V |
 | Token-sparse attention, short context (selection ≈ whole prefix), paged | `dsa-qsa-sparse-attention/references/prefill-short-context-paged-b70.md` | masked dense tiles; group reuse still applies |
+| Token-sparse attention, long context (selection union per 16-row tile < ~0.7), paged | `dsa-qsa-sparse-attention/references/prefill-long-context-sparse-b70.md` | 16-token x 8-head tiles over the union; NBlocks = 1 2D group loads |
+| QSA indexer score at long context | `dsa-qsa-sparse-attention/references/prefill-long-context-sparse-b70.md` §3 | DPAS with an exact 3-term bf16 split of the f32 q |
 | QSA indexer (score + select) at prefill | `dsa-qsa-sparse-attention/references/prefill-short-context-paged-b70.md` §indexer | keep `#pragma unroll 1` in the score loop (bits) |
 | GDN chunked prefill (WY form) | `gla-gdn-linear-attention/references/chunked-prefill-fused.md` | one launch per mixer, XMX state products as 3× bf16, f32 state |
 | MoE, GGUF mixed formats, ≥128 experts, top-k ≥ 8 | `moe-kernels/moe-prefill-gguf-grouped/` | grouped XMX gate_up per format, exact scale folding, fused deterministic down+combine |

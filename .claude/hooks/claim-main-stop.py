@@ -207,7 +207,7 @@ def main() -> None:
                 if left > 0:
                     if unknown:                        # the skip rests on a first-seen time, not a launch time: say so (the note channel, no new log)
                         record_allow_note("bg-skip launch-unknown ids=%s left_s=%d bound=T5_bg_hold_s" % (",".join(map(str, unknown))[:80], int(left)))
-                    return                             # main waits on a live background task (an audit round, a runner or executor) inside the T5 bound of its NEWEST running id: no block, no counted C3 block; past the bound the normal C3 path runs. A message carrying a decision fence is still recorded below
+                    return                             # main waits on a live background task (an audit round, a runner) inside the T5 bound of its NEWEST running id: no block, no counted C3 block; past the bound the normal C3 path runs. A message carrying a decision fence is still recorded below
         else:
             _bg_seen_clear(root, session)              # nothing runs: the first-seen state of an earlier task must not date a later id-less one
         now = time.time()

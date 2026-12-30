@@ -8,7 +8,8 @@ description: >
   double-buffering, bounded waits / fail-stop, peer access vs Level Zero IPC setup, and the cost
   model (one PCIe one-way latency per all-reduce vs library alpha). Use for: in-kernel
   communication, fused all-reduce, custom all-reduce, P2P, peer access, mailbox, NVSHMEM-style
-  put, LL protocol, torn write, TP2 decode, communication roofline, multi-card B70.
+  put, LL protocol, torn write, TP2 decode, communication roofline, multi-card B70, no P2P, host
+  memory mailbox.
 ---
 
 # In-kernel P2P all-reduce (TP2, small messages, Xe2 over PCIe)
@@ -63,6 +64,13 @@ before the flag), 0 timeouts, 0 wrong values, rank0 == rank1 bitwise.
 - Check the PCIe link speed of both GPUs before timing (Gen2 fallback after GT resets: +15% per
   layer for the megakernel).
 
+## Three transports: run the picker, use what passes
+
+`p2p` (peer device memory), `hostipc` (host USM shared by IPC handle) and `memfd` (imported shared page); the
+last two need **no P2P** and poll with **uncached LSC** ops. Which pass depends on the platform:
+[`assets/pick_transport.sh`](assets/pick_transport.sh) checks all of them (correctness and time) and names one.
+Matrix and stress results: [references/host-mailbox-no-p2p.md](references/host-mailbox-no-p2p.md).
+
 ## Peer access semantics seen on 2×B70 (observations, 2026-12-02)
 
 - **Peer loads: work only if every process sees the peer's card; still design push-only.**
@@ -100,6 +108,8 @@ before the flag), 0 timeouts, 0 wrong values, rank0 == rank1 bitwise.
 |---|---|
 | [assets/p2p_allreduce_demo.cpp](assets/p2p_allreduce_demo.cpp) | self-contained two-GPU demo of the protocol: dual 16-bit tags, parity slots, bounded wait, fixed-order add; modes: 0 no comm, 1 dual tag, 2 legacy `value | tag<<32` |
 | [assets/p2p_latency_probe.cpp](assets/p2p_latency_probe.cpp) | push/pull ping-pong between two GPUs: one-way latency, effect of payload size and fence scope; prints peer access / atomics capability |
+| [assets/tp2_allreduce_transports.cpp](assets/tp2_allreduce_transports.cpp) | the all-reduce over `p2p` / `hostipc` / `memfd`: two processes, tagged words, every element checked, timing, negative control |
+| [assets/pick_transport.sh](assets/pick_transport.sh) | build, run all transports and sizes, print `USE: <transport>` |
 | `build.sh`, `run.sh`, `reproduce.sh` | build and run from this directory (`GPUS=0,1`) |
 
 The legacy word (mode 2) did not tear in this raw demo — the tearing was seen only inside the

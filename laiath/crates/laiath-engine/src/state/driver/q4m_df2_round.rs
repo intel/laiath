@@ -28,12 +28,16 @@ use laiath_engine_base::model::forward::qwen4moe_batch::{
     verify_qwen4moe_df2, Df2Capture, Q4mVerifyEntry, Q4M_DF2_SESS_MAX,
 };
 use laiath_engine_base::model::mtp_qwen4moe::{commit_many, Q4mBatch, Q4mCommitEntry, Q4mSessState};
-use laiath_engine_base::model::mtp_qwen4moe_policy::{df2b_tier_fast, q4m_dflash2_bypass_reason};
+use laiath_engine_base::model::mtp_qwen4moe_policy::df2b_tier_fast;
 use laiath_engine_base::spec_decode::dflash2::{
     df2_accept_hist_line, dflash2_draft_step_batched_widths, dflash2_q4m_accept, effective_verify_width, DFlash2Phase,
     DFlash2RoundCtx, DFlash2SessionScratch, DFlash2SlotState,
 };
 use laiath_engine_base::spec_decode::dflash2_adapt::{SlotWidth, WidthCtl};
+use laiath_engine_base::spec_decode::dspark::DSparkSampling;
+use laiath_engine_base::spec_decode::request_kind::{spec_solo_kind_reason, SpecSoloPath};
+use laiath_engine_base::spec_decode::verify_rows::{greedy_round_logprobs, sampled_rows_device, RowsSrc};
+use laiath_sampling::RowLogprobs;
 
 use super::*;
 
@@ -62,7 +66,8 @@ pub(crate) struct RouteIn {
 
 /// `None` = the request takes the batched DFlash2 route (`route=df2_batch reason=ok`); `Some(reason)` = the AR arm
 /// with that `reason=` of the `DF2-ROUTE` line. Precedence: `no_engine`, `disable_mtp`, `grammar`, `images`, then the
-/// policy terms (`sampling`, `logprobs`, `stop_strings`, `eos_mask`), then `pool_full`.
+/// request-kind policy (`spec_solo_kind_reason`: `eos_mask`), then `pool_full`. Discrete and integrated GPUs answer
+/// alike.
 pub(crate) fn df2_route_reason(i: &RouteIn) -> Option<&'static str> {
     if !i.engine {
         return Some("no_engine");
@@ -76,8 +81,10 @@ pub(crate) fn df2_route_reason(i: &RouteIn) -> Option<&'static str> {
     if i.n_images > 0 {
         return Some("images");
     }
-    if let Some(r) = q4m_dflash2_bypass_reason(i.greedy, i.logprobs, i.stop_strings, i.eos_mask_min) {
-        return Some(r);
+    let path = SpecSoloPath::DFlash2Qwen4Moe;
+    let policy = spec_solo_kind_reason(path, i.greedy, i.logprobs, i.stop_strings, i.eos_mask_min);
+    if policy.is_some() {
+        return policy;
     }
     if !i.free_slot {
         return Some("pool_full");
@@ -135,7 +142,7 @@ impl Admit {
             greedy: request.temperature <= 0.0 || request.top_k == 1,
             logprobs: extras_get_flag(&request.extras, "engine.logprobs"),
             // The API enforces stop strings itself and sends `stop` empty (laiath-api engine.rs `merge_request_extras`);
-            // `engine.stop_strings` carries the fact, so a stop-string request takes AR deterministically.
+            // `engine.stop_strings` carries the fact, so the route of a stop-string request is deterministic.
             stop_strings: !request.stop.is_empty() || extras_get_flag(&request.extras, "engine.stop_strings"),
             eos_mask_min: laiath_engine_base::model::eos_mask::eos_mask_min_tokens_for_model(
                 &state.weights.config.arch_tag(),
@@ -187,6 +194,7 @@ impl Admit {
                 .zip(state.dflash2_weights.as_ref())
                 .map(|(p, d)| p.round().ctl.begin_slot(d.block_size));
             q4m_line(&format!("DF2-ROUTE req={req} route=df2_batch reason=ok"));
+            crate::handle::record_route(req_id, "df2_batch", "ok");
             return Some(Df2bSlot { lineage, route: "df2_batch", st: Some(st), width, clamped: false });
         }
         if let Some(st) = pool_st {
@@ -201,6 +209,7 @@ impl Admit {
         }
         let reason = self.reason.unwrap_or(miss);
         q4m_line(&format!("DF2-ROUTE req={req} route=ar reason={reason}"));
+        crate::handle::record_route(req_id, "ar", reason);
         Some(Df2bSlot { lineage, route: "ar", st: None, width: None, clamped: false })
     }
 }
@@ -290,8 +299,31 @@ pub(crate) fn q4m_df2_width(pick: usize, remaining: usize, room: usize) -> (usiz
 /// The device side of the verify half of a round.
 pub(crate) trait Df2Fwd {
     /// ONE ragged verify (capture of the round included): `ids[i]` = `[anchor, drafts..]` of session `i`; returns the
-    /// posterior (argmax) rows, `ids[i].len()` each.
-    fn verify(&mut self, ids: &[Vec<u32>]) -> anyhow::Result<Vec<Vec<u32>>>;
+    /// posterior (argmax) rows, `ids[i].len()` each. `want_logits` also keeps the logits rows of the call for
+    /// [`Df2Fwd::rows_host`]; it changes no argmax.
+    fn verify(&mut self, ids: &[Vec<u32>], want_logits: bool) -> anyhow::Result<Vec<Vec<u32>>>;
+    /// Host copy of logits rows `[row0, row0 + n)` of the last `verify`, `n * vocab` values; the rows are flat in
+    /// session order. An `Err` when that call did not ask for rows.
+    fn rows_host(&self, row0: usize, n: usize) -> anyhow::Result<Vec<f32>>;
+    /// Logprob entries of the greedy tokens `kept[i]` of host row `i` of one session ([`greedy_round_logprobs`]).
+    fn greedy_logprobs(
+        &self,
+        rows: &[f32],
+        vocab: usize,
+        kept: &[u32],
+        samp: &DSparkSampling,
+        history_len: usize,
+    ) -> anyhow::Result<Vec<Option<RowLogprobs>>>;
+    /// Sampled round of one session over its `drafts.len() + 1` logits rows from flat row `row0` of the last `verify`,
+    /// drawn where the rows are (on the device: [`sampled_rows_device`], no host copy): the accepted draft count, the
+    /// bonus and one entry per drawn token.
+    fn sampled(
+        &self,
+        row0: usize,
+        drafts: &[u32],
+        samp: &mut DSparkSampling,
+        history: &[u32],
+    ) -> anyhow::Result<(usize, u32, Vec<Option<RowLogprobs>>)>;
     /// ONE commit of every session: `keeps[i] = (accept_len, keep)`.
     fn commit(&mut self, keeps: &[(usize, usize)]) -> anyhow::Result<()>;
 }
@@ -325,6 +357,10 @@ pub(crate) fn fail_round<K: Copy>(ids: &[K], op: &str, detail: &str) -> Vec<(K, 
 pub(crate) struct VSess<'a> {
     pub ds: &'a mut DFlash2SlotState,
     pub width: &'a mut SlotWidth,
+    /// Sampling state of a sampled or logprobs session (`None` = greedy without logprobs).
+    pub samp: Option<DSparkSampling>,
+    /// Generated ids before the round (the anchor included); read only with `samp`.
+    pub history: Vec<u32>,
 }
 
 /// Outcome of one session of a verified round.
@@ -335,6 +371,8 @@ pub(crate) struct VOut {
     pub accept_len: usize,
     /// Tokens of the round kept after the cut (`accept_len + 1` at most).
     pub emitted: Vec<u32>,
+    /// Logprob entry of `emitted[i]`; empty without logprobs.
+    pub entries: Vec<Option<RowLogprobs>>,
     /// `Some` = the session ends this round.
     pub end: Option<Cut>,
 }
@@ -342,22 +380,46 @@ pub(crate) struct VOut {
 /// Verify half of a round over `sess` (all `ReadyToVerify`): one `fwd.verify`, per-session accept
 /// (`dflash2_q4m_accept`, the only accept), width observation, stop / max_tokens cut, then one `fwd.commit`. An `Err`
 /// of either forward returns at once; no second forward call is made (no serial retry).
+///
+/// A session with `samp` reads its own logits rows. A sampled one takes accept length and bonus from [`Df2Fwd::sampled`] (drawn on the device
+/// from the device rows); a greedy one keeps the argmaxes and reads the logprobs of its kept rows from a host copy.
 pub(crate) fn verify_core(sess: &mut [VSess<'_>], fwd: &mut dyn Df2Fwd, ctl: &mut WidthCtl) -> Result<Vec<VOut>, Df2Err> {
     let ids: Vec<Vec<u32>> = sess.iter().map(|s| s.ds.block_ids_final.clone()).collect();
     if ids.iter().any(Vec::is_empty) {
         return Err(Df2Err { op: "verify", detail: "a ready session has no draft block".to_string(), fault: false });
     }
-    let post = fwd.verify(&ids).map_err(|e| Df2Err::new("verify", &e))?;
+    let want_logits = sess.iter().any(|s| s.samp.is_some());
+    let mut post = fwd.verify(&ids, want_logits).map_err(|e| Df2Err::new("verify", &e))?;
     if post.len() != sess.len() || post.iter().zip(&ids).any(|(p, v)| p.len() != v.len()) {
         let e = anyhow::anyhow!("posterior rows do not match the verified widths");
         return Err(Df2Err::new("verify", &e));
     }
     let mut outs: Vec<VOut> = Vec::with_capacity(sess.len());
     let mut keeps: Vec<(usize, usize)> = Vec::with_capacity(sess.len());
+    // First row of the session in the call's flat logits rows.
+    let mut row0 = 0;
     for (i, s) in sess.iter_mut().enumerate() {
         let w = ids[i].len();
         let old_start = s.ds.start;
-        let acc = dflash2_q4m_accept(s.ds, &post[i], w);
+        // A sampled session draws from the device rows; only a greedy logprobs session needs a host copy.
+        let is_sampled = s.samp.as_ref().is_some_and(|m| m.params.is_some());
+        let rows = match s.samp {
+            Some(_) if !is_sampled => Some(fwd.rows_host(row0, w).map_err(|e| Df2Err::new("verify", &e))?),
+            _ => None,
+        };
+        let vocab = rows.as_ref().map_or(0, |r| r.len() / w);
+        let mut posterior = std::mem::take(&mut post[i]);
+        // Accepted drafts and entries of a sampled session.
+        let mut sampled: Option<(usize, Vec<Option<RowLogprobs>>)> = None;
+        if let Some(samp) = s.samp.as_mut().filter(|m| m.params.is_some()) {
+            let (accepted, padded, entries) = sampled_posterior(&*fwd, row0, &s.ds.chosen, w, samp, &s.history)
+                .map_err(|e| Df2Err::new("verify", &e))?;
+            posterior = padded;
+            sampled = Some((accepted, entries));
+        }
+        row0 += w;
+        let acc = dflash2_q4m_accept(s.ds, &posterior, w);
+        debug_assert!(sampled.as_ref().is_none_or(|(a, _)| *a == acc.accept_len));
         ctl.observe_slot(s.width, w, acc.accept_len);
         keeps.push((acc.accept_len, acc.keep));
         let round_ids: Vec<u32> = s.ds.output_ids[old_start + 1..=s.ds.start].to_vec();
@@ -367,10 +429,40 @@ pub(crate) fn verify_core(sess: &mut [VSess<'_>], fwd: &mut dyn Df2Fwd, ctl: &mu
         let stops = s.ds.stop_token_ids.clone();
         let (kept, cut) = q4m_df2_stop_cut(&round_ids, &|t| stops.contains(&t), remaining);
         let end = cut.or(if s.ds.phase == DFlash2Phase::Done { Some(Cut::Length) } else { None });
-        outs.push(VOut { w, accept_len: acc.accept_len, emitted: round_ids[..kept].to_vec(), end });
+        let emitted = round_ids[..kept].to_vec();
+        let mut entries = match (sampled, s.samp.as_ref(), rows.as_deref()) {
+            (Some((_, entries)), _, _) => entries,
+            (None, Some(samp), Some(rows)) if samp.logprobs.is_some() && !emitted.is_empty() => fwd
+                .greedy_logprobs(rows, vocab, &emitted, samp, s.history.len())
+                .map_err(|e| Df2Err::new("verify", &e))?,
+            _ => Vec::new(),
+        };
+        entries.truncate(emitted.len());
+        outs.push(VOut { w, accept_len: acc.accept_len, emitted, entries, end });
     }
     fwd.commit(&keeps).map_err(|e| Df2Err::new("commit", &e))?;
     Ok(outs)
+}
+
+/// Sampled accept of one session over its `w` rows from flat row `row0`: the accepted draft count, the posterior handed
+/// to the shared accept (the accepted drafts, the bonus, then padding the accept never reads as a token) and one entry
+/// per drawn token (empty without logprobs).
+fn sampled_posterior(
+    fwd: &dyn Df2Fwd,
+    row0: usize,
+    chosen: &[u32],
+    w: usize,
+    samp: &mut DSparkSampling,
+    history: &[u32],
+) -> anyhow::Result<(usize, Vec<u32>, Vec<Option<RowLogprobs>>)> {
+    let Some(drafts) = chosen.get(..w - 1) else {
+        anyhow::bail!("sampled round: {} drafts for {w} rows", chosen.len());
+    };
+    let (accepted, bonus, entries) = fwd.sampled(row0, drafts, samp, history)?;
+    let mut posterior = vec![u32::MAX; w];
+    posterior[..accepted].copy_from_slice(&drafts[..accepted]);
+    posterior[accepted] = bonus;
+    Ok((accepted, posterior, entries))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -412,11 +504,14 @@ struct GpuFwd<'a> {
     layers: &'a [usize],
     /// Verify widths of the last `verify` (the rollback tier line needs to know whether a session rejected).
     widths: Vec<usize>,
+    /// `(vocab, rows)` of the logits rows of the last `verify`; `None` when it asked for none.
+    logits: Option<(usize, usize)>,
 }
 
 impl Df2Fwd for GpuFwd<'_> {
-    fn verify(&mut self, ids: &[Vec<u32>]) -> anyhow::Result<Vec<Vec<u32>>> {
+    fn verify(&mut self, ids: &[Vec<u32>], want_logits: bool) -> anyhow::Result<Vec<Vec<u32>>> {
         self.widths = ids.iter().map(Vec::len).collect();
+        self.logits = None;
         for (i, &p) in self.ptrs.iter().enumerate() {
             // SAFETY: see `parts`.
             let (session, gc, _) = unsafe { parts(p) };
@@ -449,10 +544,51 @@ impl Df2Fwd for GpuFwd<'_> {
                 let (session, gc, st) = unsafe { parts(p) };
                 entries.push(Q4mVerifyEntry { session, gc, st, ids: &ids[i] });
             }
-            verify_qwen4moe_df2(&self.state.weights, &self.state.gpu, &mut entries, &mut self.batch.shared, false, Some(&cap))?
+            verify_qwen4moe_df2(
+                &self.state.weights, &self.state.gpu, &mut entries, &mut self.batch.shared, want_logits, Some(&cap),
+            )?
         };
+        self.logits = out.logits_rows.as_ref().map(|l| (l.vocab, l.rows));
         anyhow::ensure!(out.argmax.len() == ids.len(), "ragged verify returned {} rows for {} sessions", out.argmax.len(), ids.len());
         Ok(out.argmax)
+    }
+
+    fn rows_host(&self, row0: usize, n: usize) -> anyhow::Result<Vec<f32>> {
+        let Some((vocab, rows)) = self.logits else {
+            anyhow::bail!("ragged verify: no logits rows were asked for");
+        };
+        // The buffer is larger than one call: rows past this call's are stale.
+        anyhow::ensure!(row0 + n <= rows, "ragged verify: rows [{row0}, {}) > {rows} written", row0 + n);
+        self.batch.shared.df2_logits_host(row0, n, vocab)
+    }
+
+    fn greedy_logprobs(
+        &self,
+        rows: &[f32],
+        vocab: usize,
+        kept: &[u32],
+        samp: &DSparkSampling,
+        history_len: usize,
+    ) -> anyhow::Result<Vec<Option<RowLogprobs>>> {
+        greedy_round_logprobs(&self.state.gpu, &RowsSrc::Host(rows), 0, vocab, kept, samp, history_len)
+    }
+
+    fn sampled(
+        &self,
+        row0: usize,
+        drafts: &[u32],
+        samp: &mut DSparkSampling,
+        history: &[u32],
+    ) -> anyhow::Result<(usize, u32, Vec<Option<RowLogprobs>>)> {
+        let Some((vocab, rows)) = self.logits else {
+            anyhow::bail!("ragged verify: no logits rows were asked for");
+        };
+        let n = drafts.len() + 1;
+        // The buffer is larger than one call: rows past this call's are stale.
+        anyhow::ensure!(row0 + n <= rows, "ragged verify: rows [{row0}, {}) > {rows} written", row0 + n);
+        // The draw reads the rows on the engine's in-order queue after the verify that wrote them.
+        let ptr = self.batch.shared.df2_logits_dev(row0, n, vocab)?;
+        sampled_rows_device(&self.state.gpu, ptr, vocab, drafts, samp, history)
     }
 
     fn commit(&mut self, keeps: &[(usize, usize)]) -> anyhow::Result<()> {
@@ -591,9 +727,18 @@ fn verify_phase(
         // SAFETY: see `parts`; each reference below is a projection of a distinct field.
         let mut sess: Vec<VSess<'_>> = rows
             .iter()
-            .map(|r| VSess {
-                ds: unsafe { (*r.p).dflash2_state.as_mut() }.expect("checked at collection"),
-                width: unsafe { (*r.p).df2b.as_mut() }.and_then(|d| d.width.as_mut()).expect("checked at collection"),
+            .map(|r| {
+                let samp = slot_spec_sampling(state, unsafe { &*r.p });
+                let history = match samp {
+                    Some(_) => unsafe { (*r.p).generated_history.clone() },
+                    None => Vec::new(),
+                };
+                VSess {
+                    ds: unsafe { (*r.p).dflash2_state.as_mut() }.expect("checked at collection"),
+                    width: unsafe { (*r.p).df2b.as_mut() }.and_then(|d| d.width.as_mut()).expect("checked at collection"),
+                    samp,
+                    history,
+                }
             })
             .collect();
         m_s = sess.iter().map(|s| s.ds.block_ids_final.len()).collect();
@@ -607,9 +752,13 @@ fn verify_phase(
             ptrs: rows.iter().map(|r| r.p).collect(),
             layers: &draft.target_layer_ids,
             widths: Vec::new(),
+            logits: None,
         };
-        verify_core(&mut sess, &mut fwd, &mut round.ctl)
+        let result = verify_core(&mut sess, &mut fwd, &mut round.ctl);
+        // The sampling states leave the sessions (which borrow the slots) to go back to their slots below.
+        (result, sess.into_iter().map(|s| s.samp).collect::<Vec<_>>())
     };
+    let (result, samps) = result;
     let outs = match result {
         Ok(o) => o,
         Err(e) => {
@@ -629,17 +778,21 @@ fn verify_phase(
     ));
     let mut cont: Vec<ReqId> = Vec::new();
     let mut total_emitted = 0u64;
-    for (r, o) in rows.iter().zip(&outs) {
+    for ((r, o), samp) in rows.iter().zip(&outs).zip(samps) {
         let slot = slot_of(r);
+        slot.spec_batch = slot.spec_batch.max(n);
         slot.cb_decode_steps_total = slot.cb_decode_steps_total.saturating_add(1);
         if n >= 2 {
             slot.cb_batched_decode_steps = slot.cb_batched_decode_steps.saturating_add(1);
         }
-        for &tok in &o.emitted {
+        for (k, &tok) in o.emitted.iter().enumerate() {
             if !tokenizer.is_eos_like(tok) {
-                emit_token_text(tokenizer, slot, tok);
+                emit_token_text_opt_logprobs(tokenizer, slot, tok, o.entries.get(k).cloned().flatten());
             }
             slot.generated_history.push(tok);
+        }
+        if let Some(samp) = samp {
+            slot_spec_sampling_put(slot, samp);
         }
         total_emitted += o.emitted.len() as u64;
         let done = state.scheduler.lock().expect("scheduler poisoned").on_spec_verify_complete(r.rid, &o.emitted);
@@ -813,6 +966,22 @@ fn draft_phase(
                 if widths.iter().any(|&w| w >= 2) {
                     df2b_tier_fast("q4m_df2b_draft_head", "q8_0");
                 }
+                if laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1") {
+                    for (i, r) in group.iter().enumerate() {
+                        let floor = ctxs[i].win_floor();
+                        let ctx = slots[r].dflash2_state.as_ref().map_or(0, |ds| ds.ctx_len);
+                        let win_start = match draft.config.sliding_window {
+                            Some(w) if w > 0 => ctx.saturating_sub(w - 1),
+                            _ => 0,
+                        }
+                        .max(floor);
+                        eprintln!(
+                            "[dflash2] q4m-batch draft: session={r} sessions={} ctx={ctx} win_start={win_start} floor={floor} width={}",
+                            group.len(),
+                            widths[i]
+                        );
+                    }
+                }
                 let mut sched = state.scheduler.lock().expect("scheduler poisoned");
                 for &r in group {
                     sched.on_spec_draft_complete(r);
@@ -842,13 +1011,14 @@ fn draft_phase(
 mod df2b_tests {
     use super::*;
     use laiath_engine_base::spec_decode::dflash2_adapt::Tune;
+    use laiath_engine_base::spec_decode::verify_rows::sampled_round_host;
 
     const STOP: u32 = 4242;
     const EOS: u32 = 4243;
 
-    /// R12 (C-S2-ROUTE): the route predicate table. Greedy plain requests take `df2_batch`; each unsupported feature
-    /// and a missing slot names its AR reason. Positive control: the same table through a predicate that ignores the
-    /// feature flags would route everything to `df2_batch`.
+    /// R12 (C-S2-ROUTE): the route predicate table. Greedy, sampled, logprobs and stop-string requests take
+    /// `df2_batch` on every device. Each unsupported feature and a missing slot names its AR reason. Positive control:
+    /// the same table through a predicate that ignores the feature flags would route everything to `df2_batch`.
     #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode", exe="none", api="none", judgment="deterministic-assert")]
     #[test]
     fn df2_route_reason() {
@@ -864,11 +1034,16 @@ mod df2b_tests {
             free_slot: true,
         };
         assert_eq!(super::df2_route_reason(&ok), None, "a greedy plain request takes df2_batch");
+        for i in [
+            RouteIn { greedy: false, ..ok },
+            RouteIn { logprobs: true, ..ok },
+            RouteIn { stop_strings: true, ..ok },
+        ] {
+            assert_eq!(super::df2_route_reason(&i), None, "{i:?}");
+        }
         let table: Vec<(RouteIn, &str)> = vec![
-            (RouteIn { greedy: false, ..ok }, "sampling"),
-            (RouteIn { logprobs: true, ..ok }, "logprobs"),
-            (RouteIn { stop_strings: true, ..ok }, "stop_strings"),
             (RouteIn { eos_mask_min: 3, ..ok }, "eos_mask"),
+            (RouteIn { eos_mask_min: 3, greedy: false, ..ok }, "eos_mask"),
             (RouteIn { needs_grammar: true, ..ok }, "grammar"),
             (RouteIn { disable_mtp: true, ..ok }, "disable_mtp"),
             (RouteIn { n_images: 1, ..ok }, "images"),
@@ -879,7 +1054,7 @@ mod df2b_tests {
             assert_eq!(super::df2_route_reason(i), Some(*want), "{i:?}");
         }
         // Precedence: a sampled request with no free slot names the feature, not the pool.
-        assert_eq!(super::df2_route_reason(&RouteIn { greedy: false, free_slot: false, ..ok }), Some("sampling"));
+        assert_eq!(super::df2_route_reason(&RouteIn { eos_mask_min: 3, free_slot: false, ..ok }), Some("eos_mask"));
         assert_eq!(super::df2_route_reason(&RouteIn { needs_grammar: true, greedy: false, ..ok }), Some("grammar"));
         // Control: every non-ok row of the table differs from the ok row's answer.
         assert!(table.iter().all(|(i, _)| super::df2_route_reason(i) != super::df2_route_reason(&ok)));
@@ -920,20 +1095,51 @@ mod df2b_tests {
         ds.phase = DFlash2Phase::ReadyToVerify;
     }
 
+    const VOCAB: usize = 1000;
+
+    #[derive(Default)]
     struct FakeFwd {
         fail_on_verify: Option<usize>,
         verify_calls: usize,
         commit_calls: usize,
+        /// The call's logits rows (`rows x VOCAB`) a test gives; `rows_host` is an `Err` without them.
+        rows: Option<Vec<f32>>,
+        want_logits: bool,
     }
 
     impl Df2Fwd for FakeFwd {
-        fn verify(&mut self, ids: &[Vec<u32>]) -> anyhow::Result<Vec<Vec<u32>>> {
+        fn verify(&mut self, ids: &[Vec<u32>], want_logits: bool) -> anyhow::Result<Vec<Vec<u32>>> {
             self.verify_calls += 1;
+            self.want_logits = want_logits;
             if self.fail_on_verify == Some(self.verify_calls) {
                 anyhow::bail!("injected forward failure rc=-3");
             }
             // Full accept: the argmax after row t is the draft of row t + 1, the bonus token follows the last row.
             Ok(ids.iter().map(|v| (1..=v.len()).map(|t| if t < v.len() { v[t] } else { 900 }).collect()).collect())
+        }
+
+        fn rows_host(&self, row0: usize, n: usize) -> anyhow::Result<Vec<f32>> {
+            let rows = self.rows.as_ref().ok_or_else(|| anyhow::anyhow!("fake forward: no rows"))?;
+            let r = rows.get(row0 * VOCAB..(row0 + n) * VOCAB);
+            Ok(r.ok_or_else(|| anyhow::anyhow!("fake forward: rows out of range"))?.to_vec())
+        }
+
+        fn greedy_logprobs(
+            &self, _: &[f32], _: usize, _: &[u32], _: &DSparkSampling, _: usize,
+        ) -> anyhow::Result<Vec<Option<RowLogprobs>>> {
+            anyhow::bail!("fake forward: greedy logprobs need a device")
+        }
+
+        /// The host oracle of the device draw (no device in unit tests), over the test's rows.
+        fn sampled(
+            &self,
+            row0: usize,
+            drafts: &[u32],
+            samp: &mut DSparkSampling,
+            history: &[u32],
+        ) -> anyhow::Result<(usize, u32, Vec<Option<RowLogprobs>>)> {
+            let rows = self.rows_host(row0, drafts.len() + 1)?;
+            sampled_round_host(&RowsSrc::Host(&rows), 0, VOCAB, drafts, samp, history)
         }
 
         fn commit(&mut self, keeps: &[(usize, usize)]) -> anyhow::Result<()> {
@@ -950,12 +1156,12 @@ mod df2b_tests {
     #[test]
     fn q4m_df2_round_err_all() {
         let mut ctl = WidthCtl::new(3, Tune::default());
-        let mut fwd = FakeFwd { fail_on_verify: Some(2), verify_calls: 0, commit_calls: 0 };
+        let mut fwd = FakeFwd { fail_on_verify: Some(2), ..Default::default() };
         let (mut a, mut b) = (drafted(10, 64), drafted(20, 64));
         let (mut wa, mut wb) = (ctl.begin_slot(8), ctl.begin_slot(8));
         // Round 1: Ok, both sessions accept in full (4 tokens each).
         {
-            let mut sess = [VSess { ds: &mut a, width: &mut wa }, VSess { ds: &mut b, width: &mut wb }];
+            let mut sess = [vsess(&mut a, &mut wa), vsess(&mut b, &mut wb)];
             let o = verify_core(&mut sess, &mut fwd, &mut ctl).ok().expect("round 1 is Ok");
             assert!(o.iter().all(|x| x.emitted.len() == 4 && x.end.is_none() && x.accept_len == 3), "{o:?}");
         }
@@ -964,7 +1170,7 @@ mod df2b_tests {
         redraft(&mut b);
         // Round 2: the injected Err.
         let err = {
-            let mut sess = [VSess { ds: &mut a, width: &mut wa }, VSess { ds: &mut b, width: &mut wb }];
+            let mut sess = [vsess(&mut a, &mut wa), vsess(&mut b, &mut wb)];
             verify_core(&mut sess, &mut fwd, &mut ctl).err().expect("round 2 fails")
         };
         assert_eq!(err.op, "verify");
@@ -977,16 +1183,81 @@ mod df2b_tests {
         let mut c = drafted(5, 64);
         let mut wc = ctl.begin_slot(8);
         let o = {
-            let mut sess = [VSess { ds: &mut c, width: &mut wc }];
+            let mut sess = [vsess(&mut c, &mut wc)];
             verify_core(&mut sess, &mut fwd, &mut ctl).ok().expect("round k+1 is Ok")
         };
         assert_eq!(o[0].emitted, vec![101, 102, 103, 900]);
         assert_eq!((fwd.verify_calls, fwd.commit_calls), (3, 2));
         // Control: without the injected fault the same two sessions would not have failed.
-        let mut ok_fwd = FakeFwd { fail_on_verify: None, verify_calls: 0, commit_calls: 0 };
+        let mut ok_fwd = FakeFwd::default();
         let (mut a2, mut b2) = (drafted(10, 64), drafted(20, 64));
-        let mut sess = [VSess { ds: &mut a2, width: &mut wa }, VSess { ds: &mut b2, width: &mut wb }];
+        let mut sess = [vsess(&mut a2, &mut wa), vsess(&mut b2, &mut wb)];
         assert!(verify_core(&mut sess, &mut ok_fwd, &mut ctl).is_ok());
+    }
+
+    /// A greedy session without logprobs.
+    fn vsess<'a>(ds: &'a mut DFlash2SlotState, width: &'a mut SlotWidth) -> VSess<'a> {
+        VSess { ds, width, samp: None, history: Vec::new() }
+    }
+
+    /// A top-1 sampled session with logprobs.
+    fn sampled() -> DSparkSampling {
+        DSparkSampling {
+            params: Some(laiath_sampling::SamplingParams {
+                temperature: 1.0,
+                top_p: 1.0,
+                top_k: 1,
+                presence_penalty: 0.0,
+                frequency_penalty: 0.0,
+            }),
+            rng: 7,
+            logprobs: Some(2),
+            first_logprobs: None,
+            stop_mask: laiath_engine_base::spec_decode::dspark::DSparkStopMask {
+                arch_tag: laiath_engine_base::model::config::ModelArch::Qwen4Moe,
+                model_name: "test".to_string(),
+                eos: 999,
+                extra: Vec::new(),
+            },
+        }
+    }
+
+    /// A greedy and a sampled session share one call. The greedy accept equals its accept with no
+    /// sampled neighbour; the sampled accept and bonus come from its own rows (after the neighbour's 4 rows), and the
+    /// padded posterior is not read past the bonus. Positive control: the same second session without sampling accepts
+    /// the fake argmax in full.
+    #[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn q4m_df2_sampled_neighbour() {
+        let mut ctl = WidthCtl::new(3, Tune::default());
+        let run = |ctl: &mut WidthCtl, samp: Option<DSparkSampling>, rows: Option<Vec<f32>>| {
+            let (mut a, mut b) = (drafted(10, 64), drafted(20, 64));
+            let (mut wa, mut wb) = (ctl.begin_slot(8), ctl.begin_slot(8));
+            let mut fwd = FakeFwd { rows, ..Default::default() };
+            let outs = {
+                let mut sess = [vsess(&mut a, &mut wa), vsess(&mut b, &mut wb)];
+                sess[1].samp = samp;
+                sess[1].history = vec![100];
+                verify_core(&mut sess, &mut fwd, ctl).ok().expect("the round is Ok")
+            };
+            (outs, fwd.want_logits, b)
+        };
+        // Rows 4..8 are the sampled session's: it takes draft 101, then draws 555 instead of 102.
+        let mut rows = vec![0f32; 8 * VOCAB];
+        for (r, tok) in [(4usize, 101usize), (5, 555), (6, 103), (7, 900)] {
+            rows[r * VOCAB + tok] = 100.0;
+        }
+        let (alone, want_alone, _) = run(&mut ctl, None, None);
+        assert!(!want_alone, "a greedy call asks for no rows");
+        let (mixed, want_mixed, b) = run(&mut ctl, Some(sampled()), Some(rows));
+        assert!(want_mixed);
+        assert_eq!((mixed[0].accept_len, &mixed[0].emitted), (alone[0].accept_len, &alone[0].emitted));
+        assert!(mixed[0].entries.is_empty());
+        assert_eq!((mixed[1].accept_len, mixed[1].emitted.as_slice()), (1, [101, 555].as_slice()));
+        assert_eq!(mixed[1].entries.len(), 2);
+        assert_eq!(b.output_ids[b.prompt_len..=b.start], [100, 101, 555]);
+        // Control: without sampling the same session accepts the argmax rows in full.
+        assert_eq!(alone[1].emitted, vec![101, 102, 103, 900]);
     }
 
     /// R11: the stop / EOS / max_tokens cut. Positive control: with a predicate that never matches, the same round

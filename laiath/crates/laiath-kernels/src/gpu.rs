@@ -47,6 +47,8 @@ mod raw {
         pub fn laiath_gpu_sync() -> i32;
         pub fn laiath_gpu_prefetch(ptr: *const u8, bytes: i64) -> i32;
         pub fn laiath_gpu_sync_all() -> i32;
+        pub fn laiath_g_ts_tag(id: i32) -> i32;
+        pub fn laiath_g_ts_collect(dst: *mut u64, n: i32) -> i32;
         pub fn laiath_gpu_recycle_queue() -> i32;
         pub fn laiath_gpu_set_queue_profiling(on: i32);
         pub fn laiath_gpu_queue_profiling() -> i32;
@@ -472,6 +474,12 @@ pub unsafe fn laiath_gpu_sync_all() -> i32 {
     crate::trace::record("laiath_gpu_sync_all", "", "", &shape, t0, dur);
     rc
 }
+
+/// q4m_dec G3 segment timestamp tag (`LAIATH_G_TS`, diagnostic): see gpu_runtime.cpp.
+#[cfg(feature = "sycl")]
+pub unsafe fn laiath_g_ts_tag(id: i32) -> i32 { unsafe { raw::laiath_g_ts_tag(id) } }
+#[cfg(feature = "sycl")]
+pub unsafe fn laiath_g_ts_collect(dst: *mut u64, n: i32) -> i32 { unsafe { raw::laiath_g_ts_collect(dst, n) } }
 
 #[cfg(feature = "sycl")]
 #[inline]

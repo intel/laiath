@@ -124,6 +124,13 @@ See [`templates/topk_v2.cpp`](templates/topk_v2.cpp) for the complete kernel.
 
 ## Pitfalls
 
+### 0. Wave quantization of a multi-row top-k
+
+A per-row top-k whose phase 1 spills into a second wave doubles its time at constant work per row
+(B70, 128 co-resident WGs: draft top-16 77 -> 132 µs from m = 4 to m = 5). Size the chunk count so
+phase 1 stays in one wave; bit-identical when the order is unique (value desc, index asc). Case:
+`gemv-gguf-quant/references/spec-decode-multirow-b70.md` §4.
+
 ### 1. pack_mask only supports N = 8, 16, 32
 
 For K > 32, split into CS=32 chunks — see **intel-esimd-topk-runtime** for the pattern.

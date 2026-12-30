@@ -24,6 +24,39 @@ pub(crate) struct Session {
     pub events: Arc<Mutex<std::sync::mpsc::Receiver<RPollOutcome>>>,
     pub stats: EngineCloseStats,
     pub worker: Option<std::thread::JoinHandle<()>>,
+    /// Driver request id; keys the route record (`record_route`). `0` = none.
+    pub req_id: u64,
+}
+
+/// Route of each in-flight qwen4moe request, set by the driver where it decides the route and
+/// merged into the terminal outcome's `feature_trace` by `Registry::poll`.
+static ROUTES: Mutex<Option<HashMap<u64, (String, String)>>> = Mutex::new(None);
+
+/// Record (last write wins) the route and reason of request `req_id` (the values the route log line prints).
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn record_route(req_id: u64, route: &str, reason: &str) {
+    ROUTES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .insert(req_id, (route.to_string(), reason.to_string()));
+}
+
+pub(crate) fn take_route(req_id: u64) -> Option<(String, String)> {
+    ROUTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()?.remove(&req_id)
+}
+
+/// Write the recorded route of `req_id` into a terminal outcome; other events pass through.
+pub(crate) fn merge_route(mut ev: RPollOutcome, req_id: u64) -> RPollOutcome {
+    if req_id != 0 {
+        if let Ok(RPollOutcomeVariant::Done(out)) = ev.as_enum_mut() {
+            if let Some((route, reason)) = take_route(req_id) {
+                out.feature_trace.route = laiath_engine_abi::pack_route_str(&route);
+                out.feature_trace.route_reason = laiath_engine_abi::pack_route_str(&reason);
+            }
+        }
+    }
+    ev
 }
 
 pub(crate) struct Registry {
@@ -95,14 +128,14 @@ impl Registry {
             n => Some(std::time::Duration::from_millis(n as u64)),
         };
 
-        let events = {
+        let (events, req_id) = {
             let guard = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let session = guard.get(&h).ok_or_else(|| EngineError {
                 kind: EngineErrorKindVariant::InvalidHandle_NE(),
                 message: RString::from(format!("handle {h} not in registry")),
                 source: ROptionExt::none(),
             })?;
-            session.events.clone()
+            (session.events.clone(), session.req_id)
         };
         let rx = events.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
@@ -136,6 +169,7 @@ impl Registry {
                 Err(e)
             }
         })
+        .map(|ev| merge_route(ev, req_id))
     }
 }
 
@@ -166,6 +200,7 @@ mod tests {
             events: Arc::new(Mutex::new(rx)),
             stats: EngineCloseStats { flushed_sessions: 0 },
             worker: None,
+            req_id: 0,
         };
         (s, tx)
     }
@@ -248,6 +283,7 @@ mod cov_tests {
             events: Arc::new(Mutex::new(rx)),
             stats: EngineCloseStats { flushed_sessions: 0 },
             worker: None,
+            req_id: 0,
         };
         (s, tx)
     }
@@ -293,5 +329,55 @@ mod cov_tests {
         let h = reg.insert(s);
         assert!(reg.poll(h, 0).is_ok());
         assert!(reg.poll(h, 20).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use abi_stable::std_types::{ROption, RVec};
+    use laiath_engine_abi::{route_str, RFeatureTrace, RFinishReasonVariant, ROutcome};
+
+    fn done() -> RPollOutcome {
+        NonExhaustive::new(RPollOutcomeVariant::Done(ROutcome {
+            completion_tokens: 1,
+            prompt_tokens: 1,
+            prefill_ms: 0,
+            decode_ms: 0,
+            ttft_ms: 0,
+            finish_reason: NonExhaustive::new(RFinishReasonVariant::Stop),
+            histograms: RVec::new(),
+            feature_trace: RFeatureTrace::default(),
+            cache_events: RVec::new(),
+            actual_prefill_tokens: 1,
+            error_detail: ROption::RNone,
+            session_slot: 0,
+        }))
+    }
+
+    fn trace_of(mut ev: RPollOutcome) -> Option<RFeatureTrace> {
+        match ev.as_enum_mut() {
+            Ok(RPollOutcomeVariant::Done(o)) => Some(o.feature_trace),
+            _ => None,
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "none", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn recorded_route_reaches_the_terminal_outcome_once() {
+        record_route(900_001, "ar", "stop_strings");
+        record_route(900_001, "ar", "images"); // last write wins
+        let t = trace_of(merge_route(done(), 900_001)).expect("done");
+        assert_eq!(route_str(&t.route).as_deref(), Some("ar"));
+        assert_eq!(route_str(&t.route_reason).as_deref(), Some("images"));
+        // taken: a second merge, an unrecorded id and the no-id session report nothing
+        for id in [900_001, 900_002, 0] {
+            let t = trace_of(merge_route(done(), id)).expect("done");
+            assert_eq!(route_str(&t.route), None, "id {id}");
+        }
     }
 }

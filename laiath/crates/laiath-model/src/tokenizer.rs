@@ -411,6 +411,9 @@ fn tool_call_marker(arch: &str) -> &'static str {
         "minicpm5" | MINICPM5_DENSE => "<function name=",
         "gemma4" => "<|tool>declaration:",
         "inkling2_loop" => "tool_declare<|content_xml|>",
+        // muse-glimmer: its tool block instructs `<atem:function_calls>` calls, the block
+        // `RecipientHeaderParser` (laiath-api tool_parser/recipient_header.rs) extracts.
+        "muse-glimmer" => "<atem:function_calls>",
         _ => "<tool_call>",
     }
 }
@@ -556,7 +559,7 @@ fn pretokenize_o200k(text: &str) -> Vec<String> {
             e
         } else if ch[i].is_numeric() {
             let mut e = i + 1;
-            while e < n && e - i < 3 && ch[e].is_numeric() {
+            while e < n && e < i + 3 && ch[e].is_numeric() {
                 e += 1;
             }
             e
@@ -576,10 +579,10 @@ fn pretokenize_o200k(text: &str) -> Vec<String> {
             }
             if let Some(last_nl) = (i..e).rev().find(|&k| ch[k] == '\r' || ch[k] == '\n') {
                 last_nl + 1
-            } else if e == n || e - i == 1 {
+            } else if e == n || e == i + 1 {
                 e
             } else {
-                e - 1
+                e.saturating_sub(1)
             }
         } else {
             i + 1
@@ -1691,8 +1694,9 @@ impl Tokenizer {
     }
 
     /// `render_chat_template_with_tools_checked` plus `reasoning_effort`: passed to the template
-    /// context only when the template is the Qwen4-35B-A3B one or the arch is `inkling2_loop`; any
-    /// other template renders exactly as without it.
+    /// context only when the template is the Qwen4-35B-A3B one or the arch is `inkling2_loop` or
+    /// `muse-glimmer` (its template maps the effort to `Reasoning strength: N.`); any other
+    /// template renders exactly as without it.
     pub fn render_chat_template_with_tools_effort_checked(
         &self,
         messages: &[ChatMessage],
@@ -1702,13 +1706,17 @@ impl Tokenizer {
         reasoning_effort: Option<&str>,
     ) -> Result<String, String> {
         match reasoning_effort {
-            Some(e) if self.is_qwen4_35b_a3b_template() || self.arch() == "inkling2_loop" => self.render_chat_template_inner(
+            Some(e)
+                if self.is_qwen4_35b_a3b_template() || self.arch() == "inkling2_loop" || self.arch() == "muse-glimmer" =>
+            {
+                self.render_chat_template_inner(
                 messages,
                 add_generation_prompt,
                 enable_thinking,
                 tools_json,
                 &[("reasoning_effort", minijinja::value::Value::from(e))],
-            ),
+                )
+            }
             _ => self.render_chat_template_with_tools_checked(messages, add_generation_prompt, enable_thinking, tools_json),
         }
     }
@@ -2650,6 +2658,49 @@ mod tests {
         assert_eq!(none, tok.render_chat_template_with_tools_checked(&msgs, true, None, &[]).unwrap());
         let ids = tok.apply_chat_template_effort_checked(&msgs, true, None, Some("low")).unwrap();
         assert_eq!(ids, tok.encode(&low));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn reasoning_effort_muse_glimmer() {
+        let mut tok = Tokenizer::new_for_template_tests(&["<|start|>", "<|end|>"], None, None, "muse-glimmer");
+        let mut env = crate::jinja_render::build_environment(include_str!("testdata/muse_glimmer_30b_chat_template.jinja"))
+            .expect("template compiles");
+        crate::jinja_render::pin_strftime_now(&mut env, 2026, 1, 1);
+        tok.jinja_env = Some(env);
+        let msgs = vec![ChatMessage::user("hi")];
+        let render = |e: Option<&str>| tok.render_chat_template_with_tools_effort_checked(&msgs, true, None, &[], e);
+        assert!(render(Some("low")).unwrap().contains("Reasoning strength: 8."));
+        assert!(render(None).unwrap().contains("Reasoning strength: 512."));
+        assert!(render(Some("high")).unwrap().contains("Reasoning strength: 256."));
+        assert!(render(Some("bogus")).is_err());
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn structural_guard_accepts_muse_glimmer_tools_render() {
+        // A tools request with no tool history (first user turn) passes the guard on the
+        // `<atem:function_calls>` marker; it was refused with the Qwen `<tool_call>` default.
+        let mut tok = Tokenizer::new_for_template_tests(&["<|start|>", "<|end|>"], None, None, "muse-glimmer");
+        let mut env = crate::jinja_render::build_environment(include_str!("testdata/muse_glimmer_30b_chat_template.jinja"))
+            .expect("template compiles");
+        crate::jinja_render::pin_strftime_now(&mut env, 2026, 1, 1);
+        tok.jinja_env = Some(env);
+        let msgs = vec![ChatMessage::user("weather in Paris?")];
+        let tool = r#"{"type":"function","function":{"name":"get_weather","description":"Get the weather.","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}"#;
+        let r = tok
+            .render_chat_template_with_tools_checked(&msgs, true, None, &[tool])
+            .expect("muse-glimmer tools render passes the guard");
+        assert!(r.contains("<atem:function_calls>") && r.contains("get_weather"), "{r}");
+        assert!(!r.contains("<tool_call>"), "{r}");
     }
 
     #[laiath_test_macros::laiath_test(

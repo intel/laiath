@@ -1183,8 +1183,26 @@ static void submit_k2rg(sycl::queue& q, int m, const float* o, const float* part
 
 // K-M16: m = 6..8 rows as 2 groups of K2G_M rows in ONE launch (RW = 1, 128 GRF). K2RW=2 does not apply; K2RW=3 / 4
 // (K2R) run the grouped K2R so the K2R rows stay bitwise m-invariant over m = 2..8.
+// q4m-dec-H LAIATH_H_GDN_K2ONE=1 (default off): the m = 6..8 K2R (K2RW=3) as ONE group of 8 rows (k2r_body<8, 2, 2,
+// GROUPED> over HIDDEN / 2 threads, 128 KiB SLM per work-group, one work-group per Xe core) instead of two groups of 4
+// that each stream the whole 8.9 MB ssm_out weight. Rows >= m are inactive (no SLM row, no store) exactly as in a short
+// group; every row's operation sequence is the K2R one (does not depend on M or the group) -> bit-identical rows.
+inline bool h_k2one() {
+  static const bool on = [] { const char* e = laiath_diag_getenv("LAIATH_H_GDN_K2ONE"); return e && e[0] == '1'; }();
+  return on;
+}
+static void submit_k2rone(sycl::queue& q, int m, const float* o, const float* part, const void* scales,
+                          const void* values, float* out) {
+  q.submit([&](sycl::handler& cgh) {
+    cgh.parallel_for(sycl::nd_range<1>(sycl::range<1>(HIDDEN / 2), sycl::range<1>(K2_TW)),
+                     [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                       k2r_body<8, 2, 2, true>(it, o, part, scales, values, out, m);
+                     });
+  });
+}
 static void submit_k2g(sycl::queue& q, int m, const float* o, const float* part, const void* scales,
                        const void* values, float* out) {
+  if (k2_rw_mode() == 3 && h_k2one()) { submit_k2rone(q, m, o, part, scales, values, out); return; }
   if (k2_rw_mode() == 3) { submit_k2rg<2, 2>(q, m, o, part, scales, values, out); return; }
   if (k2_rw_mode() == 4) { submit_k2rg<4, 1>(q, m, o, part, scales, values, out); return; }
   q.submit([&](sycl::handler& cgh) {

@@ -14,6 +14,8 @@
 #include <exception>
 #include "esimd_qwen4moe_moe_pf_v1.hpp"
 #include "esimd_qwen4moe_moe_dn_v2.hpp"
+#include "esimd_qwen4moe_moe_pf_gb7.hpp"
+#include "esimd_qwen4moe_moe_dn_p.hpp"
 
 #if defined(_WIN32)
   #define LAIATH_LGRF_API __declspec(dllexport)
@@ -47,6 +49,14 @@ static int pfv1_gu_opt() {
     return v;
 }
 
+// LAIATH_MOE_GU_B7 (q4m_dec I, 12-23): 1 = Q4_K gate/up via q4m_gb7::launch_gate_up_kq_v3p<QE1, 9> ("g_b7": persistent
+// 64-pair super-tiles, 32 WGs, atomic tile tickets with self-resetting counters, BT + C7), 0 = OPT 26 kernel above.
+// Read per call (one getenv per layer and chunk; the A/B test toggles it in one process).
+static int pfv1_gu_b7() {
+    const char* e = std::getenv("LAIATH_MOE_GU_B7");
+    return e ? std::atoi(e) : 0;
+}
+
 // LAIATH_MOE_DN_V2=1 opts in to the fused deterministic down + combine of esimd_qwen4moe_moe_dn_v2.hpp (moedn round:
 // per (token, 32-col chunk) arrival counters in the (then unused) down region, zeroed by the x prep kernel; sum order =
 // ascending expert, so the output differs from v1 combine in the last bits). Default 0 = v1 down + separate combine.
@@ -56,6 +66,28 @@ static int pfv1_gu_opt() {
 static int pfv1_dn_v2() {
     static const int v = [] { const char* e = std::getenv("LAIATH_MOE_DN_V2"); return e ? std::atoi(e) : 0; }();
     return v;
+}
+
+// LAIATH_MOE_DN_P (q4m_dec I5, 12-23): OPT bits of the latency-hiding Q5_K down (esimd_qwen4moe_moe_dn_p.hpp; bitwise
+// equal to v1): 1 branch-free groups + per-group DPAS temps, 2 act/asum one sub-block ahead, 4 qs one step ahead.
+// 0 = v1. Read per call (the A/B test toggles it in one process).
+static int pfv1_dn_p() {
+    const char* e = std::getenv("LAIATH_MOE_DN_P");
+    return e ? std::atoi(e) : 0;
+}
+static void pfv1_down_q5k(sycl::queue& q, const void* const* dp, const uint16_t* act, const float* asum, const int* tiles,
+                          const int* meta, float* down, int maxt) {
+    using namespace q4m_pfv1;
+    const uint16_t* d0 = (const uint16_t*)dp[0]; const uint16_t* d1 = (const uint16_t*)dp[1];
+    const uint8_t* d2 = (const uint8_t*)dp[2]; const uint8_t* d3 = (const uint8_t*)dp[3]; const uint8_t* d4 = (const uint8_t*)dp[4];
+    switch (pfv1_dn_p()) {
+    case 1: launch_down_q5k_p<1>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    case 2: launch_down_q5k_p<2>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    case 3: launch_down_q5k_p<3>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    case 6: launch_down_q5k_p<6>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    case 7: launch_down_q5k_p<7>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    default: launch_down_q5k_v1<false>(q, d0, d1, d2, d3, d4, act, asum, tiles, meta, down, maxt); break;
+    }
 }
 
 extern "C" LAIATH_LGRF_API int laiath_qwen4moe_moe_pf_v1_lgrf(
@@ -75,15 +107,18 @@ extern "C" LAIATH_LGRF_API int laiath_qwen4moe_moe_pf_v1_lgrf(
                             (const uint8_t*)up[4]};
             launch_xprep_v1(q, x, xb, xs3, xinv, m, cz);
             if (fmt == 0) {
-                if (pfv1_gu_opt()) launch_gate_up_kq_v1<false, false, 26>(q, G, U, xb, xs3, xinv, tiles, list, meta, act, asum, maxt);
+                if (pfv1_gu_b7()) {
+                    constexpr int QE1 = (1 << 17) | (1 << 23);
+                    const q4m_gb7::KPlanes G7{G.d, G.dmin, G.sc, G.qh, G.qs}, U7{U.d, U.dmin, U.sc, U.qh, U.qs};
+                    q4m_gb7::launch_gate_up_kq_v3p<QE1, 9>(q, G7, U7, xb, xs3, xinv, tiles, list, meta, act, asum, maxt, 32);
+                } else if (pfv1_gu_opt()) launch_gate_up_kq_v1<false, false, 26>(q, G, U, xb, xs3, xinv, tiles, list, meta, act, asum, maxt);
                 else launch_gate_up_kq_v1<false>(q, G, U, xb, xs3, xinv, tiles, list, meta, act, asum, maxt);
                 if (dnv2) {
                     launch_down_q5k_dnv2<false>(q, (const uint16_t*)dp[0], (const uint16_t*)dp[1], (const uint8_t*)dp[2],
                                                 (const uint8_t*)dp[3], (const uint8_t*)dp[4], act, asum, tiles, meta, list,
                                                 pos, wgt, out, (uint32_t*)down, 1, maxt, m * 64);
                 } else
-                    launch_down_q5k_v1<false>(q, (const uint16_t*)dp[0], (const uint16_t*)dp[1], (const uint8_t*)dp[2],
-                                              (const uint8_t*)dp[3], (const uint8_t*)dp[4], act, asum, tiles, meta, down, maxt);
+                    pfv1_down_q5k(q, dp, act, asum, tiles, meta, down, maxt);
             } else {
                 if (pfv1_gu_opt()) launch_gate_up_kq_v1<true, true, 2>(q, G, U, xb, xs3, xinv, tiles, list, meta, act, asum, maxt);
                 else launch_gate_up_kq_v1<true, true>(q, G, U, xb, xs3, xinv, tiles, list, meta, act, asum, maxt);
@@ -108,12 +143,12 @@ extern "C" LAIATH_LGRF_API int laiath_qwen4moe_moe_pf_v1_lgrf(
                                             (const uint8_t*)dp[3], (const uint8_t*)dp[4], act, asum, tiles, meta, list, pos,
                                             wgt, out, (uint32_t*)down, 1, maxt, m * 64);
             } else
-                launch_down_q5k_v1<false>(q, (const uint16_t*)dp[0], (const uint16_t*)dp[1], (const uint8_t*)dp[2],
-                                          (const uint8_t*)dp[3], (const uint8_t*)dp[4], act, asum, tiles, meta, down, maxt);
+                pfv1_down_q5k(q, dp, act, asum, tiles, meta, down, maxt);
         } else {
             return -4;
         }
-        if (!dnv2) launch_combine_v1(q, down, pos, wgt, out, m);
+        // q4m-dec-H4 LAIATH_H_MOE_DEFER: out == null -> the combine is deferred into the next hc combine (caller)
+        if (!dnv2 && out) launch_combine_v1(q, down, pos, wgt, out, m);
         return 0;
     } catch (const sycl::exception& e) {
         std::fprintf(stderr, "[LAIATH-LGRF] qwen4moe moe pf v1 error: %s\n", e.what()); return -1;
@@ -122,4 +157,16 @@ extern "C" LAIATH_LGRF_API int laiath_qwen4moe_moe_pf_v1_lgrf(
     } catch (...) {
         std::fprintf(stderr, "[LAIATH-LGRF] qwen4moe moe pf v1 unknown foreign exception\n"); return -3;
     }
+}
+
+// q4m-dec-H4: the v1 combine alone (laiath_h_moe_defer_flush of the main DLL: a deferred combine the caller could not fuse).
+extern "C" LAIATH_LGRF_API int laiath_qwen4moe_moe_pf_v1_combine_lgrf(const float* down, const int* pos, const float* wgt,
+                                                                       float* out, int m) {
+    if (!down || !pos || !wgt || !out || m <= 0) return -4;
+    try {
+        q4m_pfv1::launch_combine_v1(pfv1_get_queue(), down, pos, wgt, out, m);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH-LGRF] qwen4moe moe pf v1 combine error: %s\n", e.what()); return -1;
+    } catch (...) { return -3; }
 }

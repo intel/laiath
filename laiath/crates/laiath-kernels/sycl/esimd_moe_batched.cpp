@@ -8697,3 +8697,600 @@ int laiath_esimd_moe_fp4_chunked_bf16io(
     } LAIATH_KQ_CATCH("fp4 chunked_bf16io")
 }
 #undef LAIATH_KQ_CATCH
+
+// ============================================================================
+// Gemma 4 grouped MoE at T rows (verify / draft rows): gate+up+GeGLU (Q4_K
+// fused SOA, bf16 input) and down (Q5_1 / Q8_0 SOA), one launch each, no host
+// read. Inputs come from laiath_moe_bucket_topk_active: flat_tokidx (token of
+// bucket position p), expert_offset / expert_counts (rows of expert e are the
+// positions [offset[e], offset[e] + counts[e])), active_experts / active_count
+// (slot s -> expert, ascending expert id).
+//
+// ND-range (sized on host from known values, no device read):
+//   work-groups = slots x row_tiles x row_blocks, LANES work-items each
+//   slots      = min(n_experts, T * top_k)      slot >= active_count[0] exits
+//   row_tiles  = ceil(T / TILE)                 tile past counts[e] exits
+//   row_blocks = out_rows / (RPI * LANES)       RPI weight rows per work-item
+// so the sessions and rows of the batch are parallel dimensions of the launch.
+// The in-kernel loops are the K blocks (reduction axis) and the TILE rows of
+// one tile with the weight loads hoisted out of them (register tile): each
+// expert weight block is loaded and dequantized once per (block, weight row)
+// and applied to every row of the tile.
+//
+// Row identity: for each (row, weight row) the accumulation is the pair
+// kernel's, operation for operation (every SYCL TU is built with
+// -ffp-contract=off and no reassociation, build.rs deterministic_fp_args):
+//   gate+up : laiath_esimd_moe_gate_up_geglu_q4k_fused_soa_bf16in_rows4
+//             (esimd_q4k_dot_row_onein per block, chunks 0..3, lo then hi,
+//             detail::sum per row, the same GeGLU expression)
+//   Q8_0    : laiath_esimd_dequant_matvec_q8_0_soa_batched_perbatch
+//             (8 rotating partial sums, d * detail::sum(w * in) per block)
+//   Q5_1    : laiath_esimd_dequant_matvec_q5_1_soa_batched_perbatch
+//             (same VL choice, reduce(in * w) per VL step into 8 rotating
+//             partial sums)
+// Tile rows share weight loads only, never a reduction; no DPAS. A row's
+// result is therefore independent of which bucket position the atomic scatter
+// of the bucket pass gave it. The per-expert down scale is not applied here:
+// the router kernel already folded it into the top-k weights, as on the pair
+// path. Row padding of a partial tile re-reads the tile's last valid row and
+// stores nothing for it.
+// ============================================================================
+
+namespace g4_grouped {
+
+constexpr int TILE   = 4;   // rows per register tile
+constexpr int LANES  = 16;  // work-items per work-group
+constexpr int GU_RPI = 2;   // gate+up weight rows (per half) per work-item
+constexpr int DN_RPI = 4;   // down weight rows per work-item
+
+struct Grid {
+    int64_t slots = 0, tiles = 0, row_blocks = 0;
+    int64_t groups() const { return slots * tiles * row_blocks; }
+    int64_t items() const { return groups() * LANES; }
+};
+
+// One helper for the launch and for the `_items` queries (C-ITEMS).
+static inline bool grid_of(int T, int top_k, int n_experts, int out_rows, int rpi, Grid& g)
+{
+    if (T <= 0 || top_k <= 0 || n_experts <= 0 || out_rows <= 0) return false;
+    if (out_rows % (rpi * LANES) != 0) return false;
+    const int64_t pairs = (int64_t)T * (int64_t)top_k;
+    g.slots      = pairs < (int64_t)n_experts ? pairs : (int64_t)n_experts;
+    g.tiles      = ((int64_t)T + TILE - 1) / TILE;
+    g.row_blocks = out_rows / (rpi * LANES);
+    return true;
+}
+
+static inline bool gate_up_shape_ok(int hidden, int rows_half)
+{
+    return hidden > 0 && (hidden % QK_K) == 0 && rows_half > 0;
+}
+
+// Q5_1 VL, the same choice as laiath_esimd_dequant_matvec_q5_1_soa_batched_perbatch.
+static inline int q5_1_vl(int ncols)
+{
+    if (ncols >= 512 && (ncols % 512) == 0) return 512;
+    if (ncols >= 256 && (ncols % 256) == 0) return 256;
+    if (ncols >= 128 && (ncols % 128) == 0) return 128;
+    if (ncols >= 64 && (ncols % 64) == 0) return 64;
+    return 0;
+}
+
+// Work-group decode shared by the three kernels. Returns false when the
+// work-group has no rows (slot past the active count, or tile past the
+// expert's rows). Uniform over the work-group.
+struct TileRows {
+    int e;
+    int nvalid;
+    int pos[TILE];
+};
+
+static inline bool decode_tile(int64_t wg, int64_t tiles, int64_t row_blocks,
+                               const int* expert_offset, const int* expert_counts,
+                               const int* active_experts, const int* active_count,
+                               int& rb, TileRows& tr)
+{
+    rb = (int)(wg % row_blocks);
+    const int64_t rest = wg / row_blocks;
+    const int tile = (int)(rest % tiles);
+    const int slot = (int)(rest / tiles);
+    if (slot >= active_count[0]) return false;
+    tr.e = active_experts[slot];
+    const int cnt = expert_counts[tr.e];
+    const int r0 = tile * TILE;
+    if (r0 >= cnt) return false;
+    const int left = cnt - r0;
+    tr.nvalid = left < TILE ? left : TILE;
+    const int pbase = expert_offset[tr.e] + r0;
+    #pragma unroll
+    for (int t = 0; t < TILE; t++) tr.pos[t] = pbase + (t < tr.nvalid ? t : tr.nvalid - 1);
+    return true;
+}
+
+} // namespace g4_grouped
+
+extern "C" LAIATH_API
+int64_t laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+    const void* /*fused_d*/, const void* /*fused_dmin*/,
+    const void* /*fused_scales*/, const void* /*fused_qs*/,
+    const uint16_t* /*x_bf16*/, const int* /*flat_tokidx*/,
+    const int* /*expert_offset*/, const int* /*expert_counts*/,
+    const int* /*active_experts*/, const int* /*active_count*/,
+    float* /*output*/,
+    int T, int top_k, int n_experts, int hidden, int rows_half)
+{
+    using namespace g4_grouped;
+    Grid g;
+    if (!gate_up_shape_ok(hidden, rows_half) || !grid_of(T, top_k, n_experts, rows_half, GU_RPI, g)) return -4;
+    return g.items();
+}
+
+// Grouped Q4_K fused gate+up + GeGLU, bf16 input.
+//   fused_*      : ffn_gate_up_exps SOA (d, dmin fp16 per block, 12 scale
+//                  bytes, 128 qs bytes); gate row r of expert e is block row
+//                  e*2*rows_half + r, up row is e*2*rows_half + rows_half + r
+//   x_bf16       : [T, hidden] bf16 rows; bucket position p reads row
+//                  flat_tokidx[p]
+//   output       : f32 [T*top_k, rows_half], row p = bucket position p
+// Needs hidden % 256 == 0 and rows_half % (GU_RPI*LANES) == 0, else -4.
+extern "C" LAIATH_API
+int laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+    const void* fused_d, const void* fused_dmin,
+    const void* fused_scales, const void* fused_qs,
+    const uint16_t* x_bf16, const int* flat_tokidx,
+    const int* expert_offset, const int* expert_counts,
+    const int* active_experts, const int* active_count,
+    float* output,
+    int T, int top_k, int n_experts, int hidden, int rows_half)
+{
+    using namespace g4_grouped;
+    Grid g;
+    if (!gate_up_shape_ok(hidden, rows_half) || !grid_of(T, top_k, n_experts, rows_half, GU_RPI, g)) return -4;
+    if (!fused_d || !fused_dmin || !fused_scales || !fused_qs || !x_bf16 || !flat_tokidx ||
+        !expert_offset || !expert_counts || !active_experts || !active_count || !output) return -4;
+    try {
+        auto& queue = get_queue();
+        const sycl::half* fd    = (const sycl::half*)fused_d;
+        const sycl::half* fdmin = (const sycl::half*)fused_dmin;
+        const uint8_t*    fsc   = (const uint8_t*)fused_scales;
+        const uint8_t*    fqs   = (const uint8_t*)fused_qs;
+        const bf16*       in_bf = reinterpret_cast<const bf16*>(x_bf16);
+        const int ncols = hidden;
+        const int blocks_per_row = ncols / QK_K;
+        const int rows_full = 2 * rows_half;
+        const int64_t tiles = g.tiles, row_blocks = g.row_blocks;
+
+        constexpr float K_SQRT_2_OVER_PI = 0.7978845608028654f;
+        constexpr float K_GELU_C         = 0.044715f;
+
+        LAIATH_COUNT_SUBMIT();
+        queue.submit([&](sycl::handler& h) {
+            h.parallel_for(
+                sycl::nd_range<1>((size_t)g.items(), LANES),
+                [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                    int rb;
+                    TileRows tr;
+                    if (!decode_tile((int64_t)it.get_group(0), tiles, row_blocks,
+                                     expert_offset, expert_counts, active_experts, active_count,
+                                     rb, tr)) return;
+                    const int lane = (int)it.get_local_id(0);
+                    const int local_row0 = (rb * LANES + lane) * GU_RPI;
+
+                    const bf16* in_t[TILE];
+                    #pragma unroll
+                    for (int t = 0; t < TILE; t++)
+                        in_t[t] = in_bf + (size_t)flat_tokidx[tr.pos[t]] * ncols;
+
+                    simd<float, 32> gate_acc[GU_RPI][TILE];
+                    simd<float, 32> up_acc[GU_RPI][TILE];
+                    #pragma unroll
+                    for (int r = 0; r < GU_RPI; r++) {
+                        #pragma unroll
+                        for (int t = 0; t < TILE; t++) { gate_acc[r][t] = 0.0f; up_acc[r][t] = 0.0f; }
+                    }
+
+                    // K blocks (reduction axis).
+                    for (int b = 0; b < blocks_per_row; b++) {
+                        const int col = b * QK_K;
+                        size_t gate_blk[GU_RPI], up_blk[GU_RPI];
+                        float gd[GU_RPI], gdmin[GU_RPI], ud[GU_RPI], udmin[GU_RPI];
+                        float gsc[GU_RPI][8], gmn[GU_RPI][8], usc[GU_RPI][8], umn[GU_RPI][8];
+                        #pragma unroll
+                        for (int r = 0; r < GU_RPI; r++) {
+                            const int local_row = local_row0 + r;
+                            gate_blk[r] = (size_t)(tr.e * rows_full + local_row) * blocks_per_row + b;
+                            up_blk[r]   = (size_t)(tr.e * rows_full + rows_half + local_row) * blocks_per_row + b;
+                            gd[r]    = (float)(fd[gate_blk[r]]);
+                            gdmin[r] = (float)(fdmin[gate_blk[r]]);
+                            ud[r]    = (float)(fd[up_blk[r]]);
+                            udmin[r] = (float)(fdmin[up_blk[r]]);
+                            decode_q4k_scales(fsc + gate_blk[r] * 12, gsc[r], gmn[r]);
+                            decode_q4k_scales(fsc + up_blk[r] * 12,   usc[r], umn[r]);
+                        }
+                        // The 4 chunks of the block in the pair kernel's order.
+                        #pragma unroll
+                        for (int c = 0; c < 4; c++) {
+                            const int is_lo = 2 * c, is_hi = 2 * c + 1;
+                            simd<float, 32> in_lo[TILE], in_hi[TILE];
+                            #pragma unroll
+                            for (int t = 0; t < TILE; t++) {
+                                in_lo[t] = block_load<bf16, 32>(in_t[t] + col + is_lo * 32);
+                                in_hi[t] = block_load<bf16, 32>(in_t[t] + col + is_hi * 32);
+                            }
+                            #pragma unroll
+                            for (int r = 0; r < GU_RPI; r++) {
+                                float g_d_sc_lo = gd[r] * gsc[r][is_lo], g_d_mn_lo = gdmin[r] * gmn[r][is_lo];
+                                float g_d_sc_hi = gd[r] * gsc[r][is_hi], g_d_mn_hi = gdmin[r] * gmn[r][is_hi];
+                                float u_d_sc_lo = ud[r] * usc[r][is_lo], u_d_mn_lo = udmin[r] * umn[r][is_lo];
+                                float u_d_sc_hi = ud[r] * usc[r][is_hi], u_d_mn_hi = udmin[r] * umn[r][is_hi];
+                                simd<uint8_t, 32> gpacked = block_load<uint8_t, 32>(fqs + gate_blk[r] * 128 + c * 32, properties{alignment<32>});
+                                simd<uint8_t, 32> upacked = block_load<uint8_t, 32>(fqs + up_blk[r] * 128 + c * 32, properties{alignment<32>});
+                                simd<float, 32> g_lo = convert<float>(simd<int32_t, 32>(gpacked & 0x0F));
+                                simd<float, 32> g_hi = convert<float>(simd<int32_t, 32>((gpacked >> 4) & 0x0F));
+                                simd<float, 32> u_lo = convert<float>(simd<int32_t, 32>(upacked & 0x0F));
+                                simd<float, 32> u_hi = convert<float>(simd<int32_t, 32>((upacked >> 4) & 0x0F));
+                                g_lo = g_lo * g_d_sc_lo - g_d_mn_lo;  g_hi = g_hi * g_d_sc_hi - g_d_mn_hi;
+                                u_lo = u_lo * u_d_sc_lo - u_d_mn_lo;  u_hi = u_hi * u_d_sc_hi - u_d_mn_hi;
+                                // Register tile: the dequantized block row is
+                                // applied to every row of the tile.
+                                #pragma unroll
+                                for (int t = 0; t < TILE; t++) {
+                                    gate_acc[r][t] += g_lo * in_lo[t];  gate_acc[r][t] += g_hi * in_hi[t];
+                                    up_acc[r][t]   += u_lo * in_lo[t];  up_acc[r][t]   += u_hi * in_hi[t];
+                                }
+                            }
+                        }
+                    }
+
+                    #pragma unroll
+                    for (int t = 0; t < TILE; t++) {
+                        if (t >= tr.nvalid) break;
+                        float* out_row = output + (size_t)tr.pos[t] * rows_half;
+                        #pragma unroll
+                        for (int r = 0; r < GU_RPI; r++) {
+                            float gate = detail::sum<float, float, 32>(gate_acc[r][t]);
+                            float up   = detail::sum<float, float, 32>(up_acc[r][t]);
+
+                            float arg = K_SQRT_2_OVER_PI * (gate + K_GELU_C * gate * gate * gate);
+                            float ax = arg < 0.0f ? -arg : arg;
+                            if (ax > 20.0f) ax = 20.0f;
+                            float ev = sycl::exp(2.0f * ax);
+                            float th0 = 1.0f - 2.0f / (ev + 1.0f);
+                            float th = arg < 0.0f ? -th0 : th0;
+                            float gelu_gate = 0.5f * gate * (1.0f + th);
+
+                            out_row[local_row0 + r] = gelu_gate * up;
+                        }
+                    }
+                });
+        });
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in unknown foreign exception\n");
+        return -3;
+    }
+}
+
+extern "C" LAIATH_API
+int64_t laiath_esimd_moe_grouped_down_q8_0_soa_items(
+    const void* /*scales*/, const void* /*values*/,
+    const float* /*input*/,
+    const int* /*expert_offset*/, const int* /*expert_counts*/,
+    const int* /*active_experts*/, const int* /*active_count*/,
+    float* /*output*/,
+    int T, int top_k, int n_experts, int hidden, int inter)
+{
+    using namespace g4_grouped;
+    Grid g;
+    if (inter <= 0 || (inter % QK8_0) != 0 || !grid_of(T, top_k, n_experts, hidden, DN_RPI, g)) return -4;
+    return g.items();
+}
+
+// Grouped Q8_0 down.
+//   scales/values : ffn_down_exps SOA (fp16 per block, 32 int8 per block);
+//                   row r of expert e is block row e*hidden + r
+//   input         : f32 [T*top_k, inter], row p = bucket position p
+//   output        : f32 [T*top_k, hidden], row p = bucket position p
+// Needs inter % 32 == 0 and hidden % (DN_RPI*LANES) == 0, else -4.
+extern "C" LAIATH_API
+int laiath_esimd_moe_grouped_down_q8_0_soa(
+    const void* scales, const void* values,
+    const float* input,
+    const int* expert_offset, const int* expert_counts,
+    const int* active_experts, const int* active_count,
+    float* output,
+    int T, int top_k, int n_experts, int hidden, int inter)
+{
+    using namespace g4_grouped;
+    Grid g;
+    if (inter <= 0 || (inter % QK8_0) != 0 || !grid_of(T, top_k, n_experts, hidden, DN_RPI, g)) return -4;
+    if (!scales || !values || !input || !expert_offset || !expert_counts ||
+        !active_experts || !active_count || !output) return -4;
+    try {
+        auto& queue = get_queue();
+        const sycl::half* sc_g = (const sycl::half*)scales;
+        const int8_t*     vl_g = (const int8_t*)values;
+        const int nrows = hidden, ncols = inter;
+        const int blocks_per_row = ncols / QK8_0;
+        const int64_t tiles = g.tiles, row_blocks = g.row_blocks;
+
+        LAIATH_COUNT_SUBMIT();
+        queue.submit([&](sycl::handler& h) {
+            h.parallel_for(
+                sycl::nd_range<1>((size_t)g.items(), LANES),
+                [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                    int rb;
+                    TileRows tr;
+                    if (!decode_tile((int64_t)it.get_group(0), tiles, row_blocks,
+                                     expert_offset, expert_counts, active_experts, active_count,
+                                     rb, tr)) return;
+                    const int lane = (int)it.get_local_id(0);
+                    const int local_row0 = (rb * LANES + lane) * DN_RPI;
+
+                    const float* in_t[TILE];
+                    #pragma unroll
+                    for (int t = 0; t < TILE; t++) in_t[t] = input + (size_t)tr.pos[t] * ncols;
+
+                    simd<float, 8> partial_sums[DN_RPI][TILE];
+                    #pragma unroll
+                    for (int r = 0; r < DN_RPI; r++) {
+                        #pragma unroll
+                        for (int t = 0; t < TILE; t++) partial_sums[r][t] = 0.0f;
+                    }
+
+                    // K blocks (reduction axis); acc_idx = b & 7 as in the pair kernel.
+                    int acc_idx = 0;
+                    #pragma unroll 1
+                    for (int b = 0; b < blocks_per_row; b++) {
+                        simd<float, 32> in_v[TILE];
+                        #pragma unroll
+                        for (int t = 0; t < TILE; t++) in_v[t] = block_load<float, 32>(in_t[t] + b * QK8_0);
+                        #pragma unroll
+                        for (int r = 0; r < DN_RPI; r++) {
+                            const size_t blk = (size_t)(tr.e * nrows + local_row0 + r) * blocks_per_row + b;
+                            float d = (float)(sc_g[blk]);
+                            simd<int8_t, 32> qs = block_load<int8_t, 32>(
+                                vl_g + blk * QK8_0, properties{alignment<1>});
+                            simd<float, 32> w_f = convert<float>(qs);
+                            #pragma unroll
+                            for (int t = 0; t < TILE; t++) {
+                                partial_sums[r][t][acc_idx] +=
+                                    d * detail::sum<float, float, 32>(w_f * in_v[t]);
+                            }
+                        }
+                        acc_idx = (acc_idx + 1) & 0x7;
+                    }
+
+                    #pragma unroll
+                    for (int t = 0; t < TILE; t++) {
+                        if (t >= tr.nvalid) break;
+                        float* out_row = output + (size_t)tr.pos[t] * nrows;
+                        #pragma unroll
+                        for (int r = 0; r < DN_RPI; r++) {
+                            float sum = reduce<float>(partial_sums[r][t], std::plus<>());
+                            out_row[local_row0 + r] = sum;
+                        }
+                    }
+                });
+        });
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q8_0_soa error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q8_0_soa error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q8_0_soa unknown foreign exception\n");
+        return -3;
+    }
+}
+
+// Grouped Q5_1 down body, VL as the pair kernel picks it.
+template<int VL>
+static inline void submit_moe_grouped_down_q5_1_soa(
+    sycl::queue& queue,
+    const sycl::half* d_g, const sycl::half* m_g,
+    const uint8_t* qh_g,  const uint8_t* qs_g,
+    const float* input_base,
+    const int* expert_offset, const int* expert_counts,
+    const int* active_experts, const int* active_count,
+    float* output_base,
+    int nrows, int ncols, const g4_grouped::Grid& g)
+{
+    using namespace g4_grouped;
+    static_assert(VL >= 64 && VL % 64 == 0, "Q5_1 VL must be a multiple of 64 (the pair kernel's choices)");
+    constexpr int BLOCKS_PER_ITER = VL / 32;
+    // Hoist the tile's input chunk out of the weight-row loop when it fits
+    // in registers (Gemma 4: inter 704 -> VL 64); reload it per row above.
+    constexpr bool HOIST_IN = (VL <= 128);
+    const int blocks_per_row = ncols / 32;
+    const int64_t tiles = g.tiles, row_blocks = g.row_blocks;
+
+    LAIATH_COUNT_SUBMIT();
+    queue.submit([&](sycl::handler& h) {
+        h.parallel_for(
+            sycl::nd_range<1>((size_t)g.items(), LANES),
+            [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                int rb;
+                TileRows tr;
+                if (!decode_tile((int64_t)it.get_group(0), tiles, row_blocks,
+                                 expert_offset, expert_counts, active_experts, active_count,
+                                 rb, tr)) return;
+                const int lane = (int)it.get_local_id(0);
+                const int local_row0 = (rb * LANES + lane) * DN_RPI;
+
+                const float* in_t[TILE];
+                #pragma unroll
+                for (int t = 0; t < TILE; t++) in_t[t] = input_base + (size_t)tr.pos[t] * ncols;
+
+                simd<float, 8> partial[DN_RPI][TILE];
+                #pragma unroll
+                for (int r = 0; r < DN_RPI; r++) {
+                    #pragma unroll
+                    for (int t = 0; t < TILE; t++) partial[r][t] = 0.0f;
+                }
+                int acc_idx = 0;
+
+                // K steps of VL (reduction axis).
+                for (int k_base = 0; k_base < ncols; k_base += VL) {
+                    const int blk_base = k_base / 32;
+
+                    simd<float, VL> in_h[HOIST_IN ? TILE : 1];
+                    if constexpr (HOIST_IN) {
+                        #pragma unroll
+                        for (int t = 0; t < TILE; t++) {
+                            #pragma unroll
+                            for (int c = 0; c < VL / 64; c++) {
+                                in_h[t].template select<64, 1>(c * 64) =
+                                    block_load<float, 64>(in_t[t] + k_base + c * 64);
+                            }
+                        }
+                    }
+
+                    #pragma unroll
+                    for (int r = 0; r < DN_RPI; r++) {
+                        const int local_row = local_row0 + r;
+                        const size_t scale_row_off = (size_t)tr.e * nrows * blocks_per_row
+                                                   + (size_t)local_row * blocks_per_row;
+                        const size_t qh_row_off    = scale_row_off * 4;
+                        const size_t qs_row_off    = scale_row_off * 16;
+
+                        simd<uint8_t, VL/2>            p_qs = block_load<uint8_t, VL/2>(
+                            qs_g + qs_row_off + blk_base * 16);
+                        simd<uint8_t, VL/8>            p_qh = block_load<uint8_t, VL/8>(
+                            qh_g + qh_row_off + blk_base * 4);
+                        simd<sycl::half, BLOCKS_PER_ITER> sd = block_load<sycl::half, BLOCKS_PER_ITER>(
+                            d_g + scale_row_off + blk_base);
+                        simd<sycl::half, BLOCKS_PER_ITER> sm = block_load<sycl::half, BLOCKS_PER_ITER>(
+                            m_g + scale_row_off + blk_base);
+
+                        simd<float, VL> w_f;
+                        #pragma unroll
+                        for (int b = 0; b < BLOCKS_PER_ITER; b++) {
+                            sycl::half sd_h = sd[b];
+                            sycl::half sm_h = sm[b];
+                            float d = (float)sd_h;
+                            float m = (float)sm_h;
+                            auto pb_qs = p_qs.template select<16, 1>(b * 16);
+                            auto pb_qh = p_qh.template select<4, 1>(b * 4);
+                            simd<int32_t, 16> lo_n = simd<int32_t, 16>(pb_qs & 0x0F);
+                            simd<int32_t, 16> hi_n = simd<int32_t, 16>((pb_qs >> 4) & 0x0F);
+                            uint32_t qh_u32 = (uint32_t)pb_qh[0]
+                                            | ((uint32_t)pb_qh[1] << 8)
+                                            | ((uint32_t)pb_qh[2] << 16)
+                                            | ((uint32_t)pb_qh[3] << 24);
+                            simd<int32_t, 16> bit_idx_lo(0, 1);
+                            simd<int32_t, 16> bit_idx_hi = bit_idx_lo + 16;
+                            simd<int32_t, 16> qh_lo_bit = (simd<int32_t, 16>((int32_t)qh_u32) >> bit_idx_lo) & 0x01;
+                            simd<int32_t, 16> qh_hi_bit = (simd<int32_t, 16>((int32_t)qh_u32) >> bit_idx_hi) & 0x01;
+                            simd<int32_t, 16> q5_lo = lo_n | (qh_lo_bit << 4);
+                            simd<int32_t, 16> q5_hi = hi_n | (qh_hi_bit << 4);
+                            simd<float, 16> lo = convert<float>(q5_lo) * d + m;
+                            simd<float, 16> hi = convert<float>(q5_hi) * d + m;
+                            w_f.template select<16, 1>(b * 32 +  0) = lo;
+                            w_f.template select<16, 1>(b * 32 + 16) = hi;
+                        }
+
+                        // Register tile: the dequantized weights serve every
+                        // row of the tile.
+                        #pragma unroll
+                        for (int t = 0; t < TILE; t++) {
+                            simd<float, VL> in_f;
+                            if constexpr (HOIST_IN) {
+                                in_f = in_h[t];
+                            } else {
+                                #pragma unroll
+                                for (int c = 0; c < VL / 64; c++) {
+                                    in_f.template select<64, 1>(c * 64) =
+                                        block_load<float, 64>(in_t[t] + k_base + c * 64);
+                                }
+                            }
+                            partial[r][t][acc_idx] += reduce<float>(in_f * w_f, std::plus<>());
+                        }
+                    }
+                    acc_idx = (acc_idx + 1) & 0x7;
+                }
+
+                #pragma unroll
+                for (int t = 0; t < TILE; t++) {
+                    if (t >= tr.nvalid) break;
+                    float* out_row = output_base + (size_t)tr.pos[t] * nrows;
+                    #pragma unroll
+                    for (int r = 0; r < DN_RPI; r++)
+                        out_row[local_row0 + r] = reduce<float>(partial[r][t], std::plus<>());
+                }
+            });
+    });
+}
+
+extern "C" LAIATH_API
+int64_t laiath_esimd_moe_grouped_down_q5_1_soa_items(
+    const void* /*d*/, const void* /*m*/, const void* /*qh*/, const void* /*qs*/,
+    const float* /*input*/,
+    const int* /*expert_offset*/, const int* /*expert_counts*/,
+    const int* /*active_experts*/, const int* /*active_count*/,
+    float* /*output*/,
+    int T, int top_k, int n_experts, int hidden, int inter)
+{
+    using namespace g4_grouped;
+    Grid g;
+    if (q5_1_vl(inter) == 0 || !grid_of(T, top_k, n_experts, hidden, DN_RPI, g)) return -4;
+    return g.items();
+}
+
+// Grouped Q5_1 down.
+//   d, m, qh, qs : ffn_down_exps SOA (fp16 d and m per block, 4 qh bytes,
+//                  16 qs bytes); row r of expert e is block row e*hidden + r
+//   input        : f32 [T*top_k, inter], row p = bucket position p
+//   output       : f32 [T*top_k, hidden], row p = bucket position p
+// Needs inter a multiple of 64 and hidden % (DN_RPI*LANES) == 0, else -4.
+extern "C" LAIATH_API
+int laiath_esimd_moe_grouped_down_q5_1_soa(
+    const void* d, const void* m, const void* qh, const void* qs,
+    const float* input,
+    const int* expert_offset, const int* expert_counts,
+    const int* active_experts, const int* active_count,
+    float* output,
+    int T, int top_k, int n_experts, int hidden, int inter)
+{
+    using namespace g4_grouped;
+    Grid g;
+    const int vl = q5_1_vl(inter);
+    if (vl == 0 || !grid_of(T, top_k, n_experts, hidden, DN_RPI, g)) return -4;
+    if (!d || !m || !qh || !qs || !input || !expert_offset || !expert_counts ||
+        !active_experts || !active_count || !output) return -4;
+    try {
+        auto& queue = get_queue();
+        const sycl::half* d_g  = (const sycl::half*)d;
+        const sycl::half* m_g  = (const sycl::half*)m;
+        const uint8_t*    qh_g = (const uint8_t*)qh;
+        const uint8_t*    qs_g = (const uint8_t*)qs;
+        switch (vl) {
+        case 512: submit_moe_grouped_down_q5_1_soa<512>(queue, d_g, m_g, qh_g, qs_g, input, expert_offset,
+                      expert_counts, active_experts, active_count, output, hidden, inter, g); break;
+        case 256: submit_moe_grouped_down_q5_1_soa<256>(queue, d_g, m_g, qh_g, qs_g, input, expert_offset,
+                      expert_counts, active_experts, active_count, output, hidden, inter, g); break;
+        case 128: submit_moe_grouped_down_q5_1_soa<128>(queue, d_g, m_g, qh_g, qs_g, input, expert_offset,
+                      expert_counts, active_experts, active_count, output, hidden, inter, g); break;
+        default:  submit_moe_grouped_down_q5_1_soa<64>(queue, d_g, m_g, qh_g, qs_g, input, expert_offset,
+                      expert_counts, active_experts, active_count, output, hidden, inter, g); break;
+        }
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q5_1_soa error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q5_1_soa error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] esimd_moe_grouped_down_q5_1_soa unknown foreign exception\n");
+        return -3;
+    }
+}

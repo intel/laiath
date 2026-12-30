@@ -58,6 +58,8 @@ pub struct Qwen4MoeAttnScratch {
     /// Scratch f32 and tickets u32 of `laiath_qwen4moe_idx_attn_vrow` (`LAIATH_Q4M_VERIFY_IDXV`), sized for `max_ctx`;
     /// allocated on the first verify that takes it.
     pub vrow: Option<(DeviceBuffer<f32>, DeviceBuffer<u32>)>,
+    /// `LAIATH_Q4M_FA_SPARSE` plan scratch (q4m_dec I): `ceil(sub_rows / 16) * fa_sp_plan_stride(ld_mask)` u32.
+    pub sp_plan: Option<DeviceBuffer<u32>>,
 }
 
 /// Device scratch of `fa_indexer_prefill`, sized for `m_cap` chunk rows and `sub_rows` sub-batch rows.
@@ -137,11 +139,214 @@ fn fa_v2_enabled() -> bool {
     *V.get_or_init(|| std::env::var("LAIATH_Q4M_FA_V2").ok().as_deref() != Some("0"))
 }
 
+/// `LAIATH_Q4M_FA_SPARSE=1` (q4m_dec I): the rows with an indexer selection go through
+/// `laiath_qwen4moe_fa_prefill_sp` (16 tokens x 8 heads per WG over the union of the tokens' selected groups)
+/// instead of the masked dense FA; leading dense rows of the same sub-batch get their own dense launch. Same cells,
+/// different chunking: not bitwise vs the masked path (prefill contract = greedy argmax), deterministic. Read once.
+fn fa_sparse_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("LAIATH_Q4M_FA_SPARSE").ok().as_deref() == Some("1"))
+}
+
+/// `LAIATH_Q4M_FA_SKIP_STATS=1` (diagnostic, q4m_dec I): after each group mask, copy it to the host (sync) and print
+/// per row-tile size the fraction of needed 128-cell KV chunks / 4-cell groups that the tile's rows select (union),
+/// and the per-row selected fraction. Read once.
+fn fa_skip_stats_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| laiath_diag::diag_env!("LAIATH_Q4M_FA_SKIP_STATS").ok().as_deref() == Some("1"))
+}
+
+/// See [`fa_skip_stats_enabled`]. Launch rows `[0, rows)` at positions `ps + t`, mask row `t - mr0` for `t >= mr0`.
+fn fa_skip_stats(mask: &DeviceBuffer<u32>, ld_mask: usize, ps: usize, mr0: usize, rows: usize) {
+    let n = (rows - mr0) * ld_mask;
+    let mut h = vec![0u32; n];
+    if mask.copy_to_host(&mut h).is_err() {
+        return;
+    }
+    // LAIATH_Q4M_FA_MASK_DUMP=<dir>: raw mask rows [mr0, rows) (u32, ld_mask words each) for the sparse-FA ULT.
+    if let Ok(dir) = laiath_diag::diag_env!("LAIATH_Q4M_FA_MASK_DUMP") {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let f = format!("{dir}/mask_{k:04}_ps{}_n{}_ld{ld_mask}.bin", ps + mr0, rows - mr0);
+        let bytes: Vec<u8> = h.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let _ = std::fs::write(f, bytes);
+    }
+    let mut line = format!("FASKIP ps={ps} rows={rows} mr0={mr0}");
+    // 16-token tiles: union list ascending in 32-slot tiles; quads of slots (4 groups = one 16-cell K/V block of a
+    // thread) whose groups are consecutive (logical) and also 16-cell aligned (one aligned 16-row block).
+    {
+        let (mut quads, mut consec, mut aligned, mut pairs, mut pair_c) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut b = 0usize;
+        while b * 16 < rows {
+            let y0 = b * 16;
+            b += 1;
+            if y0 < mr0 {
+                continue;
+            }
+            let last = (y0 + 15).min(rows - 1);
+            let gmax = (last + ps) / 4;
+            let mut list = Vec::new();
+            for g in 0..=gmax {
+                let mut w = 0u32;
+                for t in y0..=last {
+                    w |= h[(t - mr0) * ld_mask + g / 32];
+                }
+                if (w >> (g % 32)) & 1 == 1 {
+                    list.push(g);
+                }
+            }
+            for q in list.chunks(4) {
+                quads += 1;
+                if q.len() == 4 && q[3] == q[0] + 3 {
+                    consec += 1;
+                    if q[0] % 4 == 0 {
+                        aligned += 1;
+                    }
+                }
+            }
+            for p in list.chunks(2) {
+                pairs += 1;
+                if p.len() == 2 && p[1] == p[0] + 1 {
+                    pair_c += 1;
+                }
+            }
+        }
+        line += &format!(" T16quads={quads},consec={:.3},aligned={:.3},pairs_consec={:.3}",
+            consec as f64 / quads.max(1) as f64, aligned as f64 / quads.max(1) as f64, pair_c as f64 / pairs.max(1) as f64);
+    }
+    for &tile in &[128usize, 64, 32, 16] {
+        let (mut need_c, mut act_c, mut need_g, mut uni_g, mut row_g, mut row_need_g) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut b = 0usize;
+        while b * tile < rows {
+            let y0 = b * tile;
+            b += 1;
+            if y0 < mr0 {
+                continue;
+            }
+            let last = (y0 + tile - 1).min(rows - 1);
+            let nch = (last + ps + 1).div_ceil(128).min(ld_mask);
+            need_c += nch as u64;
+            need_g += ((last + ps + 1).div_ceil(4)) as u64;
+            for c in 0..nch {
+                let mut w = 0u32;
+                for t in y0..=last {
+                    let x = h[(t - mr0) * ld_mask + c];
+                    w |= x;
+                    if tile == 128 {
+                        row_g += x.count_ones() as u64;
+                    }
+                }
+                if w != 0 || c + 1 == nch {
+                    act_c += 1;
+                }
+                uni_g += w.count_ones() as u64;
+            }
+            if tile == 128 {
+                for t in y0..=last {
+                    row_need_g += ((t + ps + 1).div_ceil(4)) as u64;
+                }
+            }
+        }
+        if tile == 128 {
+            line += &format!(" row_sel={:.4}", row_g as f64 / row_need_g.max(1) as f64);
+        }
+        line += &format!(" T{tile}:need_c={need_c},chunk={:.4},grp={:.4}", act_c as f64 / need_c.max(1) as f64,
+            uni_g as f64 / need_g.max(1) as f64);
+    }
+    eprintln!("{line}");
+}
+
 /// `LAIATH_Q4M_IDX_V2=0`: the original indexer score / select kernels on the prefill path. Default: the v2 entries
 /// (same bits: score loads hoisted ahead of the dots, select's bin search as a group scan). Read once.
 fn idx_v2_enabled() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| std::env::var("LAIATH_Q4M_IDX_V2").ok().as_deref() != Some("0"))
+}
+
+/// `LAIATH_Q4M_IDX_V3=1` (q4m_dec I3): prefill indexer score via `laiath_qwen4exp_idx_score3_m` (bitwise equal to v2,
+/// tree tail + relu vectorized over 16 groups). Needs the v2 path (LAIATH_Q4M_IDX_V2 != 0). Read once.
+fn idx_v3_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| laiath_diag::diag_env!("LAIATH_Q4M_IDX_V3").ok().as_deref() == Some("1"))
+}
+
+/// `LAIATH_Q4M_IDX_DPAS=<v>` (q4m_dec I4): prefill indexer score via the DPAS entry `laiath_qwen4exp_idx_score4_m`
+/// (fp32 q split into bf16 terms, exact residuals, fp32 accumulation; not bitwise vs v2). `1` = variant 22 (2 terms,
+/// 2 tokens per work item); 21 / 31 also valid. 0 / unset = off. Needs the v2 path. Read once.
+fn idx_dpas_variant() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match std::env::var("LAIATH_Q4M_IDX_DPAS").ok().as_deref() {
+        None | Some("") | Some("0") => 0,
+        Some("1") => 22,
+        Some(x) => x.parse().unwrap_or(0),
+    })
+}
+
+/// `LAIATH_Q4M_IDX_CMP=<v>` (diagnostic, q4m_dec I4): per prefill sub-batch also run score2 + select2 and
+/// score4(v) + select2 into private buffers, copy both to the host (sync) and print the top-group set agreement
+/// (`IDXCMP` lines): rows that differ, flipped groups, and the largest relative score gap of a flipped group to the
+/// row's k-th score (near-tie check). Does not change what the model uses.
+fn idx_cmp_variant() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| laiath_diag::diag_env!("LAIATH_Q4M_IDX_CMP").ok().and_then(|x| x.parse().ok()).unwrap_or(0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn idx_cmp(gpu: &GpuDevice, layer_idx: usize, q: *const f32, idx_ro: *const u16, bt: *const i32, n_blocks: i32, page_i: i32,
+           p0: usize, mi: usize, top_g: i32, ld_s: usize, ld_sel: usize, v: i32) -> Result<()> {
+    let sa = gpu.alloc::<f32>(mi * ld_s)?;
+    let sb = gpu.alloc::<f32>(mi * ld_s)?;
+    let la = gpu.alloc::<i32>(mi * ld_sel)?;
+    let lb = gpu.alloc::<i32>(mi * ld_sel)?;
+    unsafe {
+        check_rc("cmp score2", k6::laiath_qwen4exp_idx_score2_m(q, idx_ro, bt, 0, n_blocks, page_i, p0 as i32, mi as i32,
+            sa.as_mut_ptr(), ld_s as i32))?;
+        check_rc("cmp score4", k6::laiath_qwen4exp_idx_score4_m(q, idx_ro, bt, 0, n_blocks, page_i, p0 as i32, mi as i32,
+            sb.as_mut_ptr(), ld_s as i32, v))?;
+        check_rc("cmp sel a", k6::laiath_qwen4exp_idx_select2_m(sa.as_ptr(), ld_s as i32, p0 as i32, mi as i32, top_g,
+            la.as_mut_ptr(), ld_sel as i32))?;
+        check_rc("cmp sel b", k6::laiath_qwen4exp_idx_select2_m(sb.as_ptr(), ld_s as i32, p0 as i32, mi as i32, top_g,
+            lb.as_mut_ptr(), ld_sel as i32))?;
+    }
+    gpu.sync();
+    let (mut ha, mut hb) = (vec![0f32; mi * ld_s], vec![0f32; mi * ld_s]);
+    let (mut ga, mut gb) = (vec![0i32; mi * ld_sel], vec![0i32; mi * ld_sel]);
+    sa.copy_to_host(&mut ha)?;
+    sb.copy_to_host(&mut hb)?;
+    la.copy_to_host(&mut ga)?;
+    lb.copy_to_host(&mut gb)?;
+    let k = top_g as usize;
+    let (mut rows, mut rows_diff, mut flips, mut max_row) = (0usize, 0usize, 0usize, 0usize);
+    let (mut max_gap, mut max_rel) = (0f64, 0f64);
+    for t in 0..mi {
+        let nv = (p0 + t + 1) / KPOOL;
+        let (ra, rb) = (&ha[t * ld_s..t * ld_s + nv], &hb[t * ld_s..t * ld_s + nv]);
+        let mx = ra.iter().fold(0f32, |a, &b| a.max(b.abs())).max(1e-30) as f64;
+        for g in 0..nv {
+            max_rel = max_rel.max((ra[g] as f64 - rb[g] as f64).abs() / mx);
+        }
+        if nv <= k {
+            continue;
+        }
+        rows += 1;
+        let mut a: Vec<i32> = (0..k).map(|i| ga[t * ld_sel + 4 * i] / 4).collect();
+        let mut b: Vec<i32> = (0..k).map(|i| gb[t * ld_sel + 4 * i] / 4).collect();
+        a.sort_unstable();
+        b.sort_unstable();
+        let thr = a.iter().map(|&g| ra[g as usize]).fold(f32::INFINITY, f32::min) as f64;
+        let d: Vec<i32> = a.iter().copied().filter(|x| b.binary_search(x).is_err()).collect();
+        if !d.is_empty() {
+            rows_diff += 1;
+            flips += d.len();
+            max_row = max_row.max(d.len());
+            for &g in &d {
+                max_gap = max_gap.max((ra[g as usize] as f64 - thr).abs() / thr.abs().max(1e-30));
+            }
+        }
+    }
+    eprintln!("IDXCMP L{layer_idx} p0={p0} m={mi} v{v}: rows {rows} rows_diff {rows_diff} flips {flips} max_row_flips {max_row} \
+               max_flip_gap_rel {max_gap:.3e} max_score_rel {max_rel:.3e}");
+    Ok(())
 }
 
 /// Q8_0 SOA (fp16 scales, i8 values) of a projection, in either layout the prefill dispatcher accepts.
@@ -253,6 +458,7 @@ impl Qwen4MoeAttnScratch {
             glue_o: None,
             glue_kv: None,
             vrow: None,
+            sp_plan: None,
         })
     }
 
@@ -615,8 +821,9 @@ pub(crate) fn fa_indexer_prefill_with(
     bf16_act::sync_from_bf16(&buf.scratch_bf16, &buf.scratch, m * hidden);
 
     // (2) q/k/v + norm + RoPE for m rows; the sparse FA kernel reads f32 q.
-    // Glue path (default): all four projections Q8_0, interleaved q+gate (no separate attn_gate), m > 64 (the
-    // chain's oneDNN prefill arm), head_dim 256 / n_rot 64. One RNE bf16 staging of the normed hidden feeds the
+    // Glue path (default): all four projections Q8_0, interleaved q+gate (no separate attn_gate), `prefill_onednn_rows(m)`
+    // (the chain's oneDNN prefill arm: m > 64, or m >= LAIATH_QWEN4_SMALLM_ONEDNN in a small-m prefill scope),
+    // head_dim 256 / n_rot 64. One RNE bf16 staging of the normed hidden feeds the
     // q+gate / k / v GEMMs (bf16-in pgq entry = the f32-in entry minus its own staging) and the indexer GEMMs.
     let n_heads_w = weights.n_heads;
     let rope_fa = weights.config.rope.fa;
@@ -628,7 +835,7 @@ pub(crate) fn fa_indexer_prefill_with(
     ];
     let glue = fa_glue_enabled()
         && !fa_prefill_legacy()
-        && m > 64
+        && crate::model::utils::prefill_onednn_rows(m)
         && fa.attn_gate.is_none()
         && q8.iter().all(|x| x.is_some())
         && head_dim == 256
@@ -742,6 +949,16 @@ pub(crate) fn fa_indexer_prefill_with(
         base.pf = None;
         base.pf = Some(Qwen4MoeAttnPrefillScratch::alloc(gpu, base, m_cap, sub, legacy)?);
     }
+    let sparse = !legacy && fa_v2_enabled() && fa_sparse_enabled() && kv.n_q_heads == 8 * n_kv;
+    if sparse {
+        let pf = base.pf.as_ref().expect("pf ensured");
+        let need = pf.sub_rows.div_ceil(16) * kd1::fa_sp_plan_stride(pf.ld_mask);
+        if !base.sp_plan.as_ref().is_some_and(|b| b.len() >= need) {
+            base.sp_plan = None;
+            base.sp_plan = Some(gpu.alloc::<u32>(need)?);
+        }
+    }
+    let sp_plan: *mut u32 = base.sp_plan.as_ref().map_or(std::ptr::null_mut(), |b| b.as_mut_ptr());
     let (ld_s, ld_sel) = (base.ld_s, base.ld_sel);
     let s = base.pf.as_ref().expect("pf ensured");
 
@@ -860,8 +1077,15 @@ pub(crate) fn fa_indexer_prefill_with(
             };
             check_rc("idx_q_prep_m", rc)?;
             let idx2 = idx_v2_enabled();
+            let idx_dp = idx_dpas_variant();
             let rc = unsafe {
-                if idx2 {
+                if idx2 && idx_dp > 0 {
+                    k6::laiath_qwen4exp_idx_score4_m(
+                        q as *const f32, idx_ro, bt, 0, n_blocks, page_i, p0, mi_i, s.scores.as_mut_ptr(), ld_s as i32, idx_dp)
+                } else if idx2 && idx_v3_enabled() {
+                    k6::laiath_qwen4exp_idx_score3_m(
+                        q as *const f32, idx_ro, bt, 0, n_blocks, page_i, p0, mi_i, s.scores.as_mut_ptr(), ld_s as i32)
+                } else if idx2 {
                     k6::laiath_qwen4exp_idx_score2_m(
                         q as *const f32, idx_ro, bt, 0, n_blocks, page_i, p0, mi_i, s.scores.as_mut_ptr(), ld_s as i32)
                 } else {
@@ -880,15 +1104,46 @@ pub(crate) fn fa_indexer_prefill_with(
                 }
             };
             check_rc("idx_select_m", rc)?;
+            if idx_cmp_variant() > 0 {
+                idx_cmp(gpu, layer_idx, q as *const f32, idx_ro, bt, n_blocks, page_i, p0 as usize, mi, top_g, ld_s, ld_sel,
+                    idx_cmp_variant())?;
+            }
             let rc = unsafe {
                 kd1::laiath_qwen4moe_sel_group_mask_m(
                     s.sel.as_ptr(), ld_sel as i32, p0, mi_i, top_g, s.mask.as_mut_ptr(), s.ld_mask as i32)
             };
             check_rc("sel_group_mask_m", rc)?;
+            if fa_skip_stats_enabled() {
+                fa_skip_stats(&s.mask, s.ld_mask, pos_start + fs, r0 - fs, r0 + mi - fs);
+            }
             // FA rows [fs, r0 + mi): rows [fs, r0) are dense leftovers (unmasked), mask row 0 = row r0.
             let fa_q = unsafe { buf.fa_q.as_ptr().add(fs * q_row) };
             let fa_out = unsafe { buf.fa_out.as_mut_ptr().add(fs * out_row) };
-            let rc = if v2 {
+            let rc = if sparse {
+                let rc = if r0 > fs {
+                    fa2(fa_q, pos_start + fs, r0 - fs, std::ptr::null(), 0, 0, fs, fa_out)
+                } else {
+                    0
+                };
+                if rc != 0 {
+                    rc
+                } else {
+                    let (g, ob, qp, o) = match gate_o {
+                        Some(o) => unsafe {
+                            (fa_qg.add(r0 * 2 * q_row), o.add(r0 * q_row), (fa_q0 as *const u16).add(r0 * q_row) as *const f32,
+                             std::ptr::null_mut())
+                        },
+                        None => unsafe {
+                            (std::ptr::null(), std::ptr::null_mut(), fa_q0.add(r0 * q_row), buf.fa_out.as_mut_ptr().add(r0 * out_row))
+                        },
+                    };
+                    unsafe {
+                        kd1::laiath_qwen4moe_fa_prefill_sp(
+                            qp, k_ro, v_ro, bt, n_blocks, page_i, KV_STRIDE, pool_rows, (pos_start + r0) as i32, mi as i32,
+                            kv.n_q_heads as i32, n_kv as i32, scale, s.mask.as_ptr(), s.ld_mask as i32, sp_plan, o, g, ob)
+                    }
+                }
+            } else if v2 {
                 fa2(fa_q, pos_start + fs, r0 + mi - fs, s.mask.as_ptr(), s.ld_mask, r0 - fs, fs, fa_out)
             } else {
                 unsafe {
@@ -1174,17 +1429,40 @@ pub(crate) fn fa_indexer_verify_do(
         FA_Q_BF16.with(|c| c.set(false));
         FA_OUT_BF16.with(|c| c.set(false));
     }
-    let rc = unsafe {
-        dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_decode_order_m(
-            q_sc.as_ptr() as *const u8, q_va.as_ptr() as *const u8, x16, buf.fa_q_gate.as_mut_ptr(), qg_dim as i32,
-            hidden as i32, m as i32)
-    };
+    // LAIATH_Q4M_VERIFY_PROJ_DPAS: the m-row XMX twins (rc -5 = shape outside the kernel -> the decode-order kernel).
+    let pd = verify_proj_dpas() && m <= laiath_kernels::q8_0_dpas_rows::Q8_DPAS_ROWS_M_MAX;
+    let mut rc = -5;
+    if pd {
+        rc = unsafe {
+            laiath_kernels::q8_0_dpas_rows::laiath_q8_0_dpas_rows_bf16in(
+                q_sc.as_ptr() as *const u8, q_va.as_ptr() as *const u8, x16, buf.fa_q_gate.as_mut_ptr(), qg_dim as i32,
+                hidden as i32, m as i32)
+        };
+    }
+    if rc == -5 {
+        rc = unsafe {
+            dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_decode_order_m(
+                q_sc.as_ptr() as *const u8, q_va.as_ptr() as *const u8, x16, buf.fa_q_gate.as_mut_ptr(), qg_dim as i32,
+                hidden as i32, m as i32)
+        };
+    }
     check_rc("verify FA-DO Q+gate projection", rc)?;
-    let rc = unsafe {
-        dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_kv_decode_order_m(
-            k_sc.as_ptr(), k_va.as_ptr(), v_sc.as_ptr(), v_va.as_ptr(), x16, buf.fa_k.as_mut_ptr(),
-            buf.fa_v.as_mut_ptr(), kv_dim as i32, hidden as i32, m as i32)
-    };
+    let mut rc = -5;
+    if pd {
+        rc = unsafe {
+            laiath_kernels::q8_0_dpas_rows::laiath_q8_0_dpas_rows_bf16in_kv(
+                k_sc.as_ptr() as *const u8, k_va.as_ptr() as *const u8, v_sc.as_ptr() as *const u8,
+                v_va.as_ptr() as *const u8, x16, buf.fa_k.as_mut_ptr(), buf.fa_v.as_mut_ptr(), kv_dim as i32,
+                hidden as i32, m as i32)
+        };
+    }
+    if rc == -5 {
+        rc = unsafe {
+            dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_kv_decode_order_m(
+                k_sc.as_ptr(), k_va.as_ptr(), v_sc.as_ptr(), v_va.as_ptr(), x16, buf.fa_k.as_mut_ptr(),
+                buf.fa_v.as_mut_ptr(), kv_dim as i32, hidden as i32, m as i32)
+        };
+    }
     check_rc("verify FA-DO K/V projection", rc)?;
     // (3) split + norm/RoPE Q, K + bf16 K/V rows, m rows.
     let rope_fa = weights.config.rope.fa;
@@ -1220,11 +1498,21 @@ pub(crate) fn fa_indexer_verify_do(
     let o16 = buf.attn_out_bf16.as_ref().expect("checked").as_mut_ptr();
     if verify_fa_dual() {
         // K-M20: o_proj and the propagate (`sync_from_bf16` of `attn_out`) in one launch, same bytes in both.
-        let rc = unsafe {
-            dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16io_f32_decode_order_m(
-                o_sc.as_ptr() as *const u8, o_va.as_ptr() as *const u8, g16 as *const u16, o16,
-                buf.attn_out.as_mut_ptr(), hidden as i32, o_dim as i32, m as i32)
-        };
+        let mut rc = -5;
+        if pd {
+            rc = unsafe {
+                laiath_kernels::q8_0_dpas_rows::laiath_q8_0_dpas_rows_bf16io_f32(
+                    o_sc.as_ptr() as *const u8, o_va.as_ptr() as *const u8, g16 as *const u16, o16,
+                    buf.attn_out.as_mut_ptr(), hidden as i32, o_dim as i32, m as i32)
+            };
+        }
+        if rc == -5 {
+            rc = unsafe {
+                dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16io_f32_decode_order_m(
+                    o_sc.as_ptr() as *const u8, o_va.as_ptr() as *const u8, g16 as *const u16, o16,
+                    buf.attn_out.as_mut_ptr(), hidden as i32, o_dim as i32, m as i32)
+            };
+        }
         check_rc("verify FA-DO o_proj (dual)", rc)?;
         return Ok(true);
     }
@@ -1360,6 +1648,19 @@ pub(crate) fn idx_attn_mrow_rows(
 pub(crate) fn verify_fa_dual() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_Q4M_VERIFY_FA_DUAL").map_or(true, |v| v != "0"))
+}
+
+/// `LAIATH_Q4M_VERIFY_PROJ_DPAS` (read once; default off, `1` enables): in [`fa_indexer_verify_do`] the Q+gate, K/V and
+/// (dual) o_proj m-row projections (m <= 8) run the dGPU XMX kernels of `laiath_kernels::q8_0_dpas_rows` (one weight
+/// pass, m-flat cost) instead of the decode-order twins. Contract: verify rows (row r bitwise independent of m,
+/// position and the other rows, R2R), tolerance vs the AR decode projections (not bit-equal). Only the verify path:
+/// the batched AR decode (DecodeOrderM) keeps its kernels. Not on the iGPU.
+pub(crate) fn verify_proj_dpas() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        laiath_diag::diag_env!("LAIATH_Q4M_VERIFY_PROJ_DPAS").is_ok_and(|v| v == "1")
+            && !laiath_kernels::gpu::q4m_igpu_batch_kernels()
+    })
 }
 
 /// `LAIATH_Q4M_VERIFY_IDX2` (read once; default on, `0` disables): [`fa_indexer_verify_mrow`] calls

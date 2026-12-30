@@ -240,7 +240,7 @@ def render_run_checks_card(run_checks, pre_loop):
         if perf.get("cache_state"):
             rc["cache_state"] = perf["cache_state"]
     if not any(rc.get(k) for k in ("profiler_level", "cache_state", "in_tree_ab", "noise_bound_nodes",
-                                   "boundary_case_warnings", "cache_warnings")):
+                                   "boundary_case_warnings", "cache_warnings", "caller_control")):
         return ""
     rows = []
     level = rc.get("profiler_level")
@@ -294,6 +294,20 @@ def render_run_checks_card(run_checks, pre_loop):
         rows.append(f'<div style="margin-top:4px;">Noise-bound nodes (not counted as improvements):<ul style="margin:4px 0 0 18px; color:var(--muted);">{items}</ul></div>')
     for w in rc.get("boundary_case_warnings") or []:
         rows.append(f'<div style="color:var(--orange);">Boundary cases: {html.escape(truncate(str(w), 300))}</div>')
+    cc = rc.get("caller_control") or []
+    if cc:
+        def one_cc(e):
+            who = " -- ".join(str(x) for x in (e.get("by"), e.get("reason")) if x)
+            if e.get("kind") == "stop":
+                what = (f"<strong>stop</strong> before node {html.escape(str(e.get('before_node')))} "
+                        f"(budget used {html.escape(str(e.get('budget_used')))} / {html.escape(str(e.get('max_budget')))}): "
+                        "no new round, best node picked, integration wrap-up only")
+            else:
+                what = (f"budget {html.escape(str(e.get('from')))} &rarr; <strong>{html.escape(str(e.get('to')))}</strong> "
+                        f"before node {html.escape(str(e.get('before_node')))} (budget used {html.escape(str(e.get('budget_used')))})")
+            return f"<li>{what}{(' — ' + html.escape(truncate(who, 200))) if who else ''}</li>"
+        rows.append('<div style="margin-top:4px;">Caller control (<code>control.json</code>, applied between rounds):'
+                    f'<ul style="margin:4px 0 0 18px; color:var(--muted);">{"".join(one_cc(e) for e in cc)}</ul></div>')
     for w in rc.get("required_profile_missing") or []:
         rows.append(f'<div style="color:var(--orange);">Profile missing at level {html.escape(str(level))}: node {html.escape(str(w.get("node_id")))} '
                     f'({html.escape(str(w.get("status")))})</div>')
@@ -875,14 +889,23 @@ def main():
             # recurrent state, sparse selected KV + indexer, or the caller's bytes)
             basis_text = (f'\n    · basis: <strong style="color:#fff;">{html.escape(str(used["roofline_basis"]))}</strong>'
                           f' ({html.escape(str(used.get("decoder_layer_model", "")))})')
+        lf = roi.get("latency_floor") or {}
+        floor_text = ""
+        if lf.get("floor_ms"):
+            floor_text = (f'\n    · latency floor {lf["floor_ms"] * 1000:.1f} us ({lf.get("sync_stages")} serialized sync(s) x '
+                          f'{lf.get("us_per_sync", 5)} us)'
+                          + (f', lowers the table thresholds of <strong style="color:#fff;">{html.escape(str(roi.get("table_category")))}</strong> '
+                             f'({roi.get("table_low_min_pct")}/{roi.get("table_mid_min_pct")}%)' if lf.get("applied") else ', not binding'))
+        def _pct(v):
+            return f"{v:.1f}" if isinstance(v, (int, float)) else str(v)
         roofline_card = f"""
 <div class="card">
   <div style="font-size:13px; color:var(--muted);">
     Roofline: <strong style="color:#fff;">{html.escape(roofline.get("bound", "?"))}-bound</strong>
-    · roofline_ms={roofline.get("roofline_ms", 0):.4f}{basis_text}
+    · roofline_ms={roofline.get("roofline_ms", 0):.4f}{basis_text}{floor_text}
     · ROI category: <strong style="color:#fff;">{html.escape(roi.get("category", "?"))}</strong>
-    (a node's roofline_pct &gt;= {roi.get("low_min_pct")}% is <span style="color:{ROI_TIER_COLORS['low']}">low ROI</span>,
-    &gt;= {roi.get("mid_min_pct")}% is <span style="color:{ROI_TIER_COLORS['mid']}">mid ROI</span>,
+    (a node's roofline_pct &gt;= {_pct(roi.get("low_min_pct"))}% is <span style="color:{ROI_TIER_COLORS['low']}">low ROI</span>,
+    &gt;= {_pct(roi.get("mid_min_pct"))}% is <span style="color:{ROI_TIER_COLORS['mid']}">mid ROI</span>,
     below that is <span style="color:{ROI_TIER_COLORS['high']}">high ROI</span> — report-only, never shown to design_agent)
   </div>
 </div>"""

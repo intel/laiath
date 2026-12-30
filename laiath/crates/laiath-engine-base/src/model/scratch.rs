@@ -119,6 +119,14 @@ pub struct ScratchBuffers {
     pub(crate) gemma4_moe_flat_tokidx: Option<DeviceBuffer<i32>>,
     pub(crate) gemma4_moe_flat_wgt:    Option<DeviceBuffer<f32>>,
     pub(crate) gemma4_moe_eidx_per_row: Option<DeviceBuffer<i32>>,
+    /// Gemma 4 grouped MoE (batched verify / draft, T rows): bf16 copy of the
+    /// normed input rows `[T, hidden]`, the identity row index `[T]` that copy
+    /// is gathered with, and the bucket kernel's hit-expert list
+    /// `[n_experts]` with its length `[1]`. Grow-only.
+    pub(crate) gemma4_moe_grp_in_bf16: Option<DeviceBuffer<u16>>,
+    pub(crate) gemma4_moe_grp_row_ids: Option<DeviceBuffer<i32>>,
+    pub(crate) gemma4_moe_active_experts: Option<DeviceBuffer<i32>>,
+    pub(crate) gemma4_moe_active_count: Option<DeviceBuffer<i32>>,
     pub moe_accum: DeviceBuffer<f32>,      // [hidden] accumulated MoE output
     // Shared-expert scratch. Sized for seq_len so the prefill path can run
     // one dense GEMM per projection instead of a per-token loop. Per-token
@@ -588,6 +596,33 @@ impl ScratchBuffers {
         Ok(())
     }
 
+    /// Lazily allocate the input-side buffers of the Gemma 4 grouped MoE arm
+    /// (the outputs reuse `ensure_gemma4_moe_fastpath_bufs`). `gemma4_moe_grp_row_ids`
+    /// holds 0..len, written from the host only when the buffer is (re)allocated.
+    pub(crate) fn ensure_gemma4_moe_grouped_bufs(
+        &mut self,
+        gpu: &GpuDevice,
+        rows: usize,
+        hidden: usize,
+        n_experts: usize,
+    ) -> Result<(), anyhow::Error> {
+        let tally = &mut self.scratch_tagged_bytes;
+        ensure_tagged(&mut self.gemma4_moe_grp_in_bf16, rows * hidden, tally, gpu)?;
+        ensure_tagged(&mut self.gemma4_moe_active_experts, n_experts, tally, gpu)?;
+        ensure_tagged(&mut self.gemma4_moe_active_count, 1, tally, gpu)?;
+        if self.gemma4_moe_grp_row_ids.as_ref().map_or(true, |b| b.len() < rows) {
+            ensure_tagged(&mut self.gemma4_moe_grp_row_ids, rows, tally, gpu)?;
+            let ids: Vec<i32> = (0..rows as i32).collect();
+            let filled = self.gemma4_moe_grp_row_ids.as_ref().map(|b| b.copy_from_host(&ids));
+            if let Some(Err(e)) = filled {
+                // Drop the buffer so a later call cannot read unwritten ids.
+                self.gemma4_moe_grp_row_ids = None;
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
     /// Lazily allocate the MoE SSD-offload scattered-path multi-expert
     /// scratch (`moe_scattered_act_f32` / `moe_scattered_down_f32`), sized
     /// for `n_used` selected experts. Fixes a pre-existing under-allocation:
@@ -804,6 +839,21 @@ impl ScratchBuffers {
             /*verify_scratch=*/ true)
     }
 
+    /// `alloc_soa` plus a floor on the SDP partial buffers: `sdp_part_max` / `sdp_part_lse` hold at least
+    /// `min_part_slots` floats and `sdp_part_out` `min_part_slots * head_dim`. Used by the muse-glimmer verify
+    /// buffer (q_len 16 needs 65536 slots); the decode and prefill sizes of `alloc_soa` are unchanged.
+    pub(crate) fn alloc_soa_min_part_slots(
+        gpu: &GpuDevice, seq_len: usize, n_sessions: usize, w: &ModelWeights, min_part_slots: usize,
+    ) -> Result<Self, anyhow::Error> {
+        let mut s = Self::alloc_soa(gpu, seq_len, n_sessions, w)?;
+        if s.sdp_part_max.len() < min_part_slots {
+            s.sdp_part_out = gpu.alloc(min_part_slots * w.head_dim)?;
+            s.sdp_part_max = gpu.alloc(min_part_slots)?;
+            s.sdp_part_lse = gpu.alloc(min_part_slots)?;
+        }
+        Ok(s)
+    }
+
     /// Lever C 32K-unblock: allocate a full-seq `ScratchBuffers` for
     /// `prefill_fullseq_moe_gemma4`'s `buf` instance, where attention AND
     /// the dense-MLP stage run chunked (on a SEPARATE chunk-capacity
@@ -871,6 +921,9 @@ impl ScratchBuffers {
         //.
         let shared_intermediate = if w.config.is_llama() {
             w.gguf.get_u32("llama.feed_forward_length")? as usize
+        } else if w.config.is_muse_glimmer() {
+            // muse-glimmer: dense SwiGLU (no MoeConfig), same shared_* reuse as llama.
+            w.gguf.get_u32("muse-glimmer.feed_forward_length")? as usize
         } else {
             w.config.moe().shared_intermediate
                 .max(w.config.dense_ffn_intermediate)
@@ -1800,6 +1853,10 @@ impl ScratchBuffers {
             gemma4_moe_flat_tokidx: None,
             gemma4_moe_flat_wgt: None,
             gemma4_moe_eidx_per_row: None,
+            gemma4_moe_grp_in_bf16: None,
+            gemma4_moe_grp_row_ids: None,
+            gemma4_moe_active_experts: None,
+            gemma4_moe_active_count: None,
             moe_accum: gpu.alloc(seq_len * h)?,
 
             // Phase B group-GEMM scratch. Must hold up to seq_len * n_used rows

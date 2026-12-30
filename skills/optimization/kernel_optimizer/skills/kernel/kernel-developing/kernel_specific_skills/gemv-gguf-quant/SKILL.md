@@ -264,6 +264,10 @@ preshuffle_qh6(orig, shuf, K/4);   // Q6_K: per-row, K/4 bytes
 - [DPAS multi-row (N_TILE=8, LGRF) sweep](references/dpas-multirow-lgrf-sweep.md)
   — 10-attempt ESIMD sweep at M=48/N=14336/K=4096, incl. a verbatim LAIATH
   production-kernel comparison, and why sycl-tla wins this shape
+- [Speculative-decode GEMV at m = 1..8 (B70)](references/spec-decode-multirow-b70.md)
+  — drafter body on XMX with exact operands (31-44% -> 62-89% of roofline), 256-GRF
+  thread cap (40 threads hung the B70), verify projections / LM head with m-flat cost,
+  subset draft head (fewer rows, same bytes), one-wave draft top-k
 - **intel-esimd-gemv-w4a16** — Per-row scale/zero W4A16 (simpler dequant)
 - **intel-esimd-gemv-fp16** — Workgroup decomposition and SLM reduction patterns
 - **dpas-operand-patterns** — DPAS register contract, VNNI layouts, and both

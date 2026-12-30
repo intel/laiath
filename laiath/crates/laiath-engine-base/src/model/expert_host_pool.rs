@@ -592,8 +592,65 @@ impl CpuStreamState {
     }
 }
 
+/// Upper page-in count (inclusive) of each closed-forward histogram bucket but the last, which is unbounded.
+const PAGING_HIST_EDGES: [u64; 7] = [0, 4, 16, 32, 64, 128, 256];
+
+/// Paging shape of a streaming tiered pool: page-ins (VRAM misses filled by `fetch_tiered`) per forward and
+/// per layer, and the time spent in SSD reads. Cumulative since the pool was built.
+struct PagingStats {
+    fwds: u64,
+    fwd_page_ins: u64,
+    fwd_open: u64,
+    fwd_hist: [u64; PAGING_HIST_EDGES.len() + 1],
+    last_layer: Option<usize>,
+    ssd_read_ns: u64,
+    layer_host: Vec<u64>,
+    layer_ssd: Vec<u64>,
+}
+
+impl PagingStats {
+    fn new(n_layers: usize) -> Self {
+        PagingStats {
+            fwds: 0, fwd_page_ins: 0, fwd_open: 0, fwd_hist: [0; PAGING_HIST_EDGES.len() + 1],
+            last_layer: None, ssd_read_ns: 0, layer_host: vec![0; n_layers], layer_ssd: vec![0; n_layers],
+        }
+    }
+
+    /// A lookup for `layer` arrives: a strictly lower layer than the previous one closes the open forward.
+    fn note_layer(&mut self, layer: usize) {
+        if self.last_layer.is_some_and(|l| layer < l) {
+            let bucket = PAGING_HIST_EDGES.iter().position(|&edge| self.fwd_open <= edge);
+            self.fwd_hist[bucket.unwrap_or(PAGING_HIST_EDGES.len())] += 1;
+            self.fwds += 1;
+            self.fwd_page_ins += self.fwd_open;
+            self.fwd_open = 0;
+        }
+        self.last_layer = Some(layer);
+    }
+
+    fn on_page_in(&mut self, layer: usize, host_hit: bool) {
+        self.fwd_open += 1;
+        if host_hit {
+            self.layer_host[layer] += 1;
+        } else {
+            self.layer_ssd[layer] += 1;
+        }
+    }
+
+    /// `[moe_tiers] paging ...` line.
+    fn line(&self) -> String {
+        let list = |v: &[u64]| v.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        format!(
+            "[moe_tiers] paging fwds={} fwd_page_ins={} fwd_open={} fwd_hist={} ssd_read_us={} layer_host={} layer_ssd={}",
+            self.fwds, self.fwd_page_ins, self.fwd_open, list(&self.fwd_hist), self.ssd_read_ns / 1000,
+            list(&self.layer_host), list(&self.layer_ssd),
+        )
+    }
+}
+
 /// Tier state of a tiered `HostSoaPool` (plan §3.2/§3.3).
 pub struct DgpuTiers {
+    paging: PagingStats,
     slab: *mut u8,
     slab_bytes: usize,
     free_slab: bool,
@@ -2183,6 +2240,7 @@ impl HostSoaPool {
                 sync_waits: 0, pending_error: None,
                 verify, verify_pending: Vec::new(), verified: 0, verify_mismatch: 0, evict_scans: 0,
                 prefill_pins: PinSet::default(),
+                paging: PagingStats::new(n_layers),
             }),
             smoe_subs: AtomicU64::new(0),
             gen_cv: Arc::new((Mutex::new(0), Condvar::new())),
@@ -4205,8 +4263,15 @@ impl HostSoaPool {
     pub(crate) fn log_stream_tier_stats(&mut self) {
         if self.table.is_none() {
             self.log_tier_stats();
+            if let Some(t) = self.tiers.as_ref() {
+                let line = t.paging.line();
+                eprintln!("{line}");
+                expert_ssd_store::publish_stream_line("paging", &line);
+            }
             if self.cpu.is_some() && self.tiers.is_some() {
-                eprintln!("{}", self.cpu_stream.hot_line());
+                let line = self.cpu_stream.hot_line();
+                eprintln!("{line}");
+                expert_ssd_store::publish_stream_line("hot", &line);
             }
             super::forward::qwen4moe_moe_offload::print_bubble();
         }
@@ -4224,7 +4289,9 @@ impl HostSoaPool {
         t.host.counters.smoe_subs = subs;
         t.host.counters.host_demand = host_demand;
         t.host.counters.set_occupancy(vram_used, host_used, vram_used + host_only);
-        eprintln!("{}", t.host.counters.log_line());
+        let line = t.host.counters.log_line();
+        eprintln!("{line}");
+        expert_ssd_store::publish_stream_line("tiers", &line);
         if t.verify {
             eprintln!("[moe_tiers] verify verify_mismatch={} verified={}", t.verify_mismatch, t.verified);
         }
@@ -4244,6 +4311,7 @@ impl HostSoaPool {
         if let Some(msg) = self.tiers.as_mut().unwrap().pending_error.take() {
             return Err(anyhow::anyhow!("tier copy wait failed in begin_batch: {msg}"));
         }
+        self.tiers.as_mut().unwrap().paging.note_layer(layer);
         let mut cpu: Vec<(usize, *const u8)> = Vec::new();
         if self.cpu_stream.use_count.is_empty() {
             let n = self.n_layers * self.n_experts;
@@ -4395,6 +4463,9 @@ impl HostSoaPool {
         &mut self, layer: usize, expert_idx: usize, record_stats: bool,
     ) -> Result<&CombinedExpertData, anyhow::Error> {
         debug_assert!(layer < self.n_layers && expert_idx < self.n_experts);
+        if let Some(t) = self.tiers.as_mut() {
+            t.paging.note_layer(layer);
+        }
         if self.table.is_some() {
             // Table mode owns every VRAM slab slot and host slot: a per-layer fetch would corrupt them.
             return Err(anyhow::anyhow!(
@@ -4446,7 +4517,7 @@ impl HostSoaPool {
                 let p = t.host.take_staging(&mut *t.io)?;
                 // SAFETY: `p` is a staging host slot of `s` bytes (4096-aligned), exclusively ours.
                 let dst = unsafe { std::slice::from_raw_parts_mut(p, s) };
-                let read_t0 = if expert_ssd_store::ssd_pool_stats_enabled() { Some(std::time::Instant::now()) } else { None };
+                let read_t0 = std::time::Instant::now();
                 let read = match &self.cold {
                     ColdSource::Shard(src) => src.read_expert(layer, expert_idx, dst).map(|_| ()),
                     ColdSource::Store(_) => {
@@ -4459,7 +4530,9 @@ impl HostSoaPool {
                     let _ = t.host.release_staging(p);
                     return Err(e);
                 }
-                if let Some(read_t0) = read_t0 { record_full_miss_read(read_t0.elapsed().as_nanos() as u64); }
+                let read_ns = read_t0.elapsed().as_nanos() as u64;
+                t.paging.ssd_read_ns += read_ns;
+                if expert_ssd_store::ssd_pool_stats_enabled() { record_full_miss_read(read_ns); }
                 h = p;
                 staged = true;
             }
@@ -4519,6 +4592,7 @@ impl HostSoaPool {
                     t.host.counters.ssd_rereads += 1;
                 }
             }
+            t.paging.on_page_in(layer, host_hit);
             if t.verify {
                 t.verify_pending.push((dev as *const u8, block_len, layer, expert_idx));
             }
@@ -9319,6 +9393,86 @@ mod cov_tests {
         let c = counters(&mut pool);
         assert_eq!((c.ssd_reads, c.demotions), (4, 1));
         assert_eq!(pool.tiers.as_ref().unwrap().host.used(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="moe-ssd-offload,dgpu-moe-3tier", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn stream_metrics_paging_invariants() {
+        let dir = make_prand_store("stream_metrics_paging", 2, 8);
+        let mut mem = Vec::new();
+        let mut pool = mock_pool(&dir, 2, 8, 3, 4, &mut mem);
+        for _forward in 0..2 {
+            for layer in 0..2 {
+                for e in 0..3 {
+                    pool.begin_batch();
+                    pool.fetch_tiered(layer, e, true).unwrap();
+                }
+            }
+        }
+        let c = counters(&mut pool);
+        assert!(c.host_hits > 0 && c.ssd_reads > 0, "both sources must be exercised: {}", c.log_line());
+        let line = pool.tiers.as_ref().unwrap().paging.line();
+        let v = expert_ssd_store::parse_kv_line(&line);
+        let num = |k: &str| v[k].as_u64().unwrap();
+        let sum = |k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).sum::<u64>();
+        assert_eq!(sum("layer_host"), c.host_hits, "{line}");
+        assert_eq!(sum("layer_ssd"), c.ssd_reads, "{line}");
+        assert_eq!(num("fwd_page_ins") + num("fwd_open"), c.host_hits + c.ssd_reads, "{line}");
+        assert_eq!(num("fwds"), 1, "the second forward closes the first: {line}");
+        assert_eq!(sum("fwd_hist"), num("fwds"), "{line}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="moe-ssd-offload,dgpu-moe-3tier", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn stream_metrics_paging_buckets() {
+        let mut p = PagingStats::new(2);
+        for page_ins in [0u64, 1, 4, 5, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257] {
+            p.note_layer(0);
+            for _ in 0..page_ins {
+                p.on_page_in(1, false);
+            }
+            p.note_layer(1);
+        }
+        p.note_layer(0);
+        assert_eq!(p.fwd_hist, [1, 2, 2, 2, 2, 2, 2, 1]);
+        assert_eq!((p.fwds, p.fwd_open), (14, 0));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="moe-ssd-offload,dgpu-moe-3tier", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn stream_metrics_published_after_log() {
+        let dir = make_prand_store("stream_metrics_publish", 2, 8);
+        let mut mem = Vec::new();
+        let mut pool = mock_pool(&dir, 2, 8, 3, 4, &mut mem);
+        for e in 0..5 {
+            pool.begin_batch();
+            pool.fetch_tiered(0, e, true).unwrap();
+        }
+        // The store is process-wide and other pool tests publish into it: retry a bounded number of times.
+        let mut got = None;
+        for _attempt in 0..100 {
+            pool.log_stream_tier_stats();
+            got = expert_ssd_store::resolved_offload_metrics_json()["stream"]["tiers"]["ssd_reads"].as_u64();
+            if got == Some(5) {
+                break;
+            }
+        }
+        assert_eq!(pool.tiers.as_ref().unwrap().host.counters.ssd_reads, 5);
+        assert_eq!(got, Some(5));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

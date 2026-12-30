@@ -43,7 +43,7 @@ $LAIATH_CACHE_DIR (when set) and under the absolute roots listed in env LAIATH_S
 task's `meta.task_type` is `model-enable`: ad-hoc probe scripts for GGUF analysis (default: .laiath/cache/scratch/<task>/).
 No system temp directory and no mount point is granted by default; a path is compared after resolve(), so a checkout that
 lives under such a directory grants nothing. Any other task type, agent or path keeps the "path escapes repo root" denial.
-Every other caller has no scratch directory: a denied scratch write names, on a DETAIL line, the paths the caller may write, and says a runner or executor does scratch work.
+Every other caller has no scratch directory: a denied scratch write names, on a DETAIL line, the paths the caller may write, and says a runner does scratch work.
 
 Brief cite cap: any caller writing `.laiath/tasks/<task>/wp/*.md` is denied when the `## Claims` section lists more
 claim ids than `cite_cap` (`claim_schema.json`, read at run time); silent when claim-audit mode is off or the schema cannot be read.
@@ -214,6 +214,8 @@ PLAN_SCOPE_RE = re.compile(r"\.laiath/tasks/[^/]+/scope/scope\.json")
 
 # plan may write the epic plan json of its own task dir (EPIC-PLAN mode); validity is epic.py validate-plan's.
 PLAN_EPIC_RE = re.compile(r"\.laiath/tasks/[^/]+/epic-plan\.json")
+# plan may write the feature graph json of its own task dir (epic-lite mode); validity is feature_graph.py lint's.
+PLAN_FEATURE_GRAPH_RE = re.compile(r"\.laiath/tasks/[^/]+/feature-graph\.json")
 
 DENY_REASON_PREFIX = "plan-write-gate:"
 
@@ -406,20 +408,21 @@ _ALLOWED_PATHS = {
     "scope": "scope/*.{json,md}, claims/scope-<slug>.yaml",
     "profiling": "claims/profiling-<slug>.yaml",
     "plan": ".md/.yaml/.yml files under .laiath/tasks/ (design docs go under the task dir, never .laiath/docs/design/; "
-            "a research report is <task>/scope/research-<name>.md)",
+            "a research report is <task>/scope/research-<name>.md; "
+            "the one json plan may also write is <task>/feature-graph.json)",
 }
 for _pt in PLAN_TYPES:
     _ALLOWED_PATHS.setdefault(_pt, _ALLOWED_PATHS["plan"])
 
 
 def _scratch_detail(agent: str) -> str:
-    """One sentence naming the paths `agent` may write and saying the role has no scratch directory (a runner or executor does scratch work)."""
+    """One sentence naming the paths `agent` may write and saying the role has no scratch directory (a runner does scratch work)."""
     paths = _ALLOWED_PATHS.get(agent)
     if not paths:
         return ""
     where = "" if is_plan_type(agent) else "under .laiath/tasks/<task>/: "
     scratch = f"{agent} has no scratch directory" + (" except on a model-enable task" if agent in SCRATCH_AGENTS else "")
-    return f"{agent} may write only {where}{paths}; {scratch}, so ask main to dispatch a runner or executor for scratch work."
+    return f"{agent} may write only {where}{paths}; {scratch}, so ask main to dispatch a runner for scratch work."
 
 
 RC25_IDS = frozenset({"plan-allowlist", "no-path", "escapes-root", "dotdot"})
@@ -782,6 +785,9 @@ def main() -> None:
             sys.exit(0)
 
         if agent == "plan" and PLAN_EPIC_RE.fullmatch(rel_posix):
+            sys.exit(0)
+
+        if agent == "plan" and PLAN_FEATURE_GRAPH_RE.fullmatch(rel_posix):
             sys.exit(0)
 
         if not _is_allowed(rel_posix, agent):

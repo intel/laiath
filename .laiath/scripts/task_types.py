@@ -22,10 +22,10 @@ TYPES = ("model-enable", "feature-enable", "feature-lite", "pr-review", "debug",
 LIGHT = ("feature-lite", "debug", "doc", "experiment", "general")
 PIPELINE = {"pr-review": "pr-review"}
 _AGENTS = {
-    "feature-lite": ["plan-lite", "implement", "kernel-design-impl", "check", "runner", "executor", "debug"],
-    "debug": ["debug", "plan-lite", "implement", "check", "runner", "executor", "kernel-design-impl"],
+    "feature-lite": ["plan-lite", "implement", "kernel-design-impl", "check", "runner", "debug"],
+    "debug": ["debug", "plan-lite", "implement", "check", "runner", "kernel-design-impl"],
     "doc": ["implement", "check"],
-    "experiment": ["runner", "executor", "debug"],
+    "experiment": ["runner", "debug"],
 }
 LITE_TOKENS = {"FL": "feature-lite", "DL": "debug"}
 

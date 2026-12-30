@@ -290,7 +290,9 @@ def _live_layout(args, pmap, warnings):
         lay['task_dir'] = Path(tdo)
         if not lay['task_dir'].is_dir():
             warnings.append(f'task dir does not exist: {tdo}')
-    elif laiath is not None and not pdir:  # local: load_ctx binds the task once the session start is known
+    elif tdo:  # --task-dir binds only in local mode; say so instead of rendering an unbound page silently
+        warnings.append(f'--task-dir ignored without --projects-dir (no task bound): {tdo}')
+    if laiath is not None and not pdir:  # local: load_ctx binds the task once the session start is known
         lay['task_dir'] = _find_task_dir(laiath, pmap, start, slack=TASK_PRESTART_SLACK_S)
     return lay, start
 
@@ -3347,6 +3349,44 @@ def _scope_validate(ctx=None):
     return scope_validate
 
 
+def _feature_graph_state(ctx=None):
+    # Same sparse-checkout fallback as _scope_validate: look in the monitored tree when this file has no sibling script.
+    d = _state_dir(_HERE.parents[3]) / 'scripts'
+    if not (d / 'feature_graph_state.py').is_file() and ctx is not None:
+        lj = getattr(getattr(ctx, 'args', None), 'laiath', None)
+        td = getattr(ctx, 'task_dir', None)
+        root = Path(lj) if lj else (Path(td).parents[2] if td is not None else None)
+        if root is not None:
+            d = _state_dir(root) / 'scripts'
+    d = str(d)
+    if d not in sys.path:
+        sys.path.append(d)
+    import feature_graph_state
+    return feature_graph_state
+
+
+def _feature_graph_doc(ctx):
+    """Feature graph status document (read-only, `feature_graph_state.status_doc`); one cache entry shared by the
+    `feature_graph` section and the problems row. Env FEATURE_GRAPH_PATH overrides the graph path."""
+    cache = getattr(ctx, 'cache', None)
+    if cache is not None and 'feature_graph' in cache:
+        return cache['feature_graph']
+    path = os.environ.get('FEATURE_GRAPH_PATH')
+    if not path and getattr(ctx, 'task_dir', None) is not None:
+        path = str(Path(ctx.task_dir))
+    if not path:
+        doc = dict(present=False)
+    else:
+        doc = _feature_graph_state(ctx).status_doc(path)
+    if cache is not None:
+        cache['feature_graph'] = doc
+    return doc
+
+
+def feature_graph_section(ctx):
+    return _feature_graph_doc(ctx)
+
+
 def _sc_assumed_count(sc):
     ch = sc.get('conclusions')
     if isinstance(ch, dict) and isinstance(ch.get('assumptions'), list):
@@ -4749,7 +4789,7 @@ def epic_bar_section(ctx):
             'current': cur if type(cur) is int else None, 'sessions': out}
 
 
-SECTIONS = [('header', header), ('flow', flow_section), ('stages', stages_section), ('scope', scope_section), ('machine_facts', machine_facts_section), ('precheck', precheck_section), ('precedents', precedents_section), ('boxes', boxes_section), ('subtasks', subtask_rows),
+SECTIONS = [('header', header), ('flow', flow_section), ('stages', stages_section), ('scope', scope_section), ('machine_facts', machine_facts_section), ('precheck', precheck_section), ('precedents', precedents_section), ('feature_graph', feature_graph_section), ('boxes', boxes_section), ('subtasks', subtask_rows),
             ('scope_changes', scope_changes_section), ('validation', validation_rows), ('problems', problems_section), ('skills_used', skills_used_section), ('skills_by_stage', skills_by_stage_section), ('live_evidence', live_evidence_section), ('debug_graph', debug_graph_section),
             ('epic', epic_section), ('perf', perf_section), ('epic_bar', epic_bar_section), ('artifacts', artifacts_section), ('pr', pr_section), ('llm', llm_section)]
 
@@ -4762,6 +4802,7 @@ DEFAULTS = {
     'machine_facts': lambda ctx: dict(present=False, path=None, error=None, generated_at=None, target=None, facts=[]),
     'precheck': lambda ctx: dict(present=False, rows=[]),
     'precedents': lambda ctx: _prec_out('error'),
+    'feature_graph': lambda ctx: dict(present=False),
     'boxes': lambda ctx: _boxes_empty(),
     'subtasks': lambda ctx: dict(present=False, rows=[]),
     'scope_changes': lambda ctx: dict(present=False, path=None, rows=[], counts=dict(pending=0, confirmed=0, overturned=0)),

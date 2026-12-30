@@ -336,6 +336,12 @@ fn main() {
             // `..._hoist` symbol — no linker-name overlap with the baseline
             // kernel in esimd_dequant_matvec.cpp.
             sycl_dir.join("esimd_dequant_matvec_q4_k_soa_bf16in_m_hoist.cpp"),
+            // kernel_optimizer run g4p_r1_q8m_verify_ptl_v1: m-row Q8_0 SOA
+            // f32-input GEMV for the Gemma 4 dense Q8_0 matvecs (batched
+            // verify at every m >= 1, unbatched decode / solo verify at the
+            // same arithmetic). Std GRF (the measured mode). Defines only the
+            // `laiath_q8_0_soa_f32in_m_verify_gemv` symbol.
+            sycl_dir.join("q8_0_soa_f32in_m_verify_gemv.cpp"),
             // seq=1 Q4_K SOA bf16in batched-metadata variant, dispatched only
             // on GpuFamily::BmgB70 (JIT via the spir64 image there). Defines
             // only the `..._batched_meta` symbol.
@@ -357,6 +363,9 @@ fn main() {
             // WP-P16b: exact DSpark markov step with candidate pruning
             // (`laiath_markov_pruned_argmax`). New symbols only.
             sycl_dir.join("markov_pruned_argmax.cpp"),
+            // Full-vocabulary sampled draw (temperature / top-k / top-p) of the speculative verify rows
+            // (`laiath_sample_rows`). New symbols only.
+            sycl_dir.join("sample_rows.cpp"),
             // DropKV (task 10-20-dropkv-ar-27b KD): per-(layer, KV head)
             // eviction scoring over the paged bf16 pool + per-head token
             // move. New symbols only.
@@ -411,6 +420,7 @@ fn main() {
             // 12-11 S2 KR-K1c: B70 R-row hc mix (R 1..32 in ONE launch, the ragged DFlash2 verify); new symbol only.
             sycl_dir.join("dgpu_esimd_qwen4moe_hc_mix_rrow.cpp"),
             sycl_dir.join("dgpu_esimd_qwen4moe_lm_head_rows.cpp"),
+            sycl_dir.join("dgpu_esimd_q8_0_dpas_rows.cpp"), // q4m-dec-E: XMX m-row Q8_0 verify projections + LM head (argmax)
             sycl_dir.join("dgpu_esimd_qwen4moe_gdn_verify_rows.cpp"),
             // 12-11 S2 KR-K1b: B70 dense R-row kernels (FA Q+gate/K/V + o, GDN in-proj, LM head; R 1..32, one weight
             // read for all rows, the ragged DFlash2 verify); new symbols only.
@@ -427,6 +437,9 @@ fn main() {
             sycl_dir.join("dgpu_esimd_qwen4moe_fa_verify_glue.cpp"),
             sycl_dir.join("dgpu_esimd_qwen4moe_idx_attn_mrow2.cpp"), // KD1 (12-13): PR #349's 5-row mrow2 for non-iGPU devices
             sycl_dir.join("dgpu_esimd_qwen4moe_gdn_core1_rows.cpp"), // KD2: PR #349 (c91df580d) GDN core1, B70 copy
+            sycl_dir.join("dgpu_df2_draft_fuse.cpp"), // q4m_dec D: drafter norm2 + rope/transposes fusion (env LAIATH_DF2_FUSE)
+            sycl_dir.join("esimd_muse_glimmer_verify_iq3xxs.cpp"), // muse-glimmer IQ3_XXS m-row verify GEMVs (q + gate, attn out, ffn gate + up, ffn down), rows bit-equal to the AR decode entries
+            sycl_dir.join("esimd_muse_glimmer_verify_kv_head.cpp"), // muse-glimmer Q4_K lm_head m-row verify GEMV, rows invariant in m (K/V reuse laiath_q8_0_matvec_decode_m_soa)
             sycl_dir.join("esimd_q8_0_matvec_decode_m1_soa.cpp"), // inkling2 decode m=1 Q8_0 SOA matvec, K-split + rows-per-thread (s1p_decode4k_q8_matvec_r6)
             sycl_dir.join("esimd_moe_fp4_chunked_prefill_bf16io.cpp"), // inkling2 prefill MoE NVFP4 chunked GEMM, dequant once per token pass (s1p_prefill4k_moe_fp4_chunked_r7)
             sycl_dir.join("esimd_qwen4moe_moe_q5k_prefill.cpp"), // qwen4moe prefill Q5_K/Q6_K routed MoE, grouped XMX (6 launches, 128 GRF)
@@ -826,6 +839,9 @@ const LGRF_SOURCES: &[&str] = &[
     // Cascade shared-prefix multi-session decode SDP — reads the shared KV
     // prefix ONCE for all N sessions (3-session MTP cascade win).
     "sdp_cascade_shared_lgrf.cpp",
+    // Gemma 4 N-session x M-row paged GQA SDP (batched verify / batched draft): phase 1 +
+    // merge, sessions and rows in the ND-range, SWA hd256 windowed and FA hd512.
+    "sdp_gemma4_paged_nsess_lgrf.cpp",
     // N-session-batched NON-CAUSAL GQA attention (DFlash2 MxN batched draft) —
     // one fused DPAS flash launch for all N draft sessions, replacing the
     // per-session 3-launch oneDNN `laiath_gqa_attention_noncausal` pipeline.
@@ -889,6 +905,43 @@ const LGRF_SOURCES: &[&str] = &[
     // node-0 body; kernel_optimizer run s3p_r8_decode4k_moe_fp4_chunked_g6, node 9); prefill calls stay
     // on laiath_moe_fp4_chunked_prefill_bf16io (main DLL).
     "esimd_moe_fp4_chunked_decode_lgrf.cpp",
+    // q4m_dec D: the df2 drafter XMX GEMV needs 256 GRF; in the main (JIT) DLL it compiled at 128 GRF with an 8.8 KB
+    // spill (ISA dump 12-22) and ran 1.6x slower than the FMA kernel for gate/up.
+    "dgpu_esimd_df2_draft_gemv_dp.cpp",
+    // q4m-dec-E: dGPU XMX verify LM head + argmax (256 GRF, NR 64 KS 8); the main DLL entry
+    // laiath_qwen4moe_lm_head_rows_q8_0_dpas_dgpu reaches it by dlsym (the main DLL image drops grf_size<256>).
+    "dgpu_esimd_q8_0_dpas_head_lgrf.cpp",
+    // Muse-Glimmer decode attention (32/2/128, page 64, window 0 or 2048, sigmoid gate): GQA-on-M DPAS
+    // split-K over pages + wide merge (grf_size<256>; kernel_optimizer run mg-s1p-r2-attn-a, node 2);
+    // muse_glimmer/layer.rs calls it before the shared v2_lgrf gated entry.
+    "esimd_muse_glimmer_decode_attn_gated_lgrf.cpp",
+    // Muse-Glimmer prefill dense IQ3_XXS GEMM (dtype 18, the four layer shapes): IQ3 decode into SLM + bf16
+    // DPAS, 512 M x 128 N WG tile (grf_size<256>; kernel_optimizer run mg-s1p-r3-prefill-gemm-a, node 3);
+    // muse_glimmer/layer.rs proj() calls it before the shared oneDNN IQ entry at seq_q > 1.
+    "esimd_muse_glimmer_prefill_iq3xxs_gemm_lgrf.cpp",
+    // Muse-Glimmer m-row verify attention (m 1..16 rows at [pos, pos + m), 32/2/128, page 64, window 0 or 2048,
+    // sigmoid gate, positions to 131072): the decode attention bodies plus a row axis and multi-page chunks
+    // (grf_size<256>); muse_glimmer/layer.rs Verify mode calls it.
+    "esimd_muse_glimmer_verify_attn_gated_lgrf.cpp",
+    // Muse-Glimmer m-row verify attention, K / V of a chunk shared by the rows (rows bit-equal to the entry above; one
+    // WG serves several rows of a (chunk, kv head), or the rows of a chunk run in adjacent WGs) (grf_size<256>);
+    // muse_glimmer/layer.rs Verify mode calls it, single-token decode keeps the entry above.
+    "esimd_muse_glimmer_verify_attn_rows_gated_lgrf.cpp",
+    // Muse-Glimmer m-row verify IQ3_XXS GEMVs (q + gate 2 x 4096 x 6656, ffn gate + up 2 x 19968 x 6656, attn out
+    // 6656 x 4096, ffn down 6656 x 19968, m 1..16): x-stationary input-row tiles kept in GRF (grf_size<256>);
+    // muse_glimmer/layer.rs Verify mode calls it, unaligned outputs fall back to the main-DLL entries in
+    // esimd_muse_glimmer_verify_iq3xxs.cpp.
+    "esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp",
+    // Muse-Glimmer m-row verify IQ3_XXS GEMVs on DPAS (same four shapes, m 1..16): weights as the B operand, x as an
+    // exact-scaled fp16 hi / lo A operand, fixed-order block and slice combines; ffn down uses a caller scratch for its
+    // three K slices (grf_size<256>). Its own numerics class (not bit-equal to the entries above); muse_glimmer/layer.rs
+    // Verify mode calls it only when the verify options select it.
+    "esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp",
+    // Muse-Glimmer DFlash2 drafter Q4_K m-row GEMV (19968 x 6656, 6656 x 19968, 1024 x 6656, 4096 x 6656,
+    // 6656 x 4096 at m 1..16) plus its fp16 input pack: K split over up to 16 threads per 8-row tile with a fixed-order
+    // SLM add (grf_size<256>); drafts/dflash.rs calls it for a muse-glimmer target only, before the shared
+    // laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf (its unaligned-output fallback).
+    "esimd_muse_glimmer_draft_q4k_m16_lgrf.cpp",
 ];
 
 /// Feature-gated sources that are NOT in the default `sources` list (they only

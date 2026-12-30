@@ -139,10 +139,11 @@ finalize-time thinning.
 - Cap: tunable `LAIATH_GDN_PIN_CAP`; default `max(1, cache_capacity / 4)` when `cache_capacity >= 2`, else 0 (pins off). Pins live
   inside the GDN cache region; the GDN pool size is not changed. When full, stale pins (no resident slot) are dropped first,
   then a new prefix is refused (`pin_cap_full`); a live pin is never displaced.
-- KV budget: `LAIATH_GDN_PIN_KV_BLOCKS`, default `min(pool_blocks / 4, pool_blocks - max(1, max_concurrent) * ctx_blocks)`, so
-  pinned KV plus `max_concurrent` full-length sessions always fit the pool. Over budget: `pin_kv_budget`. The default
-  is 0 (no pin fits) when `max_concurrent * max_ctx` covers the pool, e.g. 2 x 256K on 4544 blocks; set the env to pin
-  there (`event=gdn_pin_config ... kv_budget_blocks=<n>` shows the value in use).
+- KV budget: `LAIATH_GDN_PIN_KV_BLOCKS`, default `min(pool_blocks / 4, pool_blocks - n * ctx_blocks)` with
+  `n = min(max(1, max_concurrent), pool_blocks / ctx_blocks)`, so pinned KV plus as many full-length sessions as the
+  pool can hold at once always fit. Over budget: `pin_kv_budget`. Example: 2 x 256K on 4544 blocks reserves one
+  256K session (4096 blocks) and gives 448 blocks; when not even one full-length session fits, the budget is
+  `pool_blocks / 4` (`event=gdn_pin_config ... kv_budget_blocks=<n>` shows the value in use).
 - Eviction: GDN eviction (`evict_one_gdn_from_chain`, `strip_gdn_from_node`) keeps pinned (position, slot) pairs and releases
   the others; a node whose every slot is pinned is skipped; spill paths are never offered a pinned position.
 - KV-eviction consequence: a snapshot at P is only usable with the KV blocks of `tokens[..P]`, so a live pin protects both. The

@@ -35,6 +35,7 @@ HOME = (PLAYBOOK, EVIDENCE)
 
 # (path, exact substring of the hit line, reason). No whole-file rows.
 ALLOWLIST = [
+    (".claude/agents/runner.md", "cacheTtl", "the runner frontmatter key is the source of constant C2"),
     (".claude/agents/executor.md", "cacheTtl", "the executor frontmatter key is the source of constant C2"),
     (".laiath/scripts/bash_timing_table.py", "share > 150 s", "report column header of the evidence table, not a wait rule"),
 ]
@@ -144,7 +145,7 @@ def test_ttl_table_matches_agent_cards():
         m = re.match(r"\|\s*`?([a-z-]+)`?\s*\|\s*C2\b", line)
         if m:
             named.add(m.group(1))
-    assert cards == named == {"executor"}, (cards, named)
+    assert cards == named == {"executor", "runner"}, (cards, named)
 
 
 def test_reference_line_present():

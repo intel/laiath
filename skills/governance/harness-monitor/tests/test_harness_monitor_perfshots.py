@@ -111,6 +111,9 @@ def _collect_trust(root, name, kind):
     return out / 'snapshot.json'
 
 
+FRAME_CAP = 8000  # page-top frame height limit of _shot (px)
+
+
 def _render(snap_path, static):
     r = subprocess.run([sys.executable, str(RENDER), '--snapshot', str(snap_path), '--out', str(static)],
                        capture_output=True, text=True, timeout=120)
@@ -118,9 +121,11 @@ def _render(snap_path, static):
 
 
 def _shot(name, url, out_root, bottom):
-    """Page-top shot at 1600 px, tall enough for `bottom` (document coordinate): H = min(4000, ceil(bottom) + 40)."""
+    """Page-top shot at 1600 px, tall enough for `bottom` (document coordinate): H = ceil(bottom) + 40, at most
+    FRAME_CAP. The cap was 4000; the perf section with a tuning run's KO panel measures about 5300 (multi-round
+    fixture, before the attempt tree) and about 5500 with it, so 8000 keeps the whole section in one frame."""
     bottom = int(math.ceil(bottom))
-    _check(bottom + 40 <= 4000, f'{name}: bottom {bottom} + 40 exceeds the 4000 px frame cap')
+    _check(bottom + 40 <= FRAME_CAP, f'{name}: bottom {bottom} + 40 exceeds the {FRAME_CAP} px frame cap')
     height = max(700, bottom + 40)
     png = out_root / f'{name}.png'
     r = subprocess.run([sys.executable, str(SHOT_PY), url, str(png), '--size', f'{perf_layout.W},{height}'],

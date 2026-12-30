@@ -49,6 +49,9 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#endif
 #include "ffi.h"
 
 namespace esimd = sycl::ext::intel::esimd;
@@ -337,6 +340,124 @@ inline uint32_t* hc_cnt(sycl::queue& q, int ntok) {
     return env.cnt;
 }
 
+// q4m-dec-H4 LAIATH_H_MOE_DEFER (default off): COMBINE-mode hc_combine_norm_impl that also does the MoE prefill
+// "combine" (q4m_pfv1::launch_combine_v1) of the previous layer, so the routed sum C never goes to memory:
+//   blk[t,:] = fl(C[t,:] + S[t,:]),  C[t,:] = (..(down[pos[t,0]] * w[t,0]) + down[pos[t,1]] * w[t,1] ..) (slot order),
+//   S = the shared-expert down GEMM's row-scaled output (written WITHOUT the oneDNN sum post-op).
+// The C chain is launch_combine_v1's expression verbatim; fl(C + S) is what the oneDNN sum(1.0) post-op computed on
+// dst = C (checked bit-equal at m = 4096 / 3860 / 2204, H_art/cb/dn.cpp) -> blk is bit-identical to today's block_out,
+// and the rest of the kernel is hc_combine_norm_impl's COMBINE path. Thread (s, l) builds the blk chunks i = s, s + 4,
+// .. of the token into SLM (8 rows x 256 B loads each), one barrier, then every stream reads blk from SLM.
+// Saves per call the combine's C write + the GEMM's dst read (2 x m x 8 KB) and one launch.
+template <int NCH>
+int hc_combine_norm_moe_impl(sycl::queue& q, float* res, const float* s_blk, const float* down, const int* pos,
+                             const float* wgt, const float* inj_prev, const float* gamma, const uint16_t* w_inject,
+                             uint16_t* xn_bf16, float* inj_out, float* rms_out, int ntok, float eps) {
+    constexpr int N_EMBD = NCH * HC_TPS * HC_EPT;
+    constexpr int HC_DIM = HC_N * N_EMBD;
+    constexpr int VLEN = NCH * HC_EPT;
+    constexpr int TOPK = 8;
+    constexpr int BLK_OFF = 256;   // floats: blk of the token after the partial-sum region (HC_SLM_FLOATS = 160)
+    static_assert(HC_SLM_FLOATS <= BLK_OFF, "SLM layout");
+    const bool do_inj = w_inject != nullptr;
+    q.submit([&](sycl::handler& h) {
+        h.parallel_for(
+            sycl::nd_range<1>(sycl::range<1>((size_t)ntok * HC_WG), sycl::range<1>(HC_WG)),
+            [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                using namespace sycl::ext::intel::esimd;
+                slm_init((BLK_OFF + N_EMBD) * (int)sizeof(float));
+                const int t = (int)it.get_group(0);
+                const int tid = (int)it.get_local_id(0);
+                const int s = tid / HC_TPS;
+                const int l = tid % HC_TPS;
+                const size_t row = (size_t)t * HC_DIM + (size_t)s * N_EMBD;
+                const size_t brow = (size_t)t * N_EMBD;
+                {
+                    simd<float, 8> w8 = block_load<float, 8>(wgt + (size_t)t * TOPK);
+                    simd<int, 8> p8 = block_load<int, 8>(pos + (size_t)t * TOPK);
+#pragma unroll
+                    for (int i = s; i < NCH; i += HC_N) {
+                        const int c = (i * HC_TPS + l) * HC_EPT;
+                        simd<float, HC_EPT> acc = block_load<float, HC_EPT>(down + (size_t)p8[0] * N_EMBD + c) * (float)w8[0];
+#pragma unroll
+                        for (int j = 1; j < TOPK; ++j) {
+                            simd<float, HC_EPT> d = block_load<float, HC_EPT>(down + (size_t)p8[j] * N_EMBD + c);
+                            acc += d * (float)w8[j];
+                        }
+                        simd<float, HC_EPT> sb = block_load<float, HC_EPT>(s_blk + brow + c);
+                        acc = acc + sb;
+                        slm_block_store<float, HC_EPT>((uint32_t)((BLK_OFF + c) * sizeof(float)), acc);
+                    }
+                }
+                simd<float, VLEN> v;
+#pragma unroll
+                for (int i = 0; i < NCH; i++) {
+                    const int c = (i * HC_TPS + l) * HC_EPT;
+                    v.template select<HC_EPT, 1>(i * HC_EPT) = block_load<float, HC_EPT>(res + row + c);
+                }
+                const float z = inj_prev[(size_t)t * HC_N + s] * (1.0f / (float)HC_N);
+                const float w = 2.0f / (1.0f + sycl::exp(-z));
+                barrier();
+#pragma unroll
+                for (int i = 0; i < NCH; i++) {
+                    const int c = (i * HC_TPS + l) * HC_EPT;
+                    simd<float, HC_EPT> b = slm_block_load<float, HC_EPT>((uint32_t)((BLK_OFF + c) * sizeof(float)));
+                    v.template select<HC_EPT, 1>(i * HC_EPT) += b * w;
+                }
+#pragma unroll
+                for (int i = 0; i < NCH; i++) {
+                    const int c = (i * HC_TPS + l) * HC_EPT;
+                    simd<float, HC_EPT> x = v.template select<HC_EPT, 1>(i * HC_EPT);
+                    block_store<float, HC_EPT>(res + row + c, x);
+                }
+                simd<float, HC_EPT> acc = 0.0f;
+#pragma unroll
+                for (int i = 0; i < NCH; i++) {
+                    simd<float, HC_EPT> x = v.template select<HC_EPT, 1>(i * HC_EPT);
+                    acc += x * x;
+                }
+                simd<float, 1> pv = reduce<float>(acc, std::plus<>());
+                slm_block_store<float, 1>((uint32_t)(tid * sizeof(float)), pv);
+                barrier();
+                simd<float, HC_TPS> parts = slm_block_load<float, HC_TPS>((uint32_t)(s * HC_TPS * sizeof(float)));
+                const float total = reduce<float>(parts, std::plus<>());
+                const float rms_inv = 1.0f / sycl::sqrt(total / (float)N_EMBD + eps);
+                if (rms_out != nullptr && l == 0) rms_out[(size_t)t * HC_N + s] = rms_inv;
+#pragma unroll
+                for (int i = 0; i < NCH; i++) {
+                    const int c = (i * HC_TPS + l) * HC_EPT;
+                    simd<float, HC_EPT> g = block_load<float, HC_EPT>(gamma + (size_t)s * N_EMBD + c);
+                    simd<float, HC_EPT> x = v.template select<HC_EPT, 1>(i * HC_EPT);
+                    x = x * rms_inv * g;
+                    v.template select<HC_EPT, 1>(i * HC_EPT) = x;
+                    if (xn_bf16) block_store<uint16_t, HC_EPT>(xn_bf16 + row + c, hc_f32_to_bf16(x));
+                }
+                if (do_inj) {
+#pragma unroll
+                    for (int k = 0; k < HC_N; k++) {
+                        simd<float, HC_EPT> a = 0.0f;
+#pragma unroll
+                        for (int i = 0; i < NCH; i++) {
+                            const int c = (i * HC_TPS + l) * HC_EPT;
+                            simd<uint16_t, HC_EPT> wb = block_load<uint16_t, HC_EPT>(
+                                w_inject + (size_t)k * HC_DIM + (size_t)s * N_EMBD + c);
+                            simd<float, HC_EPT> x = v.template select<HC_EPT, 1>(i * HC_EPT);
+                            a += x * hc_bf16_to_f32(wb);
+                        }
+                        simd<float, 1> p = reduce<float>(a, std::plus<>());
+                        slm_block_store<float, 1>((uint32_t)((HC_WG + k * HC_WG + tid) * sizeof(float)), p);
+                    }
+                    barrier();
+                    if (tid < HC_N) {
+                        simd<float, HC_WG> parts2 = slm_block_load<float, HC_WG>((uint32_t)((HC_WG + tid * HC_WG) * sizeof(float)));
+                        inj_out[(size_t)t * HC_N + tid] = reduce<float>(parts2, std::plus<>());
+                    }
+                }
+            });
+    });
+    return 0;
+}
+
 #ifdef LAIATH_HC_MIX_NEGCTRL
 // Negative control (design doc s10 / KH1A s10): NCH = 9 and KS = 3 must each fail a static_assert above.
 template int hc_combine_norm_impl<9, 1>(sycl::queue&, int, float*, const float*, const float*,
@@ -436,6 +557,31 @@ int laiath_esimd_hc_combine_norm_rms(int mode, float* res, const float* block_ou
 {
     return hc_combine_norm_entry(mode, res, block_out, inj_prev, gamma, w_inject, xn_f32, xn_bf16, inj_out,
                                  rms_out, ntok, hc, n_embd, eps);
+}
+
+// q4m-dec-H4 laiath_esimd_hc_combine_norm_rms_moe (LAIATH_H_MOE_DEFER): laiath_esimd_hc_combine_norm_rms in COMBINE mode
+// (gamma required, xn f32 not written) whose block_out is built in-kernel as fl(C + s_blk) from the deferred MoE prefill
+// combine inputs (down [rows, n_embd] f32, pos / wgt [ntok, 8]; see hc_combine_norm_moe_impl). qwen4moe n_embd 2048 only.
+extern "C" LAIATH_API
+int laiath_esimd_hc_combine_norm_rms_moe(float* res, const float* s_blk, const float* down, const int* pos,
+                                         const float* wgt, const float* inj_prev, const float* gamma,
+                                         const uint16_t* w_inject, uint16_t* xn_bf16, float* inj_out, float* rms_out,
+                                         int ntok, int hc, int n_embd, float eps)
+{
+    if (hc != HC_N || n_embd != 4 * HC_TPS * HC_EPT || ntok < 0 || !res || !s_blk || !down || !pos || !wgt ||
+        !inj_prev || !gamma || (w_inject && !inj_out))
+        return -4;
+    if (ntok == 0) return 0;
+    try {
+        return hc_combine_norm_moe_impl<4>(get_queue(), res, s_blk, down, pos, wgt, inj_prev, gamma, w_inject, xn_bf16,
+                                           inj_out, rms_out, ntok, eps);
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_hc_combine_norm_rms_moe error: %s\n", e.what()); return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] esimd_hc_combine_norm_rms_moe error: %s\n", e.what()); return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] esimd_hc_combine_norm_rms_moe unknown foreign exception\n"); return -3;
+    }
 }
 
 // ============================================================================
@@ -568,7 +714,12 @@ constexpr int KS = 16;   // K per bf16 DPAS (systolic depth 8 x 2)
 
 // NJ: 8-row A tiles per stream per thread (thread columns JC = 8 * NJ); NTB: 16-token B tiles per thread.
 // DIAG (timing diagnostics only, wrong results): 1 = no DPAS, 2 = no epilogue, 3 = non-transposed R load.
-template <int LR, int NJ, int NTB, int WT, int WJ, int DIAG = 0>
+// ST (q4m-dec-H LAIATH_H_UPC_ST=1, DIAG 0 only): the epilogue stages the work-group's [WT*16*NTB tokens x WJ*JC
+// columns] f32 mixed tile in SLM (same SOA scatters, into SLM) and writes every token row of it with ONE 1D block
+// store (WJ*JC*4 B = whole 64 B lines) plus one bf16 block store, instead of per-thread 32 B / 64 B half-line
+// scatters that reach DRAM as partial lines (unitrace: +21 MB DRAM writes and +22 MB RMW reads per m = 4096 call).
+// Values and op order are unchanged (store path only) -> bit-identical mixed / mixed_bf16.
+template <int LR, int NJ, int NTB, int WT, int WJ, int DIAG = 0, int ST = 0>
 void launch(sycl::queue& q, const float* res, const float* rms, const float* gamma, const uint16_t* lo_b,
             const uint16_t* w_up, float* out, uint16_t* out_b, int ntok, int n_embd) {
     static_assert(LR % KS == 0, "low rank must be a multiple of 16");
@@ -583,9 +734,13 @@ void launch(sycl::queue& q, const float* res, const float* rms, const float* gam
             sycl::nd_range<2>(sycl::range<2>((size_t)gt * WT, (size_t)gj * WJ), sycl::range<2>(WT, WJ)),
             [=](sycl::nd_item<2> it) SYCL_ESIMD_KERNEL {
                 using namespace sycl::ext::intel::esimd;
+                constexpr int ST_ROWS = WT * NTB * TB, ST_COLS = WJ * JT * NJ;   // SLM tile (ST only)
+                if constexpr (ST != 0) slm_init<ST_ROWS * ST_COLS * 4>();
                 const int tt = (int)it.get_global_id(0);
                 const int jt = (int)it.get_global_id(1);
-                if (tt >= ntt || jt >= njt) return;  // no barriers in this kernel
+                // ST: every thread reaches the barrier; a token tile past ntok only reads zeros (2D loads past the
+                // surface height, masked gathers) and its SLM rows are never stored. njt % WJ == 0 is checked by the entry.
+                if constexpr (ST == 0) { if (tt >= ntt || jt >= njt) return; }  // no barriers in this kernel
                 const int t0 = tt * TT, j0 = jt * JC;
                 constexpr uint32_t ROWB = (uint32_t)LR * 2u - 1u;              // lo / W_up row bytes - 1
                 const uint32_t tok_h = (uint32_t)ntok - 1u;
@@ -675,6 +830,16 @@ void launch(sycl::queue& q, const float* res, const float* rms, const float* gam
                         }
                     }
                     o = o * (1.0f / (float)HC_N);
+                    if constexpr (ST != 0) {
+                        const uint32_t lt = (uint32_t)it.get_local_id(0), lj = (uint32_t)it.get_local_id(1);
+                        simd<uint32_t, TB> srow = lane + (lt * (uint32_t)(NTB * TB) + (uint32_t)(b * TB));
+#pragma unroll
+                        for (int jj = 0; jj < NJ; jj++)
+                            xesimd::lsc_slm_scatter<float, JT, xesimd::lsc_data_size::u32, TB>(
+                                srow * (uint32_t)(ST_COLS * 4) + (lj * (uint32_t)JC + (uint32_t)(jj * JT)) * 4u,
+                                simd<float, 128>(o.template select<128, 1>(jj * 128)));
+                        continue;
+                    }
                     // one 8-float-per-lane SOA scatter per A tile (a 16-float x 16-lane scatter is not legal);
                     // the NJ halves of each 64 B row segment go out back to back
 #pragma unroll
@@ -697,8 +862,34 @@ void launch(sycl::queue& q, const float* res, const float* rms, const float* gam
                             uint32_t>((uint32_t*)out_b, tok * (uint32_t)(n_embd * 2) + (uint32_t)(j0 * 2), pk, live);
                     }
                 }
+                if constexpr (ST != 0) {
+                    barrier();
+                    constexpr int NTH = WT * WJ, RPT = ST_ROWS / NTH;    // token rows stored per thread
+                    static_assert(ST_ROWS % NTH == 0, "ST tile rows must split evenly");
+                    const int lid = (int)it.get_local_id(0) * WJ + (int)it.get_local_id(1);
+                    const int wt0 = (int)it.get_group(0) * ST_ROWS, wj0 = (int)it.get_group(1) * ST_COLS;
+#pragma unroll
+                    for (int i = 0; i < RPT; i++) {
+                        const int r = lid * RPT + i, tg = wt0 + r;
+                        if (tg >= ntok) break;
+                        simd<float, ST_COLS> row = slm_block_load<float, ST_COLS>((uint32_t)(r * ST_COLS * 4));
+                        block_store<float, ST_COLS>(out + (size_t)tg * n_embd + wj0, row, properties{alignment<16>});
+                        if (out_b) {
+                            simd<uint32_t, ST_COLS> bits = row.template bit_cast_view<uint32_t>();
+                            simd<uint32_t, ST_COLS> rb = (bits + (((bits >> 16) & uint32_t(1)) + uint32_t(0x7FFFu))) >> 16;
+                            simd<uint16_t, ST_COLS> hb = rb;
+                            block_store<uint16_t, ST_COLS>(out_b + (size_t)tg * n_embd + wj0, hb, properties{alignment<16>});
+                        }
+                    }
+                }
             });
     });
+}
+
+// q4m-dec-H LAIATH_H_UPC_ST (read once, default off): 1 = the SLM-staged full-line store epilogue (see launch ST).
+inline bool h_upc_st() {
+    static const bool on = [] { const char* e = laiath_diag_getenv("LAIATH_H_UPC_ST"); return e && e[0] == '1'; }();
+    return on;
 }
 
 // LAIATH_HC_UPC_VARIANT (read once): launch-shape A/B and timing diagnostics; 0 = default.
@@ -740,6 +931,12 @@ int laiath_esimd_hc_up_collapse(const float* res, const float* rms_inv, const fl
         // tiles x 2 column tiles (m = 2548: 241-244 us = 77% of the 587 GB/s roofline; m = 4096: 80%; the
         // NJ = 1 / 32-token tiles of the first version: 205 us at m = 2048 vs 170).
 #define HC_UPC(...) hc_upc::launch<__VA_ARGS__>(q, res, rms_inv, gamma, lo_bf16, w_up, mixed, mixed_bf16, ntok, n_embd); break
+        // ST path: whole 32-column token rows per work-group (n_embd % 32), 16 B aligned row starts.
+        if (hc_upc::h_upc_st() && hc_upc::variant() == 0 && n_embd % 32 == 0 && al(mixed, 16) &&
+            (mixed_bf16 == nullptr || al(mixed_bf16, 16))) {
+            hc_upc::launch<256, 2, 1, 8, 2, 0, 1>(q, res, rms_inv, gamma, lo_bf16, w_up, mixed, mixed_bf16, ntok, n_embd);
+            return 0;
+        }
         switch (hc_upc::variant()) {
             case 1: HC_UPC(256, 2, 1, 4, 4);
             case 2: HC_UPC(256, 1, 1, 4, 4);
@@ -790,6 +987,7 @@ int laiath_esimd_hc_up_collapse(const float* res, const float* rms_inv, const fl
 // reads and never stored.  `gate` never touches memory; `lo` [m, 320] is written (scratch).
 // Skills: S-105 intel-esimd-fuse (epilogue fusion), S-103 esimd-lsc-slm (slm_init first, uniform barrier),
 // S-302 esimd-kernel-testing (bit-equality vs the old chain, R2R).
+// =====================================================================
 // ============================================================================
 namespace hc_bcde {
 
@@ -1199,3 +1397,38 @@ int laiath_esimd_hc_combine_norm_rms_ref8501(int mode, float* res, const float* 
                                  rms_out, ntok, hc, n_embd, eps);
 }
 // END REF8501-B
+// q4m-dec-H4 LAIATH_H_MOE_DEFER hand-off between the routed MoE prefill TUs and the next hc combine (engine thread
+// only, one prefill at a time per process): laiath_h_moe_defer_arm(1) before a routed prefill call asks it to skip the
+// combine; the routed TU (v1 kernels, no LAIATH_MOE_DN_V2) calls laiath_h_moe_defer_record with its down / pos / wgt
+// scratch and passes out = null to the LGRF entry (no combine launched). laiath_h_moe_defer_pending hands the record
+// to the caller once (and disarms). laiath_h_moe_defer_flush runs the skipped combine into out (the LGRF
+// launch_combine_v1, same kernel as the normal path) for callers that cannot take the fused form.
+// ============================================================================
+namespace {
+struct HMoeDefer { int armed = 0; int have = 0; const float* down = nullptr; const int* pos = nullptr; const float* wgt = nullptr; int m = 0; };
+HMoeDefer g_h_moe_defer;
+}
+extern "C" LAIATH_API void laiath_h_moe_defer_arm(int on) { g_h_moe_defer.armed = on ? 1 : 0; g_h_moe_defer.have = 0; }
+extern "C" LAIATH_API int laiath_h_moe_defer_record(const float* down, const int* pos, const float* wgt, int m) {
+    if (!g_h_moe_defer.armed) return 0;
+    const char* e = std::getenv("LAIATH_MOE_DN_V2");
+    if (e && std::atoi(e) != 0) return 0;   // the fused down v2 writes out itself
+    g_h_moe_defer.armed = 0; g_h_moe_defer.have = 1;
+    g_h_moe_defer.down = down; g_h_moe_defer.pos = pos; g_h_moe_defer.wgt = wgt; g_h_moe_defer.m = m;
+    return 1;
+}
+extern "C" LAIATH_API int laiath_h_moe_defer_pending(const float** down, const int** pos, const float** wgt, int* m) {
+    const int h = g_h_moe_defer.have;
+    if (h) { *down = g_h_moe_defer.down; *pos = g_h_moe_defer.pos; *wgt = g_h_moe_defer.wgt; *m = g_h_moe_defer.m; }
+    g_h_moe_defer = HMoeDefer{};
+    return h;
+}
+typedef int (*HCombineFn)(const float*, const int*, const float*, float*, int);
+extern "C" LAIATH_API int laiath_h_moe_defer_flush(const float* down, const int* pos, const float* wgt, float* out, int m) {
+#if defined(_WIN32)
+    return -4;
+#else
+    static HCombineFn f = (HCombineFn)dlsym(RTLD_DEFAULT, "laiath_qwen4moe_moe_pf_v1_combine_lgrf");
+    return f ? f(down, pos, wgt, out, m) : -4;
+#endif
+}

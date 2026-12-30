@@ -139,6 +139,9 @@ pub struct DSpineSlotState {
     pub acceptance_lengths: Vec<usize>,
     /// `accept_pos[i]` = rounds in which draft position `i + 1` was accepted.
     pub accept_pos: [u32; DSPINE_DRAFTS],
+    /// Draft tokens offered to the verify, and those of them that were kept (`SPEC-DONE`, m5 trace).
+    pub drafted: usize,
+    pub accepted: usize,
     pub want_logprobs: bool,
     /// Alternatives per emitted token (0 = chosen logprob only), capped at 20.
     pub top_k: usize,
@@ -196,6 +199,8 @@ impl DSpineSlotState {
             rounds: 0,
             acceptance_lengths: Vec::new(),
             accept_pos: [0; DSPINE_DRAFTS],
+            drafted: 0,
+            accepted: 0,
             want_logprobs,
             top_k: top_k.min(20),
             finish: None,
@@ -1086,6 +1091,17 @@ mod gpu_round {
         Ok(())
     }
 
+    /// Request state of a sampled session in a verify round; a greedy session passes none.
+    pub struct DSpineSampling<'a> {
+        pub params: laiath_sampling::SamplingParams,
+        /// The request's own xorshift state (0 = unseeded, thread RNG).
+        pub rng: &'a mut u64,
+        /// Generated token ids so far: penalty history, and the position of the stop mask.
+        pub history: &'a [u32],
+        /// `Some(k)`: report the chosen logprob and the top `k` alternatives.
+        pub logprobs: Option<usize>,
+    }
+
     /// Fused verify step over `n` co-batched sessions (S3 C-BVERIFY / C-PADW, D15/D59): every
     /// session is verified at the common `M = rctx.width` through ONE
     /// `batched_verify_n_sessions_m_qwen` inside `RowInvariantMultiM::enter()` (GDN slots
@@ -1095,6 +1111,10 @@ mod gpu_round {
     /// commit, GDN rollback of slot i, ingest of its accept+1 rows, logprobs, state check.
     /// Session i, row j logits sit at element `(i*m + j)*vocab` of
     /// `gpu_caches[0].verify_logits_batch` (the verify result carries no logits).
+    ///
+    /// `sampling[i]` is `Some` for a sampled session: its own rows are copied to the host and
+    /// `sampled_accept` gives the accept length, the tokens and the logprobs (the EOS re-pick,
+    /// the argmax accept and the device logprobs are the greedy sessions' only).
     ///
     /// C-PADW headroom (RT-1) buffer list: the padded rows of a session reach position
     /// `pos_i + m - 1`. `ensure_paged_block_capacity_self` bails when that needs more blocks than
@@ -1114,6 +1134,7 @@ mod gpu_round {
         ctxs: &mut [&mut DFlashCtxCache],
         rounds: &mut [&mut DSpineRoundScratch],
         slots: &mut [&mut DSpineSlotState],
+        sampling: &mut [Option<DSpineSampling<'_>>],
     ) -> Result<Vec<DSpineEmit>> {
         use crate::model::utils::RowInvariantMultiM;
         use laiath_kernels::elementwise_q4_0;
@@ -1121,10 +1142,12 @@ mod gpu_round {
         if n == 0 || n > scratch.n_slots {
             bail!("dspine batched verify step: n {n} outside 1..={} (scratch.n_slots)", scratch.n_slots);
         }
-        if thcs.len() != n || sessions.len() != n || gpu_caches.len() != n || ctxs.len() != n || rounds.len() != n {
+        if thcs.len() != n || sessions.len() != n || gpu_caches.len() != n || ctxs.len() != n || rounds.len() != n
+            || sampling.len() != n
+        {
             bail!(
-                "dspine batched verify step: per-session slices disagree (slots {n}, thcs {}, sessions {}, caches {}, ctxs {}, rounds {})",
-                thcs.len(), sessions.len(), gpu_caches.len(), ctxs.len(), rounds.len()
+                "dspine batched verify step: per-session slices disagree (slots {n}, thcs {}, sessions {}, caches {}, ctxs {}, rounds {}, sampling {})",
+                thcs.len(), sessions.len(), gpu_caches.len(), ctxs.len(), rounds.len(), sampling.len()
             );
         }
         let draft = rctx.draft;
@@ -1203,7 +1226,31 @@ mod gpu_round {
             let row_base = i * m * vocab;
             let generated = (slot.start + 1).saturating_sub(slot.prompt_len);
             let masked = dspine_eos_masked_rows(generated, eos_mask_min, m_s);
-            if m_s >= 2 {
+            // Sampled session: draw row by row over its own `m_s` rows under the AR stop mask of
+            // each position. The accept cap of this path is `m_s - 1`, so all `m_s` rows go in.
+            let sampled = match sampling[i].as_mut() {
+                None => None,
+                Some(req) => {
+                    let mut rows = Vec::new();
+                    crate::spec_decode::verify_rows::verify_rows_to_host(
+                        &*gpu_caches[0], i * m, m_s, vocab, &mut rows,
+                    )?;
+                    let arch = weights.config.arch_tag();
+                    let history = req.history;
+                    let stops = &slot.stop_token_ids;
+                    Some(laiath_sampling::sampled_accept(
+                        &mut rows, vocab, &slot.chosen[..m_s - 1], &req.params, history, &mut *req.rng,
+                        req.logprobs,
+                        &mut |j, row| {
+                            let ids = crate::model::eos_mask::masked_stop_ids(
+                                &arch, &weights.model_name, history.len() + j, eos, stops,
+                            );
+                            crate::model::eos_mask::apply_stop_mask(row, &ids);
+                        },
+                    ))
+                }
+            };
+            if sampled.is_none() && m_s >= 2 {
                 if let Some(last) = (0..masked).rev().find(|&j| posterior[j] == eos) {
                     let logits = gpu_caches[0]
                         .verify_logits_batch
@@ -1220,10 +1267,20 @@ mod gpu_round {
             }
 
             // ---- accept / cut / commit / rollback ----
-            let (accept_len, run) = dspine_padded_accept(&slot.chosen, &posterior, m, remaining);
+            let (accept_len, run) = match &sampled {
+                None => dspine_padded_accept(&slot.chosen, &posterior, m, remaining),
+                Some(s) => {
+                    let Some((accept_len, _)) = s.accepted_bonus() else {
+                        bail!("round {round_no} (session {i}): sampled accept drew no bonus token");
+                    };
+                    (accept_len, s.tokens[..=accept_len].to_vec())
+                }
+            };
             let a = run.len();
             let (kept, stop_hit) = dspine_cut(&run, &slot.stop_token_ids, remaining);
             slot.record_round(accept_len);
+            slot.drafted += m_s - 1;
+            slot.accepted += accept_len.min(kept);
             slot.cut = if kept < a { Some((kept, a)) } else { None };
             let old_start = slot.start;
             slot.output_ids.truncate(old_start + 1);
@@ -1261,7 +1318,13 @@ mod gpu_round {
 
             // ---- logprobs rows of the emitted tokens from session i's verify rows ----
             let mut logprobs = Vec::new();
-            if slot.want_logprobs && kept > 0 {
+            if let Some(s) = sampled {
+                // Already computed from the drawn rows (empty when not asked for).
+                logprobs.extend(s.logprobs.into_iter().take(kept).map(|l| TokenLogprobs {
+                    chosen_logprob: l.chosen_logprob,
+                    top: l.top,
+                }));
+            } else if slot.want_logprobs && kept > 0 {
                 let k = MAX_TOPK;
                 let logits = gpu_caches[0]
                     .verify_logits_batch

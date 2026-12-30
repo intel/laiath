@@ -46,6 +46,18 @@ mod raw {
         /// Used by LGRF path to build the bf16 activation batch that the GGEMV
         /// kernel consumes directly.
         pub fn laiath_gather_rows_f32_to_bf16(src: *const f32, indices: *const i32, dst: *mut u16, M: i32, ncols: i32) -> i32;
+        /// Q8_0 (packed AOS) row gather, f32 out: `dst[r*dst_ld + dst_col0 + c] = dequant(row ids[r])[c] * scale`,
+        /// byte-equal to the host `embed_lookup` Q8_0 arm then `*= scale`. `ids`: device i32 `[n_rows]`; an id
+        /// outside `[0, vocab)` writes NaN over the row. -4 on bad args.
+        pub fn laiath_gather_rows_q8_0_scaled_f32(table_q8_0: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32;
+        pub fn laiath_gather_rows_q8_0_scaled_f32_items(table_q8_0: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64;
+        /// Same gather over the SOA split Q8_0 layout (`split_q8_to_soa`: f16 scales, i8 values), e.g. the
+        /// tied Gemma 4 LM head `output_soa`.
+        pub fn laiath_gather_rows_q8_0_soa_scaled_f32(scales_f16: *const u8, qs_i8: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32;
+        pub fn laiath_gather_rows_q8_0_soa_scaled_f32_items(scales_f16: *const u8, qs_i8: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64;
+        /// Strided f32 row copy: `dst[r*dst_ld + dst_col0 + c] = src[(idx ? idx[r] : r)*src_ld + c]`. -4 on bad args.
+        pub fn laiath_gather_rows_f32_strided(src: *const f32, src_ld: i32, idx_or_null: *const i32, n_rows: i32, cols: i32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32;
+        pub fn laiath_gather_rows_f32_strided_items(src: *const f32, src_ld: i32, idx_or_null: *const i32, n_rows: i32, cols: i32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64;
         /// bf16 → bf16 row gather (RAW u16 copy, bit-identical), rows indexed by
         /// a DEVICE-resident `indices[M]`. Used by DSpark's sequential markov
         /// chain to select step k's `markov_w1` row from step (k-1)'s on-device
@@ -324,6 +336,85 @@ pub unsafe fn laiath_gather_rows_f32_to_bf16(src: *const f32, indices: *const i3
     let shape = format!("M={M} ncols={ncols}");
     crate::trace::record("laiath_gather_rows_f32_to_bf16", "f32,i32", "u16", &shape, t0, dur);
     rc
+}
+
+/// Q8_0 (packed AOS) scaled row gather (Gemma 4 batched speculative path). Trace shape
+/// `n=<rows> m=1 gi=<items>`, `gi` from the C++ `_items` query of the same geometry.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_q8_0_scaled_f32(table_q8_0: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32 {
+    let call = || unsafe { raw::laiath_gather_rows_q8_0_scaled_f32(table_q8_0, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe { raw::laiath_gather_rows_q8_0_scaled_f32_items(table_q8_0, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_rows} m=1 gi={gi}");
+    crate::trace::record("laiath_gather_rows_q8_0_scaled_f32", "u8,i32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Work-item count of `laiath_gather_rows_q8_0_scaled_f32` for the same args (host query).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_q8_0_scaled_f32_items(table_q8_0: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64 {
+    unsafe { raw::laiath_gather_rows_q8_0_scaled_f32_items(table_q8_0, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) }
+}
+
+/// SOA (`split_q8_to_soa`) form of `laiath_gather_rows_q8_0_scaled_f32`. Trace shape `n=<rows> m=1 gi=<items>`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_q8_0_soa_scaled_f32(scales_f16: *const u8, qs_i8: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32 {
+    let call = || unsafe { raw::laiath_gather_rows_q8_0_soa_scaled_f32(scales_f16, qs_i8, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe { raw::laiath_gather_rows_q8_0_soa_scaled_f32_items(scales_f16, qs_i8, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_rows} m=1 gi={gi}");
+    crate::trace::record("laiath_gather_rows_q8_0_soa_scaled_f32", "u8,i32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Work-item count of `laiath_gather_rows_q8_0_soa_scaled_f32` for the same args (host query).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_q8_0_soa_scaled_f32_items(scales_f16: *const u8, qs_i8: *const u8, ids: *const i32, n_rows: i32, cols: i32, vocab: i32, scale: f32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64 {
+    unsafe { raw::laiath_gather_rows_q8_0_soa_scaled_f32_items(scales_f16, qs_i8, ids, n_rows, cols, vocab, scale, dst, dst_ld, dst_col0) }
+}
+
+/// Strided f32 row gather (identity when `idx_or_null` is null). Trace shape `n=<rows> m=1 gi=<items>`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_f32_strided(src: *const f32, src_ld: i32, idx_or_null: *const i32, n_rows: i32, cols: i32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i32 {
+    let call = || unsafe { raw::laiath_gather_rows_f32_strided(src, src_ld, idx_or_null, n_rows, cols, dst, dst_ld, dst_col0) };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe { raw::laiath_gather_rows_f32_strided_items(src, src_ld, idx_or_null, n_rows, cols, dst, dst_ld, dst_col0) };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_rows} m=1 gi={gi}");
+    crate::trace::record("laiath_gather_rows_f32_strided", "f32,i32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Work-item count of `laiath_gather_rows_f32_strided` for the same args (host query).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_gather_rows_f32_strided_items(src: *const f32, src_ld: i32, idx_or_null: *const i32, n_rows: i32, cols: i32, dst: *mut f32, dst_ld: i32, dst_col0: i32) -> i64 {
+    unsafe { raw::laiath_gather_rows_f32_strided_items(src, src_ld, idx_or_null, n_rows, cols, dst, dst_ld, dst_col0) }
 }
 
     /// bf16 → bf16 row gather (RAW u16 copy, bit-identical), rows indexed by
@@ -891,6 +982,229 @@ pub unsafe fn laiath_esimd_moe_gate_up_swiglu_q4k_soa_fused_bf16in_ksplit(gate_d
 // not reference them and mergeback's laiath_kernels DLL does not export them.
 
 // @laiath-trace-END
+
+// ---------------------------------------------------------------------------
+// Gemma 4 grouped MoE at T rows (esimd_moe_batched.cpp). One launch per stage
+// for all T rows: work-groups = min(n_experts, T*top_k) slots x ceil(T/TILE)
+// row tiles x row blocks, GROUPED_LANES work-items each; slot s serves
+// `active_experts[s]` (from `laiath_moe_bucket_topk_active`) and exits past
+// `active_count[0]`. Rows are bucket positions; every row is byte-equal to the
+// pair kernel row (rows4 gate+up+GeGLU, perbatch Q5_1 / Q8_0 down).
+// ---------------------------------------------------------------------------
+
+/// Rows of one register tile of the grouped MoE kernels.
+pub const GROUPED_MOE_TILE: i32 = 4;
+/// Work-items per work-group of the grouped MoE kernels.
+pub const GROUPED_MOE_LANES: i32 = 16;
+
+#[cfg(feature = "sycl")]
+mod raw_g4_grouped {
+    unsafe extern "C" {
+        pub fn laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+            fused_d: *const u8, fused_dmin: *const u8, fused_scales: *const u8, fused_qs: *const u8,
+            x_bf16: *const u16, flat_tokidx: *const i32, expert_offset: *const i32,
+            expert_counts: *const i32, active_experts: *const i32, active_count: *const i32,
+            output: *mut f32, t: i32, top_k: i32, n_experts: i32, hidden: i32, rows_half: i32,
+        ) -> i32;
+        pub fn laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+            fused_d: *const u8, fused_dmin: *const u8, fused_scales: *const u8, fused_qs: *const u8,
+            x_bf16: *const u16, flat_tokidx: *const i32, expert_offset: *const i32,
+            expert_counts: *const i32, active_experts: *const i32, active_count: *const i32,
+            output: *mut f32, t: i32, top_k: i32, n_experts: i32, hidden: i32, rows_half: i32,
+        ) -> i64;
+        pub fn laiath_esimd_moe_grouped_down_q5_1_soa(
+            d: *const u8, m: *const u8, qh: *const u8, qs: *const u8, input: *const f32,
+            expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+            active_count: *const i32, output: *mut f32,
+            t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+        ) -> i32;
+        pub fn laiath_esimd_moe_grouped_down_q5_1_soa_items(
+            d: *const u8, m: *const u8, qh: *const u8, qs: *const u8, input: *const f32,
+            expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+            active_count: *const i32, output: *mut f32,
+            t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+        ) -> i64;
+        pub fn laiath_esimd_moe_grouped_down_q8_0_soa(
+            scales: *const u8, values: *const u8, input: *const f32,
+            expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+            active_count: *const i32, output: *mut f32,
+            t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+        ) -> i32;
+        pub fn laiath_esimd_moe_grouped_down_q8_0_soa_items(
+            scales: *const u8, values: *const u8, input: *const f32,
+            expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+            active_count: *const i32, output: *mut f32,
+            t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+        ) -> i64;
+    }
+}
+
+/// Grouped Q4_K fused gate+up+GeGLU (bf16 input). `x_bf16` is `[t, hidden]`;
+/// bucket position p reads row `flat_tokidx[p]`; `output` is f32
+/// `[t*top_k, rows_half]` with row p = bucket position p. -4 on bad args
+/// (hidden % 256, rows_half % 32). Trace shape `n=1 m=<t> gi=<items> tile= lanes=`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+    fused_d: *const u8, fused_dmin: *const u8, fused_scales: *const u8, fused_qs: *const u8,
+    x_bf16: *const u16, flat_tokidx: *const i32, expert_offset: *const i32,
+    expert_counts: *const i32, active_experts: *const i32, active_count: *const i32,
+    output: *mut f32, t: i32, top_k: i32, n_experts: i32, hidden: i32, rows_half: i32,
+) -> i32 {
+    let call = || unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+            fused_d, fused_dmin, fused_scales, fused_qs, x_bf16, flat_tokidx, expert_offset,
+            expert_counts, active_experts, active_count, output, t, top_k, n_experts, hidden, rows_half,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe {
+        laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+            fused_d, fused_dmin, fused_scales, fused_qs, x_bf16, flat_tokidx, expert_offset,
+            expert_counts, active_experts, active_count, output, t, top_k, n_experts, hidden, rows_half,
+        )
+    };
+    let shape = format!("n=1 m={t} gi={gi} tile={GROUPED_MOE_TILE} lanes={GROUPED_MOE_LANES}");
+    crate::trace::record("laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in", "u8,i32,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Submitted global work-items of
+/// `laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in` with the same
+/// arguments (pointers unused): slots x ceil(t/4) x rows_half/32 x 16; -4 on bad args.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+    fused_d: *const u8, fused_dmin: *const u8, fused_scales: *const u8, fused_qs: *const u8,
+    x_bf16: *const u16, flat_tokidx: *const i32, expert_offset: *const i32,
+    expert_counts: *const i32, active_experts: *const i32, active_count: *const i32,
+    output: *mut f32, t: i32, top_k: i32, n_experts: i32, hidden: i32, rows_half: i32,
+) -> i64 {
+    unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+            fused_d, fused_dmin, fused_scales, fused_qs, x_bf16, flat_tokidx, expert_offset,
+            expert_counts, active_experts, active_count, output, t, top_k, n_experts, hidden, rows_half,
+        )
+    }
+}
+
+/// Grouped Q5_1 down: `input` f32 `[t*top_k, inter]` and `output` f32
+/// `[t*top_k, hidden]`, both at bucket position. -4 on bad args (inter not a
+/// multiple of 64, hidden % 64).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_down_q5_1_soa(
+    d: *const u8, m: *const u8, qh: *const u8, qs: *const u8, input: *const f32,
+    expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+    active_count: *const i32, output: *mut f32,
+    t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+) -> i32 {
+    let call = || unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_down_q5_1_soa(
+            d, m, qh, qs, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe {
+        laiath_esimd_moe_grouped_down_q5_1_soa_items(
+            d, m, qh, qs, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    };
+    let shape = format!("n=1 m={t} gi={gi} tile={GROUPED_MOE_TILE} lanes={GROUPED_MOE_LANES}");
+    crate::trace::record("laiath_esimd_moe_grouped_down_q5_1_soa", "u8,i32,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Submitted global work-items of `laiath_esimd_moe_grouped_down_q5_1_soa`
+/// (same arguments, pointers unused): slots x ceil(t/4) x hidden/64 x 16.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_down_q5_1_soa_items(
+    d: *const u8, m: *const u8, qh: *const u8, qs: *const u8, input: *const f32,
+    expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+    active_count: *const i32, output: *mut f32,
+    t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+) -> i64 {
+    unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_down_q5_1_soa_items(
+            d, m, qh, qs, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    }
+}
+
+/// Grouped Q8_0 down: `input` f32 `[t*top_k, inter]` and `output` f32
+/// `[t*top_k, hidden]`, both at bucket position. -4 on bad args (inter % 32,
+/// hidden % 64).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_down_q8_0_soa(
+    scales: *const u8, values: *const u8, input: *const f32,
+    expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+    active_count: *const i32, output: *mut f32,
+    t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+) -> i32 {
+    let call = || unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_down_q8_0_soa(
+            scales, values, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe {
+        laiath_esimd_moe_grouped_down_q8_0_soa_items(
+            scales, values, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    };
+    let shape = format!("n=1 m={t} gi={gi} tile={GROUPED_MOE_TILE} lanes={GROUPED_MOE_LANES}");
+    crate::trace::record("laiath_esimd_moe_grouped_down_q8_0_soa", "u8,i32,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Submitted global work-items of `laiath_esimd_moe_grouped_down_q8_0_soa`
+/// (same arguments, pointers unused): slots x ceil(t/4) x hidden/64 x 16.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_moe_grouped_down_q8_0_soa_items(
+    scales: *const u8, values: *const u8, input: *const f32,
+    expert_offset: *const i32, expert_counts: *const i32, active_experts: *const i32,
+    active_count: *const i32, output: *mut f32,
+    t: i32, top_k: i32, n_experts: i32, hidden: i32, inter: i32,
+) -> i64 {
+    unsafe {
+        raw_g4_grouped::laiath_esimd_moe_grouped_down_q8_0_soa_items(
+            scales, values, input, expert_offset, expert_counts, active_experts, active_count, output,
+            t, top_k, n_experts, hidden, inter,
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Quantization format enum

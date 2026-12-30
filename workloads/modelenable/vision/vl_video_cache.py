@@ -646,7 +646,7 @@ class Ctx:
 
     def __init__(self, a, srv, manifest, clips, short):
         self.a, self.srv, self.manifest, self.clips, self.short = a, srv, manifest, clips, short
-        self.mtp = bool(getattr(a, "mtp_gguf", None))
+        self.mtp = bool(getattr(a, "mtp_gguf", None)) or bool(getattr(a, "mtp_embedded", False))
         self.leg_replies = []
         self.mk = markers()
         self.fix = Path(a.fixtures)
@@ -1515,6 +1515,8 @@ def parse_args(argv=None):
     ap.add_argument("--max-ctx", default="16384")
     ap.add_argument("--pool-blocks", default="320")
     ap.add_argument("--mtp-gguf", default=None, help="MTP draft model: switches MTP mode (references run MTP off)")
+    ap.add_argument("--mtp-embedded", action="store_true",
+                    help="MTP mode with the NextN head embedded in the main GGUF; no --mtp-gguf is passed")
     ap.add_argument("--min-prompt-tokens", type=int, default=0, help="a reply with fewer prompt tokens fails its pair (0 = off)")
     a = ap.parse_args(argv)
     a.legs = [s for s in a.legs.split(",") if s]
@@ -1531,6 +1533,33 @@ def server_argv(a):
     return argv + (["--mtp-gguf", str(a.mtp_gguf)] if getattr(a, "mtp_gguf", None) else [])
 
 
+def read_meminfo_kb(path="/proc/meminfo"):
+    """{field: kB} of a /proc/meminfo text file, {} when unreadable."""
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                if v.split():
+                    out[k] = int(v.split()[0])
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def effective_free_bytes(sysman_free, meminfo_path="/proc/meminfo"):
+    """(free bytes the guard compares, note). On a shared-memory device the Sysman free value mirrors MemFree
+    (within 5%), which page cache after model copies drives low although it is reclaimable; use MemAvailable
+    there (MemFree when MemAvailable is absent). The note prints both values."""
+    mi = read_meminfo_kb(meminfo_path)
+    mem_free = mi.get("MemFree", 0) * 1024
+    avail = mi.get("MemAvailable", mi.get("MemFree", 0)) * 1024
+    note = f"sysman_free={sysman_free} MemFree={mem_free} MemAvailable={avail if 'MemAvailable' in mi else 'absent'}"
+    if sysman_free is not None and mem_free and abs(sysman_free - mem_free) <= 0.05 * mem_free and avail > sysman_free:
+        return avail, note
+    return sysman_free, note
+
+
 def main(argv=None):
     global MIN_PROMPT_TOKENS
     a = parse_args(argv)
@@ -1542,9 +1571,9 @@ def main(argv=None):
     if not clips:
         print(f"VLC FAIL inconclusive=no-{a.profile}-clips-in-manifest", flush=True)
         return EXIT_INCONCLUSIVE
-    free = me_client.gpu_free_bytes()
+    free, note = effective_free_bytes(me_client.gpu_free_bytes())
     if free is not None and free * 0.95 < MIN_LIVE_BYTES:
-        print(f"VLC FAIL inconclusive=free-memory-{free}-below-need", flush=True)
+        print(f"VLC FAIL inconclusive=free-memory-{free}-below-need {note}", flush=True)
         return EXIT_INCONCLUSIVE
     make_fixtures.write_fixtures(str(out / "fixtures-img"))
     env = me_client.strip_env(os.environ)

@@ -1346,6 +1346,20 @@ mod tests {
         assert_eq!(stager.tip_candidates(&path), vec![(2112usize, 2200usize)]);
     }
 
+    /// Every `(tag, len)` key is resident (or, with `want == false`, absent).
+    fn assert_resident_all(stager: &SwaWindowStager, keys: &[(u32, usize)], want: bool) {
+        for &(tag, len) in keys {
+            assert_eq!(resident(stager, &tkey(tag, len)), want, "key ({tag}, {len}) residency");
+        }
+    }
+
+    /// Every `(tag, len)` key is (or, with `want == false`, is not) a tip.
+    fn assert_tip_all(stager: &SwaWindowStager, keys: &[(u32, usize)], want: bool) {
+        for &(tag, len) in keys {
+            assert_eq!(is_tip(stager, &tkey(tag, len)), want, "key ({tag}, {len}) tip flag");
+        }
+    }
+
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
         model="model-agnostic", feature="none", exe="none", api="none",
@@ -1357,9 +1371,9 @@ mod tests {
         let st = SwaWindowStager::with_tip_cap(1, 2, 1);
         put_grid(&st, tkey(1, 10));
         put_tip_run(&st, &[(2, 20), (3, 30), (4, 40)]);
-        assert!(resident(&st, &tkey(1, 10)));
-        assert!(!resident(&st, &tkey(2, 20)) && !is_tip(&st, &tkey(2, 20)));
-        assert!(resident(&st, &tkey(3, 30)) && resident(&st, &tkey(4, 40)));
+        assert_resident_all(&st, &[(1, 10), (3, 30), (4, 40)], true);
+        assert_resident_all(&st, &[(2, 20)], false);
+        assert_tip_all(&st, &[(2, 20)], false);
 
         // (b) a superseded tip goes before an older live tip.
         let st = SwaWindowStager::with_tip_cap(1, 3, 1);
@@ -1369,14 +1383,14 @@ mod tests {
         put_tip(&st, tkey(4, 50), 55); // over cap
         assert!(resident(&st, &tkey(3, 30)), "older live tip must survive");
         assert!(!resident(&st, &tkey(2, 20)), "superseded tip goes first");
-        assert!(resident(&st, &tkey(2, 40)) && resident(&st, &tkey(4, 50)));
+        assert_resident_all(&st, &[(2, 40), (4, 50)], true);
 
         // (c) RV-4: a tip next to a full grid set stays resident (own budget).
         let st = SwaWindowStager::with_tip_cap(1, 1, 1);
         put_grid(&st, tkey(1, 10));
         put_tip(&st, tkey(2, 20), 25);
-        assert!(resident(&st, &tkey(1, 10)));
-        assert!(resident(&st, &tkey(2, 20)) && is_tip(&st, &tkey(2, 20)));
+        assert_resident_all(&st, &[(1, 10), (2, 20)], true);
+        assert_tip_all(&st, &[(2, 20)], true);
         assert_eq!(st.tip_candidates(&tkey(2, 30)), vec![(20usize, 25usize)]);
 
         // (d) RV-4: a grid insert over cap evicts the oldest grid key, never a tip.
@@ -1384,8 +1398,9 @@ mod tests {
         put_grid(&st, tkey(1, 10));
         put_tip(&st, tkey(2, 20), 25);
         put_grid(&st, tkey(5, 50));
-        assert!(!resident(&st, &tkey(1, 10)) && resident(&st, &tkey(5, 50)));
-        assert!(resident(&st, &tkey(2, 20)) && is_tip(&st, &tkey(2, 20)));
+        assert_resident_all(&st, &[(1, 10)], false);
+        assert_resident_all(&st, &[(5, 50), (2, 20)], true);
+        assert_tip_all(&st, &[(2, 20)], true);
 
         // (e) an in-flight tip (in `tips`, not yet in `map`) is never picked.
         let st = SwaWindowStager::with_tip_cap(2, 1, 1);
@@ -1402,7 +1417,8 @@ mod tests {
         let bufs = vec![vec![1u8, 2, 3, 4]];
         let (slices, total) = owned_slices(&bufs);
         assert!(st.enqueue(tkey(2, 20), slices, total, true).is_none());
-        assert!(!is_tip(&st, &tkey(2, 20)) && resident(&st, &tkey(2, 20)));
+        assert_tip_all(&st, &[(2, 20)], false);
+        assert_resident_all(&st, &[(2, 20)], true);
         assert!(st.tip_candidates(&tkey(2, 30)).is_empty());
         put_tip_run(&st, &[(3, 30), (4, 40), (6, 60)]); // over cap: oldest other tip (3,30) goes
         assert!(resident(&st, &tkey(2, 20)), "promoted key survives a tip insert");
@@ -1416,7 +1432,7 @@ mod tests {
         put_tip(&st, tkey(7, 2112), 2200); // over tip cap: oldest tip (2,4096) goes
         put_grid(&st, tkey(8, 6144));
         assert!(!resident(&st, &tkey(2, 4096)));
-        assert!(resident(&st, &tkey(1, 2048)) && resident(&st, &tkey(8, 6144)));
+        assert_resident_all(&st, &[(1, 2048), (8, 6144)], true);
 
         // (h) a tip job with the wrong byte length leaves no `tips` entry, and a
         // later grid enqueue of that key is a grid key.
@@ -1425,7 +1441,8 @@ mod tests {
         let (slices, _) = owned_slices(&bufs);
         let id = st.enqueue_tip(tkey(2, 20), 25, slices, 999, true).expect("enqueued");
         st.wait_complete(id);
-        assert!(!is_tip(&st, &tkey(2, 20)) && !resident(&st, &tkey(2, 20)));
+        assert_tip_all(&st, &[(2, 20)], false);
+        assert_resident_all(&st, &[(2, 20)], false);
         put_grid(&st, tkey(2, 20));
         put_tip_run(&st, &[(3, 30), (4, 40), (6, 60)]); // over cap
         assert!(resident(&st, &tkey(2, 20)), "grid key survives a tip insert");

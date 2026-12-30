@@ -31,31 +31,41 @@ fn raise_exception(msg: String) -> Result<Value, Error> {
 }
 
 /// HF `apply_chat_template` registers a `strftime_now(format_str)` global
-/// (`datetime.now().strftime(format_str)`) that some chat templates call to
-/// stamp the prompt with the current date/time. None of laiath's currently
-/// shipped/blessed templates (Qwen3.5/3.6/3.8 ChatML, Gemma4) call it, so this
-/// is a forward-compatibility registration only (see
-/// `chat-template-minijinja-sole` Part 2 gap table).
-///
-/// Implementing a real `strftime`-compatible formatter needs either a date/time
-/// crate (`chrono`/`time`) or hand-rolled calendar math on top of
-/// `std::time::SystemTime`; neither `chrono` nor `time` is a dependency
-/// anywhere in this workspace (checked `laiath-model/Cargo.toml` + the
-/// workspace root), and hand-rolling calendar/timezone math from scratch is
-/// exactly the kind of untested, easy-to-get-subtly-wrong logic this
-/// bounded P0 increment must NOT introduce silently. Per the task brief:
-/// prefer a real impl only if a time crate is ALREADY a dependency; since one
-/// isn't, this registers a loud, documented "not-yet-supported" `Err` instead
-/// of a silently-wrong or fixed-string stand-in. A future increment that
-/// actually needs `strftime_now` (i.e. a template that calls it) should add a
-/// real date/time dependency and implement this properly then.
-fn strftime_now(_format_str: String) -> Result<Value, Error> {
-    Err(Error::new(
-        ErrorKind::InvalidOperation,
-        "strftime_now(...) is not yet supported by laiath's minijinja environment (no \
-         date/time dependency available); this template call is a genuine gap, not a \
-         silent-fallback bug — see chat-template-minijinja-sole Part 2",
-    ))
+/// (`datetime.now().strftime(format_str)`: naive local time) that some chat
+/// templates call to stamp the prompt with the current date (the Muse-Glimmer
+/// template's `Current date:` system line). Same here, through `chrono`
+/// (already in the workspace lock via `laiath-api`). A format `chrono` cannot
+/// render (an unknown specifier, or `%Z`/`%z` on a naive time) is a loud `Err`,
+/// never a silently different string.
+fn strftime_now(format_str: String) -> Result<Value, Error> {
+    format_naive(&chrono::Local::now().naive_local(), &format_str)
+}
+
+fn format_naive(t: &chrono::NaiveDateTime, fmt: &str) -> Result<Value, Error> {
+    use chrono::format::{Item, StrftimeItems};
+    use std::fmt::Write as _;
+    let items: Vec<Item<'_>> = StrftimeItems::new(fmt).collect();
+    let bad = || Error::new(ErrorKind::InvalidOperation, format!("strftime_now: unsupported format {fmt:?}"));
+    if items.iter().any(|i| matches!(i, Item::Error)) {
+        return Err(bad());
+    }
+    let mut out = String::new();
+    write!(out, "{}", t.format_with_items(items.iter())).map_err(|_| bad())?;
+    Ok(Value::from(out))
+}
+
+/// Replace `strftime_now` with a fixed instant (midnight of `year-month-day`), for
+/// byte-comparing renders against reference goldens produced with the same fixed
+/// instant (`tools/tok-conformance/gen_render_goldens.py` `_FIXED_NOW`). Tests only;
+/// serving uses the real clock registered by `build_environment`.
+pub fn pin_strftime_now(env: &mut Environment<'static>, year: i32, month: u32, day: u32) {
+    let t = chrono::NaiveDate::from_ymd_opt(year, month, day).and_then(|d| d.and_hms_opt(0, 0, 0));
+    env.add_function("strftime_now", move |fmt: String| -> Result<Value, Error> {
+        match t {
+            Some(t) => format_naive(&t, &fmt),
+            None => Err(Error::new(ErrorKind::InvalidOperation, "pin_strftime_now: invalid date")),
+        }
+    });
 }
 
 /// `serde_json::ser::Formatter` that reproduces Python `json.dumps(...)`'s
@@ -416,8 +426,7 @@ pub fn build_environment(template_src: &str) -> Result<Environment<'static>, Err
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
     env.add_function("raise_exception", raise_exception);
-    // See `strftime_now`'s doc comment: registered as a loud not-yet-supported
-    // `Err` (no date/time dependency in this workspace), not a silent stub.
+    // See `strftime_now`'s doc comment: HF's `datetime.now().strftime(fmt)`.
     env.add_function("strftime_now", strftime_now);
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
     // Override the built-in `tojson` (compact separators) with a
@@ -444,8 +453,149 @@ pub fn build_environment(template_src: &str) -> Result<Environment<'static>, Err
     });
     // `add_template_owned` so the compiled template doesn't borrow from a
     // caller-owned string with a shorter lifetime than the `Environment`.
-    env.add_template_owned("chat_template", normalize_generation_tags(template_src).into_owned())?;
+    let src = normalize_generation_tags(template_src);
+    env.add_template_owned("chat_template", parenthesize_kwarg_conditionals(&src).into_owned())?;
     Ok(env)
+}
+
+/// Wrap a keyword-argument value that is a bare conditional expression in parentheses:
+/// `namespace(name=a if b else c)` -> `namespace(name=(a if b else c))`. Jinja2 parses a
+/// keyword-argument value with `parse_expression()` (conditional allowed), minijinja 2.x
+/// with `parse_expr_noif`, so it rejects the template ("unexpected identifier, expected `,`");
+/// the parenthesized form is the same expression in both. Only `{{ }}` / `{% %}` tag bodies
+/// are scanned (string literals skipped); a source with no such value is returned borrowed.
+fn parenthesize_kwarg_conditionals(src: &str) -> std::borrow::Cow<'_, str> {
+    let b = src.as_bytes();
+    let n = b.len();
+    let is_ident = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
+    let string_end = |mut j: usize| -> usize {
+        let q = b[j];
+        j += 1;
+        while j < n {
+            if b[j] == b'\\' {
+                j += 2;
+                continue;
+            }
+            if b[j] == q {
+                return j + 1;
+            }
+            j += 1;
+        }
+        n
+    };
+    // end of a kwarg value: the next `,` or closing bracket at its own nesting level
+    let value_end = |mut j: usize, stop: usize| -> usize {
+        let mut depth = 0usize;
+        while j < stop {
+            match b[j] {
+                b'\'' | b'"' => {
+                    j = string_end(j);
+                    continue;
+                }
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' if depth == 0 => return j,
+                b')' | b']' | b'}' => depth -= 1,
+                b',' if depth == 0 => return j,
+                _ => {}
+            }
+            j += 1;
+        }
+        stop
+    };
+    // `if` keyword at the value's own nesting level
+    let has_top_level_if = |mut j: usize, stop: usize| -> bool {
+        let mut depth = 0usize;
+        while j < stop {
+            match b[j] {
+                b'\'' | b'"' => {
+                    j = string_end(j);
+                    continue;
+                }
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b'i' if depth == 0
+                    && j + 2 <= stop
+                    && b[j + 1] == b'f'
+                    && (j == 0 || !is_ident(b[j - 1]))
+                    && (j + 2 == stop || !is_ident(b[j + 2])) =>
+                {
+                    return true
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        false
+    };
+    let mut inserts: Vec<(usize, char)> = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < n {
+        let close = match (b[i], b[i + 1]) {
+            (b'{', b'{') => b'}',
+            (b'{', b'%') => b'%',
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        // scan one tag body
+        let mut j = i + 2;
+        let mut stack: Vec<u8> = Vec::new();
+        let mut prev = b'{';
+        while j < n {
+            let c = b[j];
+            if stack.is_empty() && c == close && j + 1 < n && b[j + 1] == b'}' {
+                break;
+            }
+            match c {
+                b'\'' | b'"' => {
+                    j = string_end(j);
+                    prev = c;
+                    continue;
+                }
+                b'(' | b'[' | b'{' => stack.push(c),
+                b')' | b']' | b'}' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+            if stack.last() == Some(&b'(') && (prev == b'(' || prev == b',') && (c == b'_' || c.is_ascii_alphabetic()) {
+                let mut k = j;
+                while k < n && is_ident(b[k]) {
+                    k += 1;
+                }
+                while k < n && b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k + 1 < n && b[k] == b'=' && b[k + 1] != b'=' {
+                    let vs = k + 1;
+                    let ve = value_end(vs, n);
+                    if has_top_level_if(vs, ve) {
+                        inserts.push((vs, '('));
+                        inserts.push((ve, ')'));
+                    }
+                }
+            }
+            if !c.is_ascii_whitespace() {
+                prev = c;
+            }
+            j += 1;
+        }
+        i = j + 2;
+    }
+    if inserts.is_empty() {
+        return std::borrow::Cow::Borrowed(src);
+    }
+    inserts.sort_by_key(|(p, _)| *p);
+    let mut out = String::with_capacity(n + inserts.len());
+    let mut last = 0usize;
+    for (p, ch) in inserts {
+        out.push_str(&src[last..p]);
+        out.push(ch);
+        last = p;
+    }
+    out.push_str(&src[last..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// Rewrite `{% generation %}` / `{% endgeneration %}` (any `-` whitespace-control placement) to
@@ -811,6 +961,28 @@ mod tests {
         build_environment(tpl).expect("qwen4 template compiles");
     }
 
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn kwarg_conditional_value_renders_like_jinja2() {
+        // Jinja2 accepts a conditional as a keyword-argument value; minijinja needs parentheses.
+        let src = "{%- set t = '' -%}{%- set ns = namespace(name=t if t else 'x', k=1) -%}{{ ns.name }}{{ ns.k }}";
+        assert_eq!(render_src(src), "x1");
+        let src2 = "{%- set t = 'a' -%}{%- set ns = namespace(name=t if t else 'x') -%}{{ ns.name }}";
+        assert_eq!(render_src(src2), "a");
+        // untouched: positional conditional, comparison, strings, plain kwargs
+        for s in ["{{ (1 if x else 2) }}", "{{ f(a == b) }}", "{{ 'n=x if y' }}", "{{ namespace(a=1, b='if') }}",
+                  "{% set x = 1 if y else 2 %}"] {
+            assert!(matches!(parenthesize_kwarg_conditionals(s), std::borrow::Cow::Borrowed(_)), "{s}");
+        }
+        assert_eq!(parenthesize_kwarg_conditionals("{{ f(a=g(b=1 if c else 2)) }}"), "{{ f(a=g(b=(1 if c else 2))) }}");
+        build_environment(include_str!("testdata/muse_glimmer_30b_chat_template.jinja"))
+            .expect("muse-glimmer template compiles");
+    }
+
     const DEFAULT_TEST_MODEL: &str = "Qwen3.5-35B-A3B-GGUF/Qwen3.5-35B-A3B-Q4_K_M.gguf";
 
     fn test_model() -> Option<String> {
@@ -1032,7 +1204,8 @@ mod tests {
         template_src: &str,
         goldens_src: &str,
     ) -> (Vec<(usize, String, String)>, usize) {
-        let env = build_environment(template_src).expect("template should compile");
+        let mut env = build_environment(template_src).expect("template should compile");
+        pin_strftime_now(&mut env, 2026, 1, 1); // the goldens' fixed instant (gen_render_goldens.py)
         let cells = load_cells(goldens_src, GRID_CORPUS_SRC);
         let mut match_count = 0usize;
         let mut mismatches: Vec<(usize, String, String)> = Vec::new();
@@ -1102,7 +1275,8 @@ mod tests {
         let rows = registry_rows();
         assert!(rows.is_ok(), "registry_rows: {:?}", rows.as_ref().err());
         for (model, template_src, goldens_src, bos, corpus_src) in rows.unwrap_or_default() {
-            let env = build_environment(&template_src).expect("template should compile");
+            let mut env = build_environment(&template_src).expect("template should compile");
+            pin_strftime_now(&mut env, 2026, 1, 1); // the goldens' fixed instant (gen_render_goldens.py)
             let vars: std::collections::BTreeSet<String> = env
                 .get_template("chat_template")
                 .expect("template registered")
@@ -2192,17 +2366,21 @@ mod cov_tests {
         judgment="deterministic-assert",
     )]
     #[test]
-    fn wp26_strftime_now_template_call_is_unsupported_error() {
-        let env = build_environment("{{ strftime_now('%Y') }}").expect("compile");
-        let err = env
-            .get_template("chat_template")
-            .expect("template")
-            .render(())
-            .expect_err("strftime_now must be a loud error");
-        assert_eq!(err.kind(), ErrorKind::InvalidOperation);
-        assert!(err.to_string().contains("not yet supported"), "{err}");
-        let direct = strftime_now("%Y".to_string()).expect_err("direct call errs");
+    fn wp26_strftime_now_formats_like_python() {
+        // real clock: HF `datetime.now().strftime('%Y-%m-%d')`
+        let env = build_environment("{{ strftime_now('%Y-%m-%d') }}").expect("compile");
+        let out = env.get_template("chat_template").expect("template").render(()).expect("renders");
+        assert_eq!(out, chrono::Local::now().format("%Y-%m-%d").to_string());
+        // pinned instant, as the golden oracle's `_FIXED_NOW = datetime(2026, 1, 1)`
+        let mut env = build_environment("{{ strftime_now('%Y-%m-%d %H:%M %a %b') }}").expect("compile");
+        pin_strftime_now(&mut env, 2026, 1, 1);
+        let out = env.get_template("chat_template").expect("template").render(()).expect("renders");
+        assert_eq!(out, "2026-01-01 00:00 Thu Jan");
+        // an unrenderable format is a loud error, not a different string
+        let direct = strftime_now("%Q".to_string()).expect_err("unknown specifier errs");
         assert_eq!(direct.kind(), ErrorKind::InvalidOperation);
+        let tz = strftime_now("%Z".to_string()).expect_err("%Z on a naive time errs");
+        assert_eq!(tz.kind(), ErrorKind::InvalidOperation);
     }
 
     #[laiath_test_macros::laiath_test(

@@ -1187,6 +1187,78 @@ int laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd_m_sweep(
 }
 
 // ============================================================================
+// m-grid Q8_0 SOA AOS-parity entry (Gemma 4 batched verify / draft dense matvec).
+//
+// Why a new entry: the m=1 entry `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd`
+// is kept unchanged for its other callers; adding an m parameter to it would change
+// the launch shape of every m=1 caller. This entry copies the m=1 math per row
+// (`submit_q8_0_soa_aosparity_esimd_m<TM>`: per token the same scalar accumulator,
+// the same increasing block order and the textually identical `sum += d * sum(w*x)`),
+// so a verify row equals the decode row of the same input bit for bit, whatever m,
+// TM or the position of the row inside the launch.
+//
+// ND-range: range<2>(ceil(m / TM), nrows), ONE launch for all m rows, m = 1 included
+// (no forward to the m=1 kernel, so the items formula holds for every m). The only
+// loops in a work-item are the K blocks of its row and the TM rows of its register
+// tile (the tile shares the decoded weight block, never a reduction).
+// TM (register tile) is a pure function of nrows: 16 for nrows >= 65536 (the tied
+// LM head, weight-read bound: 16 rows per weight read), 4 otherwise (occupancy-bound
+// shapes, the shipped TM of the `_esimd_m` entry).
+// Refuses (non-zero, no launch) only on m < 1, nrows < 1 or ncols not a positive
+// multiple of 32 (the m=1 entry has no other shape condition).
+// ============================================================================
+static inline int q8_0_soa_aosparity_m_tile(int nrows) {
+    return nrows >= 65536 ? 16 : 4;
+}
+
+static inline bool q8_0_soa_aosparity_m_shape_ok(int nrows, int ncols, int m) {
+    return m >= 1 && nrows >= 1 && ncols >= QK8_0 && (ncols % QK8_0) == 0;
+}
+
+extern "C" LAIATH_API
+long long laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(int nrows) {
+    return q8_0_soa_aosparity_m_tile(nrows);
+}
+
+// Global work-items the entry below submits for the same arguments (-1: refused).
+extern "C" LAIATH_API
+long long laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(
+    const void* /*scales_base*/, const void* /*values_base*/,
+    const float* /*input*/, float* /*output*/,
+    int nrows, int ncols, int m)
+{
+    if (!q8_0_soa_aosparity_m_shape_ok(nrows, ncols, m)) return -1;
+    const long long tm = q8_0_soa_aosparity_m_tile(nrows);
+    return ((m + tm - 1) / tm) * (long long)nrows;
+}
+
+extern "C" LAIATH_API
+int laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(
+    const void* scales_base,  // fp16[nrows * blocks_per_row]
+    const void* values_base,  // int8[nrows * blocks_per_row * 32]
+    const float* input,       // [m, ncols]
+    float* output,            // [m, nrows]
+    int nrows, int ncols, int m)
+{
+    try {
+        if (!q8_0_soa_aosparity_m_shape_ok(nrows, ncols, m)) return -4;
+        auto& queue = get_queue();
+        return dispatch_q8_0_soa_aosparity_esimd_m(
+            queue, (const sycl::half*)scales_base, (const int8_t*)values_base,
+            input, output, nrows, ncols, m, q8_0_soa_aosparity_m_tile(nrows));
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] q8_0_soa_aosparity_m error: %s\n", e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] q8_0_soa_aosparity_m error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] q8_0_soa_aosparity_m unknown foreign exception\n");
+        return -3;
+    }
+}
+
+// ============================================================================
 // VECTOR-ACCUMULATE variant of the Q8_0 SOA AOS-parity kernel.
 //
 // PURPOSE (round-2 ADR, LAIATH_AOSPARITY_VECACC): the M=1/batched AOS-parity
@@ -2116,7 +2188,16 @@ static inline void submit_q8_0_soa_bf16in_m(
     const int K_PER_THREAD   = ncols / K_SPLIT;
     const int num_groups     = (nrows + ROWS - 1) / ROWS;
     const int local_size     = ROWS * K_SPLIT;
-    const int global_size    = num_groups * local_size;
+    // m tiles of M_MAX rows (WP-K3, Gemma 4 draft at m > 32): more work-groups in the
+    // same launch, never a longer loop. m <= M_MAX (every pre-existing call) is one tile,
+    // so its launch and bytes are unchanged. A row's arithmetic does not depend on its
+    // tile or on its index inside the tile (only its input / output pointers move), so
+    // row mi of an m > M_MAX launch equals the same row of any smaller launch.
+    const int n_mtiles       = (m + M_MAX - 1) / M_MAX;
+    const int global_size    = n_mtiles * num_groups * local_size;
+    const int m_all          = m;
+    const uint16_t* input_all = input;
+    OutputT* output_all      = output;
 
     queue.submit([&](sycl::handler& h) {
         h.parallel_for(
@@ -2127,9 +2208,16 @@ static inline void submit_q8_0_soa_bf16in_m(
                 slm_init(SLM_SIZE);
 
                 const int local_id = (int)it.get_local_id(0);
-                const int group_id = (int)it.get_group(0);
+                const int group_all = (int)it.get_group(0);
+                const int m_tile   = group_all / num_groups;
+                const int group_id = group_all - m_tile * num_groups;
                 const int n_start  = group_id * ROWS;
                 if (n_start >= nrows) return;
+                // This work-group's m tile: rows [m_tile*M_MAX, m_tile*M_MAX + m).
+                const int m_rem = m_all - m_tile * M_MAX;
+                const int m = m_rem < M_MAX ? m_rem : M_MAX;
+                const uint16_t* input = input_all + (size_t)m_tile * M_MAX * ncols;
+                OutputT* output = output_all + (size_t)m_tile * M_MAX * nrows;
 
                 const int k_tid   = local_id % K_SPLIT;
                 const int row_tid = local_id / K_SPLIT;
@@ -2299,10 +2387,45 @@ static inline int dispatch_q8_0_bf16in_m(
     return 0;
 }
 
+// Global work-items `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` submits for the
+// same arguments (-1: refused). Mirrors its routing exactly: m == 1 -> the seq=1
+// bf16in kernel (ROWS 4, its own K_SPLIT table); m >= 2 -> ROWS 4, the _m K_SPLIT
+// table, times ceil(m / 32) m tiles when m > 32 (one tile at m <= 32).
+static constexpr int Q8_0_BF16IN_M_TILE = 32;
+extern "C" LAIATH_API
+long long laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(
+    const void* /*scales_base*/, const void* /*values_base*/,
+    const uint16_t* /*input*/, float* /*output*/,
+    int nrows, int ncols, int m)
+{
+    if (m <= 0 || nrows <= 0) return -1;
+    const long long groups = (nrows + 3) / 4;
+    int ks;
+    if (m == 1) {
+        if (ncols >= 4096 && (ncols % 2048) == 0) ks = 4;
+        else if (ncols >= 1024 && (ncols % 1024) == 0) ks = 2;
+        else if (ncols >= 512 && (ncols % 512) == 0) ks = 2;
+        else if (ncols >= 256 && (ncols % 256) == 0) ks = 1;
+        else return -1;
+        return groups * 4 * ks;
+    }
+    if (ncols >= 4096 && (ncols % 4096) == 0) ks = 8;
+    else if (ncols >= 1024 && (ncols % 1024) == 0) ks = 2;
+    else if (ncols >= 512 && (ncols % 512) == 0) ks = 2;
+    else if (ncols >= 256 && (ncols % 256) == 0) ks = 1;
+    else return -1;
+    const long long tiles = m <= Q8_0_BF16IN_M_TILE
+        ? 1 : (m + Q8_0_BF16IN_M_TILE - 1) / Q8_0_BF16IN_M_TILE;
+    return tiles * groups * 4 * ks;
+}
+
 // Public FFI: bf16 input [m, ncols] → f32 output [m, nrows], Q8_0 SOA.
 // M=1 routes to the seq=1 bf16in kernel to avoid the multi-M unroll overhead.
-// m <= 32 (was 15; S2/perf round 7b): m in [16, 32] is one launch (M_MAX 16 /
-// 32), weight read once, each row bit-identical to the <= 15-row leaves.
+// m in [16, 32] is one launch (M_MAX 16 / 32; S2/perf round 7b), weight read once,
+// each row bit-identical to the <= 15-row leaves. m > 32 (WP-K3, Gemma 4 batched
+// draft): the same launch with ceil(m / 32) tiles of 32 rows as extra work-groups
+// (no host split, no in-kernel loop over rows beyond the tile); rows still equal the
+// <= 15-row leaves bit for bit, and every m <= 32 launch is unchanged.
 extern "C" LAIATH_API
 int laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
     const void* scales_base,
@@ -2312,7 +2435,12 @@ int laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
     int nrows, int ncols, int m)
 {
     try {
-        if (m <= 0 || m > 32) return -1;
+        if (m <= 0) return -1;
+        // The nd_range global size is an int: refuse a launch that would overflow it.
+        if (laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(
+                scales_base, values_base, input, output, nrows, ncols, m) > 0x7fffffffLL) {
+            return -1;
+        }
         if (m == 1) {
             return laiath_esimd_dequant_matvec_q8_0_soa_bf16in(
                 scales_base, values_base, input, output, nrows, ncols);
@@ -5041,6 +5169,519 @@ bool laiath_q4k_soa_m1_fast_try(
         case 8:  submit_q4k_soa_m1_rows<8>(queue, d, dmin, sc, qs, input, output, nrows);  return true;
         case 16: submit_q4k_soa_m1_rows<16>(queue, d, dmin, sc, qs, input, output, nrows); return true;
         default: return false;
+    }
+}
+
+// ============================================================================
+// Muse-Glimmer Q4_K lm_head decode entry (m = 1, output.weight 202048 x 6656, SoA planes). New symbol only: the
+// q4kk body above and laiath_dequant_matvec_q4_k_soa_aosparity (which keeps the scalar kernel for this shape) are
+// unchanged.
+//
+// Config (perf session round 6, B70 sweep over KS {1,2,13} x RPT {1,2,4} x RG {1,2,4,8} x PF {1,2,4} on the real
+// GGUF output.weight, two cold 756.5 MB copies, device-span median of 60 launches):
+// q4kk::q4k_gemv_ks<BPR 26, KS 2, RPT 2, RG 2, PF 1>: a 4-thread work-group serves 4 rows (2 row-groups x 2 rows per
+// thread), each thread one 13-block K half of its 2 rows; the two partials per row are summed by k-slice 0 in k
+// order through a 32-byte SLM slot array after one barrier. 1264.5 us = 598 GB/s, against 3145 us (traced) for the
+// scalar aosparity kernel. 202048 = 4 x 50512, so every row is in a full work-group (q4kk::submit has no row tail).
+// NM = RPT x BPT = 26 <= 32: the body gathers d / dmin into one 32-lane vector, so a config with NM > 32 (for
+// example KS 2 RPT 4, NM 52) reads lanes it never loaded; the static_assert below keeps this entry inside it.
+//
+// NUMERICS: REORDER. Every row over the full K range, f32 accumulate, fixed reduction order (no atomics), so reruns
+// are byte-identical; the K split changes the summation order relative to the scalar kernel (measured on 10 real
+// final-norm hiddens: max_abs vs an f64 oracle 3.2e-5, scalar kernel 3.9e-5; greedy argmax equal on all 10).
+//
+// Returns -1 before any launch (output untouched) unless nrows == 202048 and ncols == 6656, every pointer is
+// non-null, sc and output are 4-byte aligned and qs and input 16-byte aligned (the caller then runs its existing
+// path); -2..-4 on an exception.
+// ============================================================================
+namespace mg_lm_head {
+constexpr int NROWS = 202048;
+constexpr int NCOLS = 6656;
+constexpr int BPR = NCOLS / QK_K;  // 26 super-blocks per row
+constexpr int KS = 2, RPT = 2, RG = 2, PF = 1;
+using C = q4kk::Cfg<BPR, KS, RPT, RG>;
+static_assert(NCOLS % QK_K == 0, "lm_head ncols must be whole super-blocks");
+static_assert(NROWS % C::ROWS_PER_WG == 0, "q4kk::submit has no row tail: ROWS_PER_WG must divide nrows");
+static_assert(RPT * C::BPT <= 32, "q4k_gemv_ks gathers d / dmin into 32 lanes: RPT * BPT must be <= 32");
+}  // namespace mg_lm_head
+
+extern "C" LAIATH_API
+int laiath_muse_glimmer_q4k_lm_head_m1_soa(
+    const void* d_base,         // fp16 [nrows * 26]
+    const void* dmin_base,      // fp16 [nrows * 26]
+    const void* scales_base,    // u8   [nrows * 26 * 12]
+    const void* qs_base,        // u8   [nrows * 26 * 128]
+    const float* input,         // f32  [6656]
+    float*       output,        // f32  [nrows]
+    int nrows, int ncols)
+{
+    if (nrows != mg_lm_head::NROWS || ncols != mg_lm_head::NCOLS) return -1;
+    if (!d_base || !dmin_base || !scales_base || !qs_base || !input || !output) return -1;
+    if ((reinterpret_cast<uintptr_t>(scales_base) & 3u) != 0 || (reinterpret_cast<uintptr_t>(output) & 3u) != 0 ||
+        (reinterpret_cast<uintptr_t>(qs_base) & 15u) != 0 || (reinterpret_cast<uintptr_t>(input) & 15u) != 0 ||
+        (reinterpret_cast<uintptr_t>(d_base) & 1u) != 0 || (reinterpret_cast<uintptr_t>(dmin_base) & 1u) != 0)
+        return -1;
+    try {
+        auto& queue = get_queue();
+        q4kk::submit<mg_lm_head::BPR, mg_lm_head::KS, mg_lm_head::RPT, mg_lm_head::RG, mg_lm_head::PF>(
+            queue, (const sycl::half*)d_base, (const sycl::half*)dmin_base, (const uint8_t*)scales_base,
+            (const uint8_t*)qs_base, input, output, nrows);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q4k_lm_head_m1_soa error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q4k_lm_head_m1_soa error: %s\n", e.what());
+        return -3;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_q4k_lm_head_m1_soa unknown foreign exception\n");
+        return -4;
+    }
+}
+
+// ============================================================================
+// Muse-Glimmer IQ3_XXS decode GEMVs (m = 1, f32 x in, f32 y out, IQ3_XXS weight [nrows, ncols / 256, 98] read in
+// place exactly as GGUF stores it). New symbols only: laiath_dequant_matvec_iq3_xxs and its iq3xxs_rr_esimd body
+// (dequant_matvec_iq.cpp) are unchanged and still serve every other shape.
+//
+// Work split (same decode arithmetic as iq3xxs_rr_esimd::Iq3XxsRrKernel<1, 16>): a work-group of KT = ncols / 512
+// threads owns RPW consecutive rows of one weight; thread t owns block pair t (196 B) of every row and its 512-column
+// x slice. KT, RPW, the rows per weight NR and the row pitch are compile-time constants (every address and SLM offset
+// folds to an immediate, no row clamp: RPW divides NR), the RPW-row pass is one unrolled loop with a two-slot load
+// ring and one barrier, and the KT per-thread partials of each row are summed by thread 0 in thread order 0..KT-1.
+// One launch covers one weight or two weights of the same shape that read the same x: work-groups [0, NR / RPW) take
+// weight 0, work-groups [NR / RPW, 2 NR / RPW) take weight 1.
+//
+// NUMERICS: REORDER. Every row over the full K range, f32 accumulate, fixed per-row summation order that depends
+// only on (nrows, ncols), no atomics, so reruns are byte-identical; not bit-identical to the shared entry. A row's
+// result does not depend on the weight slot it is computed in.
+// ============================================================================
+namespace mg_iq3xxs_dec {
+// IQ3_XXS grid, verbatim copy of IQ_IQ3XXS_GRID in dequant_matvec_iq.cpp (ggml iq3xxs_grid).
+constexpr uint32_t GRID[256] = {
+    0x04040404u, 0x04040414u, 0x04040424u, 0x04040c0cu, 0x04040c1cu, 0x04040c3eu, 0x04041404u, 0x04041414u,
+    0x04041c0cu, 0x04042414u, 0x04043e1cu, 0x04043e2cu, 0x040c040cu, 0x040c041cu, 0x040c0c04u, 0x040c0c14u,
+    0x040c140cu, 0x040c142cu, 0x040c1c04u, 0x040c1c14u, 0x040c240cu, 0x040c2c24u, 0x040c3e04u, 0x04140404u,
+    0x04140414u, 0x04140424u, 0x04140c0cu, 0x04141404u, 0x04141414u, 0x04141c0cu, 0x04141c1cu, 0x04141c3eu,
+    0x04142c0cu, 0x04142c3eu, 0x04143e2cu, 0x041c040cu, 0x041c043eu, 0x041c0c04u, 0x041c0c14u, 0x041c142cu,
+    0x041c3e04u, 0x04240c1cu, 0x04241c3eu, 0x04242424u, 0x04242c3eu, 0x04243e1cu, 0x04243e2cu, 0x042c040cu,
+    0x042c043eu, 0x042c1c14u, 0x042c2c14u, 0x04341c2cu, 0x04343424u, 0x043e0c04u, 0x043e0c24u, 0x043e0c34u,
+    0x043e241cu, 0x043e340cu, 0x0c04040cu, 0x0c04041cu, 0x0c040c04u, 0x0c040c14u, 0x0c04140cu, 0x0c04141cu,
+    0x0c041c04u, 0x0c041c14u, 0x0c041c24u, 0x0c04243eu, 0x0c042c04u, 0x0c0c0404u, 0x0c0c0414u, 0x0c0c0c0cu,
+    0x0c0c1404u, 0x0c0c1414u, 0x0c14040cu, 0x0c14041cu, 0x0c140c04u, 0x0c140c14u, 0x0c14140cu, 0x0c141c04u,
+    0x0c143e14u, 0x0c1c0404u, 0x0c1c0414u, 0x0c1c1404u, 0x0c1c1c0cu, 0x0c1c2434u, 0x0c1c3434u, 0x0c24040cu,
+    0x0c24042cu, 0x0c242c04u, 0x0c2c1404u, 0x0c2c1424u, 0x0c2c2434u, 0x0c2c3e0cu, 0x0c34042cu, 0x0c3e1414u,
+    0x0c3e2404u, 0x14040404u, 0x14040414u, 0x14040c0cu, 0x14040c1cu, 0x14041404u, 0x14041414u, 0x14041434u,
+    0x14041c0cu, 0x14042414u, 0x140c040cu, 0x140c041cu, 0x140c042cu, 0x140c0c04u, 0x140c0c14u, 0x140c140cu,
+    0x140c1c04u, 0x140c341cu, 0x140c343eu, 0x140c3e04u, 0x14140404u, 0x14140414u, 0x14140c0cu, 0x14140c3eu,
+    0x14141404u, 0x14141414u, 0x14141c3eu, 0x14142404u, 0x14142c2cu, 0x141c040cu, 0x141c0c04u, 0x141c0c24u,
+    0x141c3e04u, 0x141c3e24u, 0x14241c2cu, 0x14242c1cu, 0x142c041cu, 0x142c143eu, 0x142c240cu, 0x142c3e24u,
+    0x143e040cu, 0x143e041cu, 0x143e0c34u, 0x143e242cu, 0x1c04040cu, 0x1c040c04u, 0x1c040c14u, 0x1c04140cu,
+    0x1c04141cu, 0x1c042c04u, 0x1c04342cu, 0x1c043e14u, 0x1c0c0404u, 0x1c0c0414u, 0x1c0c1404u, 0x1c0c1c0cu,
+    0x1c0c2424u, 0x1c0c2434u, 0x1c14040cu, 0x1c14041cu, 0x1c140c04u, 0x1c14142cu, 0x1c142c14u, 0x1c143e14u,
+    0x1c1c0c0cu, 0x1c1c1c1cu, 0x1c241c04u, 0x1c24243eu, 0x1c243e14u, 0x1c2c0404u, 0x1c2c0434u, 0x1c2c1414u,
+    0x1c2c2c2cu, 0x1c340c24u, 0x1c341c34u, 0x1c34341cu, 0x1c3e1c1cu, 0x1c3e3404u, 0x24040424u, 0x24040c3eu,
+    0x24041c2cu, 0x24041c3eu, 0x24042c1cu, 0x24042c3eu, 0x240c3e24u, 0x24141404u, 0x24141c3eu, 0x24142404u,
+    0x24143404u, 0x24143434u, 0x241c043eu, 0x241c242cu, 0x24240424u, 0x24242c0cu, 0x24243424u, 0x242c142cu,
+    0x242c241cu, 0x242c3e04u, 0x243e042cu, 0x243e0c04u, 0x243e0c14u, 0x243e1c04u, 0x2c040c14u, 0x2c04240cu,
+    0x2c043e04u, 0x2c0c0404u, 0x2c0c0434u, 0x2c0c1434u, 0x2c0c2c2cu, 0x2c140c24u, 0x2c141c14u, 0x2c143e14u,
+    0x2c1c0414u, 0x2c1c2c1cu, 0x2c240c04u, 0x2c24141cu, 0x2c24143eu, 0x2c243e14u, 0x2c2c0414u, 0x2c2c1c0cu,
+    0x2c342c04u, 0x2c3e1424u, 0x2c3e2414u, 0x34041424u, 0x34042424u, 0x34042434u, 0x34043424u, 0x340c140cu,
+    0x340c340cu, 0x34140c3eu, 0x34143424u, 0x341c1c04u, 0x341c1c34u, 0x34242424u, 0x342c042cu, 0x342c2c14u,
+    0x34341c1cu, 0x343e041cu, 0x343e140cu, 0x3e04041cu, 0x3e04042cu, 0x3e04043eu, 0x3e040c04u, 0x3e041c14u,
+    0x3e042c14u, 0x3e0c1434u, 0x3e0c2404u, 0x3e140c14u, 0x3e14242cu, 0x3e142c14u, 0x3e1c0404u, 0x3e1c0c2cu,
+    0x3e1c1c1cu, 0x3e1c3404u, 0x3e24140cu, 0x3e24240cu, 0x3e2c0404u, 0x3e2c0414u, 0x3e2c1424u, 0x3e341c04u,
+};
+
+constexpr uint32_t SLM_GRID = 0;      // f32 grid: 256 entries x 4 floats
+constexpr uint32_t SLM_PART = 4096;   // per-thread row partials start after the grid
+constexpr int DEPTH = 2;              // row slots in flight per thread
+
+// Expands grid quarter C (entries 64 C .. 64 C + 63) into SLM as 4 floats per entry.
+template <int C>
+ESIMD_INLINE void fill_grid() {
+    simd<uint32_t, 64> g;
+#pragma unroll
+    for (int j = 0; j < 64; ++j) g[j] = GRID[C * 64 + j];
+    simd<float, 256> o;
+#pragma unroll
+    for (int k = 0; k < 4; ++k) o.template select<64, 4>(k) = convert<float>((g >> (8 * k)) & 0xffu);
+#pragma unroll
+    for (int q = 0; q < 4; ++q)
+        slm_block_store<float, 64>(SLM_GRID + C * 1024 + q * 256, o.template select<64, 1>(64 * q));
+}
+
+struct Consts {
+    simd<uint32_t, 64> hs;   // 28 - 4 * (lane & 1): moves nibble h of the sign byte to bits 28..31
+    simd<uint32_t, 32> sh;   // 7 * (j & 3): shift of the j-th 7-bit sign index in its aux word
+};
+
+// One 98 B block: D = dword view of the loaded data, OB = u16 index of d inside D.
+template <int OB>
+ESIMD_INLINE void blk(simd<float, 64>& acc, simd<uint32_t, 32>& D, simd<float, 512>& xr, int boff, const Consts& c) {
+    simd<uint16_t, 64> S = D.template bit_cast_view<uint16_t>();
+    simd<uint8_t, 64> qb = S.template select<32, 1>(OB + 1).template bit_cast_view<uint8_t>();
+    simd<uint32_t, 64> goff = convert<uint32_t>(qb);
+
+    simd<uint16_t, 8> aeh = S.template select<8, 2>(OB + 33);
+    simd<uint16_t, 8> aoh = S.template select<8, 2>(OB + 34);
+    simd<uint32_t, 8> aux = convert<uint32_t>(aeh) | (convert<uint32_t>(aoh) << 16);
+
+    simd<sycl::half, 64> Sh = D.template bit_cast_view<sycl::half>();
+    simd<sycl::half, 1> dh = Sh.template select<1, 1>(OB);
+    simd<float, 8> dd = convert<float>(dh).template replicate_w<8, 1>(0);
+    simd<float, 8> dbv = (convert<float>(aux >> 28) + 0.5f) * dd * 0.5f;
+    simd<float, 64> db64 = dbv.template replicate_vs_w_hs<8, 1, 8, 0>(0);
+
+    simd<uint32_t, 32> aux32 = aux.template replicate_vs_w_hs<8, 1, 4, 0>(0);
+    simd<uint32_t, 32> s7 = (aux32 >> c.sh) & 127u;
+    simd<uint32_t, 32> sg = s7 | ((cbit(s7) & 1u) << 7);
+    simd<uint32_t, 64> u = sg.template replicate_vs_w_hs<32, 1, 2, 0>(0) << c.hs;
+
+    goff <<= 4;
+    simd<float, 256> G = slm_gather<float, 256, 4>(goff);  // SoA: G[k][lane] = weight byte 4 * lane + k
+    simd<float, 64> t;
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        simd<uint32_t, 64> m = (u << (3 - k)) & 0x80000000u;
+        simd<uint32_t, 64> gk = G.template select<64, 1>(64 * k).template bit_cast_view<uint32_t>();
+        simd<uint32_t, 64> wi = gk ^ m;
+        simd<float, 64> wk = wi.template bit_cast_view<float>();
+        simd<float, 64> xs = xr.template select<64, 1>(boff + 64 * k);
+        if (k == 0) t = wk * xs;
+        else t += wk * xs;
+    }
+    acc += t * db64;
+}
+
+struct Slot {
+    simd<uint32_t, 32> a;
+    simd<uint32_t, 32> b;
+};
+
+ESIMD_INLINE void issue(Slot& s, const uint8_t* p8) {
+    const uint32_t* p = (const uint32_t*)p8;
+    s.a = block_load<uint32_t, 32>(p);        // bytes [0, 128) of the block pair
+    s.b = block_load<uint32_t, 32>(p + 17);   // bytes [68, 196): ends at the end of the pair
+}
+
+// KT block-pair threads per row, RPW rows per work-group, NR rows per weight. The work-group walks its RPW rows in one
+// pass and combines the KT per-thread partials of every row in a fixed order (thread 0..KT-1) after one barrier.
+template <int KT, int RPW, int NR>
+struct Kernel {
+    static constexpr size_t ROWB = (size_t)KT * 196;   // bytes per weight row = ncols / 256 * 98
+    static constexpr int NW = NR / RPW;                // work-groups per weight
+    static constexpr uint32_t SLM_TOTAL = SLM_PART + (uint32_t)(KT * RPW) * 4u;
+    static_assert(KT >= 4, "threads 0..3 fill the four grid quarters");
+    static_assert(RPW >= DEPTH && RPW % 8 == 0 && RPW <= 128, "RPW: whole 32-byte partial stores, at most 128 rows");
+    static_assert(NR % RPW == 0, "no row tail: RPW must divide the rows of a weight");
+    static_assert(SLM_TOTAL <= 65536, "SLM budget of one work-group");
+
+    const uint8_t* w0;
+    const uint8_t* w1;
+    const float* x;
+    float* y0;
+    float* y1;
+
+    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL {
+        slm_init<SLM_TOTAL>();
+        const int t = (int)it.get_local_id(0);
+        const int g = (int)it.get_group(0);
+        const bool second = g >= NW;                       // uniform per work-group
+        const uint8_t* w = second ? w1 : w0;
+        float* y = second ? y1 : y0;
+        const uint32_t wgrow0 = (uint32_t)(second ? g - NW : g) * RPW;
+        const uint8_t* wp = w + (size_t)wgrow0 * ROWB + (size_t)t * 196;
+
+        Slot s[DEPTH];
+#pragma unroll
+        for (int d = 0; d < DEPTH - 1; ++d) issue(s[d], wp + (size_t)d * ROWB);  // first DRAM loads do not wait for the table
+
+        switch (t) {
+            case 0: fill_grid<0>(); break;
+            case 1: fill_grid<1>(); break;
+            case 2: fill_grid<2>(); break;
+            case 3: fill_grid<3>(); break;
+            default: break;
+        }
+
+        Consts cs;
+        {
+            simd<uint32_t, 64> e(0, 1);
+            cs.hs = 28 - 4 * (e & 1);
+            simd<uint32_t, 32> j(0, 1);
+            cs.sh = (j & 3) * 7;
+        }
+
+        // x slice of this thread (columns [512 t, 512 t + 512)), permuted once into the SoA order of the grid gather.
+        simd<float, 512> xr;
+        {
+            const float* xp = x + (size_t)t * 512;
+#pragma unroll
+            for (int b = 0; b < 2; ++b) {
+                simd<float, 256> xb;
+#pragma unroll
+                for (int q = 0; q < 4; ++q)
+                    xb.template select<64, 1>(64 * q) = block_load<float, 64>(xp + b * 256 + 64 * q);
+#pragma unroll
+                for (int k = 0; k < 4; ++k)
+                    xr.template select<64, 1>(b * 256 + 64 * k) = xb.template select<64, 4>(k);
+            }
+        }
+
+        barrier();  // grid table visible
+
+        simd<float, RPW> part;
+#pragma unroll
+        for (int r = 0; r < RPW; ++r) {
+            if (r + DEPTH - 1 < RPW) issue(s[(r + DEPTH - 1) % DEPTH], wp + (size_t)(r + DEPTH - 1) * ROWB);
+            simd<float, 64> acc = 0.f;
+            blk<0>(acc, s[r % DEPTH].a, xr, 0, cs);
+            blk<15>(acc, s[r % DEPTH].b, xr, 256, cs);
+            part[r] = reduce<float>(acc, std::plus<>());
+        }
+        slm_block_store<float, RPW>(SLM_PART + (uint32_t)(t * RPW) * 4u, part);
+        fence<memory_kind::local>();
+        barrier();
+        if (t == 0) {
+            simd<float, RPW> sum = slm_block_load<float, RPW>(SLM_PART);
+#pragma unroll
+            for (int tt = 1; tt < KT; ++tt) sum += slm_block_load<float, RPW>(SLM_PART + (uint32_t)(tt * RPW) * 4u);
+            block_store<float, RPW>(y + wgrow0, sum, properties{alignment<4>});
+        }
+    }
+};
+
+// nweights 1: weight 0 only (no work-group reads w1 / y1); nweights 2: both.
+template <int KT, int RPW, int NR>
+inline void launch(sycl::queue& q, const void* w0, const void* w1, const float* x, float* y0, float* y1, int nweights) {
+    using K = Kernel<KT, RPW, NR>;
+    const size_t nwg = (size_t)K::NW * (size_t)nweights;
+    q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>(nwg * KT, KT), K{(const uint8_t*)w0, (const uint8_t*)w1, x, y0, y1});
+    });
+}
+
+// Persistent form of Kernel for the large shapes: a work-group owns NCH * RPW consecutive rows of one weight and walks
+// them as NCH chunks of RPW rows (so the launch fits one resident wave), with the same row body and two-slot load
+// ring; the ring runs across chunk boundaries (the first rows of chunk c + 1 load while the last rows of chunk c
+// compute). The per-thread partials of chunk c go to SLM buffer c % 2; after one barrier thread g < RPW / 8 sums rows
+// [8 g, 8 g + 8) of the chunk over threads 0..KT-1 in that order (the per-row order of Kernel, so a row's bits equal
+// Kernel's at the same KT). Buffer reuse: chunk c + 2 writes buffer c % 2 only after the barrier of chunk c + 1, which
+// every thread reaches after its reads of chunk c.
+template <int KT, int RPW, int NCH, int NR>
+struct ChunkKernel {
+    static constexpr size_t ROWB = (size_t)KT * 196;        // bytes per weight row = ncols / 256 * 98
+    static constexpr int RWG = RPW * NCH;                    // rows per work-group
+    static constexpr int NW = NR / RWG;                      // work-groups per weight
+    static constexpr int NG = RPW / 8;                       // 8-row reduction groups per chunk
+    static constexpr uint32_t BUFB = (uint32_t)(KT * RPW) * 4u;
+    static constexpr uint32_t SLM_TOTAL = SLM_PART + 2u * BUFB;
+    static_assert(KT >= 4, "threads 0..3 fill the four grid quarters");
+    static_assert(RPW % DEPTH == 0, "ring slot of a row is the same in every chunk");
+    static_assert(RPW % 8 == 0 && RPW <= 128, "RPW: whole 8-row reduction groups, at most 128 rows per chunk");
+    static_assert(NG <= KT, "one reduction group per thread");
+    static_assert(NCH >= 1 && NR % RWG == 0, "no row tail: NCH * RPW must divide the rows of a weight");
+    static_assert(SLM_TOTAL <= 65536, "SLM budget of one work-group");
+
+    const uint8_t* w0;
+    const uint8_t* w1;
+    const float* x;
+    float* y0;
+    float* y1;
+
+    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL {
+        slm_init<SLM_TOTAL>();
+        const int t = (int)it.get_local_id(0);
+        const int g = (int)it.get_group(0);
+        const bool second = g >= NW;                       // uniform per work-group
+        const uint8_t* w = second ? w1 : w0;
+        float* y = second ? y1 : y0;
+        const uint32_t wgrow0 = (uint32_t)(second ? g - NW : g) * RWG;
+        const uint8_t* wp = w + (size_t)wgrow0 * ROWB + (size_t)t * 196;
+
+        Slot s[DEPTH];
+#pragma unroll
+        for (int d = 0; d < DEPTH - 1; ++d) issue(s[d], wp + (size_t)d * ROWB);  // first DRAM loads do not wait for the table
+
+        switch (t) {
+            case 0: fill_grid<0>(); break;
+            case 1: fill_grid<1>(); break;
+            case 2: fill_grid<2>(); break;
+            case 3: fill_grid<3>(); break;
+            default: break;
+        }
+
+        Consts cs;
+        {
+            simd<uint32_t, 64> e(0, 1);
+            cs.hs = 28 - 4 * (e & 1);
+            simd<uint32_t, 32> j(0, 1);
+            cs.sh = (j & 3) * 7;
+        }
+
+        // x slice of this thread (columns [512 t, 512 t + 512)), permuted once into the SoA order of the grid gather.
+        simd<float, 512> xr;
+        {
+            const float* xp = x + (size_t)t * 512;
+#pragma unroll
+            for (int b = 0; b < 2; ++b) {
+                simd<float, 256> xb;
+#pragma unroll
+                for (int q = 0; q < 4; ++q)
+                    xb.template select<64, 1>(64 * q) = block_load<float, 64>(xp + b * 256 + 64 * q);
+#pragma unroll
+                for (int k = 0; k < 4; ++k)
+                    xr.template select<64, 1>(b * 256 + 64 * k) = xb.template select<64, 4>(k);
+            }
+        }
+
+        barrier();  // grid table visible
+
+        for (int c = 0; c < NCH; ++c) {
+            const uint8_t* cp = wp + (size_t)c * RPW * ROWB;
+            const bool more = c + 1 < NCH;                 // the ring may load the first rows of the next chunk
+            simd<float, RPW> part;
+#pragma unroll
+            for (int r = 0; r < RPW; ++r) {
+                if (r + DEPTH - 1 < RPW || more) issue(s[(r + DEPTH - 1) % DEPTH], cp + (size_t)(r + DEPTH - 1) * ROWB);
+                simd<float, 64> acc = 0.f;
+                blk<0>(acc, s[r % DEPTH].a, xr, 0, cs);
+                blk<15>(acc, s[r % DEPTH].b, xr, 256, cs);
+                part[r] = reduce<float>(acc, std::plus<>());
+            }
+            const uint32_t buf = SLM_PART + (uint32_t)(c & 1) * BUFB;
+            slm_block_store<float, RPW>(buf + (uint32_t)(t * RPW) * 4u, part);
+            fence<memory_kind::local>();
+            barrier();
+            if (t < NG) {
+                simd<float, 8> sum = slm_block_load<float, 8>(buf + (uint32_t)(t * 8) * 4u);
+#pragma unroll
+                for (int tt = 1; tt < KT; ++tt) sum += slm_block_load<float, 8>(buf + (uint32_t)(tt * RPW + t * 8) * 4u);
+                block_store<float, 8>(y + wgrow0 + (uint32_t)(c * RPW + t * 8), sum, properties{alignment<4>});
+            }
+        }
+    }
+};
+
+// nweights 1: weight 0 only (no work-group reads w1 / y1); nweights 2: both.
+template <int KT, int RPW, int NCH, int NR>
+inline void launch_chunked(sycl::queue& q, const void* w0, const void* w1, const float* x, float* y0, float* y1,
+                           int nweights) {
+    using K = ChunkKernel<KT, RPW, NCH, NR>;
+    const size_t nwg = (size_t)K::NW * (size_t)nweights;
+    q.submit([&](sycl::handler& h) {
+        h.parallel_for(sycl::nd_range<1>(nwg * KT, KT), K{(const uint8_t*)w0, (const uint8_t*)w1, x, y0, y1});
+    });
+}
+
+inline bool aligned4(const void* p) { return (reinterpret_cast<uintptr_t>(p) & 3u) == 0; }
+}  // namespace mg_iq3xxs_dec
+
+// Muse-Glimmer decode attn q and attn output gate in one launch: two IQ3_XXS 4096 x 6656 weights, one shared x,
+// two outputs (8192 rows). KT 13, RPW 64: 128 work-groups of 13 threads, one resident wave on B70 (4 work-groups per
+// Xe core). Standalone cold measurement on B70 (real blk.20 tensor, rotating copies): one launch 40.8 us vs 43.3 us
+// for the same body as two 4096-row launches at RPW 32 (two waves at RPW 32 in one launch: 53.6 us), and 47.1 us
+// for two calls of the shared entry.
+// Returns -1 before any launch (outputs untouched) unless (nrows, ncols) is (4096, 6656) (the shape of each weight),
+// every pointer is non-null and every pointer is 4-byte aligned (the caller then runs its existing path); -2..-4 on
+// an exception.
+extern "C" LAIATH_API
+int laiath_muse_glimmer_iq3xxs_decode_m1_pair(
+    const void*  weight0,  // IQ3_XXS [nrows, ncols / 256, 98] (attn q)
+    const void*  weight1,  // IQ3_XXS [nrows, ncols / 256, 98] (attn output gate)
+    const float* input,    // f32 [ncols], read by both
+    float*       output0,  // f32 [nrows] = weight0 . input
+    float*       output1,  // f32 [nrows] = weight1 . input
+    int nrows, int ncols)
+{
+    using namespace mg_iq3xxs_dec;
+    if (nrows != 4096 || ncols != 6656) return -1;
+    if (!weight0 || !weight1 || !input || !output0 || !output1) return -1;
+    if (!aligned4(weight0) || !aligned4(weight1) || !aligned4(input) || !aligned4(output0) || !aligned4(output1))
+        return -1;
+    try {
+        auto& queue = get_queue();
+        launch<13, 64, 4096>(queue, weight0, weight1, input, output0, output1, 2);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_pair error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_pair error: %s\n", e.what());
+        return -3;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_pair unknown foreign exception\n");
+        return -4;
+    }
+}
+
+// Muse-Glimmer decode attn output: one IQ3_XXS 6656 x 4096 weight. KT 8, RPW 32: 208 work-groups of 8 threads, one
+// resident wave on B70. Cold per-call on B70 (real blk.20 tensor): 23.5 us shared entry -> 21.5 us.
+// Returns -1 before any launch (output untouched) unless (nrows, ncols) is (6656, 4096), every pointer is non-null and
+// every pointer is 4-byte aligned (the caller then runs its existing path); -2..-4 on an exception.
+extern "C" LAIATH_API
+int laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(
+    const void*  weight,   // IQ3_XXS [nrows, ncols / 256, 98]
+    const float* input,    // f32 [ncols]
+    float*       output,   // f32 [nrows]
+    int nrows, int ncols)
+{
+    using namespace mg_iq3xxs_dec;
+    if (nrows != 6656 || ncols != 4096) return -1;
+    if (!weight || !input || !output) return -1;
+    if (!aligned4(weight) || !aligned4(input) || !aligned4(output)) return -1;
+    try {
+        auto& queue = get_queue();
+        launch<8, 32, 6656>(queue, weight, weight, input, output, output, 1);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_attn_out error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_attn_out error: %s\n", e.what());
+        return -3;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_attn_out unknown foreign exception\n");
+        return -4;
+    }
+}
+
+// Muse-Glimmer decode FFN gate and FFN up in one launch: two IQ3_XXS 19968 x 6656 weights, one shared x, two outputs
+// (39936 rows). ChunkKernel KT 13, 3 chunks of 104 rows per work-group: 128 work-groups of 13 threads, exactly one
+// resident wave on B70 (4 work-groups per Xe core), 64 per weight. Standalone cold measurement on B70 (real blk.20
+// ffn_gate tensor in both slots): 188 us per launch vs 230 us for Kernel at RPW 104 (three waves), 200 us for Kernel at
+// RPW 32 and 204 us for two calls of the shared entry.
+// Returns -1 before any launch (outputs untouched) unless (nrows, ncols) is (19968, 6656) (the shape of each weight),
+// every pointer is non-null and every pointer is 4-byte aligned (the caller then runs its existing path); -2..-4 on
+// an exception.
+extern "C" LAIATH_API
+int laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(
+    const void*  weight0,  // IQ3_XXS [nrows, ncols / 256, 98] (ffn gate)
+    const void*  weight1,  // IQ3_XXS [nrows, ncols / 256, 98] (ffn up)
+    const float* input,    // f32 [ncols], read by both
+    float*       output0,  // f32 [nrows] = weight0 . input
+    float*       output1,  // f32 [nrows] = weight1 . input
+    int nrows, int ncols)
+{
+    using namespace mg_iq3xxs_dec;
+    if (nrows != 19968 || ncols != 6656) return -1;
+    if (!weight0 || !weight1 || !input || !output0 || !output1) return -1;
+    if (!aligned4(weight0) || !aligned4(weight1) || !aligned4(input) || !aligned4(output0) || !aligned4(output1))
+        return -1;
+    try {
+        auto& queue = get_queue();
+        launch_chunked<13, 104, 3, 19968>(queue, weight0, weight1, input, output0, output1, 2);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_ffn_gate_up error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_ffn_gate_up error: %s\n", e.what());
+        return -3;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_iq3xxs_decode_m1_ffn_gate_up unknown foreign exception\n");
+        return -4;
     }
 }
 

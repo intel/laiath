@@ -5,7 +5,8 @@
 //! C-GATE, C-EQ, C-LOG, RT-4).
 //!
 //! For an offloaded trunk layer `moe_prefill_layer` does not run the grouped prefill kernels on resident routed
-//! views (there are none). It
+//! views (there are none). A chunk of at most `LAIATH_Q4M_PREFILL_ONDEMAND_M` rows (default 256) takes the offload
+//! arm (`moe_offload`, routed experts only) and never reaches this module; a longer chunk is staged here, which
 //!
 //! 1. takes the layer's records from the `PrefillPrefetchPool` (`PrefillLayerSoa { gate, up, down }`, per-kind
 //!    concatenations of the per-expert store records) and asks for layer `il + 1` right after,
@@ -273,8 +274,8 @@ pub(super) fn moe_prefill_staged(
 mod tests {
     use super::*;
     use crate::model::bf16_act;
-    use crate::model::expert_ssd_store::{convert_if_needed, install_offload_decision, moe_ssd_store_dir};
-    use crate::model::forward::qwen4moe_moe::moe_prefill_layer;
+    use crate::model::expert_ssd_store::{convert_if_needed, install_offload_decision, moe_ssd_store_dir, prefill_read_bytes};
+    use crate::model::forward::qwen4moe_moe::{moe_prefill_layer, set_prefill_ondemand_override};
     use crate::model::gguf::GgufFile;
     use crate::model::moe_offload_policy::OffloadDecision;
     use crate::model::weights::{split_q4k_to_soa, split_q5k_to_soa, split_q6k_to_soa, WeightCache};
@@ -370,6 +371,144 @@ mod tests {
         v.iter().map(|f| f.to_bits()).collect()
     }
 
+    /// Sets the on-demand threshold on this thread and restores the previous value on drop.
+    struct OndemandPin(Option<usize>);
+
+    impl OndemandPin {
+        fn new(v: usize) -> Self {
+            OndemandPin(set_prefill_ondemand_override(Some(v)))
+        }
+    }
+
+    impl Drop for OndemandPin {
+        fn drop(&mut self) {
+            set_prefill_ondemand_override(self.0);
+        }
+    }
+
+    /// Short offloaded prefill chunks: on layers 0 (IQ4_XS), 8 (Q4_K), 32 (Q5_K) at m = 1, 5, 17, 38 the on-demand
+    /// arm (threshold 256) equals the staged arm (threshold 0) per row within the bf16 GEMM tolerance and reads no
+    /// whole layer; the staged arm does (control for the counter). Control: row 0 against row 1 is far off. A staged
+    /// chunk after an on-demand chunk (layer 1, m = 300 / 5) is bit-equal to the fresh staged chunk.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+        model="model-agnostic", feature="moe-ssd-offload", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    #[ignore]
+    fn ondemand_prefill_matches_staged_per_band() {
+        let path = std::env::var("LAIATH_Q4M_GGUF").expect("LAIATH_Q4M_GGUF must name the first GGUF shard");
+        let gguf = GgufFile::open(&path).expect("open gguf");
+        let _g = crate::model::forward::qwen4moe_prefill::QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let gpu = GpuDevice::init().expect("GPU init");
+
+        install_offload_decision(OffloadDecision {
+            offload: true, substitution: false, prefill_arena: false, legacy_substitution: false,
+            source: "explicit", reason: "explicit",
+        })
+        .expect("install offload decision");
+        crate::model::weights::install_q4m_pool_fraction(0.1);
+        let mut weights = ModelWeights::load(&gguf, &gpu).expect("load offload weights");
+        weights.convert_layers_q8_to_soa(&gpu).expect("convert_layers_q8_to_soa");
+        let weights = weights;
+        assert!(weights.qwen4_offload.is_some(), "offload weights expected (Qwen4Moe + offload decision)");
+
+        let wc = WeightCache::load(&gguf).expect("weight cache");
+        convert_if_needed(&moe_ssd_store_dir(&gguf.path), &gguf, &wc, weights.n_layers, weights.n_experts)
+            .expect("convert_if_needed");
+
+        let (hidden, ffn, k, n_experts) = (weights.hidden_size, weights.intermediate_size, weights.n_experts_used, weights.n_experts);
+        let m_max = 300usize;
+        let mut buf = ScratchBuffers::alloc_soa_opt(
+            &gpu, crate::model::forward::gemma4::prefill_dense_m_bucket(m_max), 1, &weights, false, 0,
+        )
+        .expect("scratch");
+        let mut s = Qwen4MoeMoeScratch::alloc(&gpu, n_experts, k, ffn, hidden).expect("moe scratch");
+        let xdev = gpu.alloc::<f32>(m_max * hidden).unwrap();
+        let odev = gpu.alloc::<f32>(m_max * hidden).unwrap();
+        let rows = |m: usize, seed: u32| -> Vec<f32> {
+            (0..(m * hidden) as u32)
+                .map(|i| (((i.wrapping_mul(2654435761).wrapping_add(seed.wrapping_mul(7919))) >> 8) & 0xffff) as f32 / 32768.0 - 1.0)
+                .collect()
+        };
+        let mut run = |il: usize, m: usize, seed: u32| -> Vec<f32> {
+            xdev.copy_from_host(&rows(m, seed)).unwrap();
+            moe_prefill_layer(&weights.layers[il].moe, &weights, il, xdev.as_ptr(), odev.as_mut_ptr(), m, &mut s, &mut buf, &gpu)
+                .unwrap_or_else(|e| panic!("prefill layer {il} m={m}: {e}"));
+            gpu.sync();
+            let mut out = vec![0f32; m * hidden];
+            odev.copy_to_host(&mut out).unwrap();
+            out
+        };
+        let rel = |a: &[f32], b: &[f32]| -> f32 {
+            let num: f32 = a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum();
+            let den: f32 = b.iter().map(|y| y * y).sum();
+            (num / den.max(f32::MIN_POSITIVE)).sqrt()
+        };
+
+        let bands: [(usize, u32); 3] = [(0, DTYPE_IQ4_XS), (8, DTYPE_Q4_K), (32, DTYPE_Q5_K)];
+        let ms = [1usize, 5, 17, 38];
+        for (il, want_dtype) in bands {
+            assert!(weights.qwen4_offload.as_ref().unwrap().is_offloaded(il, &weights.layers), "layer {il} must be offloaded");
+            assert_eq!(weights.layers[il].moe.gate_exp_dtype, want_dtype, "layer {il} gate dtype");
+        }
+
+        // Every on-demand run comes before the first staged call: a staged call leaves a background read of the next
+        // layer that would move the counter later.
+        let mut ondemand: Vec<Vec<f32>> = Vec::new();
+        {
+            let _pin = OndemandPin::new(256);
+            for (il, _) in bands {
+                for m in ms {
+                    let before = prefill_read_bytes();
+                    ondemand.push(run(il, m, il as u32 + 1));
+                    assert_eq!(prefill_read_bytes(), before, "layer {il} m={m}: the on-demand arm read a whole layer");
+                }
+            }
+        }
+
+        {
+            let _pin = OndemandPin::new(0);
+            let mut got_it = ondemand.iter();
+            let mut first_staged = true;
+            for (il, _) in bands {
+                for m in ms {
+                    let got = got_it.next().expect("one on-demand output per case");
+                    let before = prefill_read_bytes();
+                    let want = run(il, m, il as u32 + 1);
+                    if std::mem::replace(&mut first_staged, false) {
+                        assert!(prefill_read_bytes() > before, "layer {il} m={m}: staged read did not move the counter");
+                    }
+                    assert!(want.iter().any(|v| *v != 0.0), "layer {il} m={m}: staged output is all zero");
+                    let mut worst = 0f32;
+                    for r in 0..m {
+                        let (g, w) = (&got[r * hidden..(r + 1) * hidden], &want[r * hidden..(r + 1) * hidden]);
+                        assert!(g.iter().all(|v| v.is_finite()), "layer {il} m={m} row {r}: non-finite on-demand output");
+                        let e = rel(g, w);
+                        worst = worst.max(e);
+                        assert!(e <= 2e-2, "layer {il} m={m} row {r}: rel_l2(on-demand, staged) = {e} > 2e-2");
+                    }
+                    if m > 1 {
+                        let wrong = rel(&want[..hidden], &want[hidden..2 * hidden]);
+                        assert!(wrong > 0.2, "layer {il} m={m} control: row 0 vs row 1 rel_l2 {wrong} <= 0.2 (check is vacuous)");
+                    }
+                    println!("on-demand layer={il} m={m} worst row rel_l2={worst}");
+                }
+            }
+        }
+
+        // Mixed sequence: m = 300 is above the threshold (staged), m = 5 below it (on-demand).
+        let _pin = OndemandPin::new(256);
+        let il = 1usize;
+        assert!(weights.qwen4_offload.as_ref().unwrap().is_offloaded(il, &weights.layers), "layer {il} must be offloaded");
+        let fresh = run(il, 300, 2);
+        let short = run(il, 5, 3);
+        assert!(short.iter().any(|v| *v != 0.0), "layer {il} m=5: on-demand output is all zero");
+        let again = run(il, 300, 2);
+        assert_eq!(bits(&again), bits(&fresh), "layer {il} m=300: staged after on-demand != fresh staged");
+    }
+
     /// R7 / U2: per band (layers 8 Q4_K, 9 Q4_K, 32 / 33 Q5_K, 0 IQ4_XS) the staged prefill over the PRODUCTION store
     /// equals the resident prefill bit for bit: layers 8, 9, 32, 33 each at m = 17, 64, 130, 1500 (m < 65: fused SOA arm
     /// on the Q5_K band; m >= 65: grouped / hybrid arm), then layer 0 at m = 17 and 130, all through ONE image (its base
@@ -382,6 +521,8 @@ mod tests {
     #[test]
     #[ignore]
     fn staged_prefill_bitequal_resident_per_band() {
+        // This test compares the staged arm, so no chunk may take the on-demand arm.
+        let _pin = OndemandPin::new(0);
         let path = std::env::var("LAIATH_Q4M_GGUF").expect("LAIATH_Q4M_GGUF must name the first GGUF shard");
         let gguf = GgufFile::open(&path).expect("open gguf");
         let _g = crate::model::forward::qwen4moe_prefill::QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

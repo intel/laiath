@@ -26,7 +26,7 @@ Nothing else runs this set: tier0/tier1/tier2 sweeps, the Build+ULT stage, the l
   gate-ready precondition (`REPO-ULT-GATE skipped=pr-review`) and the exempt shortcut (`REPO-ULT-EXEMPT skipped=pr-review`), and the bats
   get the pr-review scrubbed child env (`child_env.for_task`).
 - Lite: an FL / DL testset (`task_types.lite_kind`, `summary.lite`) needs no repo-ult record, in interactive and headless runs alike: `summary.gate_clear`, `check_verdict.py` and `check-gate-enforcer.py` skip it (`.laiath/workflow.md` Lite Tasks).
-- When not skipped: main never runs it. Once `summary.gate_ready` is true at HEAD main dispatches ONE execution agent (`executor`, since a full run is well above the executor threshold) with a line `REPO-ULT: <task>`; it runs
+- When not skipped: main never runs it. Once `summary.gate_ready` is true at HEAD main dispatches ONE execution agent (`runner`) with a line `REPO-ULT: <task>`; it runs
   `repo-ult <task> --detach` and `wait` until `WAIT-DONE`, and reports the `REPO-ULT` lines raw.
 - What runs (`repo_ult_stages_local.py`): T1 runs the `rust/*` unit crates of the case catalog `workloads/tests_catalog.csv` through `per_test_run.py`
   (`cargo` over those crates, `--lib`). Kernel ULT, even if T1 failed, runs the `*_ult.rs` / `*_test.rs` targets of `laiath-kernels` with `--features sycl`
@@ -128,7 +128,7 @@ never green and never counted as a test failure.
   a pass after a `fail` is recorded `not_green` (`confirm-pending`) and one more full run decides; a second `fail` at that HEAD is final
   until a commit (`fail-final`); no waiver.
 - A `not_green` record (no GPU, toolchain absent, catalog empty, env-error, incomplete, tree-moved, `confirm-pending`) may be re-run at the
-  same HEAD once `debug` names the cause fixed. The re-run is dispatched on debug's `NEXT: runner REPO-ULT: <task>` or `NEXT: executor REPO-ULT: <task>`.
+  same HEAD once `debug` names the cause fixed. The re-run is dispatched on debug's `NEXT: runner REPO-ULT: <task>`.
 - Any commit, including a FIX from the gate review, leaves the new HEAD without a record: the full run is needed again.
 
 ## GPU unavailable

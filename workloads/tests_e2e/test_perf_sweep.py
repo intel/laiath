@@ -377,16 +377,37 @@ def test_perf_sweep_qwen38_dflash2_cb4_radix(base_url, perf_report_dir):
         f"draft/verify accept path may have regressed.")
 
 
+def _draft_window_rung(pb_tok, window, chunk=4096):
+    """Largest chunk-end radix rung a draft-window-capped route can reuse for a
+    `pb_tok`-token prompt, or 0 when there is none.
+
+    The DFlash2 solo route (`state.rs` `run_dflash2_speculative_qwen_inner`,
+    `dflash2_snap_pos_matched_cap`) caps its prefix match at
+    `pb_tok - (window - 1)` so the draft's sliding window is re-read fresh, and
+    reuses only chunk-end GDN rungs (multiples of the 4096 prefill chunk).
+    Example: 10199 tokens, window 2048 -> cap 8152 -> rung 4096; a 2-chunk
+    prompt below 6143 tokens has no rung (cap < 4096) and stays a cold prefill.
+    """
+    cap = min(pb_tok - 1, pb_tok - (window - 1))
+    return (cap // chunk) * chunk if cap >= chunk else 0
+
+
 def _run_perf_case_warmctl(base_url, label, kv_dtype, max_ctx, target_tokens, report_dir,
-                           report_variant="", radix_capable=True):
+                           report_variant="", radix_capable=True, radix_draft_window=None):
     """5-phase warm-controlled perf protocol (one running server per case;
     run-ci-local restarts + clears KV between cases via per_wl_restart).
 
     `radix_capable=False` for engine paths that bypass the radix prefix
-    cache entirely (DFlash2/DSpark, `state.rs`'s `run_dflash2_speculative_qwen`
-    has no radix integration) — Phase 5 is then a second cold prefill, so
+    cache entirely (DSpark) — Phase 5 is then a second cold prefill, so
     `decode_tps_unthrottled` is NOT clock-recovered and equals a second
     throttled sample.
+
+    `radix_draft_window=<w>` for routes that serve radix with the prefix match
+    capped at `prompt_len - (w - 1)` (DFlash2 at --max-concurrent 1: radix is
+    on by default for a Qwen3.8-27B target when it fits device memory, see
+    docs/features/dflash-speculative-decoding.md "Radix (default on)").
+    Phase 5 then radix-hits only when a chunk-end rung lies at or below that
+    cap (`_draft_window_rung`), else it is a second cold prefill.
 
     `report_variant` disambiguates the output filename when MULTIPLE sweep
     families run against the same `report_dir` with overlapping `label`s. The
@@ -562,11 +583,15 @@ def _run_perf_case_warmctl(base_url, label, kv_dtype, max_ctx, target_tokens, re
     # false negative that failed gemma4_{ar,mtp}[4k]. Trust what the engine
     # actually did: ≥2 cold chunks ⇒ an interior boundary exists ⇒ expect hit.
     warm_chunks = warm.get("prefill_chunk_count")
+    draft_rung = _draft_window_rung(pb_tok, radix_draft_window) if radix_draft_window else None
     if not radix_capable:
-        # DFlash2/DSpark bypass the radix prefix cache entirely
-        # (state.rs -> run_dflash2_speculative_qwen, no radix refs),
-        # so Phase 5 is always a clean cold prefill regardless of chunk count.
+        # DSpark bypasses the radix prefix cache entirely, so Phase 5 is
+        # always a clean cold prefill regardless of chunk count.
         expect_hit = False
+    elif draft_rung is not None:
+        # DFlash2 solo route: hit only when a chunk-end rung fits under the
+        # draft-window cap (8K bucket: 2 chunks but no rung -> cold).
+        expect_hit = draft_rung > 0 and (warm_chunks is None or warm_chunks >= 2)
     elif warm_chunks is not None and warm_chunks > 0:
         expect_hit = warm_chunks >= 2
     else:
@@ -789,11 +814,19 @@ def _run_perf_case_warmctl(base_url, label, kv_dtype, max_ctx, target_tokens, re
         assert 0 < matched < pb_tok, \
             f"[{label}] Phase-5 radix-hit matched={matched} not a valid interior " \
             f"boundary (expected 0 < matched < {pb_tok}, ≥1 full chunk reused)"
+        if draft_rung is not None:
+            # The draft-window cap holds: the reused rung never enters the
+            # last (w - 1) prompt tokens the draft must read fresh.
+            assert matched <= pb_tok - (radix_draft_window - 1), \
+                f"[{label}] Phase-5 matched={matched} above the draft-window cap " \
+                f"{pb_tok - (radix_draft_window - 1)} (window {radix_draft_window})"
     else:
-        # Single-chunk: Phase-5 correctly falls to cold prefill (the #588 path).
+        # Single-chunk prompt, no rung under the draft-window cap, or a
+        # radix-bypassing engine path: Phase-5 is a cold prefill.
         assert not hit["m2_radix_hit"], (
-            f"[{label}] Phase-5 unexpectedly radix-HIT (expect_hit=False: "
-            f"either single-chunk prompt, or a radix-bypassing engine path)")
+            f"[{label}] Phase-5 unexpectedly radix-HIT (expect_hit=False: single-chunk "
+            f"prompt, no rung under the draft-window cap (rung={draft_rung}), or a "
+            f"radix-bypassing engine path) matched={matched}/{pb_tok}")
     assert tps_unthr > 0, f"[{label}] un-throttled decode_tps is 0"
     assert hit["completion_tokens"] > 0, f"[{label}] Phase-5 produced no tokens"
     # unthrottled evidence is RECORDED, not hard-failed: the decode_tps delta + freq
@@ -1152,14 +1185,18 @@ def test_perf_sweep_qwen38_dflash2(base_url, perf_report_dir, label, target_toke
     # --dflash2-draft --no-mtp --max-concurrent 1 --max-ctx 40960 by the
     # Q4_K_M-PERF-QWEN38-27B-DFLASH2-SWEEP ci-profile. The 32K bucket is only
     # runnable since ADR-016's memory work (peak 24044.9 MB / 26031 MB).
-    # radix_capable=False: DFlash2 has no radix integration (ADR-009 MVP
-    # scope), so Phase 5 is a second cold prefill, not a last-chunk replay --
-    # decode_tps_unthrottled is recorded but is NOT a clock-recovered sample
-    # for this family.
+    # Radix is on by default here (Qwen3.8-27B target, fits device memory; the
+    # boot line reads `[dflash2] radix on=1`): the mc 1 solo route caps its
+    # prefix match at prompt_len - 2047 (draft window 2048) and reuses chunk-end
+    # rungs, so Phase 5 is a last-chunk replay from the 4096-multiple rung under
+    # that cap when one exists (16K/32K buckets) and a second cold prefill
+    # otherwise (1K-8K buckets; then decode_tps_unthrottled is not a
+    # clock-recovered sample). See docs/features/dflash-speculative-decoding.md
+    # "Radix (default on)".
     # NOTE mechanism-only, like every family except test_perf_sweep_qwen38:
     # do NOT add a throughput gate here (ADR-007 §2.6).
     _run_perf_case_warmctl(base_url, label, "bf16", max_ctx, target_tokens, perf_report_dir,
-                           report_variant="_qwen38_dflash2", radix_capable=False)
+                           report_variant="_qwen38_dflash2", radix_draft_window=2048)
 
 
 # ---------------------------------------------------------------------------

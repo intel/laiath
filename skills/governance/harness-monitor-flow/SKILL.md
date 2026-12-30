@@ -66,7 +66,6 @@ Counters: `plan_review_fail` (genuine plan-review failures, not L2-RT spawns), `
   newlines folded, heredoc bodies dropped); anchor it to a command start (`(?:^|[;&|(])\s*`) so a flag named in a
   `cat <<EOF` brief or an `echo '...'` does not count as a run.
 - Do not edit anchors to make verify pass; the quote must exist verbatim in the md.
-- Known gap: an `executor` spawn is not credited by the monitor's runner attribution.
 - Base-commit runs (`--at-base`, `probe`) belong to plan_review (fix_plan_review after a fix_plan re-plan); never let a debug-group detector match them,
   with one exception: a runner after a debug whose prompt names a debug-graph file (`debug-graph(-N).json`) runs that debug's
   experiments, so its `run <task> <id> --at-base` is dbg_fix_verify. The plan_review / fix_plan_review runner detectors

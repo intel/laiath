@@ -72,3 +72,11 @@ pub(crate) fn is_llama(weights: &ModelWeights) -> bool {
 pub(crate) fn is_inkling2_loop(weights: &ModelWeights) -> bool {
     weights.config.is_inkling2_loop()
 }
+
+/// Whether the active model is Muse-Glimmer (`general.architecture == "muse-glimmer"`).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(dead_code)]
+pub(crate) fn is_muse_glimmer(weights: &ModelWeights) -> bool {
+    weights.config.is_muse_glimmer()
+}

@@ -225,6 +225,65 @@ fn r2r_logprobs_topk_rows_varied_k_and_vocab() {
 }
 
 // ---------------------------------------------------------------------------
+// laiath_sample_rows — full-vocabulary sampled draw (sycl/sample_rows.cpp):
+// tokens, edited logits and the edited rows bit-exact across runs, for a
+// non-multiple-of-WG vocab and the Qwen3.6 vocab, with and without top-k/top-p
+// and edits. Output buffers are allocated once and not cleared between runs.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_sample_rows() {
+    let gpu = GpuDevice::init().expect("GPU init");
+    const M: usize = 8;
+    for &n in &[1000usize, 248_320] {
+        let rows: Vec<f32> = (0..M * n).map(|i| ((i as f32 * 0.000_37).sin() * 4.0 + (i % 13) as f32 * 0.01)).collect();
+        let d_rows = gpu.alloc::<f32>(M * n).expect("alloc rows");
+        let d_work = gpu.alloc::<f32>(M * n).expect("alloc work");
+        let d_out = gpu.alloc::<u32>(2 * M).expect("alloc out");
+        // Scratch allocated once and not cleared: the kernel must not depend on its content.
+        let d_scr = gpu.alloc::<u8>(elementwise::laiath_sample_rows_scratch_bytes(n as i32, M as i32)).expect("alloc scratch");
+        d_rows.copy_from_host(&rows).expect("h2d rows");
+        let rand: Vec<f32> = (0..M).map(|i| (i as f32 * 0.123 + 0.05).fract()).collect();
+        let edits: Vec<Vec<(u32, f32)>> = (0..M)
+            .map(|i| if i % 2 == 0 { Vec::new() } else { vec![(3, f32::INFINITY), (17, 0.75), ((n - 1) as u32, -0.5)] })
+            .collect();
+        let words = elementwise::sample_rows_params(&rand, &edits);
+        let d_params = gpu.alloc::<u32>(words.len()).expect("alloc params");
+        d_params.copy_from_host(&words).expect("h2d params");
+        for &(t, top_p, top_k) in &[(0.7f32, 1.0f32, 0i32), (1.0, 0.95, 20), (1.2, 0.8, 0)] {
+            r2r_util::assert_r2r_bitexact(R2R_RUNS, || {
+                let rc = unsafe {
+                    elementwise::laiath_sample_rows(
+                        d_rows.as_ptr(), d_work.as_mut_ptr(), n as i32, M as i32, d_params.as_ptr(),
+                        1.0 / t, top_p, top_k, d_out.as_mut_ptr(), d_scr.as_mut_ptr(),
+                    )
+                };
+                assert_eq!(rc, 0, "laiath_sample_rows rc={rc}");
+                let mut out = vec![0u32; 2 * M];
+                let mut work = vec![0f32; M * n];
+                d_out.copy_to_host(&mut out).expect("d2h out");
+                d_work.copy_to_host(&mut work).expect("d2h work");
+                let mut bytes = Vec::with_capacity((2 * M + M * n) * 4);
+                for w in &out {
+                    bytes.extend_from_slice(&w.to_le_bytes());
+                }
+                for v in &work {
+                    bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+                }
+                bytes
+            });
+            println!("  sample_rows n={n} t={t} top_p={top_p} top_k={top_k}: PASS (bit-exact across {R2R_RUNS} runs)");
+        }
+    }
+    println!("*** PASS (laiath_sample_rows R2R) ***");
+}
+
+// ---------------------------------------------------------------------------
 // laiath_dot_sigmoid — KNOWN FAIL: shift_group_left UB at
 // element_wise.cpp:1703 — un-ignore after the butterfly fix (issue #899).
 // ---------------------------------------------------------------------------
@@ -5733,6 +5792,83 @@ fn r2r_moe_iq4xs_rows_f32() {
         println!("R2R-HASH r2r_moe_iq4xs_rows_f32 m={m} {:016x}", kd1_fnv(&last));
     }
     println!("*** PASS (laiath_moe_iq4xs_gate_up_swiglu_rows_f32 R2R) ***");
+}
+
+// IQ3_XXS (ggml 18, sycl/dequant_matvec_iq.cpp): decode matvec, m-row matvec (m = 3), bf16 staging and
+// row gather with out-of-range ids. nrows = 1003 leaves a partial last work-group (row guard); outputs are
+// allocated once and not zeroed, so a missed write shows as residue divergence.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_iq3_xxs_dequant() {
+    use laiath_kernels::dequant_iq::{
+        laiath_dequant_iq_rows_f32, laiath_dequant_iq_to_bf16, laiath_dequant_matvec_iq3_xxs, laiath_dequant_matvec_iq_m,
+    };
+    const NROWS: usize = 1003;
+    const NCOLS: usize = 2048;
+    const BB: usize = 98;
+    const M: usize = 3;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let mut rng = Q4kR2rRng(0x18_2026);
+    let mut w: Vec<u8> = (0..NROWS * NCOLS / 256 * BB).map(|_| rng.byte()).collect();
+    for blk in w.chunks_mut(BB) {
+        let e = 5 + (rng.next_u64() % 4) as u16;
+        let d = (e << 10) | (rng.next_u64() & 0x3FF) as u16;
+        blk[..2].copy_from_slice(&d.to_le_bytes());
+    }
+    let x: Vec<f32> = (0..M * NCOLS).map(|_| 2.0 * rng.unit() - 1.0).collect();
+    let ids: Vec<i32> = vec![5, 0, NROWS as i32 - 1, NROWS as i32 + 3, -2, 777];
+    let d_w = gpu.alloc::<u8>(w.len()).expect("alloc w");
+    let d_x = gpu.alloc::<f32>(x.len()).expect("alloc x");
+    let d_ids = gpu.alloc::<i32>(ids.len()).expect("alloc ids");
+    d_w.copy_from_host(&w).expect("h2d w");
+    d_x.copy_from_host(&x).expect("h2d x");
+    d_ids.copy_from_host(&ids).expect("h2d ids");
+    let d_y = gpu.alloc::<f32>(M * NROWS).expect("alloc y");
+    let d_b = gpu.alloc::<u16>(NROWS * NCOLS).expect("alloc bf16");
+    let d_f = gpu.alloc::<f32>(ids.len() * NCOLS).expect("alloc rows");
+    let mut last = Vec::new();
+    r2r_util::assert_r2r_bitexact(R2R_RUNS, || {
+        let mut out = Vec::new();
+        let rc = unsafe { laiath_dequant_matvec_iq3_xxs(d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), NROWS as i32, NCOLS as i32) };
+        assert_eq!(rc, 0, "iq3_xxs matvec rc={rc}");
+        gpu.sync();
+        let mut h = vec![0f32; NROWS];
+        d_y.copy_to_host(&mut h).expect("d2h y");
+        out.extend(h.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+        let rc = unsafe {
+            laiath_dequant_matvec_iq_m(18, d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), M as i32, NROWS as i32, NCOLS as i32)
+        };
+        assert_eq!(rc, 0, "iq_m(18) rc={rc}");
+        gpu.sync();
+        let mut h = vec![0f32; M * NROWS];
+        d_y.copy_to_host(&mut h).expect("d2h y m");
+        out.extend(h.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+        let rc = unsafe { laiath_dequant_iq_to_bf16(18, d_w.as_ptr(), d_b.as_mut_ptr(), NROWS as i32, NCOLS as i32) };
+        assert_eq!(rc, 0, "iq_to_bf16(18) rc={rc}");
+        gpu.sync();
+        let mut hb = vec![0u16; NROWS * NCOLS];
+        d_b.copy_to_host(&mut hb).expect("d2h bf16");
+        out.extend(hb.iter().flat_map(|v| v.to_le_bytes()));
+        let rc = unsafe {
+            laiath_dequant_iq_rows_f32(18, d_w.as_ptr(), d_ids.as_ptr(), d_f.as_mut_ptr(), ids.len() as i32, NROWS as i32, NCOLS as i32)
+        };
+        assert_eq!(rc, 0, "iq_rows_f32(18) rc={rc}");
+        gpu.sync();
+        let mut hf = vec![0f32; ids.len() * NCOLS];
+        d_f.copy_to_host(&mut hf).expect("d2h rows");
+        assert!(hf[3 * NCOLS..5 * NCOLS].iter().all(|v| v.to_bits() == 0), "out-of-range ids must give zero rows");
+        out.extend(hf.iter().flat_map(|v| v.to_bits().to_le_bytes()));
+        last = out.clone();
+        out
+    });
+    println!("R2R-HASH r2r_iq3_xxs_dequant {:016x}", kd1_fnv(&last));
+    println!("*** PASS (IQ3_XXS dequant / matvec R2R) ***");
 }
 
 #[laiath_test_macros::laiath_test(
@@ -15376,4 +15512,840 @@ fn r2r_t549_bf16w_dpas_grain() {
         println!("R2R-HASH r2r_t549_bf16w_dpas_grain {n}x{k} m={m} entry=dpas {:016x}", kd1_fnv(&out));
     }
     println!("*** PASS (t549 bf16w dpas R2R, bf16w_gemm_dpas_f32io bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode attention (`laiath_muse_glimmer_decode_attn_gated_lgrf`, LGRF lib; 32 q / 2 kv heads,
+// head_dim 128, page 64, sigmoid gate): the kernel_optimizer contract cases (context 8101 and 4036, window 2048 and
+// 0), the boundary contexts 2049, 4097, 8192 (window 2048) through the production entry, and context 1 / 65 through
+// the `_span` entry (min_span 1; the production entry declines short spans). Split-K over pages with an SLM fold of
+// four sub-streams and a merge kernel that folds partials across four threads through SLM: every run bit-exact.
+// Part buffers and dst are allocated once and never zeroed; unrelated launches interleave the target launches.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_decode_attention_paged_gated() {
+    use laiath_kernels::attention::{laiath_muse_glimmer_decode_attn_gated_lgrf, laiath_muse_glimmer_decode_attn_gated_lgrf_span};
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let (hq, hkv, hd, page, pool_blocks) = (32usize, 2usize, 128usize, 64usize, 160usize);
+    let mut st = 0x4d47_4441_u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut unit = move || ((next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0;
+    let bf = |v: f32| -> u16 { let u = v.to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let q: Vec<f32> = (0..hq * hd).map(|i| 2.0 * unit() + 0.5 * ((i % hd) as f32 * 0.37).sin()).collect();
+    let gate: Vec<f32> = (0..hq * hd).map(|_| 3.0 * unit()).collect();
+    let rows = pool_blocks * page;
+    let k: Vec<u16> = (0..rows * hkv * hd).map(|i| bf(unit() + 0.5 * ((i % hd) as f32 * 0.37).sin())).collect();
+    let v: Vec<u16> = (0..rows * hkv * hd).map(|_| bf(2.0 * unit())).collect();
+    // scrambled block table: 128 distinct blocks of the 160-block pool
+    let bt: Vec<i32> = (0..128).map(|i| ((i * 37 + 11) % pool_blocks) as i32).collect();
+    let d_q = gpu.alloc::<f32>(q.len()).unwrap();
+    let d_g = gpu.alloc::<f32>(gate.len()).unwrap();
+    let d_k = gpu.alloc::<u16>(k.len()).unwrap();
+    let d_v = gpu.alloc::<u16>(v.len()).unwrap();
+    let d_bt = gpu.alloc::<i32>(bt.len()).unwrap();
+    d_q.copy_from_host(&q).unwrap();
+    d_g.copy_from_host(&gate).unwrap();
+    d_k.copy_from_host(&k).unwrap();
+    d_v.copy_from_host(&v).unwrap();
+    d_bt.copy_from_host(&bt).unwrap();
+    const SLOTS: usize = 32768;
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).unwrap(); // never zeroed
+    let d_pm = gpu.alloc::<f32>(SLOTS).unwrap();
+    let d_pl = gpu.alloc::<f32>(SLOTS).unwrap();
+    let d_dst = gpu.alloc::<f32>(hq * hd).unwrap();
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    // (context, window, production entry)
+    let cases: [(usize, usize, bool); 9] = [
+        (8101, 2048, true), (8101, 0, true), (4036, 2048, true), (4036, 0, true),
+        (2049, 2048, true), (4097, 2048, true), (8192, 2048, true), (1, 2048, false), (65, 0, false),
+    ];
+    for &(ctx, win, prod) in &cases {
+        let mut launch = || -> Vec<u8> {
+            unsafe {
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                let rc = if prod {
+                    laiath_muse_glimmer_decode_attn_gated_lgrf(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(),
+                        d_pl.as_mut_ptr(), 1, ctx as i32, 32, 2, 128, scale, ctx as i32 - 1, 2, 256, 256, d_k.as_ptr(), d_v.as_ptr(),
+                        d_bt.as_ptr(), page as i32, 0, win as i32, d_g.as_ptr())
+                } else {
+                    laiath_muse_glimmer_decode_attn_gated_lgrf_span(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(),
+                        d_pl.as_mut_ptr(), 1, ctx as i32, 32, 2, 128, scale, ctx as i32 - 1, d_k.as_ptr(), d_v.as_ptr(),
+                        d_bt.as_ptr(), page as i32, win as i32, d_g.as_ptr(), 1)
+                };
+                assert_eq!(rc, 0, "mgda r2r ctx={ctx} win={win} prod={prod}: rc {rc}");
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+            }
+            gpu.sync();
+            let mut h = vec![0f32; hq * hd];
+            d_dst.copy_to_host(&mut h).unwrap();
+            assert!(h.iter().all(|x| x.is_finite()), "mgda r2r ctx={ctx} win={win}: non-finite output");
+            h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+        };
+        r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+        let out = launch();
+        println!("R2R-HASH r2r_muse_glimmer_decode_attention_paged_gated ctx={ctx} win={win} entry={} {:016x}",
+            if prod { "prod" } else { "span" }, kd1_fnv(&out));
+    }
+    println!("*** PASS (muse-glimmer decode attention R2R, {} cases bit-exact x{R2R_RUNS}) ***", cases.len());
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer single-token decode attention past 8192 keys: muse_glimmer/layer.rs decode_attention calls the verify
+// attention entry (`laiath_muse_glimmer_verify_attn_gated_lgrf`, LGRF lib) at m = 1 there. Contexts 16384 and 65536,
+// window 0 and 2048, scrambled 1024-page block table over a 1100-block pool. Partial buffers are poisoned with NaN
+// before every launch (a partial read before its write shows as a non-finite or changed output); unrelated launches
+// interleave the target launches; every run byte-identical.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_decode_attention_long_verify_m1() {
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_gated_lgrf;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let (hq, hkv, hd, page, pool_blocks, npages) = (32usize, 2usize, 128usize, 64usize, 1100usize, 1024usize);
+    let mut st = 0x4d47_564d_u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut unit = move || ((next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0;
+    let bf = |v: f32| -> u16 { let u = v.to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let q: Vec<f32> = (0..hq * hd).map(|i| 2.0 * unit() + 0.5 * ((i % hd) as f32 * 0.37).sin()).collect();
+    let gate: Vec<f32> = (0..hq * hd).map(|_| 3.0 * unit()).collect();
+    let rows = pool_blocks * page;
+    let k: Vec<u16> = (0..rows * hkv * hd).map(|i| bf(unit() + 0.5 * ((i % hd) as f32 * 0.37).sin())).collect();
+    let v: Vec<u16> = (0..rows * hkv * hd).map(|_| bf(2.0 * unit())).collect();
+    // scrambled block table: 1024 distinct blocks of the 1100-block pool (37 is coprime with 1100)
+    let bt: Vec<i32> = (0..npages).map(|i| ((i * 37 + 11) % pool_blocks) as i32).collect();
+    let d_q = gpu.alloc::<f32>(q.len()).unwrap();
+    let d_g = gpu.alloc::<f32>(gate.len()).unwrap();
+    let d_k = gpu.alloc::<u16>(k.len()).unwrap();
+    let d_v = gpu.alloc::<u16>(v.len()).unwrap();
+    let d_bt = gpu.alloc::<i32>(bt.len()).unwrap();
+    d_q.copy_from_host(&q).unwrap();
+    d_g.copy_from_host(&gate).unwrap();
+    d_k.copy_from_host(&k).unwrap();
+    d_v.copy_from_host(&v).unwrap();
+    d_bt.copy_from_host(&bt).unwrap();
+    // 4096 slots serve one row at every context (32 heads x at most 128 chunks)
+    const SLOTS: usize = 4096;
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).unwrap();
+    let d_pm = gpu.alloc::<f32>(SLOTS).unwrap();
+    let d_pl = gpu.alloc::<f32>(SLOTS).unwrap();
+    let d_dst = gpu.alloc::<f32>(hq * hd).unwrap();
+    let (nan_po, nan_s) = (vec![f32::NAN; SLOTS * hd], vec![f32::NAN; SLOTS]);
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let cases: [(usize, usize); 4] = [(16384, 0), (16384, 2048), (65536, 0), (65536, 2048)];
+    for &(ctx, win) in &cases {
+        let mut launch = || -> Vec<u8> {
+            d_po.copy_from_host(&nan_po).unwrap();
+            d_pm.copy_from_host(&nan_s).unwrap();
+            d_pl.copy_from_host(&nan_s).unwrap();
+            unsafe {
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                let rc = laiath_muse_glimmer_verify_attn_gated_lgrf(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(),
+                    d_pm.as_mut_ptr(), d_pl.as_mut_ptr(), SLOTS as i32, 1, 32, 2, 128, scale, ctx as i32 - 1,
+                    d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), page as i32, win as i32, d_g.as_ptr());
+                assert_eq!(rc, 0, "mgva m1 r2r ctx={ctx} win={win}: rc {rc}");
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+            }
+            gpu.sync();
+            let mut h = vec![0f32; hq * hd];
+            d_dst.copy_to_host(&mut h).unwrap();
+            assert!(h.iter().all(|x| x.is_finite()), "mgva m1 r2r ctx={ctx} win={win}: non-finite output");
+            h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+        };
+        r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+        let out = launch();
+        println!("R2R-HASH r2r_muse_glimmer_decode_attention_long_verify_m1 ctx={ctx} win={win} {:016x}", kd1_fnv(&out));
+    }
+    println!("*** PASS (muse-glimmer long decode attention via verify m=1 R2R, {} cases bit-exact x{R2R_RUNS}) ***",
+        cases.len());
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer verify attention with the chunk K / V shared by the rows (`laiath_muse_glimmer_verify_attn_rows_gated_lgrf`,
+// LGRF lib; the verify forward's attention). m = 3 (one row per WG), 8 and 16 (several rows per WG in passes) at
+// contexts 16384 and 65536 (the last row attends ctx keys), window 0 and 2048, 16 distinct query / gate rows,
+// scrambled 1024-page block table over a 1100-block pool. Partial buffers are poisoned with NaN before every launch;
+// unrelated launches interleave the target launches; every run byte-identical.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_verify_attention_rows_shared() {
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_rows_gated_lgrf;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let (hq, hkv, hd, page, pool_blocks, npages, mmax) = (32usize, 2usize, 128usize, 64usize, 1100usize, 1024usize, 16usize);
+    let mut st = 0x4d47_5652_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut unit = move || ((next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0;
+    let bf = |v: f32| -> u16 { let u = v.to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let q: Vec<f32> = (0..mmax * hq * hd).map(|i| 2.0 * unit() + 0.5 * ((i % hd) as f32 * 0.37).sin()).collect();
+    let gate: Vec<f32> = (0..mmax * hq * hd).map(|_| 3.0 * unit()).collect();
+    let rows = pool_blocks * page;
+    let k: Vec<u16> = (0..rows * hkv * hd).map(|i| bf(unit() + 0.5 * ((i % hd) as f32 * 0.37).sin())).collect();
+    let v: Vec<u16> = (0..rows * hkv * hd).map(|_| bf(2.0 * unit())).collect();
+    // scrambled block table: 1024 distinct blocks of the 1100-block pool (37 is coprime with 1100)
+    let bt: Vec<i32> = (0..npages).map(|i| ((i * 37 + 11) % pool_blocks) as i32).collect();
+    let d_q = gpu.alloc::<f32>(q.len()).unwrap();
+    let d_g = gpu.alloc::<f32>(gate.len()).unwrap();
+    let d_k = gpu.alloc::<u16>(k.len()).unwrap();
+    let d_v = gpu.alloc::<u16>(v.len()).unwrap();
+    let d_bt = gpu.alloc::<i32>(bt.len()).unwrap();
+    d_q.copy_from_host(&q).unwrap();
+    d_g.copy_from_host(&gate).unwrap();
+    d_k.copy_from_host(&k).unwrap();
+    d_v.copy_from_host(&v).unwrap();
+    d_bt.copy_from_host(&bt).unwrap();
+    // 4096 slots per row serve every context (32 heads x at most 128 chunks)
+    let slots = mmax * 4096;
+    let d_po = gpu.alloc::<f32>(slots * hd).unwrap();
+    let d_pm = gpu.alloc::<f32>(slots).unwrap();
+    let d_pl = gpu.alloc::<f32>(slots).unwrap();
+    let d_dst = gpu.alloc::<f32>(mmax * hq * hd).unwrap();
+    let (nan_po, nan_s) = (vec![f32::NAN; slots * hd], vec![f32::NAN; slots]);
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let mut cases = 0usize;
+    for &(ctx, win) in &[(16384usize, 0usize), (16384, 2048), (65536, 0), (65536, 2048)] {
+        for &m in &[3usize, 8, 16] {
+            let mut launch = || -> Vec<u8> {
+                d_po.copy_from_host(&nan_po).unwrap();
+                d_pm.copy_from_host(&nan_s).unwrap();
+                d_pl.copy_from_host(&nan_s).unwrap();
+                unsafe {
+                    elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                    let rc = laiath_muse_glimmer_verify_attn_rows_gated_lgrf(d_q.as_ptr(), d_dst.as_mut_ptr(),
+                        d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(), slots as i32, m as i32, 32, 2, 128,
+                        scale, (ctx - m) as i32, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), page as i32, win as i32,
+                        d_g.as_ptr());
+                    assert_eq!(rc, 0, "mgvr r2r ctx={ctx} win={win} m={m}: rc {rc}");
+                    elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+                }
+                gpu.sync();
+                let mut h = vec![0f32; m * hq * hd];
+                d_dst.copy_to_host(&mut h).unwrap();
+                assert!(h.iter().all(|x| x.is_finite()), "mgvr r2r ctx={ctx} win={win} m={m}: non-finite output");
+                h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+            };
+            r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+            let out = launch();
+            println!("R2R-HASH r2r_muse_glimmer_verify_attention_rows_shared ctx={ctx} win={win} m={m} {:016x}",
+                kd1_fnv(&out));
+            cases += 1;
+        }
+    }
+    println!("*** PASS (muse-glimmer shared-K/V verify attention R2R, {cases} cases bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer prefill dense IQ3_XXS GEMM (`laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in`, LGRF lib): the four
+// served shapes (19968 x 6656 gate / up, 6656 x 19968 down, 4096 x 6656 q / gate, 6656 x 4096 o) at M = 512 and 361.
+// Weight decode into a 3-deep SLM ring under named barriers, one fixed ascending-k DPAS chain per output element:
+// every run bit-exact. The output buffer is never cleared; unrelated launches interleave the target launches.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_prefill_iq3xxs_gemm() {
+    use laiath_kernels::dequant_iq::laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut cases = 0usize;
+    for (si, &(n, k)) in [(19968usize, 6656usize), (6656, 19968), (4096, 6656), (6656, 4096)].iter().enumerate() {
+        let mut st = 0x4d47_5047_5232_0001u64 + si as u64;
+        let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+        let nblk = n * k / 256;
+        let mut w = vec![0u8; nblk * 98];
+        for c in w.chunks_mut(8) { let v = next().to_le_bytes(); c.copy_from_slice(&v[..c.len()]); }
+        for b in 0..nblk {
+            let r = next();
+            let d = half::f16::from_f32((1.0 + ((r >> 20) & 0xFFFF) as f32 / 65536.0) * (2f32).powi(-13 + (r % 3) as i32));
+            w[b * 98..b * 98 + 2].copy_from_slice(&d.to_bits().to_le_bytes());
+        }
+        let m_max = 512usize;
+        let x: Vec<f32> = (0..m_max * k).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+        let d_w = gpu.alloc::<u8>(w.len()).unwrap();
+        let d_x = gpu.alloc::<f32>(x.len()).unwrap();
+        let d_y = gpu.alloc::<f32>(m_max * n).unwrap(); // never zeroed
+        d_w.copy_from_host(&w).unwrap();
+        d_x.copy_from_host(&x).unwrap();
+        for &m in &[512usize, 361] {
+            let mut launch = || -> Vec<u8> {
+                unsafe {
+                    elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                    let rc = laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in(18, d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(),
+                        m as i32, n as i32, k as i32, 256);
+                    assert_eq!(rc, 0, "mgpg r2r {n}x{k} m={m}: rc {rc}");
+                    elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+                }
+                gpu.sync();
+                let mut h = vec![0f32; m * n];
+                d_y.copy_to_host(&mut h).unwrap();
+                assert!(h.iter().all(|x| x.is_finite()), "mgpg r2r {n}x{k} m={m}: non-finite output");
+                h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+            };
+            r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+            let out = launch();
+            println!("R2R-HASH r2r_muse_glimmer_prefill_iq3xxs_gemm {n}x{k} m={m} {:016x}", kd1_fnv(&out));
+            cases += 1;
+        }
+    }
+    println!("*** PASS (muse-glimmer prefill IQ3_XXS GEMM R2R, {cases} cases bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode K/V Q8_0 matvec (`laiath_muse_glimmer_q8_0_kv_decode_m1_soa`): ncols 6656, nrows 256 (the
+// production K / V shape), 257 and 1. K split 8 per row, partials summed in k order by thread 0 of the work-group
+// after one SLM barrier: every run bit-exact. The output buffer is never cleared; unrelated launches interleave.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_q8_0_kv_decode_m1_soa() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_q8_0_kv_decode_m1_soa;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    const NCOLS: usize = 6656;
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut cases = 0usize;
+    for (si, &nrows) in [256usize, 257, 1].iter().enumerate() {
+        let mut st = 0x4d47_4b56_5232_0001u64 + si as u64;
+        let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+        let nb = NCOLS / 32;
+        let d: Vec<u16> = (0..nrows * nb)
+            .map(|_| half::f16::from_f32(8e-4 * (0.5 + (next() >> 40) as f32 / (1u64 << 24) as f32)).to_bits()).collect();
+        let q: Vec<i8> = (0..nrows * NCOLS).map(|_| (next() >> 56) as u8 as i8).collect();
+        let x: Vec<f32> = (0..NCOLS).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 6.0 - 3.0).collect();
+        let d_s = gpu.alloc::<u16>(d.len()).unwrap();
+        let d_v = gpu.alloc::<i8>(q.len()).unwrap();
+        let d_x = gpu.alloc::<f32>(NCOLS).unwrap();
+        let d_y = gpu.alloc::<f32>(nrows).unwrap(); // never zeroed
+        d_s.copy_from_host(&d).unwrap();
+        d_v.copy_from_host(&q).unwrap();
+        d_x.copy_from_host(&x).unwrap();
+        let mut launch = || -> Vec<u8> {
+            unsafe {
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                let rc = laiath_muse_glimmer_q8_0_kv_decode_m1_soa(d_s.as_ptr() as *const u8, d_v.as_ptr() as *const u8,
+                    d_x.as_ptr(), d_y.as_mut_ptr(), nrows as i32, NCOLS as i32);
+                assert_eq!(rc, 0, "mgkv r2r nrows={nrows}: rc {rc}");
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+            }
+            gpu.sync();
+            let mut h = vec![0f32; nrows];
+            d_y.copy_to_host(&mut h).unwrap();
+            assert!(h.iter().all(|x| x.is_finite()), "mgkv r2r nrows={nrows}: non-finite output");
+            h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+        };
+        r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+        let out = launch();
+        println!("R2R-HASH r2r_muse_glimmer_q8_0_kv_decode_m1_soa nrows={nrows} {:016x}", kd1_fnv(&out));
+        cases += 1;
+    }
+    println!("*** PASS (muse-glimmer decode K/V Q8_0 matvec R2R, {cases} cases bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer Q4_K lm_head (`laiath_muse_glimmer_q4k_lm_head_m1_soa`): the production shape 202048 x 6656 (the only
+// shape it serves), seeded random SoA planes. K split 2 per row, the two partials summed in k order by k-slice 0 after
+// one SLM barrier: every run bit-exact. The output buffer is never cleared; unrelated launches interleave.
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_q4k_lm_head_m1_soa() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_q4k_lm_head_m1_soa;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    const NR: usize = 202048;
+    const NC: usize = 6656;
+    const NBLK: usize = NR * (NC / 256);
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = 0x4d47_4c4d_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let d: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let dm: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(1e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let mut sc = vec![0u8; NBLK * 12];
+    let mut qs = vec![0u8; NBLK * 128];
+    for c in sc.chunks_exact_mut(8).chain(qs.chunks_exact_mut(8)) { c.copy_from_slice(&next().to_le_bytes()); }
+    let x: Vec<f32> = (0..NC).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    let d_d = gpu.alloc::<u16>(NBLK).unwrap();
+    let d_m = gpu.alloc::<u16>(NBLK).unwrap();
+    let d_s = gpu.alloc::<u8>(sc.len()).unwrap();
+    let d_q = gpu.alloc::<u8>(qs.len()).unwrap();
+    let d_x = gpu.alloc::<f32>(NC).unwrap();
+    let d_y = gpu.alloc::<f32>(NR).unwrap(); // never zeroed
+    d_d.copy_from_host(&d).unwrap();
+    d_m.copy_from_host(&dm).unwrap();
+    d_s.copy_from_host(&sc).unwrap();
+    d_q.copy_from_host(&qs).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    drop((sc, qs));
+    let mut launch = || -> Vec<u8> {
+        unsafe {
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+            let rc = laiath_muse_glimmer_q4k_lm_head_m1_soa(d_d.as_ptr() as *const u8, d_m.as_ptr() as *const u8,
+                d_s.as_ptr(), d_q.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), NR as i32, NC as i32);
+            assert_eq!(rc, 0, "mglm r2r: rc {rc}");
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+        }
+        gpu.sync();
+        let mut h = vec![0f32; NR];
+        d_y.copy_to_host(&mut h).unwrap();
+        assert!(h.iter().all(|x| x.is_finite()), "mglm r2r: non-finite output");
+        h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+    };
+    r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+    let out = launch();
+    println!("R2R-HASH r2r_muse_glimmer_q4k_lm_head_m1_soa {NR}x{NC} {:016x}", kd1_fnv(&out));
+    println!("*** PASS (muse-glimmer Q4_K lm_head R2R, bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode RMSNorm (`laiath_muse_glimmer_rms_norm_f32_6656`): the one shape it serves (1 x 6656), at both
+// muse eps values and in place. One 16-thread work-group, fixed slice ownership, fixed in-register and 16-way SLM
+// reduce order, no atomics: every run bit-exact. The output buffer is never cleared; unrelated launches interleave.
+// The R2R-HASH lines are the cross-process self-check (two invocations must print the same hashes).
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_rms_norm_f32_6656() {
+    use laiath_kernels::elementwise_q4_0::laiath_muse_glimmer_rms_norm_f32_6656;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    const NC: usize = 6656;
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = 0x4d47_524e_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut x: Vec<f32> = (0..NC).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 6.0 - 3.0).collect();
+    for k in 0..13 { x[k * 509 + 7] *= 100.0; }
+    let w: Vec<f32> = (0..NC).map(|_| 0.5 + (next() >> 40) as f32 / (1u64 << 24) as f32).collect();
+    let d_x = gpu.alloc::<f32>(NC).unwrap();
+    let d_w = gpu.alloc::<f32>(NC).unwrap();
+    let d_y = gpu.alloc::<f32>(NC).unwrap(); // never zeroed
+    let d_ip = gpu.alloc::<f32>(NC).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    d_w.copy_from_host(&w).unwrap();
+    let mut all = Vec::new();
+    for (name, eps, in_place) in [("eps1e-5", 1e-5f32, false), ("eps1e-8", 1e-8f32, false), ("inplace_eps1e-5", 1e-5f32, true)] {
+        let mut launch = || -> Vec<u8> {
+            if in_place {
+                d_ip.copy_from_host(&x).unwrap();
+            }
+            unsafe {
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                let rc = if in_place {
+                    laiath_muse_glimmer_rms_norm_f32_6656(d_ip.as_ptr(), d_w.as_ptr(), d_ip.as_mut_ptr(), 1, NC as i32, eps)
+                } else {
+                    laiath_muse_glimmer_rms_norm_f32_6656(d_x.as_ptr(), d_w.as_ptr(), d_y.as_mut_ptr(), 1, NC as i32, eps)
+                };
+                assert_eq!(rc, 0, "mgrn r2r {name}: rc {rc}");
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+            }
+            gpu.sync();
+            let mut h = vec![0f32; NC];
+            if in_place {
+                d_ip.copy_to_host(&mut h).unwrap();
+            } else {
+                d_y.copy_to_host(&mut h).unwrap();
+            }
+            assert!(h.iter().all(|x| x.is_finite()), "mgrn r2r {name}: non-finite output");
+            h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+        };
+        r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+        let out = launch();
+        println!("R2R-HASH r2r_muse_glimmer_rms_norm_f32_6656 {name} 1x{NC} {:016x}", kd1_fnv(&out));
+        all.push(out);
+    }
+    assert_eq!(all[0], all[2], "mgrn r2r: in-place output differs from out-of-place at eps 1e-5");
+    println!("*** PASS (muse-glimmer rms_norm 1x6656 R2R, 3 cases bit-exact x{R2R_RUNS}, in-place == out-of-place) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer IQ3_XXS decode attn q + attn output gate pair GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_pair`): two
+// seeded random 4096 x 6656 IQ3_XXS weights, one input. 13 threads per row, the 13 partials of a row summed in thread
+// order by thread 0 after one SLM barrier, no atomics: every run bit-exact. The output buffers are never cleared;
+// unrelated launches interleave. The R2R-HASH line is the cross-process self-check (two invocations must print the
+// same hash).
+// ---------------------------------------------------------------------------
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_iq3xxs_decode_m1_pair() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_pair;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = 0x4d47_5051_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let (nr, nc) = (4096usize, 6656usize);
+    let nblk = nr * (nc / 256);
+    let mut gen_w = || {
+        let mut w = vec![0u8; nblk * 98];
+        for c in w.chunks_exact_mut(2) { c.copy_from_slice(&(next() as u16).to_le_bytes()); }
+        for b in 0..nblk {
+            let d = half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits().to_le_bytes();
+            w[b * 98] = d[0];
+            w[b * 98 + 1] = d[1];
+        }
+        w
+    };
+    let w0 = gen_w();
+    let w1 = gen_w();
+    let mut x: Vec<f32> = (0..nc).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    for k in 0..8 { x[k * 509 + 3] *= 50.0; }
+    let d_w0 = gpu.alloc::<u8>(w0.len()).unwrap();
+    let d_w1 = gpu.alloc::<u8>(w1.len()).unwrap();
+    let d_x = gpu.alloc::<f32>(nc).unwrap();
+    let d_y0 = gpu.alloc::<f32>(nr).unwrap(); // never zeroed
+    let d_y1 = gpu.alloc::<f32>(nr).unwrap(); // never zeroed
+    d_w0.copy_from_host(&w0).unwrap();
+    d_w1.copy_from_host(&w1).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    drop((w0, w1));
+    let mut launch = || -> Vec<u8> {
+        unsafe {
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+            let rc = laiath_muse_glimmer_iq3xxs_decode_m1_pair(
+                d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), d_y0.as_mut_ptr(), d_y1.as_mut_ptr(), nr as i32, nc as i32);
+            assert_eq!(rc, 0, "mgpair r2r: rc {rc}");
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+        }
+        gpu.sync();
+        let mut h = vec![0f32; 2 * nr];
+        d_y0.copy_to_host(&mut h[..nr]).unwrap();
+        d_y1.copy_to_host(&mut h[nr..]).unwrap();
+        assert!(h.iter().all(|x| x.is_finite()), "mgpair r2r: non-finite output");
+        h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+    };
+    r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+    let out = launch();
+    println!("R2R-HASH r2r_muse_glimmer_iq3xxs_decode_m1_pair 2x{nr}x{nc} {:016x}", kd1_fnv(&out));
+    println!("*** PASS (muse-glimmer IQ3_XXS decode q + gate pair GEMV R2R, both outputs bit-exact x{R2R_RUNS}) ***");
+}
+
+// Muse-Glimmer IQ3_XXS decode attn output GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_attn_out`): a seeded random
+// 6656 x 4096 IQ3_XXS weight. 8 threads per row, the 8 partials of a row summed in thread order by thread 0 after one
+// SLM barrier, no atomics: every run bit-exact. The output buffer is never cleared; unrelated launches interleave.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_iq3xxs_decode_m1_attn_out() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_attn_out;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = 0x4d47_414f_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let (nr, nc) = (6656usize, 4096usize);
+    let nblk = nr * (nc / 256);
+    let mut w = vec![0u8; nblk * 98];
+    for c in w.chunks_exact_mut(2) { c.copy_from_slice(&(next() as u16).to_le_bytes()); }
+    for b in 0..nblk {
+        let d = half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits().to_le_bytes();
+        w[b * 98] = d[0];
+        w[b * 98 + 1] = d[1];
+    }
+    let mut x: Vec<f32> = (0..nc).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    for k in 0..8 { x[k * 509 + 3] *= 50.0; }
+    let d_w = gpu.alloc::<u8>(w.len()).unwrap();
+    let d_x = gpu.alloc::<f32>(nc).unwrap();
+    let d_y = gpu.alloc::<f32>(nr).unwrap(); // never zeroed
+    d_w.copy_from_host(&w).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    drop(w);
+    let mut launch = || -> Vec<u8> {
+        unsafe {
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+            let rc = laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), nr as i32, nc as i32);
+            assert_eq!(rc, 0, "mgao r2r: rc {rc}");
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+        }
+        gpu.sync();
+        let mut h = vec![0f32; nr];
+        d_y.copy_to_host(&mut h).unwrap();
+        assert!(h.iter().all(|x| x.is_finite()), "mgao r2r: non-finite output");
+        h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+    };
+    r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+    let out = launch();
+    println!("R2R-HASH r2r_muse_glimmer_iq3xxs_decode_m1_attn_out {nr}x{nc} {:016x}", kd1_fnv(&out));
+    println!("*** PASS (muse-glimmer IQ3_XXS decode attn output GEMV R2R, bit-exact x{R2R_RUNS}) ***");
+}
+
+// Muse-Glimmer IQ3_XXS decode FFN gate + FFN up pair GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up`): two
+// seeded random 19968 x 6656 IQ3_XXS weights, one input. Persistent work-groups of 13 threads walk 3 chunks of 104 rows;
+// the 13 partials of a row are summed in thread order after one SLM barrier per chunk, no atomics: every run
+// bit-exact. The output buffers are never cleared; unrelated launches interleave. The R2R-HASH line is the
+// cross-process self-check (two invocations must print the same hash).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up;
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = 0x4d47_4646_5232_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let (nr, nc) = (19968usize, 6656usize);
+    let nblk = nr * (nc / 256);
+    let mut gen_w = || {
+        let mut w = vec![0u8; nblk * 98];
+        for c in w.chunks_exact_mut(2) { c.copy_from_slice(&(next() as u16).to_le_bytes()); }
+        for b in 0..nblk {
+            let d = half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits().to_le_bytes();
+            w[b * 98] = d[0];
+            w[b * 98 + 1] = d[1];
+        }
+        w
+    };
+    let w0 = gen_w();
+    let w1 = gen_w();
+    let mut x: Vec<f32> = (0..nc).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    for k in 0..8 { x[k * 509 + 3] *= 50.0; }
+    let d_w0 = gpu.alloc::<u8>(w0.len()).unwrap();
+    let d_w1 = gpu.alloc::<u8>(w1.len()).unwrap();
+    let d_x = gpu.alloc::<f32>(nc).unwrap();
+    let d_y0 = gpu.alloc::<f32>(nr).unwrap(); // never zeroed
+    let d_y1 = gpu.alloc::<f32>(nr).unwrap(); // never zeroed
+    d_w0.copy_from_host(&w0).unwrap();
+    d_w1.copy_from_host(&w1).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    drop((w0, w1));
+    let mut launch = || -> Vec<u8> {
+        unsafe {
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+            let rc = laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(
+                d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), d_y0.as_mut_ptr(), d_y1.as_mut_ptr(), nr as i32, nc as i32);
+            assert_eq!(rc, 0, "mgffn r2r: rc {rc}");
+            elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+        }
+        gpu.sync();
+        let mut h = vec![0f32; 2 * nr];
+        d_y0.copy_to_host(&mut h[..nr]).unwrap();
+        d_y1.copy_to_host(&mut h[nr..]).unwrap();
+        assert!(h.iter().all(|x| x.is_finite()), "mgffn r2r: non-finite output");
+        h.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect()
+    };
+    r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+    let out = launch();
+    println!("R2R-HASH r2r_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up 2x{nr}x{nc} {:016x}", kd1_fnv(&out));
+    println!("*** PASS (muse-glimmer IQ3_XXS decode FFN gate + up pair GEMV R2R, both outputs bit-exact x{R2R_RUNS}) ***");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer IQ3_XXS m-row verify GEMVs on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp, LGRF lib):
+// `laiath_muse_glimmer_verify_iq3xxs_{qgate_pair,ffn_gate_up,attn_out,ffn_down}_dpas_lgrf` at the served shapes, m in
+// {3, 5, 8, 13, 16} (one-tile, two-tile and two-launch forms). Fixed DPAS chain and combine orders, SLM partial buffers
+// alternated per row group behind one barrier, no atomics; ffn down writes three K-slice planes into the caller's
+// scratch and a combine launch sums them in a fixed order. Every run bit-exact: outputs and scratch are never cleared,
+// unrelated launches interleave the target launches. Each case prints an `R2R-HASH` line (FNV-1a of the output bytes).
+// ---------------------------------------------------------------------------
+
+/// Which DPAS verify entry `r2r_mg_vfy_dpas` drives.
+#[derive(Clone, Copy, PartialEq)]
+enum MgVfyDp { QGate, GateUp, AttnOut, Down }
+
+fn r2r_mg_vfy_dpas(op: MgVfyDp, name: &str) {
+    use laiath_kernels::dequant::{
+        laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf, laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf,
+        laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf, laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf,
+    };
+    let _serial = KD1_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let gpu = GpuDevice::init().expect("GPU init");
+    println!("Device: {}", gpu.device_name());
+    let (nr, nc, nw, seed) = match op {
+        MgVfyDp::QGate => (4096usize, 6656usize, 2usize, 0x4d47_5244_5147_0001u64),
+        MgVfyDp::GateUp => (19968, 6656, 2, 0x4d47_5244_4755_0001),
+        MgVfyDp::AttnOut => (6656, 4096, 1, 0x4d47_5244_414f_0001),
+        MgVfyDp::Down => (6656, 19968, 1, 0x4d47_5244_444e_0001),
+    };
+    const MM: usize = 16;
+    const SCRATCH: usize = 3 * 16 * 6656;
+    let noise_n = 1 << 20;
+    let d_na = gpu.alloc::<f32>(noise_n).unwrap();
+    let d_nb = gpu.alloc::<f32>(noise_n).unwrap();
+    d_na.copy_from_host(&vec![0.37f32; noise_n]).unwrap();
+    let mut st = seed;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let d_w: Vec<_> = (0..nw).map(|_| {
+        let nblk = nr * nc / 256;
+        let mut w = vec![0u8; nblk * 98];
+        for c in w.chunks_mut(8) { let v = next().to_le_bytes(); c.copy_from_slice(&v[..c.len()]); }
+        for b in 0..nblk {
+            let r = next();
+            let d = half::f16::from_f32((1.0 + ((r >> 20) & 0xFFFF) as f32 / 65536.0) * (2f32).powi(-13 + (r % 8) as i32));
+            w[b * 98..b * 98 + 2].copy_from_slice(&d.to_bits().to_le_bytes());
+        }
+        let dw = gpu.alloc::<u8>(w.len()).unwrap();
+        dw.copy_from_host(&w).unwrap();
+        dw
+    }).collect();
+    let mut x: Vec<f32> = (0..MM * nc).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    for r in 0..MM { for k in 0..8 { x[r * nc + (k * 509 + 3 * r) % nc] *= 50.0; } }
+    let d_x = gpu.alloc::<f32>(x.len()).unwrap();
+    d_x.copy_from_host(&x).unwrap();
+    let d_y: Vec<_> = (0..nw).map(|_| gpu.alloc::<f32>(MM * nr).unwrap()).collect(); // never zeroed
+    let d_s = gpu.alloc::<f32>(SCRATCH).unwrap(); // never zeroed
+    let mut cases = 0usize;
+    for &m in &[3usize, 5, 8, 13, 16] {
+        let mut launch = || -> Vec<u8> {
+            unsafe {
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr(), 1024, 1024);
+                let (w0, w1) = (d_w[0].as_ptr(), d_w[nw - 1].as_ptr());
+                let (y0, y1) = (d_y[0].as_mut_ptr(), d_y[nw - 1].as_mut_ptr());
+                let (mi, nri, nci) = (m as i32, nr as i32, nc as i32);
+                let rc = match op {
+                    MgVfyDp::QGate => laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(w0, w1, d_x.as_ptr(), y0, y1, mi, nri, nci),
+                    MgVfyDp::GateUp => laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(w0, w1, d_x.as_ptr(), y0, y1, mi, nri, nci),
+                    MgVfyDp::AttnOut => laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(w0, d_x.as_ptr(), y0, mi, nri, nci),
+                    MgVfyDp::Down => laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(w0, d_x.as_ptr(), y0, d_s.as_mut_ptr(),
+                        SCRATCH as i32, mi, nri, nci),
+                };
+                assert_eq!(rc, 0, "{name} m={m}: rc {rc}");
+                elementwise::laiath_matvec_f32(d_na.as_ptr(), d_na.as_ptr(), d_nb.as_mut_ptr().add(2048), 1024, 1024);
+            }
+            gpu.sync();
+            let mut out = Vec::with_capacity(nw * m * nr * 4);
+            for d in &d_y {
+                let mut h = vec![0f32; MM * nr];
+                d.copy_to_host(&mut h).unwrap();
+                assert!(h[..m * nr].iter().all(|v| v.is_finite()), "{name} m={m}: non-finite output");
+                out.extend(h[..m * nr].iter().flat_map(|v| v.to_bits().to_le_bytes()));
+            }
+            out
+        };
+        r2r_util::assert_r2r_bitexact(R2R_RUNS, &mut launch);
+        let out = launch();
+        println!("R2R-HASH {name} {nw}x{nr}x{nc} m={m} {:016x}", kd1_fnv(&out));
+        cases += 1;
+    }
+    println!("*** PASS ({name}: {cases} cases bit-exact x{R2R_RUNS}) ***");
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf() {
+    r2r_mg_vfy_dpas(MgVfyDp::QGate, "r2r_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf");
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf() {
+    r2r_mg_vfy_dpas(MgVfyDp::GateUp, "r2r_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf");
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf() {
+    r2r_mg_vfy_dpas(MgVfyDp::AttnOut, "r2r_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf");
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn r2r_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf() {
+    r2r_mg_vfy_dpas(MgVfyDp::Down, "r2r_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf");
 }

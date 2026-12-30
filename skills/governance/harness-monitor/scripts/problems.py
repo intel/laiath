@@ -703,6 +703,20 @@ def _scope_row(kind, impact, t0=None, title=None):
                 verdict='', started_at=t0, report='', report_path=None, graph=None)
 
 
+def _feature_graph_problems(ctx):
+    """feature-graph-lint row: one row when the graph's lint has an error-level entry."""
+    doc = collect._feature_graph_doc(ctx)
+    if not doc.get('present'):
+        return []
+    errs = [x for x in doc.get('lint') or [] if x.get('level') == 'error']
+    if not errs:
+        return []
+    row = _scope_row('feature-graph-lint', 'feature graph lint: %d error(s), first %s %s: %s' % (
+        len(errs), errs[0].get('rule'), errs[0].get('id'), errs[0].get('msg')))
+    row['solution'] = 'python .laiath/scripts/feature_graph.py lint <task>'
+    return [row]
+
+
 def _created_before_scope_stage(td, ctx=None):
     return collect._scope_validate(ctx).created_before_scope_stage(td)
 
@@ -1224,6 +1238,10 @@ def compute(ctx):
         probs += _moment_missing_problems(ctx)
     except Exception as e:
         ctx.warnings.append(f'moment missing problems: {type(e).__name__}: {e}')
+    try:
+        probs += _feature_graph_problems(ctx)
+    except Exception as e:
+        ctx.warnings.append(f'feature graph problems: {type(e).__name__}: {e}')
     try:
         _stamp(ctx, probs)
     except Exception as e:
