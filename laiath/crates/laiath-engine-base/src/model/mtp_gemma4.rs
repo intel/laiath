@@ -55,6 +55,78 @@ impl Gemma4MtpLayerKind {
     }
 }
 
+/// GGUF layout of a Gemma 4 MTP draft. Both carry the same weights; they differ in
+/// `general.architecture`, metadata keys and tensor names.
+#[cfg(feature = "sycl")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gemma4MtpFormat {
+    /// `gemma4_mtp`: written by our converter.
+    Converted,
+    /// `gemma4-assistant`: the published draft (llama.cpp naming).
+    Assistant,
+}
+
+#[cfg(feature = "sycl")]
+impl Gemma4MtpFormat {
+    /// Format of `gguf` by `general.architecture`; `None` for any other value.
+    pub fn detect(gguf: &GgufFile) -> Option<Self> {
+        match gguf.get_str("general.architecture") {
+            Ok("gemma4_mtp") => Some(Self::Converted),
+            Ok("gemma4-assistant") => Some(Self::Assistant),
+            _ => None,
+        }
+    }
+
+    fn tensor_names(self) -> Gemma4MtpTensorNames {
+        match self {
+            Self::Converted => Gemma4MtpTensorNames {
+                token_embd: "mtp.token_embd.weight",
+                output_norm: "mtp.output_norm.weight",
+                pre_projection: "mtp.pre_projection.weight",
+                post_projection: "mtp.post_projection.weight",
+                layer_prefix: "mtp.blk",
+                layer_scalar: "layer_scalar",
+            },
+            Self::Assistant => Gemma4MtpTensorNames {
+                token_embd: "token_embd.weight",
+                output_norm: "output_norm.weight",
+                pre_projection: "nextn.pre_projection.weight",
+                post_projection: "nextn.post_projection.weight",
+                layer_prefix: "blk",
+                layer_scalar: "layer_output_scale.weight",
+            },
+        }
+    }
+}
+
+/// Tensor names that differ between the two formats; the other per-layer suffixes are shared.
+#[cfg(feature = "sycl")]
+struct Gemma4MtpTensorNames {
+    token_embd: &'static str,
+    output_norm: &'static str,
+    pre_projection: &'static str,
+    post_projection: &'static str,
+    /// Layer `i` tensors are `<layer_prefix>.{i}.<suffix>`.
+    layer_prefix: &'static str,
+    /// Suffix of the per-layer host scalar.
+    layer_scalar: &'static str,
+}
+
+/// Number of rotated RoPE pairs k in `rope_freqs.weight`: k factors of 1.0 followed by
+/// identity factors (>= 1e29), k >= 1. This is the only form the FA RoPE implements
+/// (proportional rotation), so any other pattern is an error.
+#[cfg(feature = "sycl")]
+fn rope_freqs_rotated_pairs(freqs: &[f32]) -> Result<usize, anyhow::Error> {
+    let k = freqs.iter().take_while(|&&v| v == 1.0).count();
+    anyhow::ensure!(
+        k >= 1 && freqs[k..].iter().all(|&v| v >= 1e29),
+        "gemma4-assistant: rope_freqs.weight: unsupported rope_freqs pattern \
+         ({k} leading 1.0 of {} entries)",
+        freqs.len(),
+    );
+    Ok(k)
+}
+
 /// Parsed config from the gemma4_mtp GGUF metadata. Mirrors the HF
 /// `Gemma4AssistantConfig.text_config` shape so the forward path consumes
 /// the same numerical constants as `transformers.models.gemma4_assistant`.
@@ -85,6 +157,13 @@ pub struct Gemma4MtpConfig {
 #[cfg(feature = "sycl")]
 impl Gemma4MtpConfig {
     pub fn from_gguf(gguf: &GgufFile) -> Result<Self, anyhow::Error> {
+        match Gemma4MtpFormat::detect(gguf) {
+            Some(Gemma4MtpFormat::Assistant) => Self::from_gguf_assistant(gguf),
+            _ => Self::from_gguf_converted(gguf),
+        }
+    }
+
+    fn from_gguf_converted(gguf: &GgufFile) -> Result<Self, anyhow::Error> {
         use anyhow::Context;
         use crate::model::gguf::GgufValue;
 
@@ -139,6 +218,138 @@ impl Gemma4MtpConfig {
             n_heads, n_kv_swa, n_kv_fa, head_dim_swa, head_dim_fa,
             sliding_window, rms_eps, theta_swa, theta_fa, partial_fa,
             layer_types, tie_word_embeddings, k_eq_v, num_kv_shared_layers,
+        })
+    }
+
+    fn from_gguf_assistant(gguf: &GgufFile) -> Result<Self, anyhow::Error> {
+        use anyhow::Context;
+
+        const P: &str = "gemma4-assistant";
+        let g = |k: &str| gguf.get_u32(&format!("{P}.{k}"))
+            .with_context(|| format!("{P}: missing u32 KV {P}.{k}"));
+        let f = |k: &str| gguf.get_f32(&format!("{P}.{k}"))
+            .with_context(|| format!("{P}: missing f32 KV {P}.{k}"));
+        let kv = |k: &str| gguf.metadata.get(&format!("{P}.{k}"));
+
+        // Our draft forward has no per-layer input embedding.
+        anyhow::ensure!(
+            kv("embedding_length_per_layer_input").map_or(true, |v| v.as_u32() == Some(0)),
+            "{P}: {P}.embedding_length_per_layer_input must be absent or 0",
+        );
+        if let Some(t) = gguf.tensors.iter().find(|t| t.name.contains("masked_embd")) {
+            anyhow::bail!("{P}: unsupported tensor {} (masked embeddings)", t.name);
+        }
+
+        let n_layers = g("block_count")? as usize;
+        let hidden = g("embedding_length")? as usize;
+        let backbone_hidden = g("embedding_length_out")? as usize;
+        let intermediate = g("feed_forward_length")? as usize;
+        let n_heads = g("attention.head_count")? as usize;
+        let head_dim_swa = g("attention.key_length_swa")? as usize;
+        let head_dim_fa = g("attention.key_length")? as usize;
+        let sliding_window = g("attention.sliding_window")? as usize;
+        let rms_eps = f("attention.layer_norm_rms_epsilon")?;
+        let theta_swa = f("rope.freq_base_swa")?;
+        let theta_fa = f("rope.freq_base")?;
+
+        let pattern = kv("attention.sliding_window_pattern")
+            .and_then(|v| v.as_bool_array())
+            .with_context(|| format!(
+                "{P}: {P}.attention.sliding_window_pattern missing or not a bool array"))?;
+        anyhow::ensure!(
+            pattern.len() == n_layers,
+            "{P}: {P}.attention.sliding_window_pattern len {} != block_count {}",
+            pattern.len(), n_layers,
+        );
+        let layer_types: Vec<Gemma4MtpLayerKind> = pattern.iter()
+            .map(|&swa| if swa {
+                Gemma4MtpLayerKind::SlidingWindow
+            } else {
+                Gemma4MtpLayerKind::FullAttention
+            })
+            .collect();
+
+        let head_count_kv = kv("attention.head_count_kv")
+            .and_then(|v| v.as_u32_array())
+            .with_context(|| format!(
+                "{P}: {P}.attention.head_count_kv missing or not an integer array"))?;
+        anyhow::ensure!(
+            head_count_kv.len() == n_layers,
+            "{P}: {P}.attention.head_count_kv len {} != block_count {}",
+            head_count_kv.len(), n_layers,
+        );
+        // Our config holds one KV head count per layer kind.
+        let n_kv_of = |kind: Gemma4MtpLayerKind| -> Result<usize, anyhow::Error> {
+            let mut of_kind = layer_types.iter()
+                .zip(&head_count_kv)
+                .filter(|(k, _)| **k == kind)
+                .map(|(_, &n)| n as usize);
+            let first = of_kind.next().with_context(|| format!(
+                "{P}: {P}.attention.sliding_window_pattern has no {kind:?} layer"))?;
+            anyhow::ensure!(
+                of_kind.all(|n| n == first),
+                "{P}: {P}.attention.head_count_kv differs between {kind:?} layers: {head_count_kv:?}",
+            );
+            Ok(first)
+        };
+        let n_kv_swa = n_kv_of(Gemma4MtpLayerKind::SlidingWindow)?;
+        let n_kv_fa = n_kv_of(Gemma4MtpLayerKind::FullAttention)?;
+
+        // Partial rotary factor of the FA layers, from the per-pair frequency factors.
+        let dim = g("rope.dimension_count")? as usize;
+        anyhow::ensure!(
+            dim == head_dim_fa,
+            "{P}: {P}.rope.dimension_count {dim} != attention.key_length {head_dim_fa}",
+        );
+        anyhow::ensure!(
+            kv("rope.dimension_count_swa")
+                .map_or(true, |v| v.as_u32().map(|n| n as usize) == Some(head_dim_swa)),
+            "{P}: {P}.rope.dimension_count_swa != attention.key_length_swa {head_dim_swa}",
+        );
+        let freqs_info = gguf.tensor_info("rope_freqs.weight")
+            .with_context(|| format!("{P}: tensor rope_freqs.weight not found"))?;
+        anyhow::ensure!(
+            freqs_info.dtype == 0 && freqs_info.n_elements as usize == dim / 2,
+            "{P}: rope_freqs.weight must be F32 with {} elements, got {} with {}",
+            dim / 2, freqs_info.dtype_name(), freqs_info.n_elements,
+        );
+        let (path, offset) = gguf.tensor_location(freqs_info);
+        let mut bytes = vec![0u8; dim / 2 * 4];
+        File::open(path)
+            .and_then(|mut file| {
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(&mut bytes)
+            })
+            .with_context(|| format!("{P}: reading tensor rope_freqs.weight"))?;
+        let freqs: Vec<f32> = bytes.chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        let partial_fa = (2 * rope_freqs_rotated_pairs(&freqs)?) as f32 / dim as f32;
+
+        let embd = gguf.tensor_info("token_embd.weight")
+            .with_context(|| format!("{P}: tensor token_embd.weight not found"))?;
+        anyhow::ensure!(
+            embd.dims.len() == 2 && embd.dims[0] as usize == hidden,
+            "{P}: token_embd.weight dims {:?} != [{hidden}, vocab]", embd.dims,
+        );
+        let vocab = embd.dims[1] as usize;
+
+        // Our forward shares main's KV on every draft layer.
+        let num_kv_shared_layers = match kv("attention.shared_kv_layers") {
+            None => n_layers,
+            Some(v) => v.as_u32().with_context(|| format!(
+                "{P}: {P}.attention.shared_kv_layers is not an integer"))? as usize,
+        };
+        anyhow::ensure!(
+            num_kv_shared_layers == n_layers,
+            "{P}: {P}.attention.shared_kv_layers {num_kv_shared_layers} != block_count {n_layers}",
+        );
+
+        Ok(Self {
+            n_layers, hidden, backbone_hidden, intermediate, vocab,
+            n_heads, n_kv_swa, n_kv_fa, head_dim_swa, head_dim_fa,
+            sliding_window, rms_eps, theta_swa, theta_fa, partial_fa,
+            layer_types, tie_word_embeddings: true, k_eq_v: true, num_kv_shared_layers,
         })
     }
 
@@ -349,16 +560,15 @@ fn load_f32_scalar(
 #[cfg(feature = "sycl")]
 impl MtpHeadWeightsGemma4Soa {
     /// Architecture probe — returns true iff this GGUF's
-    /// `general.architecture` is `"gemma4_mtp"`.
+    /// `general.architecture` is `"gemma4_mtp"` or `"gemma4-assistant"`.
     pub fn is_gemma4_mtp_gguf(gguf: &GgufFile) -> bool {
-        gguf.get_str("general.architecture")
-            .map(|s| s == "gemma4_mtp")
-            .unwrap_or(false)
+        Gemma4MtpFormat::detect(gguf).is_some()
     }
 
     /// Load Gemma 4 MTP head from a separate GGUF file.
     ///
-    /// Tensor inventory (48 total, matches the converter):
+    /// Tensor inventory (48 total, converter names; `gemma4-assistant` names the
+    /// same 48 differently and adds `rope_freqs.weight`, read by the config parse):
     ///   * 4 globals: token_embd, output_norm, pre_projection, post_projection
     ///   * 11 per-layer × 4 layers = 44
     ///       attn_norm, post_attention_norm, ffn_norm, post_ffw_norm,
@@ -370,18 +580,20 @@ impl MtpHeadWeightsGemma4Soa {
         let t0 = Instant::now();
         let gguf = GgufFile::open(path)?;
 
-        anyhow::ensure!(
-            Self::is_gemma4_mtp_gguf(&gguf),
-            "gemma4_mtp loader: expected general.architecture=gemma4_mtp, got {:?}",
-            gguf.get_str("general.architecture").ok(),
-        );
+        let names = Gemma4MtpFormat::detect(&gguf)
+            .with_context(|| format!(
+                "gemma4_mtp loader: expected general.architecture=gemma4_mtp or gemma4-assistant, got {:?}",
+                gguf.get_str("general.architecture").ok(),
+            ))?
+            .tensor_names();
 
         let config = Gemma4MtpConfig::from_gguf(&gguf)
             .context("parse gemma4_mtp config from GGUF KV")?;
         eprintln!(
-            "[mtp_gemma4] Loading from {} ({} tensors, {} layers, hidden={}, backbone={}, vocab={})",
+            "[mtp_gemma4] Loading from {} ({} tensors, {} layers, hidden={}, backbone={}, vocab={}) arch={}",
             path, gguf.tensors.len(), config.n_layers,
             config.hidden, config.backbone_hidden, config.vocab,
+            gguf.get_str("general.architecture").unwrap_or_default(),
         );
 
         // Compute total arena size up front so all 48 tensors land in one
@@ -393,7 +605,7 @@ impl MtpHeadWeightsGemma4Soa {
                 .with_context(|| format!("gemma4_mtp tensor missing: {info_name}"))?;
             let info = &gguf.tensors[idx];
             // F32 scalar (layer_scalar) lives on host; everything else lands in arena.
-            if !info_name.ends_with(".layer_scalar") {
+            if !info_name.ends_with(names.layer_scalar) {
                 let sz = if info.dtype == 0 {
                     info.n_elements as usize * 4
                 } else {
@@ -404,12 +616,12 @@ impl MtpHeadWeightsGemma4Soa {
             }
             Ok(())
         };
-        bump("mtp.token_embd.weight")?;
-        bump("mtp.output_norm.weight")?;
-        bump("mtp.pre_projection.weight")?;
-        bump("mtp.post_projection.weight")?;
+        bump(names.token_embd)?;
+        bump(names.output_norm)?;
+        bump(names.pre_projection)?;
+        bump(names.post_projection)?;
         for i in 0..config.n_layers {
-            let p = format!("mtp.blk.{i}");
+            let p = format!("{}.{i}", names.layer_prefix);
             for n in [
                 "attn_norm.weight",
                 "post_attention_norm.weight",
@@ -421,7 +633,7 @@ impl MtpHeadWeightsGemma4Soa {
                 "ffn_gate.weight",
                 "ffn_up.weight",
                 "ffn_down.weight",
-                "layer_scalar",
+                names.layer_scalar,
             ] {
                 bump(&format!("{p}.{n}"))?;
             }
@@ -440,11 +652,11 @@ impl MtpHeadWeightsGemma4Soa {
             soa_bytes += 64; // 2 allocs * 16B align + slack per tensor
             Ok(())
         };
-        bump_soa("mtp.token_embd.weight")?;
-        bump_soa("mtp.pre_projection.weight")?;
-        bump_soa("mtp.post_projection.weight")?;
+        bump_soa(names.token_embd)?;
+        bump_soa(names.pre_projection)?;
+        bump_soa(names.post_projection)?;
         for i in 0..config.n_layers {
-            let p = format!("mtp.blk.{i}");
+            let p = format!("{}.{i}", names.layer_prefix);
             for n in ["attn_q.weight", "attn_output.weight",
                       "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"] {
                 bump_soa(&format!("{p}.{n}"))?;
@@ -462,10 +674,10 @@ impl MtpHeadWeightsGemma4Soa {
         let mut file = File::open(path)?;
 
         // ----- Globals -----
-        let token_embd = load_q8_packed("mtp.token_embd.weight", &gguf, &mut file, &mut arena)?;
-        let output_norm = load_f32_norm("mtp.output_norm.weight", &gguf, &mut file, &mut arena)?;
-        let pre_projection = load_q8_packed("mtp.pre_projection.weight", &gguf, &mut file, &mut arena)?;
-        let post_projection = load_q8_packed("mtp.post_projection.weight", &gguf, &mut file, &mut arena)?;
+        let token_embd = load_q8_packed(names.token_embd, &gguf, &mut file, &mut arena)?;
+        let output_norm = load_f32_norm(names.output_norm, &gguf, &mut file, &mut arena)?;
+        let pre_projection = load_q8_packed(names.pre_projection, &gguf, &mut file, &mut arena)?;
+        let post_projection = load_q8_packed(names.post_projection, &gguf, &mut file, &mut arena)?;
 
         // Phase-3 SOA splits of the global matvec weights.
         let token_embd_soa = soa_convert_view(&token_embd, &mut soa_arena)?;
@@ -474,14 +686,14 @@ impl MtpHeadWeightsGemma4Soa {
 
         // Sanity-check projection shapes against the parsed config.
         {
-            let pre_idx = gguf.tensor_map["mtp.pre_projection.weight"];
+            let pre_idx = gguf.tensor_map[names.pre_projection];
             let pre_info = &gguf.tensors[pre_idx];
             anyhow::ensure!(
                 pre_info.n_elements as usize == config.hidden * (2 * config.backbone_hidden),
                 "pre_projection n_elements {} != hidden*2*backbone {}*{}",
                 pre_info.n_elements, config.hidden, 2 * config.backbone_hidden,
             );
-            let post_idx = gguf.tensor_map["mtp.post_projection.weight"];
+            let post_idx = gguf.tensor_map[names.post_projection];
             let post_info = &gguf.tensors[post_idx];
             anyhow::ensure!(
                 post_info.n_elements as usize == config.backbone_hidden * config.hidden,
@@ -493,7 +705,7 @@ impl MtpHeadWeightsGemma4Soa {
         // ----- Per-layer -----
         let mut layers = Vec::with_capacity(config.n_layers);
         for i in 0..config.n_layers {
-            let p = format!("mtp.blk.{i}");
+            let p = format!("{}.{i}", names.layer_prefix);
             let kind = config.layer_types[i];
             let (n_kv, head_dim) = config.layer_dims(i);
 
@@ -502,7 +714,7 @@ impl MtpHeadWeightsGemma4Soa {
             let ffn_norm = load_f32_norm(&format!("{p}.ffn_norm.weight"), &gguf, &mut file, &mut arena)?;
             let post_ffw_norm = load_f32_norm(&format!("{p}.post_ffw_norm.weight"), &gguf, &mut file, &mut arena)?;
             let attn_q_norm = load_f32_norm(&format!("{p}.attn_q_norm.weight"), &gguf, &mut file, &mut arena)?;
-            let layer_scalar = load_f32_scalar(&format!("{p}.layer_scalar"), &gguf, &mut file)?;
+            let layer_scalar = load_f32_scalar(&format!("{p}.{}", names.layer_scalar), &gguf, &mut file)?;
 
             let attn_q = load_q8_packed(&format!("{p}.attn_q.weight"), &gguf, &mut file, &mut arena)?;
             let attn_output = load_q8_packed(&format!("{p}.attn_output.weight"), &gguf, &mut file, &mut arena)?;
@@ -567,5 +779,25 @@ impl MtpHeadWeightsGemma4Soa {
             _arena: arena,
             _soa_arena: soa_arena,
         })
+    }
+}
+
+#[cfg(all(test, feature = "sycl"))]
+mod tests {
+    use super::rope_freqs_rotated_pairs;
+
+    #[test]
+    fn rope_freqs_pattern() {
+        let mut published = vec![1.0f32; 64];
+        published.resize(256, 1e30);
+        assert_eq!(rope_freqs_rotated_pairs(&published).unwrap(), 64);
+        assert_eq!(rope_freqs_rotated_pairs(&[1.0; 8]).unwrap(), 8);
+
+        let interleaved = [1.0f32, 1e30, 1.0, 1e30];
+        let none_rotated = [1e30f32; 8];
+        for bad in [&interleaved[..], &none_rotated[..]] {
+            let err = rope_freqs_rotated_pairs(bad).unwrap_err().to_string();
+            assert!(err.contains("unsupported rope_freqs pattern"), "{err}");
+        }
     }
 }

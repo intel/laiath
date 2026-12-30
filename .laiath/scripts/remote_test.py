@@ -473,6 +473,28 @@ def _task_walk(t: Path, repo: Path) -> list[str]:
     return [n for n in _walk(t, repo) if not n.endswith(".lock")]
 
 
+def task_dir_path(repo: Path, task_rel: str) -> Path:
+    """The task dir named by the repo-relative `task_rel`, as a path under `repo.resolve()` (names taken relative to
+    that root stay repo-relative); ValueError when it lies outside. The one link followed is the repo's own
+    `.laiath/tasks`, which a linked worktree has as a symlink to the main checkout's task store
+    (docs/architecture/task-isolation-worktree.md): a task dir under it is returned by its unresolved path."""
+    root = repo.resolve()
+    t = (root / task_rel).resolve()
+    try:
+        t.relative_to(root)
+        return t
+    except ValueError:
+        pass
+    link = root / ".laiath" / "tasks"
+    lex = Path(os.path.normpath(root / task_rel))
+    try:
+        lex.relative_to(link)
+        t.relative_to(link.resolve())
+    except ValueError:
+        raise ValueError(f"LAIATH_TASK_DIR outside the repo: {task_rel}") from None
+    return lex
+
+
 def container_tar_list(repo: Path, task_rel: str = "") -> list[str]:
     """Names shipped in container mode: git files under CONTAINER_ROOTS (no `target` or `.git` path part) plus
     every file under the task dir when given. Sorted, no duplicates."""
@@ -484,11 +506,7 @@ def container_tar_list(repo: Path, task_rel: str = "") -> list[str]:
         if (repo / n).exists() or (repo / n).is_symlink():  # a deleted tracked file is not shipped
             names.add(n)
     if task_rel:
-        t = (repo / task_rel).resolve()
-        try:
-            t.relative_to(repo.resolve())
-        except ValueError:
-            raise ValueError(f"LAIATH_TASK_DIR outside the repo: {task_rel}")
+        t = task_dir_path(repo, task_rel)
         if t.is_dir():
             names.update(_task_walk(t, repo.resolve()))
     names.update(_extra_names(repo))
@@ -521,11 +539,7 @@ def container_tar_list_base(repo: Path, commit: str, task_rel: str = "") -> tupl
     entries = _commit_entries(repo, commit)
     names: set[str] = set(entries)
     if task_rel:
-        t = (repo / task_rel).resolve()
-        try:
-            t.relative_to(repo.resolve())
-        except ValueError:
-            raise ValueError(f"LAIATH_TASK_DIR outside the repo: {task_rel}")
+        t = task_dir_path(repo, task_rel)
         if t.is_dir():
             for n in _task_walk(t, repo.resolve()):
                 names.add(n)

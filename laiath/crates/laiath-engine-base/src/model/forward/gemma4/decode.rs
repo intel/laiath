@@ -49,6 +49,10 @@ pub fn decode_step_gemma4(
     assert!(pos + 1 <= session.max_context,
         "context overflow: {} > {}", pos + 1, session.max_context);
 
+    // Q8_0 dense matvecs (layers and the tied LM head) take the m-row verify
+    // kernel at m = 1, so the AR row equals a verify row.
+    let _g4_dense = crate::model::utils::G4DenseScope::enter();
+
     let gc = gpu_cache.as_mut().ok_or_else(|| anyhow::anyhow!(
         "decode_step_gemma4 requires Some(gpu_cache)"
     ))?;

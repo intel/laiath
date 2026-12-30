@@ -21,7 +21,7 @@ Gate id of the Stop hook: `stop-gate` since the Stop hook was renamed; `gate_rep
 | stray `.laiath` directory | `stop-gate.py`, `hook-compile-check.py` | `test_pause_verification_corpus.py` | `:88` | no (needs cwd) | none |
 | `_valid_pause` kinds | `_valid_pause.py` | `test_valid_pause.py` (+ `_step3.._step6`) | `test_valid_pause.py:56` | yes | S8 / S5 liveness |
 | stop liveness | `_subagent_live.py`, stop hooks | `test_stop_liveness.py` | `test_stop_liveness.py:55` | partly | none |
-| stop audit D4/D8 (user pause, caps) | `_option_pipeline.py` | `option_pipeline/test_stop_audit_user_pause_caps.py` | `test_stop_audit_user_pause_caps.py:56` | no (needs state) | none |
+| stop audit (user pause, caps) | `_option_pipeline.py` | `option_pipeline/test_stop_audit_user_pause_caps.py`, `option_pipeline/test_user_msg_binding.py` | `test_stop_audit_user_pause_caps.py:56` | no (needs state) | none |
 | stop and rule texts | `_option_pipeline.py` texts | `option_pipeline/test_b2_stop_and_rule_texts.py`; `core_gates/test_message_audit.py` | `test_message_audit.py:286` | no | none |
 | phase-audit-enforcer prose FP (F-12, C-15) | `phase-audit-enforcer.py` | `test_phase_audit_enforcer.py` | `test_phase_audit_enforcer.py:81` (`test_pa_trigger_prose_passed_no_block_no_pending`) | yes | phase-audit-enforcer |
 | claim main stop / author hold | `claim-main-stop`, `claim-author-hold` | `claim_audit/test_claim_main_stop_hook.py`, `test_claim_author_hold_bg.py` | `test_claim_main_stop_hook.py:54` | no (claim ledger; claim audit off) | none |

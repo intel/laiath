@@ -8322,6 +8322,194 @@ fn test_dequant_iq_to_bf16_rows_f32_vs_cpu_ref() {
 }
 
 // ---------------------------------------------------------------------------
+// IQ3_XXS (ggml 18, 98 bytes per 256 weights) in sycl/dequant_matvec_iq.cpp vs the CPU type-18 reference
+// `laiath_model::dequant_ref::dequant_row(18, ..)` (ggml `dequantize_row_iq3_xxs`).
+// ---------------------------------------------------------------------------
+
+const IQ3XXS_BB: usize = 98;
+
+/// One row of `out.len() / 256` IQ3_XXS blocks via the shared CPU oracle.
+fn iq3_xxs_dequant_row_ref(row: &[u8], out: &mut [f32]) {
+    laiath_model::dequant_ref::dequant_row(18, row, out).expect("dequant_row(18)");
+}
+
+/// IQ3_XXS (ggml 18) at the muse-glimmer shapes (N x K = 4096 x 6656 q/gate, 6656 x 4096 o, 19968 x 6656 gate/up,
+/// 6656 x 19968 down, plus the decode-body boundary shapes 1003 x 2048, 37 x 512, 21 x 256, 40 x 768):
+/// `laiath_dequant_matvec_iq3_xxs` cos >= 0.9999 / rel-max <= 1e-4 vs the f64 CPU reference and
+/// bit-identical over 3 repeated launches (R2R); `laiath_dequant_iq_to_bf16` within 1 bf16 ulp of every weight;
+/// `laiath_dequant_iq_rows_f32` within 1e-6 relative (an out-of-range id gives a zero row). At 4096 x 6656 also
+/// `laiath_dequant_matvec_iq_m(18)` m = 1..5 (rows bit-identical to the decode entry); at every shape the IQ prefill
+/// GEMM (`laiath_onednn_prefill_dense_iq_f32in(18)`, grain 0, 16 and 256) vs bf16(w) x bf16(x).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_dequant_iq3_xxs_vs_cpu_ref() {
+    use laiath_kernels::dequant_iq::{
+        laiath_dequant_iq_rows_f32, laiath_dequant_iq_to_bf16, laiath_dequant_matvec_iq3_xxs, laiath_dequant_matvec_iq_m,
+        laiath_onednn_prefill_dense_iq_f32in,
+    };
+    let gpu = GpuDevice::init().expect("GPU init");
+    let mut s = 0x1803_1803_1803_1803u64;
+    let mut next = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let stats = |g: &[f32], r: &[f64]| -> (f64, f64) {
+        let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for (a, b) in g.iter().zip(r) {
+            let a = *a as f64;
+            gr += a * b; g2 += a * a; r2 += b * b;
+            mx = mx.max((a - b).abs()); rmax = rmax.max(b.abs());
+        }
+        (gr / (g2.sqrt() * r2.sqrt()).max(1e-30), mx / rmax.max(1e-30))
+    };
+    let bf = |v: f32| -> f32 { let u = v.to_bits(); f32::from_bits((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) & 0xFFFF_0000) };
+    // Shape guard: ncols % 256 != 0 is -4 (checked before any device access).
+    assert_eq!(unsafe { laiath_dequant_matvec_iq3_xxs(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 8, 300) }, -4);
+    // Boundary shapes of the ESIMD row-range decode body (`iq3xxs_rr_esimd`): nrows not a multiple of its 16-row
+    // chunk (1003, 37), one thread per row (ncols 512), and the shapes that keep IqGemvKernel (ncols 256, the
+    // shortest, and 768: an odd block count).
+    for &(nrows, ncols) in &[(4096usize, 6656usize), (6656, 4096), (19968, 6656), (6656, 19968),
+                             (1003, 2048), (37, 512), (21, 256), (40, 768)] {
+        let rb = ncols / 256 * IQ3XXS_BB;
+        let nblk = nrows * ncols / 256;
+        let mut w: Vec<u8> = (0..nblk * IQ3XXS_BB).map(|_| (next() >> 33) as u8).collect();
+        for b in 0..nblk {
+            let d = half::f16::from_f32(1e-3 + ((next() >> 40) as f32 / (1u64 << 24) as f32) * 9e-3).to_bits().to_le_bytes();
+            w[b * IQ3XXS_BB] = d[0];
+            w[b * IQ3XXS_BB + 1] = d[1];
+        }
+        let mut wf = vec![0f32; nrows * ncols];
+        for r in 0..nrows {
+            iq3_xxs_dequant_row_ref(&w[r * rb..(r + 1) * rb], &mut wf[r * ncols..(r + 1) * ncols]);
+        }
+        let m_max = if nrows == 4096 { 5usize } else { 1 };
+        let x: Vec<f32> = (0..m_max * ncols).map(|_| ((next() >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32).collect();
+        let refv = |t: usize| -> Vec<f64> {
+            let xr = &x[t * ncols..(t + 1) * ncols];
+            (0..nrows).map(|r| wf[r * ncols..(r + 1) * ncols].iter().zip(xr).map(|(a, b)| *a as f64 * *b as f64).sum()).collect()
+        };
+        let d_w = gpu.alloc::<u8>(w.len()).expect("alloc");
+        let d_x = gpu.alloc::<f32>(x.len()).expect("alloc");
+        let d_y = gpu.alloc::<f32>(m_max * nrows).expect("alloc");
+        d_w.copy_from_host(&w).expect("h2d");
+        d_x.copy_from_host(&x).expect("h2d");
+
+        // Decode matvec: parity + R2R (3 launches bit-identical).
+        let ref0 = refv(0);
+        let mut first: Option<Vec<f32>> = None;
+        for run in 0..3 {
+            assert_eq!(unsafe { laiath_dequant_matvec_iq3_xxs(d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), nrows as i32, ncols as i32) }, 0);
+            gpu.sync();
+            let mut got = vec![0f32; nrows];
+            d_y.copy_to_host(&mut got).expect("d2h");
+            match &first {
+                None => {
+                    let (cos, rel) = stats(&got, &ref0);
+                    println!("IQ3_XXS matvec {nrows}x{ncols} cos={cos:.7} relmax={rel:.3e}");
+                    assert!(cos >= 0.9999 && rel <= 1e-4, "IQ3_XXS matvec {nrows}x{ncols}: cos {cos} relmax {rel}");
+                    first = Some(got);
+                }
+                Some(f) => assert!(f.iter().zip(&got).all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "IQ3_XXS matvec {nrows}x{ncols}: run {run} not bit-identical to run 0 (R2R)"),
+            }
+        }
+        println!("IQ3_XXS matvec {nrows}x{ncols}: 3 runs bit-identical");
+
+        // m-row decode (small-m prefill chunks / verify): rows vs reference and bit-identical to the decode entry.
+        if m_max > 1 {
+            let d_y1 = gpu.alloc::<f32>(nrows).expect("alloc");
+            let mut dec_rows = vec![first.clone().unwrap()];
+            for t in 1..m_max {
+                assert_eq!(unsafe {
+                    laiath_dequant_matvec_iq3_xxs(d_w.as_ptr(), d_x.as_ptr().add(t * ncols), d_y1.as_mut_ptr(), nrows as i32, ncols as i32)
+                }, 0);
+                gpu.sync();
+                let mut one = vec![0f32; nrows];
+                d_y1.copy_to_host(&mut one).expect("d2h");
+                let (cos, rel) = stats(&one, &refv(t));
+                assert!(cos >= 0.9999 && rel <= 1e-4, "IQ3_XXS decode row {t}: cos {cos} relmax {rel}");
+                dec_rows.push(one);
+            }
+            for m in 1..=m_max {
+                assert_eq!(unsafe {
+                    laiath_dequant_matvec_iq_m(18, d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), m as i32, nrows as i32, ncols as i32)
+                }, 0, "iq_m(18) m={m}");
+                gpu.sync();
+                let mut got = vec![0f32; m * nrows];
+                d_y.copy_to_host(&mut got).expect("d2h");
+                for t in 0..m {
+                    assert!(got[t * nrows..(t + 1) * nrows].iter().zip(&dec_rows[t]).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "IQ3_XXS iq_m m={m} t={t}: not bit-identical to the decode entry");
+                }
+            }
+            println!("IQ3_XXS iq_m(18) {nrows}x{ncols} m=1..{m_max}: rows bit-identical to decode");
+        }
+        {
+            // IQ prefill GEMM (bf16 staging through laiath_iq_dequant_launch + oneDNN) at every muse-glimmer shape,
+            // grain 0, 16 and 256 (256 = IQ_GEMM_GRAIN, the grain the muse-glimmer prefill projections pass).
+            let mg = 16usize;
+            let xg: Vec<f32> = (0..mg * ncols).map(|_| ((next() >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32).collect();
+            let d_xg = gpu.alloc::<f32>(xg.len()).expect("alloc");
+            d_xg.copy_from_host(&xg).expect("h2d");
+            let d_yg = gpu.alloc::<f32>(mg * nrows).expect("alloc");
+            let wb: Vec<f32> = wf.iter().map(|&v| bf(v)).collect();
+            let mut refg = Vec::with_capacity(mg * nrows);
+            for t in 0..mg {
+                let xr: Vec<f64> = xg[t * ncols..(t + 1) * ncols].iter().map(|&v| bf(v) as f64).collect();
+                for r in 0..nrows {
+                    refg.push(wb[r * ncols..(r + 1) * ncols].iter().zip(&xr).map(|(a, b)| *a as f64 * b).sum::<f64>());
+                }
+            }
+            for &grain in &[0i32, 16, 256] {
+                assert_eq!(unsafe {
+                    laiath_onednn_prefill_dense_iq_f32in(18, d_w.as_ptr(), d_xg.as_ptr(), d_yg.as_mut_ptr(), mg as i32, nrows as i32, ncols as i32, grain)
+                }, 0, "prefill gemm(18) grain {grain}");
+                gpu.sync();
+                let mut got = vec![0f32; mg * nrows];
+                d_yg.copy_to_host(&mut got).expect("d2h");
+                let (cos, rel) = stats(&got, &refg);
+                println!("IQ3_XXS prefill gemm {nrows}x{ncols} m={mg} grain={grain} cos={cos:.7} relmax={rel:.3e}");
+                assert!(cos >= 0.9999 && rel <= 1e-2, "IQ3_XXS prefill gemm grain {grain}: cos {cos} relmax {rel}");
+            }
+        }
+
+        // Whole-tensor bf16 staging: every weight within 1 bf16 ulp of the f32 reference (truncated bits).
+        let d_b = gpu.alloc::<u16>(nrows * ncols).expect("alloc");
+        assert_eq!(unsafe { laiath_dequant_iq_to_bf16(18, d_w.as_ptr(), d_b.as_mut_ptr(), nrows as i32, ncols as i32) }, 0);
+        gpu.sync();
+        let mut hb = vec![0u16; nrows * ncols];
+        d_b.copy_to_host(&mut hb).expect("d2h");
+        for (i, &b) in hb.iter().enumerate() {
+            let want = (wf[i].to_bits() >> 16) as i64;
+            assert!(((b as i64) - want).abs() <= 1, "IQ3_XXS to_bf16 {nrows}x{ncols} elem {i}: {b:#06x} vs {want:#06x}");
+        }
+        drop(d_b);
+
+        // Row gather to f32 with out-of-range ids (past the end and negative).
+        let ids: Vec<i32> = vec![3, 0, nrows as i32 - 1, nrows as i32 + 7, 1, -1];
+        let d_ids = gpu.alloc::<i32>(ids.len()).expect("alloc");
+        d_ids.copy_from_host(&ids).expect("h2d");
+        let d_f = gpu.alloc::<f32>(ids.len() * ncols).expect("alloc");
+        assert_eq!(unsafe {
+            laiath_dequant_iq_rows_f32(18, d_w.as_ptr(), d_ids.as_ptr(), d_f.as_mut_ptr(), ids.len() as i32, nrows as i32, ncols as i32)
+        }, 0);
+        gpu.sync();
+        let mut hf = vec![0f32; ids.len() * ncols];
+        d_f.copy_to_host(&mut hf).expect("d2h");
+        for (k, &id) in ids.iter().enumerate() {
+            for c in 0..ncols {
+                let got = hf[k * ncols + c];
+                let want = if id >= 0 && (id as usize) < nrows { wf[id as usize * ncols + c] } else { 0.0 };
+                assert!((got - want).abs() <= 1e-6 * want.abs().max(1e-6), "IQ3_XXS rows_f32 {nrows}x{ncols} id={id} col {c}: {got} vs {want}");
+            }
+        }
+        println!("IQ3_XXS {nrows}x{ncols}: to_bf16 within 1 ulp, rows_f32 match (oob id -> zero row)");
+    }
+    println!("*** PASS ***");
+}
+
+// ---------------------------------------------------------------------------
 // qwen4exp hyper-connection mix (sycl/esimd_hc_mix.cpp, task 12-11 F4): every entry of the TU vs an f64 CPU
 // oracle, and the fused steps B-E (`laiath_esimd_hc_bcde_fused`) bit-identical to the four-launch chain
 // (`laiath_bf16w_matvec_f32io_m` down, `laiath_esimd_hc_lowrank_act`, `laiath_bf16w_matvec_f32io_m` up,
@@ -13763,4 +13951,4491 @@ fn test_inkling2_r8_gated_act_pk_bitwise() {
     }
     println!("INK2-R8-R1 gated_act_bf16io_pk: {cases} shapes (SITU ucap 0/25 + SWIGLU x inter 1152/1160 x rows 1..=8,290,512,4096 + in-place) u16 bitwise == HEAD bf16io, row invariance rows 2..=8, sentinel ok, invalid rc=-4");
     println!("*** PASS *** test_inkling2_r8_gated_act_pk_bitwise");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode attention (`laiath_muse_glimmer_decode_attn_gated_lgrf`, LGRF lib): 32 q / 2 kv heads,
+// head_dim 128, page 64, sigmoid output gate, window 2048 (sliding layers) or 0 (global layers).
+// ---------------------------------------------------------------------------
+
+/// Inputs of the muse-glimmer decode attention test: q / gate f32 [32, 128], bf16 K / V pools of `MGDA_POOL_BLOCKS`
+/// pages ([rows, 2, 128]), a scrambled 128-entry block table, and hot keys (aligned with the shared q direction of
+/// each kv group, large V) at logical positions inside and outside the windows and past attend_len in the last page
+/// of the tested contexts, so reading a masked key or a key at or past attend_len moves the output.
+const MGDA_POOL_BLOCKS: usize = 160;
+const MGDA_HOT: [usize; 16] = [5, 100, 1500, 2047, 2060, 3000, 4040, 4090, 4100, 5000, 6200, 7000, 8000, 8110, 8125, 8191];
+
+fn mgda_inputs() -> (Vec<f32>, Vec<f32>, Vec<u16>, Vec<u16>, Vec<i32>) {
+    let (hq, hkv, hd, page) = (32usize, 2usize, 128usize, 64usize);
+    let mut s = 0x6d67_6461_2026_1226u64;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let mut gauss = || {
+        let a = ((next() >> 11) as f64 / (1u64 << 53) as f64).max(1e-300);
+        let b = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    };
+    let bf = |v: f64| -> u16 { let u = (v as f32).to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let u: Vec<f64> = (0..hkv * hd).map(|_| gauss()).collect();
+    let mut q = vec![0f32; hq * hd];
+    for h in 0..hq {
+        for d in 0..hd { q[h * hd + d] = (1.5 * u[(h / 16) * hd + d] + gauss()) as f32; }
+    }
+    let gate: Vec<f32> = (0..hq * hd).map(|_| (1.5 * gauss()) as f32).collect();
+    let rows = MGDA_POOL_BLOCKS * page;
+    let mut k: Vec<u16> = (0..rows * hkv * hd).map(|_| bf(gauss())).collect();
+    let mut v: Vec<u16> = (0..rows * hkv * hd).map(|_| bf(gauss())).collect();
+    // scrambled physical blocks: a permutation of the pool, first 128 used (8192 / 64)
+    let mut perm: Vec<i32> = (0..MGDA_POOL_BLOCKS as i32).collect();
+    for i in (1..perm.len()).rev() {
+        let j = ((gauss().abs() * 1e6) as usize) % (i + 1);
+        perm.swap(i, j);
+    }
+    let bt: Vec<i32> = perm[..128].to_vec();
+    for (i, &pos) in MGDA_HOT.iter().enumerate() {
+        let row = bt[pos / page] as usize * page + pos % page;
+        for g in 0..hkv {
+            let a = 0.45 + 0.025 * (((i * 7 + g * 3) % 11) as f64);
+            for d in 0..hd {
+                k[(row * hkv + g) * hd + d] = bf(a * u[g * hd + d] + 0.1 * gauss());
+                v[(row * hkv + g) * hd + d] = bf(3.0 * gauss());
+            }
+        }
+    }
+    (q, gate, k, v, bt)
+}
+
+/// f64 reference: dst = sigmoid(gate) * softmax(scale q.K[j]) V[j] over j in [lo, attend), lo = attend - window when
+/// window > 0 and attend > window; bf16 K / V widened exactly.
+fn mgda_reference(q: &[f32], gate: &[f32], k: &[u16], v: &[u16], bt: &[i32], attend: usize, window: usize) -> Vec<f64> {
+    let (hd, page) = (128usize, 64usize);
+    let w = |b: u16| f32::from_bits((b as u32) << 16) as f64;
+    let lo = if window > 0 && attend > window { attend - window } else { 0 };
+    let scale = 1.0 / (hd as f64).sqrt();
+    let rows: Vec<usize> = (lo..attend).map(|j| bt[j / page] as usize * page + j % page).collect();
+    let mut out = vec![0f64; 32 * hd];
+    for h in 0..32 {
+        let g = h / 16;
+        let sc: Vec<f64> = rows.iter().map(|&r| {
+            (0..hd).map(|d| q[h * hd + d] as f64 * w(k[(r * 2 + g) * hd + d])).sum::<f64>() * scale
+        }).collect();
+        let m = sc.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let p: Vec<f64> = sc.iter().map(|x| (x - m).exp()).collect();
+        let l: f64 = p.iter().sum();
+        let mut o = vec![0f64; hd];
+        for (&r, &pj) in rows.iter().zip(&p) {
+            for d in 0..hd { o[d] += pj * w(v[(r * 2 + g) * hd + d]); }
+        }
+        for d in 0..hd {
+            out[h * hd + d] = o[d] / l / (1.0 + (-(gate[h * hd + d] as f64)).exp());
+        }
+    }
+    out
+}
+
+/// Muse-Glimmer decode attention vs the f64 CPU reference (banded causal softmax, sigmoid gate, bf16 K / V, scrambled
+/// block table, hot keys past attend_len): contexts 1, 64, 65, 2047, 2049, 4036, 4096, 4097, 8101, 8192 with window
+/// 2048 and 0 through the `_span` entry (min_span 1), cos >= 0.9999 and relmax <= 1e-3, two runs bit-identical with
+/// the part buffers poisoned with NaN before each run (a read of a stale slot would surface). The production entry
+/// either matches the `_span` output bit for bit (rc 0) or declines a short span with rc 2 and leaves dst untouched;
+/// spans >= 64 must be served and span 1 declined (crossover 8 keys). Guard cases (wrong shape, window, page, seq_q, null gate,
+/// context outside 1..8192, seq_k < attend_len) return 1 with dst untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_decode_attention_vs_cpu_ref() {
+    use laiath_kernels::attention::{laiath_muse_glimmer_decode_attn_gated_lgrf, laiath_muse_glimmer_decode_attn_gated_lgrf_span};
+    let gpu = GpuDevice::init().expect("GPU init");
+    let (q, gate, k, v, bt) = mgda_inputs();
+    let (hq, hd, page) = (32usize, 128usize, 64usize);
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    const SLOTS: usize = 32768;
+    let d_q = gpu.alloc::<f32>(q.len()).expect("alloc");
+    let d_g = gpu.alloc::<f32>(gate.len()).expect("alloc");
+    let d_k = gpu.alloc::<u16>(k.len()).expect("alloc");
+    let d_v = gpu.alloc::<u16>(v.len()).expect("alloc");
+    let d_bt = gpu.alloc::<i32>(bt.len()).expect("alloc");
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).expect("alloc");
+    let d_pm = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_pl = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_dst = gpu.alloc::<f32>(hq * hd).expect("alloc");
+    d_q.copy_from_host(&q).expect("h2d");
+    d_g.copy_from_host(&gate).expect("h2d");
+    d_k.copy_from_host(&k).expect("h2d");
+    d_v.copy_from_host(&v).expect("h2d");
+    d_bt.copy_from_host(&bt).expect("h2d");
+    let nan_po = vec![f32::NAN; SLOTS * hd];
+    let nan_s = vec![f32::NAN; SLOTS];
+    let sentinel = vec![7.25f32; hq * hd];
+    let poison = || {
+        d_po.copy_from_host(&nan_po).expect("h2d");
+        d_pm.copy_from_host(&nan_s).expect("h2d");
+        d_pl.copy_from_host(&nan_s).expect("h2d");
+        d_dst.copy_from_host(&sentinel).expect("h2d");
+    };
+    let read = || -> Vec<f32> { gpu.sync(); let mut h = vec![0f32; hq * hd]; d_dst.copy_to_host(&mut h).expect("d2h"); h };
+    // (seq_q, seq_k, n_q, n_kv, head_dim, pos_start, page, window, gate) -> rc of the span entry (min_span 1)
+    let call_span = |seq_q: i32, seq_k: i32, nq: i32, nkv: i32, hdim: i32, pos: i32, pg: i32, win: i32, g: *const f32| -> i32 {
+        unsafe {
+            laiath_muse_glimmer_decode_attn_gated_lgrf_span(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(),
+                d_pl.as_mut_ptr(), seq_q, seq_k, nq, nkv, hdim, scale, pos, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), pg, win, g, 1)
+        }
+    };
+    let call_prod = |seq_q: i32, seq_k: i32, nq: i32, nkv: i32, hdim: i32, pos: i32, pg: i32, win: i32, g: *const f32| -> i32 {
+        unsafe {
+            laiath_muse_glimmer_decode_attn_gated_lgrf(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(),
+                d_pl.as_mut_ptr(), seq_q, seq_k, nq, nkv, hdim, scale, pos, 2, 128, 128, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(),
+                pg, 0, win, g)
+        }
+    };
+    let stats = |g: &[f32], r: &[f64]| -> (f64, f64) {
+        let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for (a, b) in g.iter().zip(r) {
+            let a = *a as f64;
+            gr += a * b; g2 += a * a; r2 += b * b;
+            mx = mx.max((a - b).abs()); rmax = rmax.max(b.abs());
+        }
+        (gr / (g2.sqrt() * r2.sqrt()).max(1e-30), mx / rmax.max(1e-30))
+    };
+    let untouched = |h: &[f32]| h.iter().all(|x| x.to_bits() == 7.25f32.to_bits());
+    let gp = d_g.as_ptr();
+    let mut worst = (1.0f64, 0.0f64);
+    for &ctx in &[1usize, 64, 65, 2047, 2049, 4036, 4096, 4097, 8101, 8192] {
+        for &win in &[2048usize, 0] {
+            let lo = if win > 0 && ctx > win { ctx - win } else { 0 };
+            let span = ctx - lo;
+            let refv = mgda_reference(&q, &gate, &k, &v, &bt, ctx, win);
+            let mut first: Option<Vec<f32>> = None;
+            for run in 0..2 {
+                poison();
+                let rc = call_span(1, ctx as i32, 32, 2, 128, ctx as i32 - 1, page as i32, win as i32, gp);
+                assert_eq!(rc, 0, "mgda span entry ctx={ctx} win={win}: rc {rc}");
+                let got = read();
+                assert!(got.iter().all(|x| x.is_finite()), "mgda ctx={ctx} win={win}: non-finite output");
+                match &first {
+                    None => {
+                        let (cos, rel) = stats(&got, &refv);
+                        println!("MGDA ctx={ctx} win={win} span={span} cos={cos:.8} relmax={rel:.3e}");
+                        worst = (worst.0.min(cos), worst.1.max(rel));
+                        assert!(cos >= 0.9999 && rel <= 1e-3, "mgda ctx={ctx} win={win}: cos {cos} relmax {rel}");
+                        first = Some(got);
+                    }
+                    Some(f) => assert!(f.iter().zip(&got).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "mgda ctx={ctx} win={win}: run {run} not bit-identical to run 0"),
+                }
+            }
+            // production entry: serves (bit-identical to the span entry) or declines a short span (rc 2, dst untouched)
+            poison();
+            let rc = call_prod(1, ctx as i32, 32, 2, 128, ctx as i32 - 1, page as i32, win as i32, gp);
+            let got = read();
+            match rc {
+                0 => {
+                    assert!(span > 1, "mgda prod ctx={ctx} win={win}: span {span} served, expected declined");
+                    assert!(first.as_ref().unwrap().iter().zip(&got).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "mgda prod ctx={ctx} win={win}: not bit-identical to the span entry");
+                }
+                2 => {
+                    assert!(span < 64, "mgda prod ctx={ctx} win={win}: span {span} declined, expected served");
+                    assert!(untouched(&got), "mgda prod ctx={ctx} win={win}: rc 2 wrote dst");
+                }
+                _ => panic!("mgda prod ctx={ctx} win={win}: rc {rc}"),
+            }
+            println!("MGDA ctx={ctx} win={win}: 2 runs bit-identical, production rc={rc}");
+        }
+    }
+    // guard cases: rc 1 from both entries, nothing written
+    let guards: [(&str, i32, i32, i32, i32, i32, i32, i32, i32, bool); 11] = [
+        ("n_q_heads 16", 1, 4096, 16, 2, 128, 4095, 64, 2048, true),
+        ("n_kv_heads 4", 1, 4096, 32, 4, 128, 4095, 64, 2048, true),
+        ("head_dim 256", 1, 4096, 32, 2, 256, 4095, 64, 2048, true),
+        ("seq_q 2", 2, 4097, 32, 2, 128, 4095, 64, 2048, true),
+        ("gate null", 1, 4096, 32, 2, 128, 4095, 64, 2048, false),
+        ("page 32", 1, 4096, 32, 2, 128, 4095, 32, 2048, true),
+        ("window 1024", 1, 4096, 32, 2, 128, 4095, 64, 1024, true),
+        ("context 8193 global", 1, 8193, 32, 2, 128, 8192, 64, 0, true),
+        ("context 8193 sliding", 1, 8193, 32, 2, 128, 8192, 64, 2048, true),
+        ("pos_start -1", 1, 4096, 32, 2, 128, -1, 64, 0, true),
+        ("seq_k < attend_len", 1, 4000, 32, 2, 128, 4095, 64, 0, true),
+    ];
+    for &(name, sq, sk, nq, nkv, hdim, pos, pg, win, with_gate) in &guards {
+        let g = if with_gate { gp } else { std::ptr::null() };
+        poison();
+        let rc = call_span(sq, sk, nq, nkv, hdim, pos, pg, win, g);
+        assert_eq!(rc, 1, "mgda guard {name} (span entry): rc {rc}");
+        assert!(untouched(&read()), "mgda guard {name} (span entry): dst written");
+        poison();
+        let rc = call_prod(sq, sk, nq, nkv, hdim, pos, pg, win, g);
+        assert_eq!(rc, 1, "mgda guard {name} (production entry): rc {rc}");
+        assert!(untouched(&read()), "mgda guard {name} (production entry): dst written");
+    }
+    println!("MGDA worst cos={:.8} relmax={:.3e}; {} guard cases rc 1, dst untouched", worst.0, worst.1, guards.len());
+    println!("*** PASS *** test_muse_glimmer_decode_attention_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer prefill dense IQ3_XXS GEMM (`laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in`, LGRF lib,
+// sycl/esimd_muse_glimmer_prefill_iq3xxs_gemm_lgrf.cpp): out[m][n] = sum_k x[m][k] * W[n][k], fp32 in / out,
+// IQ3_XXS weight read in place; served shapes (N, K) = (19968, 6656), (6656, 19968), (4096, 6656), (6656, 4096).
+// ---------------------------------------------------------------------------
+
+/// Synthetic IQ3_XXS weight [n, k / 256] blocks: random qs / aux bytes (aux top nibbles = scales 0..15), fp16 d in
+/// 2^-13 .. 2^-10 (weights of rms about 0.04, outputs of order 1 to 10).
+fn mgpg_weights(n: usize, k: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let nblk = n * k / 256;
+    let mut w = vec![0u8; nblk * IQ3XXS_BB];
+    for c in w.chunks_mut(8) {
+        let v = next().to_le_bytes();
+        c.copy_from_slice(&v[..c.len()]);
+    }
+    for b in 0..nblk {
+        let r = next();
+        let e = -13 + (r % 3) as i32;
+        let frac = 1.0 + ((r >> 20) & 0xFFFF) as f32 / 65536.0;
+        let d = half::f16::from_f32(frac * (2f32).powi(e)).to_bits().to_le_bytes();
+        w[b * IQ3XXS_BB] = d[0];
+        w[b * IQ3XXS_BB + 1] = d[1];
+    }
+    w
+}
+
+/// Input x [m, k]: N(0, 1) x per-row scale exp(U(-0.7, 0.7)), 8 outlier channels x 8.
+fn mgpg_input(m: usize, k: usize, seed: u64) -> Vec<f32> {
+    let mut s = seed;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let mut unit = move || ((next() >> 11) as f64 / (1u64 << 53) as f64).max(1e-300);
+    let outl: Vec<usize> = (0..8).map(|i| (i * 977 + 131) % k).collect();
+    let mut x = vec![0f32; m * k];
+    for r in 0..m {
+        let sc = (unit() * 1.4 - 0.7).exp();
+        let row = &mut x[r * k..(r + 1) * k];
+        let mut j = 0;
+        while j < k {
+            let (a, b) = (unit(), unit());
+            let rad = (-2.0 * a.ln()).sqrt();
+            row[j] = (rad * (std::f64::consts::TAU * b).cos() * sc) as f32;
+            if j + 1 < k { row[j + 1] = (rad * (std::f64::consts::TAU * b).sin() * sc) as f32; }
+            j += 2;
+        }
+        for &c in &outl { row[c] *= 8.0; }
+    }
+    x
+}
+
+/// f64 reference for the selected output columns: ref[r * cols.len() + i] = sum_k wf[i][k] * x[r][k], with wf the
+/// IQ3_XXS rows dequantised by the shared CPU oracle (`dequant_row(18)`: d * (0.5 + s) * 0.5 * grid * sign, exact
+/// in f32 since d has 11 significant bits, (0.5 + s) 5 and grid 6). Rows split over threads.
+fn mgpg_reference(w: &[u8], x: &[f32], rows: usize, k: usize, cols: &[usize]) -> Vec<f64> {
+    let rb = k / 256 * IQ3XXS_BB;
+    let mut wf = vec![0f32; cols.len() * k];
+    for (i, &n) in cols.iter().enumerate() {
+        iq3_xxs_dequant_row_ref(&w[n * rb..(n + 1) * rb], &mut wf[i * k..(i + 1) * k]);
+    }
+    let nc = cols.len();
+    let mut out = vec![0f64; rows * nc];
+    let nt = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(4).clamp(1, 64);
+    let per = rows.div_ceil(nt).max(1);
+    std::thread::scope(|sc| {
+        for (ti, chunk) in out.chunks_mut(per * nc).enumerate() {
+            let wf = &wf;
+            sc.spawn(move || {
+                let r0 = ti * per;
+                for (lr, orow) in chunk.chunks_mut(nc).enumerate() {
+                    let xr = &x[(r0 + lr) * k..(r0 + lr + 1) * k];
+                    for (i, o) in orow.iter_mut().enumerate() {
+                        let wr = &wf[i * k..(i + 1) * k];
+                        let mut acc = 0f64;
+                        for j in 0..k { acc += wr[j] as f64 * xr[j] as f64; }
+                        *o = acc;
+                    }
+                }
+            });
+        }
+    });
+    out
+}
+
+/// Muse-Glimmer prefill IQ3_XXS GEMM vs the f64 CPU reference on 256 output columns x all rows, at the four served
+/// shapes with M = 512, 361, 64, 5, 2, 8192 (plus 255, 256, 257, 513, 1024 on the 19968 x 6656 focus shape), the
+/// inputs of every M being the first M rows of one 8192-row input: cos >= 0.9999, relmax <= 1e-2, default-gate
+/// failures (abs 0.05 and rel 0.05 both exceeded) <= 3 pct per case; the 64 rows past M keep their sentinel (the
+/// 2D store clips the tail tile). Row invariance: every M output is bitwise equal to the first M rows of the
+/// M = 8192 output (and M < 512 to the first rows of the M = 512 output); one row placed at every position of
+/// M = 2..8 with random neighbour rows, and at positions 0 / 31 / 32 / 255 / 256 / 511 of M = 512, 511 / 512 / 599
+/// of M = 600 and 1029 of M = 1030, gives bitwise the row of the M = 8192 output. Declined arguments (dtype,
+/// grain, M < 2, unserved (N, K), null or misaligned pointers) return non-zero with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_prefill_iq3xxs_gemm_vs_cpu_ref() {
+    use laiath_kernels::dequant_iq::laiath_muse_glimmer_prefill_iq3xxs_gemm_f32in as mg_gemm;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const MMAX: usize = 8192;
+    const GUARD_ROWS: usize = 64;
+    const SENT: f32 = 7.25;
+    let shapes: [(usize, usize, &[usize]); 4] = [
+        (19968, 6656, &[8192, 512, 361, 64, 5, 2, 255, 256, 257, 513, 1024]),
+        (6656, 19968, &[8192, 512, 361, 64, 5, 2]),
+        (4096, 6656, &[8192, 512, 361, 64, 5, 2]),
+        (6656, 4096, &[8192, 512, 361, 64, 5, 2]),
+    ];
+    let bits_eq = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+    let mut worst = (1.0f64, 0.0f64, 0.0f64);
+    for (si, &(n, k, ms)) in shapes.iter().enumerate() {
+        let w = mgpg_weights(n, k, 0x4d47_5047_0000_0001 + si as u64);
+        let x = mgpg_input(MMAX, k, 0x4d47_5047_1000_0001 + si as u64);
+        // 256 output columns spread over every 128-column WG tile position, the last column included
+        let step = n / 256;
+        let mut cols: Vec<usize> = (0..256).map(|i| i * step + (i * 53) % step).collect();
+        cols[255] = n - 1;
+        let refv = mgpg_reference(&w, &x, MMAX, k, &cols);
+        let d_w = gpu.alloc::<u8>(w.len()).expect("alloc");
+        let d_x = gpu.alloc::<f32>(x.len()).expect("alloc");
+        let d_y = gpu.alloc::<f32>((MMAX + GUARD_ROWS) * n).expect("alloc");
+        d_w.copy_from_host(&w).expect("h2d");
+        d_x.copy_from_host(&x).expect("h2d");
+        let sentinel = vec![SENT; (MMAX + GUARD_ROWS) * n];
+        let mut out_full: Vec<f32> = Vec::new();
+        let mut out_512: Vec<f32> = Vec::new();
+        for &m in ms {
+            let vis = m + GUARD_ROWS;
+            d_y.copy_from_host(&sentinel[..vis * n]).expect("h2d");
+            let rc = unsafe { mg_gemm(18, d_w.as_ptr(), d_x.as_ptr(), d_y.as_mut_ptr(), m as i32, n as i32, k as i32, 256) };
+            assert_eq!(rc, 0, "mgpg {n}x{k} m={m}: rc {rc}");
+            gpu.sync();
+            let mut h = vec![0f32; vis * n];
+            d_y.copy_to_host(&mut h).expect("d2h");
+            assert!(h[m * n..].iter().all(|v| v.to_bits() == SENT.to_bits()), "mgpg {n}x{k} m={m}: wrote past row M");
+            h.truncate(m * n);
+            assert!(h.iter().all(|v| v.is_finite()), "mgpg {n}x{k} m={m}: non-finite output");
+            let (mut gr, mut g2, mut r2, mut mx, mut rmax, mut fails) = (0f64, 0f64, 0f64, 0f64, 0f64, 0usize);
+            for r in 0..m {
+                for (i, &c) in cols.iter().enumerate() {
+                    let a = h[r * n + c] as f64;
+                    let b = refv[r * cols.len() + i];
+                    gr += a * b; g2 += a * a; r2 += b * b;
+                    let e = (a - b).abs();
+                    mx = mx.max(e); rmax = rmax.max(b.abs());
+                    if e > 0.05 && e > 0.05 * b.abs() { fails += 1; }
+                }
+            }
+            let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+            let rel = mx / rmax.max(1e-30);
+            let fpct = 100.0 * fails as f64 / (m * cols.len()) as f64;
+            println!("MGPG {n}x{k} m={m} cos={cos:.8} relmax={rel:.3e} gate_fail={fpct:.3}% (max |ref| {rmax:.3})");
+            worst = (worst.0.min(cos), worst.1.max(rel), worst.2.max(fpct));
+            assert!(cos >= 0.9999 && rel <= 1e-2 && fpct <= 3.0, "mgpg {n}x{k} m={m}: cos {cos} relmax {rel} gate_fail {fpct}%");
+            if m == MMAX {
+                out_full = h;
+            } else {
+                assert!(bits_eq(&h, &out_full[..m * n]), "mgpg {n}x{k} m={m}: rows not bitwise equal to the M=8192 rows");
+                if m < 512 {
+                    assert!(bits_eq(&h, &out_512[..m * n]), "mgpg {n}x{k} m={m}: rows not bitwise equal to the M=512 rows");
+                }
+                if m == 512 { out_512 = h; }
+            }
+        }
+        println!("MGPG {n}x{k}: every M bitwise equal to the M=8192 prefix");
+        // one row (input row 0) at many positions with random neighbours: bitwise row 0 of the M=8192 output
+        let row0 = &out_full[..n];
+        let mut placements: Vec<(usize, usize)> = Vec::new();
+        for m in 2..=8usize { for p in 0..m { placements.push((m, p)); } }
+        for &p in &[0usize, 31, 32, 255, 256, 511] { placements.push((512, p)); }
+        for &p in &[511usize, 512, 599] { placements.push((600, p)); }
+        placements.push((1030, 1029));
+        let d_xp = gpu.alloc::<f32>(1030 * k).expect("alloc");
+        let d_yp = gpu.alloc::<f32>(1030 * n).expect("alloc");
+        for (pi, &(m, p)) in placements.iter().enumerate() {
+            let mut xp = mgpg_input(m, k, 0x4d47_5047_2000_0001 + (si * 1000 + pi) as u64);
+            xp[p * k..(p + 1) * k].copy_from_slice(&x[..k]);
+            d_xp.copy_from_host(&xp).expect("h2d");
+            let rc = unsafe { mg_gemm(18, d_w.as_ptr(), d_xp.as_ptr(), d_yp.as_mut_ptr(), m as i32, n as i32, k as i32, 256) };
+            assert_eq!(rc, 0, "mgpg {n}x{k} placement m={m} p={p}: rc {rc}");
+            gpu.sync();
+            let mut h = vec![0f32; m * n];
+            d_yp.copy_to_host(&mut h).expect("d2h");
+            assert!(bits_eq(&h[p * n..(p + 1) * n], row0), "mgpg {n}x{k}: row at position {p} of M={m} differs from row 0 of M=8192");
+        }
+        println!("MGPG {n}x{k}: {} placements bitwise equal", placements.len());
+        // declined arguments: non-zero, output untouched (checked on the first 2 rows + guard)
+        if si == 0 {
+            let small = |v: &[f32]| v.iter().all(|x| x.to_bits() == SENT.to_bits());
+            let wp = d_w.as_ptr();
+            let xp = d_x.as_ptr();
+            let yp = d_y.as_mut_ptr();
+            let declines: [(&str, i32, *const u8, *const f32, *mut f32, i32, i32, i32, i32); 15] = [
+                ("dtype 23", 23, wp, xp, yp, 2, 19968, 6656, 256),
+                ("grain 0", 18, wp, xp, yp, 2, 19968, 6656, 0),
+                ("grain 16", 18, wp, xp, yp, 2, 19968, 6656, 16),
+                ("m 1", 18, wp, xp, yp, 1, 19968, 6656, 256),
+                ("m 0", 18, wp, xp, yp, 0, 19968, 6656, 256),
+                ("n 4096 k 4096", 18, wp, xp, yp, 2, 4096, 4096, 256),
+                ("n 19968 k 4096", 18, wp, xp, yp, 2, 19968, 4096, 256),
+                ("n 6656 k 6656", 18, wp, xp, yp, 2, 6656, 6656, 256),
+                ("n 19840 k 6656", 18, wp, xp, yp, 2, 19840, 6656, 256),
+                ("null packed", 18, std::ptr::null(), xp, yp, 2, 19968, 6656, 256),
+                ("null input", 18, wp, std::ptr::null(), yp, 2, 19968, 6656, 256),
+                ("null output", 18, wp, xp, std::ptr::null_mut(), 2, 19968, 6656, 256),
+                ("packed + 2 B", 18, unsafe { wp.add(2) }, xp, yp, 2, 19968, 6656, 256),
+                ("input + 16 B", 18, wp, unsafe { xp.add(4) }, yp, 2, 19968, 6656, 256),
+                ("output + 16 B", 18, wp, xp, unsafe { yp.add(4) }, 2, 19968, 6656, 256),
+            ];
+            for &(name, dt, pw, px, py, m, nn, kk, g) in &declines {
+                d_y.copy_from_host(&sentinel[..4 * n]).expect("h2d");
+                let rc = unsafe { mg_gemm(dt, pw, px, py, m, nn, kk, g) };
+                assert_ne!(rc, 0, "mgpg decline {name}: rc 0");
+                gpu.sync();
+                let mut h = vec![0f32; 4 * n];
+                d_y.copy_to_host(&mut h).expect("d2h");
+                assert!(small(&h), "mgpg decline {name}: rc {rc} but the output was written");
+                println!("MGPG decline {name}: rc {rc}, output untouched");
+            }
+        }
+    }
+    println!("MGPG worst cos={:.8} relmax={:.3e} gate_fail={:.3}%", worst.0, worst.1, worst.2);
+    println!("*** PASS *** test_muse_glimmer_prefill_iq3xxs_gemm_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode K/V Q8_0 matvec (`laiath_muse_glimmer_q8_0_kv_decode_m1_soa`,
+// esimd_q8_0_matvec_decode_m1_soa.cpp): m = 1, ncols 6656, K split 8, one row per work-group.
+// ---------------------------------------------------------------------------
+
+/// Contract: every served nrows (1, 2, 7, 128, 255, 256, 257, 4096; one row per work-group, so every nrows >= 1 is
+/// served and no row is clamped) gives each row within |y - exact| / sum|t| <= 1e-4 of a host f64 dot over the full K
+/// and cosine >= 0.9999 over the rows; the 256-row production shape runs four seeds. Scales are real-like (about
+/// 8e-4, the blk.20 attn_k / attn_v range), inputs are rms-normed-like. The 64 output words past nrows keep their
+/// sentinel. Declined arguments (ncols 6400 / 6688, nrows 0 / -1, null pointers, values / input not 16-byte or
+/// scales / output not 4-byte aligned) return non-zero with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_q8_0_kv_decode_m1_soa_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_q8_0_kv_decode_m1_soa as mg_kv;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NCOLS: usize = 6656;
+    const NB: usize = NCOLS / 32;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let cases: &[(usize, u64)] = &[
+        (256, 1), (256, 2), (256, 3), (256, 4),
+        (1, 5), (2, 6), (7, 7), (128, 8), (255, 9), (257, 10), (4096, 11),
+    ];
+    let mut worst = (1.0f64, 0.0f64, 0.0f64); // (cos, rel, max_abs)
+    for &(nrows, sd) in cases {
+        let mut seed = 0x4d47_4b56_5138_0000u64 ^ sd.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut unit = move || -> f32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let d: Vec<u16> = (0..nrows * NB).map(|_| half::f16::from_f32(8e-4 * (0.5 + unit())).to_bits()).collect();
+        let q: Vec<i8> = (0..nrows * NCOLS).map(|_| ((unit() * 256.0) as i32 - 128).clamp(-128, 127) as i8).collect();
+        let x: Vec<f32> = (0..NCOLS).map(|_| 3.0 * (2.0 * unit() - 1.0)).collect();
+        let dd = gpu.alloc::<u16>(d.len()).expect("alloc scales");
+        dd.copy_from_host(&d).expect("h2d scales");
+        let dq = gpu.alloc::<i8>(q.len()).expect("alloc values");
+        dq.copy_from_host(&q).expect("h2d values");
+        let dx = gpu.alloc::<f32>(NCOLS + 16).expect("alloc x");
+        dx.copy_from_host(&x).expect("h2d x");
+        let dy = gpu.alloc::<f32>(nrows + PAD).expect("alloc y");
+        let sentinel = vec![f32::from_bits(SENT); nrows + PAD];
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let (sp, vp) = (dd.as_ptr() as *const u8, dq.as_ptr() as *const u8);
+        let rc = unsafe { mg_kv(sp, vp, dx.as_ptr(), dy.as_mut_ptr(), nrows as i32, NCOLS as i32) };
+        assert_eq!(rc, 0, "mgkv nrows={nrows} seed={sd}: rc {rc}");
+        gpu.sync();
+        let mut got = vec![0f32; nrows + PAD];
+        dy.copy_to_host(&mut got).expect("d2h y");
+        let bad_sent = got[nrows..].iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(bad_sent, 0, "mgkv nrows={nrows}: {bad_sent} words past nrows written");
+        let (mut dot, mut ng, mut nw, mut rel, mut max_abs) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for row in 0..nrows {
+            let (mut exact, mut mag) = (0f64, 0f64);
+            for k in 0..NCOLS {
+                let s = half::f16::from_bits(d[row * NB + k / 32]).to_f32() as f64;
+                let t = s * q[row * NCOLS + k] as f64 * x[k] as f64;
+                exact += t;
+                mag += t.abs();
+            }
+            let y = got[row] as f64;
+            assert!(y.is_finite(), "mgkv nrows={nrows} row {row} not finite");
+            let e = (y - exact).abs() / mag;
+            assert!(e <= 1e-4, "mgkv nrows={nrows} seed={sd} row {row}: |y-exact|/sum|t| {e:e}");
+            rel = rel.max(e);
+            max_abs = max_abs.max((y - exact).abs());
+            dot += y * exact;
+            ng += y * y;
+            nw += exact * exact;
+        }
+        let cos = dot / (ng.sqrt() * nw.sqrt());
+        assert!(cos >= 0.9999, "mgkv nrows={nrows} seed={sd}: cosine {cos}");
+        println!("MGKV nrows={nrows} seed={sd} cos={cos:.9} rel={rel:.3e} max_abs={max_abs:.3e}");
+        worst = (worst.0.min(cos), worst.1.max(rel), worst.2.max(max_abs));
+
+        if nrows == 256 && sd == 1 {
+            // Declined arguments: non-zero return, output untouched.
+            let y = dy.as_mut_ptr();
+            let declines: [(&str, *const u8, *const u8, *const f32, *mut f32, i32, i32); 10] = [
+                ("ncols_6400", sp, vp, dx.as_ptr(), y, 256, 6400),
+                ("ncols_6688", sp, vp, dx.as_ptr(), y, 256, 6688),
+                ("nrows_0", sp, vp, dx.as_ptr(), y, 0, NCOLS as i32),
+                ("nrows_neg", sp, vp, dx.as_ptr(), y, -1, NCOLS as i32),
+                ("null_scales", std::ptr::null(), vp, dx.as_ptr(), y, 256, NCOLS as i32),
+                ("null_output", sp, vp, dx.as_ptr(), std::ptr::null_mut(), 256, NCOLS as i32),
+                ("values_plus1", sp, unsafe { vp.add(1) }, dx.as_ptr(), y, 255, NCOLS as i32),
+                ("input_plus4b", sp, vp, unsafe { dx.as_ptr().add(1) }, y, 256, NCOLS as i32),
+                ("scales_plus2b", unsafe { sp.add(2) }, vp, dx.as_ptr(), y, 255, NCOLS as i32),
+                ("output_plus2b", sp, vp, dx.as_ptr(), unsafe { (y as *mut u8).add(2) as *mut f32 }, 255, NCOLS as i32),
+            ];
+            for &(name, ps, pv, px, py, n, k) in &declines {
+                dy.copy_from_host(&sentinel).expect("h2d sentinel");
+                let rc = unsafe { mg_kv(ps, pv, px, py, n, k) };
+                assert_ne!(rc, 0, "mgkv decline {name}: rc 0");
+                gpu.sync();
+                let mut h = vec![0f32; nrows + PAD];
+                dy.copy_to_host(&mut h).expect("d2h");
+                let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+                assert_eq!(touched, 0, "mgkv decline {name}: rc {rc} but {touched} output words written");
+                println!("MGKV decline {name}: rc {rc}, output untouched");
+            }
+        }
+    }
+    println!("MGKV worst cos={:.9} rel={:.3e} max_abs={:.3e}", worst.0, worst.1, worst.2);
+    println!("*** PASS *** test_muse_glimmer_q8_0_kv_decode_m1_soa_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer Q4_K lm_head (`laiath_muse_glimmer_q4k_lm_head_m1_soa`, esimd_dequant_matvec.cpp): m = 1 Q4_K SoA
+// matvec, 202048 x 6656 only, q4kk K split 2 (4-thread work-group = 4 rows), fixed reduction order.
+// ---------------------------------------------------------------------------
+
+/// Contract: on seeded random SoA planes at the served shape (d about 5e-4..2.5e-3, dmin about 2.5e-4..1.25e-3, random
+/// scale bytes and nibbles, input in [-2, 2)), every row is within |y - exact| / sum|t| <= 1e-5 of a host f64 dot of the
+/// f32-dequantized row over the full K, and cosine >= 0.9999 over the rows; the 16 output words past nrows keep their
+/// sentinel. Declined arguments (nrows 202047, ncols 6400, qs not 16-byte aligned) return -1 with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_q4k_lm_head_m1_soa_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_q4k_lm_head_m1_soa as mg_lm;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NR: usize = 202048;
+    const NC: usize = 6656;
+    const BPR: usize = NC / 256;
+    const NBLK: usize = NR * BPR;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_4c4d_5052_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let d: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let dm: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(1e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let mut sc = vec![0u8; NBLK * 12];
+    let mut qs = vec![0u8; NBLK * 128];
+    for c in sc.chunks_exact_mut(8).chain(qs.chunks_exact_mut(8)) { c.copy_from_slice(&next().to_le_bytes()); }
+    let x: Vec<f32> = (0..NC).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    let dd = gpu.alloc::<u16>(NBLK).expect("alloc d");
+    dd.copy_from_host(&d).expect("h2d d");
+    let dmn = gpu.alloc::<u16>(NBLK).expect("alloc dmin");
+    dmn.copy_from_host(&dm).expect("h2d dmin");
+    let dsc = gpu.alloc::<u8>(sc.len()).expect("alloc sc");
+    dsc.copy_from_host(&sc).expect("h2d sc");
+    let dqs = gpu.alloc::<u8>(qs.len() + 64).expect("alloc qs");
+    dqs.copy_from_host(&qs).expect("h2d qs");
+    let dx = gpu.alloc::<f32>(NC).expect("alloc x");
+    dx.copy_from_host(&x).expect("h2d x");
+    let dy = gpu.alloc::<f32>(NR + PAD).expect("alloc y");
+    let sentinel = vec![f32::from_bits(SENT); NR + PAD];
+    dy.copy_from_host(&sentinel).expect("h2d sentinel");
+    let (pd, pm, ps, pq) = (dd.as_ptr() as *const u8, dmn.as_ptr() as *const u8, dsc.as_ptr(), dqs.as_ptr());
+    let rc = unsafe { mg_lm(pd, pm, ps, pq, dx.as_ptr(), dy.as_mut_ptr(), NR as i32, NC as i32) };
+    assert_eq!(rc, 0, "mglm rc {rc}");
+    gpu.sync();
+    let mut got = vec![0f32; NR + PAD];
+    dy.copy_to_host(&mut got).expect("d2h y");
+    let bad_sent = got[NR..].iter().filter(|v| v.to_bits() != SENT).count();
+    assert_eq!(bad_sent, 0, "mglm: {bad_sent} words past nrows written");
+    // Host reference, row-parallel: (exact, sum|t|) per row.
+    let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let chunk = NR.div_ceil(nt);
+    let mut refs = vec![(0f64, 0f64); NR];
+    std::thread::scope(|s| {
+        for (ci, o) in refs.chunks_mut(chunk).enumerate() {
+            let (d, dm, sc, qs, x) = (&d, &dm, &sc, &qs, &x);
+            s.spawn(move || {
+                for (ri, slot) in o.iter_mut().enumerate() {
+                    let row = ci * chunk + ri;
+                    let (mut exact, mut mag) = (0f64, 0f64);
+                    for b in 0..BPR {
+                        let bi = row * BPR + b;
+                        let (dv, mv) = (half::f16::from_bits(d[bi]).to_f32(), half::f16::from_bits(dm[bi]).to_f32());
+                        let q = &sc[bi * 12..bi * 12 + 12];
+                        for j in 0..8usize {
+                            let (s6, m6) = if j < 4 {
+                                (q[j] & 63, q[j + 4] & 63)
+                            } else {
+                                ((q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
+                            };
+                            for l in 0..32usize {
+                                let by = qs[bi * 128 + (j / 2) * 32 + l];
+                                let nib = if j % 2 == 0 { by & 0xF } else { by >> 4 };
+                                let w = dv * s6 as f32 * nib as f32 - mv * m6 as f32;
+                                let t = w as f64 * x[b * 256 + j * 32 + l] as f64;
+                                exact += t;
+                                mag += t.abs();
+                            }
+                        }
+                    }
+                    *slot = (exact, mag);
+                }
+            });
+        }
+    });
+    let (mut dot, mut ng, mut nw, mut rel, mut max_abs) = (0f64, 0f64, 0f64, 0f64, 0f64);
+    for row in 0..NR {
+        let (exact, mag) = refs[row];
+        let y = got[row] as f64;
+        assert!(y.is_finite(), "mglm row {row} not finite");
+        let e = (y - exact).abs() / mag.max(1e-30);
+        assert!(e <= 1e-5, "mglm row {row}: |y-exact|/sum|t| {e:e} (y {y}, exact {exact})");
+        rel = rel.max(e);
+        max_abs = max_abs.max((y - exact).abs());
+        dot += y * exact;
+        ng += y * y;
+        nw += exact * exact;
+    }
+    let cos = dot / (ng.sqrt() * nw.sqrt());
+    assert!(cos >= 0.9999, "mglm cosine {cos}");
+    println!("MGLM {NR}x{NC} cos={cos:.9} rel={rel:.3e} max_abs={max_abs:.3e}");
+    let y = dy.as_mut_ptr();
+    let declines: [(&str, *const u8, i32, i32); 3] = [
+        ("nrows_202047", pq, NR as i32 - 1, NC as i32),
+        ("ncols_6400", pq, NR as i32, 6400),
+        ("qs_plus8", unsafe { pq.add(8) }, NR as i32, NC as i32),
+    ];
+    for &(name, q, n, k) in &declines {
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_lm(pd, pm, ps, q, dx.as_ptr(), y, n, k) };
+        assert_eq!(rc, -1, "mglm decline {name}: rc {rc}");
+        gpu.sync();
+        let mut h = vec![0f32; NR + PAD];
+        dy.copy_to_host(&mut h).expect("d2h");
+        let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mglm decline {name}: {touched} output words written");
+        println!("MGLM decline {name}: rc {rc}, output untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_q4k_lm_head_m1_soa_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer DFlash2 drafter Q4_K m-row GEMV (`laiath_muse_glimmer_draft_q4k_m16_lgrf` + its input pack
+// `laiath_muse_glimmer_draft_q4k_m16_pack_lgrf`, esimd_muse_glimmer_draft_q4k_m16_lgrf.cpp, LGRF lib): the five drafter
+// shapes at m = 16, K split over S threads per 8-row tile with a fixed-order SLM add. Fuller checks (shared entry,
+// rotation, m, R2R, unaligned output) live in tests/gpu_muse_glimmer_draft_q4k_test.rs.
+// ---------------------------------------------------------------------------
+
+/// Contract: on seeded random SOA planes (d 5e-4..2.5e-3, dmin 2.5e-4..1.25e-3, random scale bytes and nibbles) and
+/// 16 bf16 input rows in [-2, 2), for each shape (19968 x 6656, 6656 x 19968, 1024 x 6656, 4096 x 6656, 6656 x 4096)
+/// the packed launch (pack, then the entry) and the gather launch (packed null) are bit-equal, and every element is
+/// within |y - exact| / sum|t| <= 2e-3 of an f64 dot of the exact dequantized row and the exact bf16 input (two fp16
+/// roundings per term), cosine >= 0.9999 per input row; the output words past 16 * nrows keep their sentinel.
+/// Declined arguments (nrows 2048, m 0 / 17, null input, input 2 bytes off, packed 8 bytes off; pack: ncols 5120,
+/// m 17, packed 8 bytes off) return -1 with the output / packed buffer untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_draft_q4k_m16_vs_cpu_ref() {
+    use laiath_kernels::dequant::{
+        laiath_muse_glimmer_draft_q4k_m16_lgrf as mg_q4, laiath_muse_glimmer_draft_q4k_m16_pack_lgrf as mg_pack,
+    };
+    const M: usize = 16;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let gpu = GpuDevice::init().expect("GPU init");
+    for (si, &(nr, nc)) in [(19968usize, 6656usize), (6656, 19968), (1024, 6656), (4096, 6656), (6656, 4096)].iter().enumerate() {
+        let bpr = nc / 256;
+        let nblk = nr * bpr;
+        let mut st = 0x4d47_4451_5246_0001u64 + si as u64;
+        let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+        let d: Vec<u16> = (0..nblk).map(|_| half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+        let dm: Vec<u16> = (0..nblk).map(|_| half::f16::from_f32(1e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+        let mut sc = vec![0u8; nblk * 12];
+        let mut qs = vec![0u8; nblk * 128];
+        for c in sc.chunks_exact_mut(4).chain(qs.chunks_exact_mut(4)) { c.copy_from_slice(&(next() as u32).to_le_bytes()); }
+        let x: Vec<u16> = (0..M * nc)
+            .map(|_| half::bf16::from_f32(((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).to_bits())
+            .collect();
+        let dd = gpu.alloc::<u16>(nblk).expect("alloc d"); dd.copy_from_host(&d).expect("h2d d");
+        let ddm = gpu.alloc::<u16>(nblk).expect("alloc dmin"); ddm.copy_from_host(&dm).expect("h2d dmin");
+        let dsc = gpu.alloc::<u8>(sc.len()).expect("alloc sc"); dsc.copy_from_host(&sc).expect("h2d sc");
+        let dqs = gpu.alloc::<u8>(qs.len()).expect("alloc qs"); dqs.copy_from_host(&qs).expect("h2d qs");
+        let dx = gpu.alloc::<u16>(x.len() + 8).expect("alloc x"); dx.copy_from_host(&x).expect("h2d x");
+        let dpk = gpu.alloc::<u16>(M * nc + 8).expect("alloc packed");
+        let dy = gpu.alloc::<f32>(M * nr + PAD).expect("alloc y");
+        let (pd, pm, ps, pq) = (dd.as_ptr() as *const u8, ddm.as_ptr() as *const u8, dsc.as_ptr(), dqs.as_ptr());
+        let sentinel = vec![f32::from_bits(SENT); M * nr + PAD];
+        let launch = |packed: bool| -> Vec<f32> {
+            dy.copy_from_host(&sentinel).expect("h2d sentinel");
+            let pk = if packed {
+                let rc = unsafe { mg_pack(dx.as_ptr(), dpk.as_mut_ptr(), nc as i32, M as i32) };
+                assert_eq!(rc, 0, "mgdq4 {nr}x{nc} pack rc {rc}");
+                dpk.as_ptr()
+            } else {
+                std::ptr::null()
+            };
+            let rc = unsafe { mg_q4(pd, pm, ps, pq, dx.as_ptr(), pk, dy.as_mut_ptr(), nr as i32, nc as i32, M as i32) };
+            assert_eq!(rc, 0, "mgdq4 {nr}x{nc} packed={packed} rc {rc}");
+            gpu.sync();
+            let mut h = vec![0f32; M * nr + PAD];
+            dy.copy_to_host(&mut h).expect("d2h y");
+            let bad = h[M * nr..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(bad, 0, "mgdq4 {nr}x{nc}: {bad} words past 16 * nrows written");
+            h.truncate(M * nr);
+            h
+        };
+        let got = launch(true);
+        let gat = launch(false);
+        let nd = got.iter().zip(&gat).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+        assert_eq!(nd, 0, "mgdq4 {nr}x{nc}: packed and gather launches differ in {nd} words");
+        // Host reference, row-parallel: (exact, sum|t|) per (output row n, input row r).
+        let xf: Vec<f64> = x.iter().map(|b| half::bf16::from_bits(*b).to_f32() as f64).collect();
+        let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let chunk = nr.div_ceil(nt);
+        let mut refs = vec![[(0f64, 0f64); M]; nr];
+        std::thread::scope(|s| {
+            for (ci, o) in refs.chunks_mut(chunk).enumerate() {
+                let (d, dm, sc, qs, xf) = (&d, &dm, &sc, &qs, &xf);
+                s.spawn(move || {
+                    let mut w = vec![0f64; nc];
+                    for (ri, slot) in o.iter_mut().enumerate() {
+                        let row = ci * chunk + ri;
+                        for b in 0..bpr {
+                            let bi = row * bpr + b;
+                            let (dv, mv) = (half::f16::from_bits(d[bi]).to_f32() as f64, half::f16::from_bits(dm[bi]).to_f32() as f64);
+                            let q = &sc[bi * 12..bi * 12 + 12];
+                            for j in 0..8usize {
+                                let (s6, m6) = if j < 4 {
+                                    (q[j] & 63, q[j + 4] & 63)
+                                } else {
+                                    ((q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
+                                };
+                                for l in 0..32usize {
+                                    let by = qs[bi * 128 + (j / 2) * 32 + l];
+                                    let nib = if j % 2 == 0 { by & 0xF } else { by >> 4 };
+                                    w[b * 256 + j * 32 + l] = dv * s6 as f64 * nib as f64 - mv * m6 as f64;
+                                }
+                            }
+                        }
+                        for (r, e) in slot.iter_mut().enumerate() {
+                            let (mut exact, mut mag) = (0f64, 0f64);
+                            for k in 0..nc { let t = w[k] * xf[r * nc + k]; exact += t; mag += t.abs(); }
+                            *e = (exact, mag);
+                        }
+                    }
+                });
+            }
+        });
+        let (mut emax, mut cmin) = (0f64, 1f64);
+        for r in 0..M {
+            let (mut dot, mut ny, mut ne) = (0f64, 0f64, 0f64);
+            for n in 0..nr {
+                let (exact, mag) = refs[n][r];
+                let y = got[r * nr + n] as f64;
+                assert!(y.is_finite(), "mgdq4 {nr}x{nc} row {r} col {n} not finite");
+                let e = (y - exact).abs() / mag.max(1e-30);
+                assert!(e <= 2e-3, "mgdq4 {nr}x{nc} row {r} col {n}: |y-exact|/sum|t| {e:e} (y {y}, exact {exact})");
+                emax = emax.max(e);
+                dot += y * exact; ny += y * y; ne += exact * exact;
+            }
+            let cos = dot / (ny.sqrt() * ne.sqrt()).max(1e-300);
+            assert!(cos >= 0.9999, "mgdq4 {nr}x{nc} row {r}: cosine {cos}");
+            cmin = cmin.min(cos);
+        }
+        println!("MGDQ4 {nr}x{nc} m=16: packed == gather, max |y-exact|/sum|t| {emax:.3e}, min cos {cmin:.9}");
+        if si == 0 {
+            let x2 = unsafe { (dx.as_ptr() as *const u8).add(2) as *const u16 };
+            let pk8 = unsafe { (dpk.as_ptr() as *const u8).add(8) as *const u16 };
+            let declines: [(&str, i32, i32, *const u16, *const u16); 5] = [
+                ("nrows_2048", 2048, 0, dx.as_ptr(), std::ptr::null()),
+                ("m_0", nr as i32, -16, dx.as_ptr(), std::ptr::null()),
+                ("m_17", nr as i32, 1, dx.as_ptr(), std::ptr::null()),
+                ("null_input", nr as i32, 0, std::ptr::null(), std::ptr::null()),
+                ("input_plus2b", nr as i32, 0, x2, std::ptr::null()),
+            ];
+            let mut cases: Vec<(&str, i32, i32, *const u16, *const u16)> = declines.to_vec();
+            cases.push(("packed_plus8b", nr as i32, 0, dx.as_ptr(), pk8));
+            for &(name, n, dm_, px, ppk) in &cases {
+                dy.copy_from_host(&sentinel).expect("h2d sentinel");
+                let rc = unsafe { mg_q4(pd, pm, ps, pq, px, ppk, dy.as_mut_ptr(), n, nc as i32, M as i32 + dm_) };
+                assert_eq!(rc, -1, "mgdq4 decline {name}: rc {rc}");
+                gpu.sync();
+                let mut h = vec![0f32; M * nr + PAD];
+                dy.copy_to_host(&mut h).expect("d2h");
+                let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+                assert_eq!(touched, 0, "mgdq4 decline {name}: {touched} output words written");
+                println!("MGDQ4 decline {name}: rc -1, output untouched");
+            }
+            let pk_sent = vec![0xbeefu16; M * nc + 8];
+            for &(name, k, m, ppk) in &[
+                ("pack_ncols_5120", 5120i32, M as i32, dpk.as_mut_ptr()),
+                ("pack_m_17", nc as i32, 17, dpk.as_mut_ptr()),
+                ("pack_plus8b", nc as i32, M as i32, unsafe { (dpk.as_mut_ptr() as *mut u8).add(8) as *mut u16 }),
+            ] {
+                dpk.copy_from_host(&pk_sent).expect("h2d packed sentinel");
+                let rc = unsafe { mg_pack(dx.as_ptr(), ppk, k, m) };
+                assert_eq!(rc, -1, "mgdq4 decline {name}: rc {rc}");
+                gpu.sync();
+                let mut h = vec![0u16; M * nc + 8];
+                dpk.copy_to_host(&mut h).expect("d2h packed");
+                let touched = h.iter().filter(|v| **v != 0xbeef).count();
+                assert_eq!(touched, 0, "mgdq4 decline {name}: {touched} packed words written");
+                println!("MGDQ4 decline {name}: rc -1, packed untouched");
+            }
+        }
+    }
+    println!("*** PASS *** test_muse_glimmer_draft_q4k_m16_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer decode RMSNorm (`laiath_muse_glimmer_rms_norm_f32_6656`, esimd_elementwise.cpp): one row of width 6656,
+// one 16-thread work-group, x read once, fixed reduction order (differs from laiath_esimd_rms_norm_mt).
+// ---------------------------------------------------------------------------
+
+/// Contract: for seeded inputs (uniform x in [-3, 3), and the same with 13 outliers of magnitude 300) and weights in
+/// [0.5, 1.5), at eps 1e-5 and 1e-8, every element is within |y - ref| <= 1e-6 * |ref| of a host f64 RMSNorm
+/// (x * 1/sqrt(mean(x^2) + eps) * w), cosine >= 0.9999, the 16 words past the row keep their sentinel, and the in-place
+/// call (dst == x) gives the same bits as the out-of-place one. The max relative difference to laiath_esimd_rms_norm_mt
+/// is printed (a reorder, not bit-equal). Declined arguments (nrows 2, ncols 6400, x, weight or dst off 16-byte
+/// alignment) return -1 with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_rms_norm_f32_6656_vs_cpu_ref() {
+    use laiath_kernels::elementwise_q4_0::{laiath_esimd_rms_norm_mt as rms_mt, laiath_muse_glimmer_rms_norm_f32_6656 as mg_rn};
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NC: usize = 6656;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_524e_5245_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut unif = move |lo: f32, hi: f32| lo + (hi - lo) * ((next() >> 40) as f32 / (1u64 << 24) as f32);
+    let x_plain: Vec<f32> = (0..NC).map(|_| unif(-3.0, 3.0)).collect();
+    let mut x_out = x_plain.clone();
+    for k in 0..13 { x_out[k * 509 + 7] = if k % 2 == 0 { 300.0 } else { -300.0 }; }
+    let w: Vec<f32> = (0..NC).map(|_| unif(0.5, 1.5)).collect();
+    let dx = gpu.alloc::<f32>(NC + PAD).expect("alloc x");
+    let dw = gpu.alloc::<f32>(NC + PAD).expect("alloc w");
+    let dy = gpu.alloc::<f32>(NC + PAD).expect("alloc y");
+    let dz = gpu.alloc::<f32>(NC + PAD).expect("alloc z");
+    dw.copy_from_host(&w).expect("h2d w");
+    let sentinel = vec![f32::from_bits(SENT); NC + PAD];
+    for (xname, x) in [("plain", &x_plain), ("outliers", &x_out)] {
+        for eps in [1e-5f32, 1e-8f32] {
+            let ss: f64 = x.iter().map(|&v| v as f64 * v as f64).sum();
+            let r = 1.0 / (ss / NC as f64 + eps as f64).sqrt();
+            let refv: Vec<f64> = (0..NC).map(|i| x[i] as f64 * r * w[i] as f64).collect();
+            dx.copy_from_host(x).expect("h2d x");
+            dy.copy_from_host(&sentinel).expect("h2d sentinel");
+            let rc = unsafe { mg_rn(dx.as_ptr(), dw.as_ptr(), dy.as_mut_ptr(), 1, NC as i32, eps) };
+            assert_eq!(rc, 0, "mgrn {xname} eps {eps}: rc {rc}");
+            let rc = unsafe { rms_mt(dx.as_ptr(), dw.as_ptr(), dz.as_mut_ptr(), 1, NC as i32, eps) };
+            assert_eq!(rc, 0, "rms_mt rc {rc}");
+            gpu.sync();
+            let mut got = vec![0f32; NC + PAD];
+            dy.copy_to_host(&mut got).expect("d2h y");
+            let mut mt = vec![0f32; NC + PAD];
+            dz.copy_to_host(&mut mt).expect("d2h z");
+            let bad_sent = got[NC..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(bad_sent, 0, "mgrn {xname}: {bad_sent} words past the row written");
+            let (mut rel, mut rel_mt, mut dot, mut ng, mut nr) = (0f64, 0f64, 0f64, 0f64, 0f64);
+            for i in 0..NC {
+                let y = got[i] as f64;
+                assert!(y.is_finite(), "mgrn {xname} [{i}] not finite");
+                let e = (y - refv[i]).abs();
+                assert!(e <= 1e-6 * refv[i].abs(), "mgrn {xname} eps {eps} [{i}]: y {y} ref {} err {e:e}", refv[i]);
+                rel = rel.max(e / refv[i].abs().max(1e-30));
+                rel_mt = rel_mt.max((y - mt[i] as f64).abs() / (mt[i] as f64).abs().max(1e-30));
+                dot += y * refv[i];
+                ng += y * y;
+                nr += refv[i] * refv[i];
+            }
+            let cos = dot / (ng.sqrt() * nr.sqrt());
+            assert!(cos >= 0.9999, "mgrn {xname} cosine {cos}");
+            // In place: dst == x gives the same bits.
+            let rc = unsafe { mg_rn(dx.as_ptr(), dw.as_ptr(), dx.as_mut_ptr(), 1, NC as i32, eps) };
+            assert_eq!(rc, 0, "mgrn in-place rc {rc}");
+            gpu.sync();
+            let mut inpl = vec![0f32; NC + PAD];
+            dx.copy_to_host(&mut inpl).expect("d2h x");
+            let diff = (0..NC).filter(|&i| inpl[i].to_bits() != got[i].to_bits()).count();
+            assert_eq!(diff, 0, "mgrn {xname}: in-place differs in {diff} words");
+            println!("MGRN {xname} eps={eps:e} max_rel_vs_f64={rel:.3e} cos={cos:.9} max_rel_vs_rms_norm_mt={rel_mt:.3e} in_place_bit_equal");
+        }
+    }
+    let (px, pw, py) = (dx.as_ptr(), dw.as_ptr(), dy.as_mut_ptr());
+    let declines: [(&str, *const f32, *const f32, *mut f32, i32, i32); 5] = [
+        ("nrows_2", px, pw, py, 2, NC as i32),
+        ("ncols_6400", px, pw, py, 1, 6400),
+        ("x_plus1", unsafe { px.add(1) }, pw, py, 1, NC as i32),
+        ("w_plus1", px, unsafe { pw.add(1) }, py, 1, NC as i32),
+        ("dst_plus1", px, pw, unsafe { py.add(1) }, 1, NC as i32),
+    ];
+    for &(name, x, wp, y, n, k) in &declines {
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_rn(x, wp, y, n, k, 1e-5) };
+        assert_eq!(rc, -1, "mgrn decline {name}: rc {rc}");
+        gpu.sync();
+        let mut h = vec![0f32; NC + PAD];
+        dy.copy_to_host(&mut h).expect("d2h");
+        let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgrn decline {name}: {touched} output words written");
+        println!("MGRN decline {name}: rc {rc}, output untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_rms_norm_f32_6656_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer verify RMSNorm (`laiath_muse_glimmer_verify_rms_norm_f32_6656`, esimd_elementwise.cpp): m rows of width
+// 6656, one 16-thread work-group per row running the one-row decode norm's arithmetic.
+// ---------------------------------------------------------------------------
+
+/// Contract: for m in {1, 2, 3, 5, 16}, seeded inputs (uniform x in [-3, 3), every third row with 13 outliers of
+/// magnitude 300) and weights in [0.5, 1.5), at eps 1e-5 and 1e-8, every element is within |y - ref| <= 1e-6 * |ref| of
+/// a host f64 RMSNorm per row, cosine >= 0.9999, the 16 words past m * 6656 keep their sentinel, and each row is
+/// bit-equal to `laiath_muse_glimmer_rms_norm_f32_6656` on that row alone. Declined arguments (nrows 0 / -1, ncols
+/// 6400, null pointers, x, weight or dst off 16-byte alignment) return -1 with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_rms_norm_f32_6656_vs_cpu_ref() {
+    use laiath_kernels::elementwise_q4_0::{
+        laiath_muse_glimmer_rms_norm_f32_6656 as mg_rn, laiath_muse_glimmer_verify_rms_norm_f32_6656 as mg_vrn,
+    };
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NC: usize = 6656;
+    const MMAX: usize = 16;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_5652_4e52_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let mut unif = move |lo: f32, hi: f32| lo + (hi - lo) * ((next() >> 40) as f32 / (1u64 << 24) as f32);
+    let mut x: Vec<f32> = (0..MMAX * NC).map(|_| unif(-3.0, 3.0)).collect();
+    for r in (0..MMAX).step_by(3) {
+        for k in 0..13 { x[r * NC + k * 509 + 7 + r] = if k % 2 == 0 { 300.0 } else { -300.0 }; }
+    }
+    let w: Vec<f32> = (0..NC).map(|_| unif(0.5, 1.5)).collect();
+    let dx = gpu.alloc::<f32>(MMAX * NC + PAD).expect("alloc x");
+    let dw = gpu.alloc::<f32>(NC + PAD).expect("alloc w");
+    let dy = gpu.alloc::<f32>(MMAX * NC + PAD).expect("alloc y");
+    let da = gpu.alloc::<f32>(NC + PAD).expect("alloc a");
+    dx.copy_from_host(&x).expect("h2d x");
+    dw.copy_from_host(&w).expect("h2d w");
+    let sentinel = vec![f32::from_bits(SENT); MMAX * NC + PAD];
+    for eps in [1e-5f32, 1e-8f32] {
+        // AR one-row entry per row, for the bit comparison.
+        let mut ar = vec![0f32; MMAX * NC];
+        for r in 0..MMAX {
+            let rc = unsafe { mg_rn(dx.as_ptr().add(r * NC), dw.as_ptr(), da.as_mut_ptr(), 1, NC as i32, eps) };
+            assert_eq!(rc, 0, "mgvrn AR row {r}: rc {rc}");
+            gpu.sync();
+            da.copy_to_host(&mut ar[r * NC..(r + 1) * NC]).expect("d2h a");
+        }
+        for m in [1usize, 2, 3, 5, 16] {
+            dy.copy_from_host(&sentinel).expect("h2d sentinel");
+            let rc = unsafe { mg_vrn(dx.as_ptr(), dw.as_ptr(), dy.as_mut_ptr(), m as i32, NC as i32, eps) };
+            assert_eq!(rc, 0, "mgvrn m={m} eps {eps}: rc {rc}");
+            gpu.sync();
+            let mut got = vec![0f32; MMAX * NC + PAD];
+            dy.copy_to_host(&mut got).expect("d2h y");
+            let bad_sent = got[m * NC..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(bad_sent, 0, "mgvrn m={m}: {bad_sent} words past m * 6656 written");
+            let (mut rel, mut dot, mut ng, mut nr, mut ndiff) = (0f64, 0f64, 0f64, 0f64, 0usize);
+            for r in 0..m {
+                let xr = &x[r * NC..(r + 1) * NC];
+                let ss: f64 = xr.iter().map(|&v| v as f64 * v as f64).sum();
+                let rinv = 1.0 / (ss / NC as f64 + eps as f64).sqrt();
+                for i in 0..NC {
+                    let refv = xr[i] as f64 * rinv * w[i] as f64;
+                    let y = got[r * NC + i] as f64;
+                    assert!(y.is_finite(), "mgvrn m={m} row {r} [{i}] not finite");
+                    let e = (y - refv).abs();
+                    assert!(e <= 1e-6 * refv.abs(), "mgvrn m={m} eps {eps} row {r} [{i}]: y {y} ref {refv} err {e:e}");
+                    rel = rel.max(e / refv.abs().max(1e-30));
+                    dot += y * refv;
+                    ng += y * y;
+                    nr += refv * refv;
+                    if got[r * NC + i].to_bits() != ar[r * NC + i].to_bits() { ndiff += 1; }
+                }
+            }
+            let cos = dot / (ng.sqrt() * nr.sqrt());
+            assert!(cos >= 0.9999, "mgvrn m={m} cosine {cos}");
+            assert_eq!(ndiff, 0, "mgvrn m={m} eps {eps}: {ndiff} words differ from the one-row decode entry");
+            println!("MGVRN m={m} eps={eps:e} max_rel_vs_f64={rel:.3e} cos={cos:.9} bit_equal_to_one_row_entry");
+        }
+    }
+    let (px, pw, py) = (dx.as_ptr(), dw.as_ptr(), dy.as_mut_ptr());
+    let declines: [(&str, *const f32, *const f32, *mut f32, i32, i32); 9] = [
+        ("nrows_0", px, pw, py, 0, NC as i32),
+        ("nrows_neg", px, pw, py, -1, NC as i32),
+        ("ncols_6400", px, pw, py, 3, 6400),
+        ("null_x", std::ptr::null(), pw, py, 3, NC as i32),
+        ("null_weight", px, std::ptr::null(), py, 3, NC as i32),
+        ("null_dst", px, pw, std::ptr::null_mut(), 3, NC as i32),
+        ("x_plus1", unsafe { px.add(1) }, pw, py, 3, NC as i32),
+        ("w_plus1", px, unsafe { pw.add(1) }, py, 3, NC as i32),
+        ("dst_plus1", px, pw, unsafe { py.add(1) }, 3, NC as i32),
+    ];
+    for &(name, xp, wp, yp, n, k) in &declines {
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_vrn(xp, wp, yp, n, k, 1e-5) };
+        assert_eq!(rc, -1, "mgvrn decline {name}: rc {rc}");
+        gpu.sync();
+        let mut h = vec![0f32; MMAX * NC + PAD];
+        dy.copy_to_host(&mut h).expect("d2h");
+        let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgvrn decline {name}: {touched} output words written");
+        println!("MGVRN decline {name}: rc {rc}, output untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_verify_rms_norm_f32_6656_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer verify K/V Q8_0 m-row GEMV (`laiath_muse_glimmer_verify_q8_0_kv_soa`,
+// esimd_q8_0_matvec_decode_m1_soa.cpp): input [m, 6656], output [m, nrows], m 1..=16, the decode K/V entry's K split.
+// ---------------------------------------------------------------------------
+
+/// Contract: for m in {1, 2, 3, 4, 5, 7, 8, 16} and nrows in {256 (four seeds), 1, 7, 257}, every output element is
+/// within |y - exact| / sum|t| <= 1e-4 of a host f64 dot over the full K, cosine >= 0.9999 over the rows, the 64 words
+/// past m * nrows keep their sentinel, and each output row is bit-equal to `laiath_muse_glimmer_q8_0_kv_decode_m1_soa`
+/// on that input row. Scales are real-like (about 8e-4), inputs rms-normed-like. Declined arguments (ncols 6400, nrows
+/// 0, m 0 / 17, null pointers, values / input not 16-byte or scales / output not 4-byte aligned) return non-zero with
+/// the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_q8_0_kv_soa_vs_cpu_ref() {
+    use laiath_kernels::dequant::{
+        laiath_muse_glimmer_q8_0_kv_decode_m1_soa as mg_kv, laiath_muse_glimmer_verify_q8_0_kv_soa as mg_vkv,
+    };
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NCOLS: usize = 6656;
+    const NB: usize = NCOLS / 32;
+    const MMAX: usize = 16;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let cases: &[(usize, u64)] = &[(256, 1), (256, 2), (256, 3), (256, 4), (1, 5), (7, 6), (257, 7)];
+    let mut worst = (1.0f64, 0.0f64);
+    for &(nrows, sd) in cases {
+        let mut seed = 0x4d47_564b_5638_0000u64 ^ sd.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut unit = move || -> f32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let d: Vec<u16> = (0..nrows * NB).map(|_| half::f16::from_f32(8e-4 * (0.5 + unit())).to_bits()).collect();
+        let q: Vec<i8> = (0..nrows * NCOLS).map(|_| ((unit() * 256.0) as i32 - 128).clamp(-128, 127) as i8).collect();
+        let x: Vec<f32> = (0..MMAX * NCOLS).map(|_| 3.0 * (2.0 * unit() - 1.0)).collect();
+        let dd = gpu.alloc::<u16>(d.len()).expect("alloc scales");
+        dd.copy_from_host(&d).expect("h2d scales");
+        let dq = gpu.alloc::<i8>(q.len()).expect("alloc values");
+        dq.copy_from_host(&q).expect("h2d values");
+        let dx = gpu.alloc::<f32>(MMAX * NCOLS + 16).expect("alloc x");
+        dx.copy_from_host(&x).expect("h2d x");
+        let dy = gpu.alloc::<f32>(MMAX * nrows + PAD).expect("alloc y");
+        let da = gpu.alloc::<f32>(nrows).expect("alloc a");
+        let sentinel = vec![f32::from_bits(SENT); MMAX * nrows + PAD];
+        let (sp, vp) = (dd.as_ptr() as *const u8, dq.as_ptr() as *const u8);
+        // The decode K/V entry per input row, for the bit comparison.
+        let mut ar = vec![0f32; MMAX * nrows];
+        for j in 0..MMAX {
+            let rc = unsafe { mg_kv(sp, vp, dx.as_ptr().add(j * NCOLS), da.as_mut_ptr(), nrows as i32, NCOLS as i32) };
+            assert_eq!(rc, 0, "mgvkv AR row {j}: rc {rc}");
+            gpu.sync();
+            da.copy_to_host(&mut ar[j * nrows..(j + 1) * nrows]).expect("d2h a");
+        }
+        // Host f64 reference per (input row, weight row).
+        let mut exact = vec![0f64; MMAX * nrows];
+        let mut mag = vec![0f64; MMAX * nrows];
+        for j in 0..MMAX {
+            for row in 0..nrows {
+                let (mut e, mut a) = (0f64, 0f64);
+                for k in 0..NCOLS {
+                    let s = half::f16::from_bits(d[row * NB + k / 32]).to_f32() as f64;
+                    let t = s * q[row * NCOLS + k] as f64 * x[j * NCOLS + k] as f64;
+                    e += t;
+                    a += t.abs();
+                }
+                exact[j * nrows + row] = e;
+                mag[j * nrows + row] = a;
+            }
+        }
+        for m in [1usize, 2, 3, 4, 5, 7, 8, 16] {
+            dy.copy_from_host(&sentinel).expect("h2d sentinel");
+            let rc = unsafe { mg_vkv(sp, vp, dx.as_ptr(), dy.as_mut_ptr(), nrows as i32, NCOLS as i32, m as i32) };
+            assert_eq!(rc, 0, "mgvkv nrows={nrows} m={m}: rc {rc}");
+            gpu.sync();
+            let mut got = vec![0f32; MMAX * nrows + PAD];
+            dy.copy_to_host(&mut got).expect("d2h y");
+            let bad_sent = got[m * nrows..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(bad_sent, 0, "mgvkv nrows={nrows} m={m}: {bad_sent} words past m * nrows written");
+            let (mut dot, mut ng, mut nw, mut rel, mut ndiff) = (0f64, 0f64, 0f64, 0f64, 0usize);
+            for i in 0..m * nrows {
+                let y = got[i] as f64;
+                assert!(y.is_finite(), "mgvkv nrows={nrows} m={m} [{i}] not finite");
+                let e = (y - exact[i]).abs() / mag[i];
+                assert!(e <= 1e-4, "mgvkv nrows={nrows} m={m} [{i}]: |y-exact|/sum|t| {e:e}");
+                rel = rel.max(e);
+                dot += y * exact[i];
+                ng += y * y;
+                nw += exact[i] * exact[i];
+                if got[i].to_bits() != ar[i].to_bits() { ndiff += 1; }
+            }
+            let cos = dot / (ng.sqrt() * nw.sqrt());
+            assert!(cos >= 0.9999, "mgvkv nrows={nrows} m={m}: cosine {cos}");
+            assert_eq!(ndiff, 0, "mgvkv nrows={nrows} m={m}: {ndiff} words differ from the decode K/V entry");
+            println!("MGVKV nrows={nrows} seed={sd} m={m} cos={cos:.9} rel={rel:.3e} bit_equal_to_decode_entry");
+            worst = (worst.0.min(cos), worst.1.max(rel));
+        }
+        if nrows == 256 && sd == 1 {
+            let y = dy.as_mut_ptr();
+            let declines: [(&str, *const u8, *const u8, *const f32, *mut f32, i32, i32, i32); 12] = [
+                ("ncols_6400", sp, vp, dx.as_ptr(), y, 256, 6400, 3),
+                ("nrows_0", sp, vp, dx.as_ptr(), y, 0, NCOLS as i32, 3),
+                ("m_0", sp, vp, dx.as_ptr(), y, 256, NCOLS as i32, 0),
+                ("m_17", sp, vp, dx.as_ptr(), y, 256, NCOLS as i32, 17),
+                ("null_scales", std::ptr::null(), vp, dx.as_ptr(), y, 256, NCOLS as i32, 3),
+                ("null_values", sp, std::ptr::null(), dx.as_ptr(), y, 256, NCOLS as i32, 3),
+                ("null_input", sp, vp, std::ptr::null(), y, 256, NCOLS as i32, 3),
+                ("null_output", sp, vp, dx.as_ptr(), std::ptr::null_mut(), 256, NCOLS as i32, 3),
+                ("values_plus1", sp, unsafe { vp.add(1) }, dx.as_ptr(), y, 255, NCOLS as i32, 3),
+                ("input_plus4b", sp, vp, unsafe { dx.as_ptr().add(1) }, y, 256, NCOLS as i32, 3),
+                ("scales_plus2b", unsafe { sp.add(2) }, vp, dx.as_ptr(), y, 255, NCOLS as i32, 3),
+                ("output_plus2b", sp, vp, dx.as_ptr(), unsafe { (y as *mut u8).add(2) as *mut f32 }, 255, NCOLS as i32, 3),
+            ];
+            for &(name, ps, pv, px, py, n, k, m) in &declines {
+                dy.copy_from_host(&sentinel).expect("h2d sentinel");
+                let rc = unsafe { mg_vkv(ps, pv, px, py, n, k, m) };
+                assert_ne!(rc, 0, "mgvkv decline {name}: rc 0");
+                gpu.sync();
+                let mut h = vec![0f32; MMAX * nrows + PAD];
+                dy.copy_to_host(&mut h).expect("d2h");
+                let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+                assert_eq!(touched, 0, "mgvkv decline {name}: rc {rc} but {touched} output words written");
+                println!("MGVKV decline {name}: rc {rc}, output untouched");
+            }
+        }
+    }
+    println!("MGVKV worst cos={:.9} rel={:.3e}", worst.0, worst.1);
+    println!("*** PASS *** test_muse_glimmer_verify_q8_0_kv_soa_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer IQ3_XXS decode attn q + attn output gate pair GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_pair`,
+// esimd_dequant_matvec.cpp): m = 1, two 4096 x 6656 weights sharing one input, one launch, fixed-order partials.
+// ---------------------------------------------------------------------------
+
+/// Seeded synthetic IQ3_XXS weight `[nr, nc / 256, 98]`: fp16 d = 2^e * (1 + f) with e in -13..-6, the aux scale
+/// nibble of the 8 sub-blocks walking 0..15 over the blocks, random grid ids and sign ids.
+fn mg_iq3_synth_weight(nr: usize, nc: usize, next: &mut impl FnMut() -> u64) -> Vec<u8> {
+    let nblk = nr * (nc / 256);
+    let mut w: Vec<u8> = vec![0u8; nblk * IQ3XXS_BB];
+    for c in w.chunks_exact_mut(2) { c.copy_from_slice(&(next() as u16).to_le_bytes()); }
+    for b in 0..nblk {
+        let blk = &mut w[b * IQ3XXS_BB..(b + 1) * IQ3XXS_BB];
+        let e = -13 + (next() % 8) as i32;
+        let f = (next() >> 40) as f32 / (1u64 << 24) as f32;
+        let d = half::f16::from_f32((1.0 + f) * 2f32.powi(e)).to_bits().to_le_bytes();
+        blk[0] = d[0];
+        blk[1] = d[1];
+        for s in 0..8usize {
+            let o = 66 + 4 * s + 3;
+            blk[o] = (blk[o] & 0x0f) | ((((b * 8 + s) % 16) as u8) << 4);
+        }
+    }
+    w
+}
+
+/// Contract: on two different seeded synthetic IQ3_XXS 4096 x 6656 weights and two inputs (N(0, 1), and N(0, 1) with
+/// 8 outlier channels of magnitude 40..75), every row of BOTH outputs against an f64 dot of the exact dequantized
+/// weights gives cosine >= 0.9999 and max |y - exact| / max |exact| <= 1e-4; the 16 words past nrows of each output
+/// keep their sentinel. The CPU dequant (`dequant_ref::dequant_row(18, ..)`) is exact in f32 here: d (11-bit
+/// mantissa) x (0.5 + s) x 0.5 (5 bits) x grid byte (6 bits) fits the 24-bit mantissa, so the f64 dot sees the exact
+/// weights. Slot invariance: with weight0 == weight1 the two outputs are bit-identical. Declined arguments (shapes
+/// (6656, 4096), (4096, 4096), (19968, 6656), (8192, 6656), nrows or ncols <= 0, each of the five pointers null, each
+/// of the five pointers not 4-byte aligned) return -1 and leave both sentinel-filled outputs untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_iq3xxs_decode_m1_pair_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_pair as mg_pair;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NR: usize = 4096;
+    const NC: usize = 6656;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_5051_5853_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let rb = (NC / 256) * IQ3XXS_BB;
+    let w0 = mg_iq3_synth_weight(NR, NC, &mut next);
+    let w1 = mg_iq3_synth_weight(NR, NC, &mut next);
+    assert_ne!(w0, w1, "the two synthetic weights must differ");
+    let deq = |w: &[u8]| {
+        let mut wf = vec![0f32; NR * NC];
+        for r in 0..NR { iq3_xxs_dequant_row_ref(&w[r * rb..(r + 1) * rb], &mut wf[r * NC..(r + 1) * NC]); }
+        wf
+    };
+    let (wf0, wf1) = (deq(&w0), deq(&w1));
+    let mut gauss = || {
+        let u1 = ((next() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
+        let u2 = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        ((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()) as f32
+    };
+    let x_n: Vec<f32> = (0..NC).map(|_| gauss()).collect();
+    let mut x_o = x_n.clone();
+    for k in 0..8usize {
+        let ch = (k * 797 + 131) % NC;
+        x_o[ch] = if k % 2 == 0 { 40.0 + 5.0 * k as f32 } else { -(40.0 + 5.0 * k as f32) };
+    }
+    let sentinel = vec![f32::from_bits(SENT); NR + PAD];
+    let d_w0 = gpu.alloc::<u8>(w0.len()).expect("alloc w0");
+    let d_w1 = gpu.alloc::<u8>(w1.len()).expect("alloc w1");
+    d_w0.copy_from_host(&w0).expect("h2d w0");
+    d_w1.copy_from_host(&w1).expect("h2d w1");
+    let d_x = gpu.alloc::<f32>(NC).expect("alloc x");
+    let dy0 = gpu.alloc::<f32>(NR + PAD).expect("alloc y0");
+    let dy1 = gpu.alloc::<f32>(NR + PAD).expect("alloc y1");
+    let read = |d: &laiath_kernels::gpu::DeviceBuffer<f32>| {
+        let mut h = vec![0f32; NR + PAD];
+        d.copy_to_host(&mut h).expect("d2h y");
+        h
+    };
+    for (name, x) in [("normal", &x_n), ("outlier8", &x_o)] {
+        d_x.copy_from_host(x).expect("h2d x");
+        dy0.copy_from_host(&sentinel).expect("h2d sentinel 0");
+        dy1.copy_from_host(&sentinel).expect("h2d sentinel 1");
+        let rc = unsafe { mg_pair(d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr(), NR as i32, NC as i32) };
+        assert_eq!(rc, 0, "mgpair {name}: rc {rc}");
+        gpu.sync();
+        for (slot, got, wf) in [(0, read(&dy0), &wf0), (1, read(&dy1), &wf1)] {
+            let touched = got[NR..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(touched, 0, "mgpair {name} out{slot}: {touched} words past nrows written");
+            let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+            for r in 0..NR {
+                let exact: f64 = wf[r * NC..(r + 1) * NC].iter().zip(x.iter()).map(|(a, b)| *a as f64 * *b as f64).sum();
+                let a = got[r] as f64;
+                assert!(a.is_finite(), "mgpair {name} out{slot}: row {r} not finite");
+                gr += a * exact; g2 += a * a; r2 += exact * exact;
+                mx = mx.max((a - exact).abs()); rmax = rmax.max(exact.abs());
+            }
+            let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+            let rel = mx / rmax.max(1e-30);
+            println!("MGPAIR {name} out{slot}: cos={cos:.9} relmax={rel:.3e} (all {NR} rows)");
+            assert!(cos >= 0.9999 && rel <= 1e-4, "mgpair {name} out{slot}: cos {cos} relmax {rel}");
+        }
+    }
+    // Slot invariance: the same weight in both slots gives bit-identical outputs.
+    let rc = unsafe { mg_pair(d_w1.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr(), NR as i32, NC as i32) };
+    assert_eq!(rc, 0, "mgpair same-weight: rc {rc}");
+    gpu.sync();
+    let (a, b) = (read(&dy0), read(&dy1));
+    let diff = a[..NR].iter().zip(b[..NR].iter()).filter(|(p, q)| p.to_bits() != q.to_bits()).count();
+    assert_eq!(diff, 0, "mgpair same-weight: {diff} rows differ between slot 0 and slot 1");
+    println!("MGPAIR slot invariance: weight in slot 0 == slot 1 bit-exact over {NR} rows");
+    // Declines: -1 before any launch, both outputs untouched.
+    let (wp0, wp1, xp, yp0, yp1) = (d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr());
+    type Case = (&'static str, *const u8, *const u8, *const f32, *mut f32, *mut f32, i32, i32);
+    let cases: Vec<Case> = unsafe { vec![
+        ("6656x4096", wp0, wp1, xp, yp0, yp1, 6656, 4096),
+        ("4096x4096", wp0, wp1, xp, yp0, yp1, 4096, 4096),
+        ("19968x6656", wp0, wp1, xp, yp0, yp1, 19968, 6656),
+        ("8192x6656", wp0, wp1, xp, yp0, yp1, 8192, 6656),
+        ("nrows0", wp0, wp1, xp, yp0, yp1, 0, 6656),
+        ("nrows-1", wp0, wp1, xp, yp0, yp1, -1, 6656),
+        ("ncols0", wp0, wp1, xp, yp0, yp1, 4096, 0),
+        ("null_weight0", std::ptr::null(), wp1, xp, yp0, yp1, 4096, 6656),
+        ("null_weight1", wp0, std::ptr::null(), xp, yp0, yp1, 4096, 6656),
+        ("null_input", wp0, wp1, std::ptr::null(), yp0, yp1, 4096, 6656),
+        ("null_output0", wp0, wp1, xp, std::ptr::null_mut(), yp1, 4096, 6656),
+        ("null_output1", wp0, wp1, xp, yp0, std::ptr::null_mut(), 4096, 6656),
+        ("weight0_unaligned", wp0.add(1), wp1, xp, yp0, yp1, 4096, 6656),
+        ("weight1_unaligned", wp0, wp1.add(2), xp, yp0, yp1, 4096, 6656),
+        ("input_unaligned", wp0, wp1, (xp as *const u8).add(2) as *const f32, yp0, yp1, 4096, 6656),
+        ("output0_unaligned", wp0, wp1, xp, (yp0 as *mut u8).add(1) as *mut f32, yp1, 4096, 6656),
+        ("output1_unaligned", wp0, wp1, xp, yp0, (yp1 as *mut u8).add(3) as *mut f32, 4096, 6656),
+    ] };
+    for (name, w0p, w1p, x, y0, y1, nr, nc) in cases {
+        dy0.copy_from_host(&sentinel).expect("h2d sentinel 0");
+        dy1.copy_from_host(&sentinel).expect("h2d sentinel 1");
+        let rc = unsafe { mg_pair(w0p, w1p, x, y0, y1, nr, nc) };
+        gpu.sync();
+        assert_eq!(rc, -1, "mgpair decline {name}: rc {rc}");
+        let touched = read(&dy0).iter().chain(read(&dy1).iter()).filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgpair decline {name}: {touched} output words written");
+        println!("MGPAIR decline {name}: rc {rc}, outputs untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_iq3xxs_decode_m1_pair_vs_cpu_ref");
+}
+
+/// Muse-Glimmer IQ3_XXS decode attn output GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_attn_out`,
+/// esimd_dequant_matvec.cpp), m = 1, 6656 x 4096 only. Contract: on a seeded synthetic IQ3_XXS weight
+/// (`mg_iq3_synth_weight`) and two inputs (N(0, 1), and N(0, 1) with 8 outlier channels of magnitude 40..75), every row
+/// against an f64 dot of the exact dequantized weights gives cosine >= 0.9999 and max |y - exact| / max |exact| <= 1e-4;
+/// the 16 output words past nrows keep their sentinel. Declined arguments ((4096, 6656), (4096, 4096), (6656, 6656),
+/// nrows or ncols <= 0, each pointer null, each pointer not 4-byte aligned) return -1 and leave a sentinel-filled
+/// output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_iq3xxs_decode_m1_attn_out_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_attn_out as mg_ao;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NR: usize = 6656;
+    const NC: usize = 4096;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_414f_5853_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let rb = (NC / 256) * IQ3XXS_BB;
+    let w = mg_iq3_synth_weight(NR, NC, &mut next);
+    let mut wf = vec![0f32; NR * NC];
+    for r in 0..NR { iq3_xxs_dequant_row_ref(&w[r * rb..(r + 1) * rb], &mut wf[r * NC..(r + 1) * NC]); }
+    let mut gauss = || {
+        let u1 = ((next() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
+        let u2 = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        ((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()) as f32
+    };
+    let x_n: Vec<f32> = (0..NC).map(|_| gauss()).collect();
+    let mut x_o = x_n.clone();
+    for k in 0..8usize {
+        let ch = (k * 797 + 131) % NC;
+        x_o[ch] = if k % 2 == 0 { 40.0 + 5.0 * k as f32 } else { -(40.0 + 5.0 * k as f32) };
+    }
+    let sentinel = vec![f32::from_bits(SENT); NR + PAD];
+    let d_w = gpu.alloc::<u8>(w.len()).expect("alloc w");
+    d_w.copy_from_host(&w).expect("h2d w");
+    let d_x = gpu.alloc::<f32>(NC).expect("alloc x");
+    let dy = gpu.alloc::<f32>(NR + PAD).expect("alloc y");
+    let read = || {
+        let mut h = vec![0f32; NR + PAD];
+        dy.copy_to_host(&mut h).expect("d2h y");
+        h
+    };
+    for (name, x) in [("normal", &x_n), ("outlier8", &x_o)] {
+        d_x.copy_from_host(x).expect("h2d x");
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_ao(d_w.as_ptr(), d_x.as_ptr(), dy.as_mut_ptr(), NR as i32, NC as i32) };
+        assert_eq!(rc, 0, "mgao {name}: rc {rc}");
+        gpu.sync();
+        let got = read();
+        let touched = got[NR..].iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgao {name}: {touched} words past nrows written");
+        let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for r in 0..NR {
+            let exact: f64 = wf[r * NC..(r + 1) * NC].iter().zip(x.iter()).map(|(a, b)| *a as f64 * *b as f64).sum();
+            let a = got[r] as f64;
+            assert!(a.is_finite(), "mgao {name}: row {r} not finite");
+            gr += a * exact; g2 += a * a; r2 += exact * exact;
+            mx = mx.max((a - exact).abs()); rmax = rmax.max(exact.abs());
+        }
+        let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+        let rel = mx / rmax.max(1e-30);
+        println!("MGAO {name}: cos={cos:.9} relmax={rel:.3e} (all {NR} rows)");
+        assert!(cos >= 0.9999 && rel <= 1e-4, "mgao {name}: cos {cos} relmax {rel}");
+    }
+    let (wp, xp, yp) = (d_w.as_ptr(), d_x.as_ptr(), dy.as_mut_ptr());
+    type Case = (&'static str, *const u8, *const f32, *mut f32, i32, i32);
+    let cases: Vec<Case> = unsafe { vec![
+        ("4096x6656", wp, xp, yp, 4096, 6656),
+        ("4096x4096", wp, xp, yp, 4096, 4096),
+        ("6656x6656", wp, xp, yp, 6656, 6656),
+        ("nrows0", wp, xp, yp, 0, 4096),
+        ("nrows-1", wp, xp, yp, -1, 4096),
+        ("ncols0", wp, xp, yp, 6656, 0),
+        ("null_weight", std::ptr::null(), xp, yp, 6656, 4096),
+        ("null_input", wp, std::ptr::null(), yp, 6656, 4096),
+        ("null_output", wp, xp, std::ptr::null_mut(), 6656, 4096),
+        ("weight_unaligned", wp.add(1), xp, yp, 6656, 4096),
+        ("input_unaligned", wp, (xp as *const u8).add(2) as *const f32, yp, 6656, 4096),
+        ("output_unaligned", wp, xp, (yp as *mut u8).add(3) as *mut f32, 6656, 4096),
+    ] };
+    for (name, w, x, y, nr, nc) in cases {
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_ao(w, x, y, nr, nc) };
+        gpu.sync();
+        assert_eq!(rc, -1, "mgao decline {name}: rc {rc}");
+        let touched = read().iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgao decline {name}: {touched} output words written");
+        println!("MGAO decline {name}: rc {rc}, output untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_iq3xxs_decode_m1_attn_out_vs_cpu_ref");
+}
+
+/// Muse-Glimmer IQ3_XXS decode FFN gate + FFN up pair GEMV (`laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up`,
+/// esimd_dequant_matvec.cpp), m = 1, two 19968 x 6656 weights sharing one input, one launch (persistent chunked
+/// work-groups). Contract: on two different seeded synthetic IQ3_XXS weights (`mg_iq3_synth_weight`) and two inputs
+/// (N(0, 1), and N(0, 1) with 8 outlier channels of magnitude 40..75), every row of BOTH outputs against an f64 dot of
+/// the exact dequantized weights (`iq3_xxs_dequant_row_ref`, exact in f32 as in the attn q + gate pair test) gives
+/// cosine >= 0.9999 and max |y - exact| / max |exact| <= 1e-4; the 16 words past nrows of each output keep their
+/// sentinel. Slot invariance: with weight0 == weight1 the two outputs are bit-identical. Declined arguments (shapes
+/// (4096, 6656), (6656, 19968), (19968, 4096), (39936, 6656), (6656, 4096), nrows or ncols <= 0, each of the five
+/// pointers null, each of the five pointers not 4-byte aligned) return -1 and leave both sentinel-filled outputs
+/// untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up as mg_ffn;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NR: usize = 19968;
+    const NC: usize = 6656;
+    const PAD: usize = 16;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_4646_4e47_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let rb = (NC / 256) * IQ3XXS_BB;
+    let w0 = mg_iq3_synth_weight(NR, NC, &mut next);
+    let w1 = mg_iq3_synth_weight(NR, NC, &mut next);
+    assert_ne!(w0, w1, "the two synthetic weights must differ");
+    let mut gauss = || {
+        let u1 = ((next() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
+        let u2 = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        ((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()) as f32
+    };
+    let x_n: Vec<f32> = (0..NC).map(|_| gauss()).collect();
+    let mut x_o = x_n.clone();
+    for k in 0..8usize {
+        let ch = (k * 797 + 131) % NC;
+        x_o[ch] = if k % 2 == 0 { 40.0 + 5.0 * k as f32 } else { -(40.0 + 5.0 * k as f32) };
+    }
+    let sentinel = vec![f32::from_bits(SENT); NR + PAD];
+    let d_w0 = gpu.alloc::<u8>(w0.len()).expect("alloc w0");
+    let d_w1 = gpu.alloc::<u8>(w1.len()).expect("alloc w1");
+    d_w0.copy_from_host(&w0).expect("h2d w0");
+    d_w1.copy_from_host(&w1).expect("h2d w1");
+    let d_x = gpu.alloc::<f32>(NC).expect("alloc x");
+    let dy0 = gpu.alloc::<f32>(NR + PAD).expect("alloc y0");
+    let dy1 = gpu.alloc::<f32>(NR + PAD).expect("alloc y1");
+    let read = |d: &laiath_kernels::gpu::DeviceBuffer<f32>| {
+        let mut h = vec![0f32; NR + PAD];
+        d.copy_to_host(&mut h).expect("d2h y");
+        h
+    };
+    // GPU outputs [input][slot] first, then one pass of the f64 oracle over the rows (one dequantized row at a time).
+    let inputs = [("normal", &x_n), ("outlier8", &x_o)];
+    let mut got: Vec<[Vec<f32>; 2]> = Vec::new();
+    for (name, x) in inputs {
+        d_x.copy_from_host(x).expect("h2d x");
+        dy0.copy_from_host(&sentinel).expect("h2d sentinel 0");
+        dy1.copy_from_host(&sentinel).expect("h2d sentinel 1");
+        let rc = unsafe { mg_ffn(d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr(), NR as i32, NC as i32) };
+        assert_eq!(rc, 0, "mgffn {name}: rc {rc}");
+        gpu.sync();
+        let (a, b) = (read(&dy0), read(&dy1));
+        for (slot, h) in [(0, &a), (1, &b)] {
+            let touched = h[NR..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(touched, 0, "mgffn {name} out{slot}: {touched} words past nrows written");
+        }
+        got.push([a, b]);
+    }
+    let mut row = vec![0f32; NC];
+    for (slot, w) in [(0usize, &w0), (1usize, &w1)] {
+        // per input: (sum a * exact, sum a^2, sum exact^2, max |a - exact|, max |exact|)
+        let mut acc = [[0f64; 5]; 2];
+        for r in 0..NR {
+            iq3_xxs_dequant_row_ref(&w[r * rb..(r + 1) * rb], &mut row);
+            for (i, (iname, x)) in inputs.iter().enumerate() {
+                let exact: f64 = row.iter().zip(x.iter()).map(|(a, b)| *a as f64 * *b as f64).sum();
+                let a = got[i][slot][r] as f64;
+                assert!(a.is_finite(), "mgffn {iname} out{slot}: row {r} not finite");
+                let s = &mut acc[i];
+                s[0] += a * exact;
+                s[1] += a * a;
+                s[2] += exact * exact;
+                s[3] = s[3].max((a - exact).abs());
+                s[4] = s[4].max(exact.abs());
+            }
+        }
+        for (i, (name, _)) in inputs.iter().enumerate() {
+            let s = acc[i];
+            let cos = s[0] / (s[1].sqrt() * s[2].sqrt()).max(1e-30);
+            let rel = s[3] / s[4].max(1e-30);
+            println!("MGFFN {name} out{slot}: cos={cos:.9} relmax={rel:.3e} (all {NR} rows)");
+            assert!(cos >= 0.9999 && rel <= 1e-4, "mgffn {name} out{slot}: cos {cos} relmax {rel}");
+        }
+    }
+    // Slot invariance: the same weight in both slots gives bit-identical outputs.
+    let rc = unsafe { mg_ffn(d_w1.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr(), NR as i32, NC as i32) };
+    assert_eq!(rc, 0, "mgffn same-weight: rc {rc}");
+    gpu.sync();
+    let (a, b) = (read(&dy0), read(&dy1));
+    let diff = a[..NR].iter().zip(b[..NR].iter()).filter(|(p, q)| p.to_bits() != q.to_bits()).count();
+    assert_eq!(diff, 0, "mgffn same-weight: {diff} rows differ between slot 0 and slot 1");
+    println!("MGFFN slot invariance: weight in slot 0 == slot 1 bit-exact over {NR} rows");
+    // Declines: -1 before any launch, both outputs untouched.
+    let (wp0, wp1, xp, yp0, yp1) = (d_w0.as_ptr(), d_w1.as_ptr(), d_x.as_ptr(), dy0.as_mut_ptr(), dy1.as_mut_ptr());
+    type Case = (&'static str, *const u8, *const u8, *const f32, *mut f32, *mut f32, i32, i32);
+    let cases: Vec<Case> = unsafe { vec![
+        ("4096x6656", wp0, wp1, xp, yp0, yp1, 4096, 6656),
+        ("6656x19968", wp0, wp1, xp, yp0, yp1, 6656, 19968),
+        ("19968x4096", wp0, wp1, xp, yp0, yp1, 19968, 4096),
+        ("39936x6656", wp0, wp1, xp, yp0, yp1, 39936, 6656),
+        ("6656x4096", wp0, wp1, xp, yp0, yp1, 6656, 4096),
+        ("nrows0", wp0, wp1, xp, yp0, yp1, 0, 6656),
+        ("nrows-1", wp0, wp1, xp, yp0, yp1, -1, 6656),
+        ("ncols0", wp0, wp1, xp, yp0, yp1, 19968, 0),
+        ("null_weight0", std::ptr::null(), wp1, xp, yp0, yp1, 19968, 6656),
+        ("null_weight1", wp0, std::ptr::null(), xp, yp0, yp1, 19968, 6656),
+        ("null_input", wp0, wp1, std::ptr::null(), yp0, yp1, 19968, 6656),
+        ("null_output0", wp0, wp1, xp, std::ptr::null_mut(), yp1, 19968, 6656),
+        ("null_output1", wp0, wp1, xp, yp0, std::ptr::null_mut(), 19968, 6656),
+        ("weight0_unaligned", wp0.add(1), wp1, xp, yp0, yp1, 19968, 6656),
+        ("weight1_unaligned", wp0, wp1.add(2), xp, yp0, yp1, 19968, 6656),
+        ("input_unaligned", wp0, wp1, (xp as *const u8).add(2) as *const f32, yp0, yp1, 19968, 6656),
+        ("output0_unaligned", wp0, wp1, xp, (yp0 as *mut u8).add(1) as *mut f32, yp1, 19968, 6656),
+        ("output1_unaligned", wp0, wp1, xp, yp0, (yp1 as *mut u8).add(3) as *mut f32, 19968, 6656),
+    ] };
+    for (name, w0p, w1p, x, y0, y1, nr, nc) in cases {
+        dy0.copy_from_host(&sentinel).expect("h2d sentinel 0");
+        dy1.copy_from_host(&sentinel).expect("h2d sentinel 1");
+        let rc = unsafe { mg_ffn(w0p, w1p, x, y0, y1, nr, nc) };
+        gpu.sync();
+        assert_eq!(rc, -1, "mgffn decline {name}: rc {rc}");
+        let touched = read(&dy0).iter().chain(read(&dy1).iter()).filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgffn decline {name}: {touched} output words written");
+        println!("MGFFN decline {name}: rc {rc}, outputs untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up_vs_cpu_ref");
+}
+
+// ===========================================================================
+// Gemma 4 N-session x M-row paged bf16 GQA SDP (sycl/sdp_gemma4_paged_nsess_lgrf.cpp):
+// laiath_esimd_gemma4_sdp_paged_nsess_mrows (phase 1) + laiath_esimd_gemma4_sdp_paged_nsess_merge.
+// Synthetic paged pools (page 64, permuted block tables), no model file. Positions the kernel
+// must not read hold NaN: blocks behind nblk, the last block past the last valid row's range,
+// and (windowed) positions below row 0's window; pad-row q rows are NaN too.
+// ===========================================================================
+
+const G4N_PAGE: usize = 64;
+const G4N_SENTINEL: f32 = 777.0;
+
+#[derive(Clone, Copy)]
+struct G4nCfg {
+    name: &'static str,
+    hd: usize,
+    nq: usize,
+    nkv: usize,
+    window: usize,
+}
+const G4N_SWA: G4nCfg = G4nCfg { name: "swa_hd256", hd: 256, nq: 16, nkv: 8, window: 1024 };
+const G4N_FA: G4nCfg = G4nCfg { name: "fa_hd512", hd: 512, nq: 16, nkv: 2, window: 0 };
+
+fn g4n_bf16(x: f32) -> u16 {
+    if x.is_nan() {
+        return 0x7FC0;
+    }
+    let b = x.to_bits();
+    ((b + 0x7FFF + ((b >> 16) & 1)) >> 16) as u16
+}
+fn g4n_f32(b: u16) -> f32 {
+    f32::from_bits((b as u32) << 16)
+}
+
+/// One session: its own pool (nblk + 2 blocks, the 2 extra NaN-filled and listed behind
+/// nblk in the block table), kv_len0, m_valid and its q rows (filled per call).
+struct G4nSess {
+    kv_len0: usize,
+    m_valid: usize,
+    nblk: usize,
+    k: Vec<u16>,
+    v: Vec<u16>,
+    bt: Vec<i32>,
+}
+
+fn g4n_sess(cfg: G4nCfg, kv_len0: usize, m_valid: usize, seed: u64) -> G4nSess {
+    let mut rng = Df2bRng(seed | 1);
+    let nblk = (kv_len0 + m_valid).div_ceil(G4N_PAGE);
+    let total = nblk + 2;
+    let row = cfg.nkv * cfg.hd;
+    let mut phys: Vec<usize> = (0..total).collect();
+    for i in (1..total).rev() {
+        let r = ((rng.sym(1.0) + 1.0) * 0.5 * (i + 1) as f32) as usize;
+        phys.swap(i, r.min(i));
+    }
+    let lo0 = if cfg.window > 0 { kv_len0.saturating_sub(cfg.window) } else { 0 };
+    let end = kv_len0 + m_valid - 1; // exclusive end of the last valid row's range
+    let nan = g4n_bf16(f32::NAN);
+    let mut k = vec![nan; total * G4N_PAGE * row];
+    let mut v = vec![nan; total * G4N_PAGE * row];
+    for lp in 0..nblk {
+        let pb = phys[lp];
+        for t in 0..G4N_PAGE {
+            let pos = lp * G4N_PAGE + t;
+            if pos < lo0 || pos >= end {
+                continue;
+            }
+            let o = (pb * G4N_PAGE + t) * row;
+            for e in 0..row {
+                k[o + e] = g4n_bf16(rng.sym(1.0));
+                v[o + e] = g4n_bf16(rng.sym(1.0));
+            }
+        }
+    }
+    let bt = phys.iter().map(|&p| p as i32).collect();
+    G4nSess { kv_len0, m_valid, nblk, k, v, bt }
+}
+
+/// q rows `[n*mx, nq*hd]`: valid rows random (scores of unit spread), pad rows NaN.
+fn g4n_q(cfg: G4nCfg, sess: &[&G4nSess], mx: usize, seed: u64) -> Vec<f32> {
+    let mut rng = Df2bRng(seed | 1);
+    let w = cfg.nq * cfg.hd;
+    let s = 3.0 / (cfg.hd as f32).sqrt();
+    let mut q = vec![f32::NAN; sess.len() * mx * w];
+    for (i, se) in sess.iter().enumerate() {
+        for j in 0..se.m_valid {
+            for e in 0..w {
+                q[(i * mx + j) * w + e] = rng.sym(s);
+            }
+        }
+    }
+    q
+}
+
+struct G4nRun {
+    out: Vec<f32>,
+    p1_items: i64,
+    p1_submitted: i64,
+    merge_items: i64,
+    merge_submitted: i64,
+}
+
+fn g4n_run(gpu: &GpuDevice, cfg: G4nCfg, sess: &[&G4nSess], mx: usize, q: &[f32]) -> G4nRun {
+    use laiath_kernels::attention as at;
+    let n = sess.len();
+    let w = cfg.nq * cfg.hd;
+    let max_end = sess.iter().map(|s| s.kv_len0 + s.m_valid - 1).max().unwrap();
+    for s in sess {
+        assert!(s.m_valid <= mx && s.kv_len0 + s.m_valid <= s.nblk * G4N_PAGE, "host capacity check");
+    }
+    let slots = at::laiath_esimd_gemma4_sdp_paged_nsess_part_slots(
+        n as i32, mx as i32, max_end as i32, cfg.window as i32, cfg.nq as i32,
+    );
+    assert!(slots > 0, "part_slots {slots}");
+    let slots = slots as usize;
+    let dk: Vec<_> = sess.iter().map(|s| df2b_up(gpu, &s.k)).collect();
+    let dv: Vec<_> = sess.iter().map(|s| df2b_up(gpu, &s.v)).collect();
+    let dbt: Vec<_> = sess.iter().map(|s| df2b_up(gpu, &s.bt)).collect();
+    let kp: Vec<u64> = dk.iter().map(|b| b.as_ptr() as u64).collect();
+    let vp: Vec<u64> = dv.iter().map(|b| b.as_ptr() as u64).collect();
+    let btp: Vec<u64> = dbt.iter().map(|b| b.as_ptr() as u64).collect();
+    let kvl: Vec<u64> = sess.iter().map(|s| s.kv_len0 as u64).collect();
+    let mv: Vec<u64> = sess.iter().map(|s| s.m_valid as u64).collect();
+    let nb: Vec<u64> = sess.iter().map(|s| s.nblk as u64).collect();
+    let (d_kp, d_vp, d_bt) = (df2b_up(gpu, &kp), df2b_up(gpu, &vp), df2b_up(gpu, &btp));
+    let (d_kvl, d_mv, d_nb) = (df2b_up(gpu, &kvl), df2b_up(gpu, &mv), df2b_up(gpu, &nb));
+    let d_q = df2b_up(gpu, q);
+    let d_po = df2b_up(gpu, &vec![f32::NAN; slots * cfg.hd]);
+    let d_pm = df2b_up(gpu, &vec![f32::NAN; slots]);
+    let d_pl = df2b_up(gpu, &vec![f32::NAN; slots]);
+    let d_out = df2b_up(gpu, &vec![G4N_SENTINEL; n * mx * w]);
+    let (ni, mi, me, ps, wi) = (n as i32, mx as i32, max_end as i32, G4N_PAGE as i32, cfg.window as i32);
+    let (nq, nkv, hd) = (cfg.nq as i32, cfg.nkv as i32, cfg.hd as i32);
+    let (p1_items, rc1, merge_items, rc2) = unsafe {
+        let p1_items = at::laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+            d_q.as_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(),
+            d_kp.as_ptr(), d_vp.as_ptr(), d_bt.as_ptr(), d_kvl.as_ptr(), d_mv.as_ptr(), d_nb.as_ptr(),
+            ni, mi, me, ps, wi, nq, nkv, hd, 1.0,
+        );
+        let rc1 = at::laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+            d_q.as_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(),
+            d_kp.as_ptr(), d_vp.as_ptr(), d_bt.as_ptr(), d_kvl.as_ptr(), d_mv.as_ptr(), d_nb.as_ptr(),
+            ni, mi, me, ps, wi, nq, nkv, hd, 1.0,
+        );
+        let merge_items = at::laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+            d_po.as_ptr(), d_pm.as_ptr(), d_pl.as_ptr(), d_out.as_mut_ptr(), d_kvl.as_ptr(), d_mv.as_ptr(),
+            ni, mi, me, wi, nq, hd,
+        );
+        let rc2 = at::laiath_esimd_gemma4_sdp_paged_nsess_merge(
+            d_po.as_ptr(), d_pm.as_ptr(), d_pl.as_ptr(), d_out.as_mut_ptr(), d_kvl.as_ptr(), d_mv.as_ptr(),
+            ni, mi, me, wi, nq, hd,
+        );
+        (p1_items, rc1, merge_items, rc2)
+    };
+    assert_eq!(rc1, 0, "{} phase1 rc", cfg.name);
+    assert_eq!(rc2, 0, "{} merge rc", cfg.name);
+    let p1_submitted = at::laiath_esimd_gemma4_sdp_paged_nsess_last_items(0);
+    let merge_submitted = at::laiath_esimd_gemma4_sdp_paged_nsess_last_items(1);
+    gpu.sync();
+    let out = df2b_dn(&d_out, n * mx * w);
+    G4nRun { out, p1_items, p1_submitted, merge_items, merge_submitted }
+}
+
+/// f64 reference over the paged KV with bf16-rounded q (the kernel's DPAS A operand);
+/// returns `[n*mx, nq*hd]` with pad rows = sentinel.
+fn g4n_ref(cfg: G4nCfg, sess: &[&G4nSess], mx: usize, q: &[f32]) -> Vec<f32> {
+    let w = cfg.nq * cfg.hd;
+    let qpk = cfg.nq / cfg.nkv;
+    let row = cfg.nkv * cfg.hd;
+    let mut out = vec![G4N_SENTINEL; sess.len() * mx * w];
+    for (i, se) in sess.iter().enumerate() {
+        for j in 0..se.m_valid {
+            let hi = se.kv_len0 + j;
+            let lo = if cfg.window > 0 { (se.kv_len0 + j).saturating_sub(cfg.window) } else { 0 };
+            for qh in 0..cfg.nq {
+                let kvh = qh / qpk;
+                let qo = (i * mx + j) * w + qh * cfg.hd;
+                let qv: Vec<f64> = (0..cfg.hd).map(|d| g4n_f32(g4n_bf16(q[qo + d])) as f64).collect();
+                let off = |pos: usize| {
+                    let pb = se.bt[pos / G4N_PAGE] as usize;
+                    (pb * G4N_PAGE + pos % G4N_PAGE) * row + kvh * cfg.hd
+                };
+                let sc: Vec<f64> = (lo..hi)
+                    .map(|pos| {
+                        let o = off(pos);
+                        (0..cfg.hd).map(|d| qv[d] * g4n_f32(se.k[o + d]) as f64).sum::<f64>()
+                    })
+                    .collect();
+                let mx_s = sc.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                let p: Vec<f64> = sc.iter().map(|s| (s - mx_s).exp()).collect();
+                let den: f64 = p.iter().sum();
+                for d in 0..cfg.hd {
+                    let mut acc = 0f64;
+                    for (t, pos) in (lo..hi).enumerate() {
+                        acc += p[t] * g4n_f32(se.v[off(pos) + d]) as f64;
+                    }
+                    out[qo + d] = if den > 0.0 { (acc / den) as f32 } else { 0.0 };
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Session lengths per shape: s0 lands exactly on the block capacity (pad rows of s0 then
+/// sit past nblk * page), s0 / s2 exceed the 1024 window on SWA.
+fn g4n_lens(cfg: G4nCfg) -> [usize; 4] {
+    if cfg.window > 0 { [1500, 37, 1100, 300] } else { [700, 1029, 70, 1600] }
+}
+
+fn g4n_build(cfg: G4nCfg, n: usize, mx: usize, seed: u64) -> Vec<G4nSess> {
+    let lens = g4n_lens(cfg);
+    (0..n)
+        .map(|s| {
+            let mv = (mx - s % mx).max(1);
+            let kv = if s == 0 { (lens[0] + mv).div_ceil(G4N_PAGE) * G4N_PAGE - mv } else { lens[s] };
+            g4n_sess(cfg, kv, mv, seed + 101 * s as u64)
+        })
+        .collect()
+}
+
+/// U1: every (session, row, q head) of N {1,2,4} x Mx {1,2,3,8} (ragged m_valid) against the
+/// f64 reference for both Gemma 4 shapes: max abs diff <= 4e-3 (bf16 q and bf16 P on DPAS),
+/// cosine >= 0.9999, valid rows finite, pad rows untouched (sentinel bits).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn gemma4_sdp_paged_nsess_vs_reference() {
+    let gpu = GpuDevice::init().expect("GPU init");
+    let mut worst = 0f32;
+    let mut cases = 0;
+    for cfg in [G4N_SWA, G4N_FA] {
+        for n in [1usize, 2, 4] {
+            for mx in [1usize, 2, 3, 8] {
+                let ss = g4n_build(cfg, n, mx, 0x6A4 + (n * 16 + mx) as u64);
+                let sr: Vec<&G4nSess> = ss.iter().collect();
+                let q = g4n_q(cfg, &sr, mx, 0x51 + (n * 16 + mx) as u64);
+                let got = g4n_run(&gpu, cfg, &sr, mx, &q).out;
+                let want = g4n_ref(cfg, &sr, mx, &q);
+                let w = cfg.nq * cfg.hd;
+                let mut md = 0f32;
+                let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
+                for (i, se) in sr.iter().enumerate() {
+                    for j in 0..mx {
+                        let r = (i * mx + j) * w;
+                        if j >= se.m_valid {
+                            assert!(
+                                got[r..r + w].iter().all(|x| x.to_bits() == G4N_SENTINEL.to_bits()),
+                                "{} n={n} mx={mx} s{i} pad row {j} was written", cfg.name
+                            );
+                            continue;
+                        }
+                        for e in 0..w {
+                            let (g, x) = (got[r + e], want[r + e]);
+                            assert!(g.is_finite(), "{} n={n} mx={mx} s{i} row {j} [{e}] = {g}", cfg.name);
+                            md = md.max((g - x).abs());
+                            dot += g as f64 * x as f64;
+                            na += (g as f64).powi(2);
+                            nb += (x as f64).powi(2);
+                        }
+                    }
+                }
+                let cos = dot / (na.sqrt() * nb.sqrt());
+                println!("G4N_REF {} n={n} mx={mx} m_valid={:?} max_abs={md:.3e} cos={cos:.7}",
+                    cfg.name, sr.iter().map(|s| s.m_valid).collect::<Vec<_>>());
+                assert!(md <= 4e-3, "{} n={n} mx={mx} max abs diff {md}", cfg.name);
+                assert!(cos >= 0.9999, "{} n={n} mx={mx} cos {cos}", cfg.name);
+                worst = worst.max(md);
+                cases += 1;
+            }
+        }
+    }
+    println!("*** PASS *** gemma4_sdp_paged_nsess_vs_reference: {cases} configs, worst max_abs {worst:.3e}");
+}
+
+/// U2: `_items` equals the submitted nd_range global size (phase 1 and merge);
+/// gi(N=2) = 2 gi(N=1), gi(N=4) = 4 gi(N=1) at equal Mx and lengths; gi(Mx=8) > gi(Mx=1).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn gemma4_sdp_nsess_items() {
+    use laiath_kernels::attention as at;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let rg = at::laiath_esimd_gemma4_sdp_paged_nsess_row_group();
+    assert!((1..8).contains(&rg), "row group {rg}");
+    for cfg in [G4N_SWA, G4N_FA] {
+        let mut gi = std::collections::BTreeMap::new();
+        for mx in [1usize, 8] {
+            for n in [1usize, 2, 4] {
+                let ss: Vec<G4nSess> = (0..n).map(|s| g4n_sess(cfg, 1000, mx, 0x17 + s as u64)).collect();
+                let sr: Vec<&G4nSess> = ss.iter().collect();
+                let q = g4n_q(cfg, &sr, mx, 0x29);
+                let r = g4n_run(&gpu, cfg, &sr, mx, &q);
+                assert_eq!(r.p1_items, r.p1_submitted, "{} n={n} mx={mx} phase1 items", cfg.name);
+                assert_eq!(r.merge_items, r.merge_submitted, "{} n={n} mx={mx} merge items", cfg.name);
+                println!("G4N_ITEMS {} n={n} mx={mx} phase1 gi={} merge gi={}", cfg.name, r.p1_items, r.merge_items);
+                gi.insert((mx, n), (r.p1_items, r.merge_items));
+            }
+        }
+        for mx in [1usize, 8] {
+            let (a1, m1) = gi[&(mx, 1)];
+            assert_eq!(gi[&(mx, 2)], (2 * a1, 2 * m1), "{} mx={mx} gi(N=2)", cfg.name);
+            assert_eq!(gi[&(mx, 4)], (4 * a1, 4 * m1), "{} mx={mx} gi(N=4)", cfg.name);
+        }
+        for n in [1usize, 2, 4] {
+            assert!(gi[&(8, n)].0 > gi[&(1, n)].0, "{} n={n} phase1 gi(Mx=8) > gi(Mx=1)", cfg.name);
+            assert!(gi[&(8, n)].1 > gi[&(1, n)].1, "{} n={n} merge gi(Mx=8) > gi(Mx=1)", cfg.name);
+        }
+    }
+    println!("*** PASS *** gemma4_sdp_nsess_items: row_group={rg}");
+}
+
+/// U3: one session's rows are byte-equal between an N=1 Mx=3 call, an N=4 Mx=3 call and an
+/// N=4 Mx=8 call (the session at index 1 among others of different lengths), and the N=4 call
+/// repeats 3 times byte for byte; both shapes.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn gemma4_sdp_nsess_rowinv() {
+    let gpu = GpuDevice::init().expect("GPU init");
+    for cfg in [G4N_SWA, G4N_FA] {
+        let lens = g4n_lens(cfg);
+        let a = g4n_sess(cfg, lens[2] + 5, 3, 0xA11);
+        let b = g4n_sess(cfg, lens[0], 2, 0xB22);
+        let c = g4n_sess(cfg, lens[3], 1, 0xC33);
+        let d = g4n_sess(cfg, lens[1] + 900, 3, 0xD44);
+        let w = cfg.nq * cfg.hd;
+        let qa = g4n_q(cfg, &[&a], 3, 0x77);
+        let solo = g4n_run(&gpu, cfg, &[&a], 3, &qa).out;
+        for mx in [3usize, 8] {
+            let sr = [&b, &a, &c, &d];
+            let mut q = g4n_q(cfg, &sr, mx, 0x99 + mx as u64);
+            q[mx * w..(mx + 3) * w].copy_from_slice(&qa[..3 * w]);
+            let first = g4n_run(&gpu, cfg, &sr, mx, &q).out;
+            df2b_bits(&format!("{} N=4 mx={mx} session rows vs N=1", cfg.name), &first[mx * w..(mx + 3) * w], &solo[..3 * w]);
+            for rep in 1..3 {
+                let again = g4n_run(&gpu, cfg, &sr, mx, &q).out;
+                df2b_bits(&format!("{} N=4 mx={mx} repeat {rep}", cfg.name), &again, &first);
+            }
+            println!("G4N_ROWINV {} mx={mx} rows=3 n1_vs_n4=bitwise repeats=3 same=1", cfg.name);
+        }
+    }
+    println!("*** PASS *** gemma4_sdp_nsess_rowinv");
+}
+
+// ---------------------------------------------------------------------------
+// Gemma 4 batched speculative path kernels (element_wise_int4.cpp): ragged
+// N-session paged K/V write, Q8_0 scaled row gathers (AOS and SOA), strided
+// f32 row gather, and their `_items` work-item queries.
+// ---------------------------------------------------------------------------
+
+fn k2_lcg(s: &mut u64) -> u64 {
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *s >> 33
+}
+
+fn k2_unit(s: &mut u64) -> f32 {
+    (k2_lcg(s) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+}
+
+fn k2_up<T: Copy>(gpu: &GpuDevice, v: &[T]) -> laiath_kernels::gpu::DeviceBuffer<T> {
+    let d = gpu.alloc::<T>(v.len().max(1)).unwrap();
+    d.copy_from_host(v).unwrap();
+    d
+}
+
+fn k2_down<T: Copy + Default>(gpu: &GpuDevice, d: &laiath_kernels::gpu::DeviceBuffer<T>, n: usize) -> Vec<T> {
+    gpu.sync();
+    let mut v = vec![T::default(); n];
+    d.copy_to_host(&mut v).unwrap();
+    v
+}
+
+/// Deterministic permutation block table of `n` blocks.
+fn k2_block_table(n: usize, seed: u64) -> Vec<i32> {
+    let mut v: Vec<i32> = (0..n as i32).collect();
+    let mut s = seed | 1;
+    for i in (1..n).rev() {
+        let j = k2_lcg(&mut s) as usize % (i + 1);
+        v.swap(i, j);
+    }
+    v
+}
+
+/// Runs the ragged write (or the pre-ragged entry when `old` is set) on fresh sentinel pools and returns
+/// the K and V pool bytes per session.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn k2_run_kvw(
+    gpu: &GpuDevice, sess: &[(usize, usize)], bts: &[Vec<i32>], m_valid: Option<&[u64]>, skip: Option<&[u64]>,
+    page: usize, kvs: usize, mx: usize, ks: &[f32], vs: &[f32], old: bool,
+) -> (Vec<Vec<u16>>, Vec<Vec<u16>>) {
+    use laiath_kernels::elementwise_q4_0 as ew;
+    let fill = 0x7E57u16;
+    let kps: Vec<_> = sess.iter().map(|&(_, nb)| k2_up(gpu, &vec![fill; nb * page * kvs])).collect();
+    let vps: Vec<_> = sess.iter().map(|&(_, nb)| k2_up(gpu, &vec![fill; nb * page * kvs])).collect();
+    let btd: Vec<_> = bts.iter().map(|b| k2_up(gpu, b)).collect();
+    let ka = k2_up(gpu, &kps.iter().map(|d| d.as_ptr() as u64).collect::<Vec<_>>());
+    let va = k2_up(gpu, &vps.iter().map(|d| d.as_ptr() as u64).collect::<Vec<_>>());
+    let ba = k2_up(gpu, &btd.iter().map(|d| d.as_ptr() as u64).collect::<Vec<_>>());
+    let pa = k2_up(gpu, &sess.iter().map(|s| s.0 as u64).collect::<Vec<_>>());
+    let na = k2_up(gpu, &sess.iter().map(|s| s.1 as u64).collect::<Vec<_>>());
+    let mv = m_valid.map(|v| k2_up(gpu, v));
+    let sk = skip.map(|v| k2_up(gpu, v));
+    let dks = k2_up(gpu, ks);
+    let dvs = k2_up(gpu, vs);
+    let n = sess.len() as i32;
+    let rc = unsafe {
+        if old {
+            ew::laiath_kv_write_pos_bf16_paged_m_nsess(ka.as_ptr(), va.as_ptr(), ba.as_ptr(), pa.as_ptr(), na.as_ptr(),
+                n, page as i32, kvs as i32, mx as i32, dks.as_ptr(), dvs.as_ptr())
+        } else {
+            ew::laiath_kv_write_pos_bf16_paged_m_nsess_ragged(ka.as_ptr(), va.as_ptr(), ba.as_ptr(), pa.as_ptr(), na.as_ptr(),
+                mv.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()), sk.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+                n, page as i32, kvs as i32, mx as i32, dks.as_ptr(), dvs.as_ptr())
+        }
+    };
+    assert_eq!(rc, 0, "kv write rc");
+    let k = sess.iter().enumerate().map(|(i, &(_, nb))| k2_down(gpu, &kps[i], nb * page * kvs)).collect();
+    let v = sess.iter().enumerate().map(|(i, &(_, nb))| k2_down(gpu, &vps[i], nb * page * kvs)).collect();
+    (k, v)
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="none", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching,M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_g4_kv_write_nsess_ragged_vs_host() {
+    let gpu = GpuDevice::init().expect("GPU init");
+    let page = 16usize;
+    let mut seed = 0x2026_1228_0b02_0001u64;
+    let mut cases = 0usize;
+    // kv_stride: Gemma 4 SWA (8 x 256), full (2 x 512) and a lane tail (not a multiple of 256).
+    for &kvs in &[2048usize, 1024, 520] {
+        for &n in &[1usize, 2, 4] {
+            for &mx in &[1usize, 3] {
+                // Positions near page edges so rows of one session cross a page; block counts leave room.
+                let sess: Vec<(usize, usize)> = (0..n).map(|i| (page * (2 + i) - 1 - (i % 2), 6 + i)).collect();
+                let bts: Vec<Vec<i32>> = sess.iter().enumerate().map(|(i, &(_, nb))| k2_block_table(nb, 77 + i as u64 + n as u64)).collect();
+                let m_valid: Vec<u64> = (0..n).map(|i| 1 + ((i + mx) % mx) as u64).collect();
+                let skip: Vec<u64> = (0..n).map(|i| (i % 2) as u64).collect();
+                let ks: Vec<f32> = (0..n * mx * kvs).map(|_| k2_unit(&mut seed) * 4.0).collect();
+                let vs: Vec<f32> = (0..n * mx * kvs).map(|_| k2_unit(&mut seed) * 4.0).collect();
+                let (gk, gv) = k2_run_kvw(&gpu, &sess, &bts, Some(&m_valid), Some(&skip), page, kvs, mx, &ks, &vs, false);
+                // Host reference: sentinel pools, then each valid, non-skipped row as bf16 RNE.
+                for (s, &(pos, nb)) in sess.iter().enumerate() {
+                    let mut rk = vec![0x7E57u16; nb * page * kvs];
+                    let mut rv = rk.clone();
+                    for j in 0..mx {
+                        if j as u64 >= m_valid[s] || (j == 0 && skip[s] != 0) { continue; }
+                        let p = pos + j;
+                        let row = bts[s][p / page] as usize * page + p % page;
+                        for c in 0..kvs {
+                            rk[row * kvs + c] = half::bf16::from_f32(ks[(s * mx + j) * kvs + c]).to_bits();
+                            rv[row * kvs + c] = half::bf16::from_f32(vs[(s * mx + j) * kvs + c]).to_bits();
+                        }
+                    }
+                    let dk = gk[s].iter().zip(&rk).filter(|(a, b)| a != b).count();
+                    let dv = gv[s].iter().zip(&rv).filter(|(a, b)| a != b).count();
+                    assert_eq!(dk + dv, 0, "ragged write != host reference kvs={kvs} n={n} mx={mx} s={s} (K {dk}, V {dv} u16 differ)");
+                }
+                // Repeat run: identical bytes (R2R within the process).
+                let (gk2, gv2) = k2_run_kvw(&gpu, &sess, &bts, Some(&m_valid), Some(&skip), page, kvs, mx, &ks, &vs, false);
+                assert!(gk2 == gk && gv2 == gv, "ragged write repeat differs kvs={kvs} n={n} mx={mx}");
+                // Null arrays == pre-ragged entry == explicit all-valid / no-skip arrays.
+                let (ok, ov) = k2_run_kvw(&gpu, &sess, &bts, None, None, page, kvs, mx, &ks, &vs, true);
+                let (nk, nv) = k2_run_kvw(&gpu, &sess, &bts, None, None, page, kvs, mx, &ks, &vs, false);
+                let full = vec![mx as u64; n];
+                let zero = vec![0u64; n];
+                let (fk, fv) = k2_run_kvw(&gpu, &sess, &bts, Some(&full), Some(&zero), page, kvs, mx, &ks, &vs, false);
+                assert!(nk == ok && nv == ov, "null-array ragged call != pre-ragged entry kvs={kvs} n={n} mx={mx}");
+                assert!(fk == ok && fv == ov, "all-valid ragged call != pre-ragged entry kvs={kvs} n={n} mx={mx}");
+                cases += 1;
+            }
+        }
+    }
+    // OOB guard kept: a row past the session's block count is skipped, the pool keeps its sentinel.
+    let kvs = 520usize;
+    let sess = [(page * 2 - 2, 2usize)];
+    let bts = vec![k2_block_table(2, 5)];
+    let ks: Vec<f32> = (0..3 * kvs).map(|_| k2_unit(&mut seed)).collect();
+    let (gk, _) = k2_run_kvw(&gpu, &sess, &bts, Some(&[3u64][..]), None, page, kvs, 3, &ks, &ks, false);
+    let mut rk = vec![0x7E57u16; 2 * page * kvs];
+    for j in 0..2 {
+        let p = sess[0].0 + j;
+        let row = bts[0][p / page] as usize * page + p % page;
+        for c in 0..kvs { rk[row * kvs + c] = half::bf16::from_f32(ks[j * kvs + c]).to_bits(); }
+    }
+    assert!(gk[0] == rk, "OOB row past n_blocks was written");
+    println!("G4-K2 kv_write_nsess_ragged: {cases} shapes (kv_stride 2048/1024/520 x N 1,2,4 x Mx 1,3, mixed m_valid/skip_row0, page crossing) == host bf16 reference, repeat identical, null arrays == pre-ragged entry, OOB row skipped");
+    println!("*** PASS *** test_g4_kv_write_nsess_ragged_vs_host");
+}
+
+/// Random Q8_0 table `[vocab, cols]` as packed AOS blocks; d values cover normal, subnormal and negative f16.
+fn k2_q8_table(vocab: usize, cols: usize, seed: &mut u64) -> Vec<u8> {
+    let nb = cols / 32;
+    let mut t = vec![0u8; vocab * nb * 34];
+    for b in 0..vocab * nb {
+        let d = match k2_lcg(seed) % 8 {
+            0 => half::f16::from_bits((k2_lcg(seed) % 0x3ff) as u16 + 1), // subnormal
+            1 => half::f16::from_f32(-(k2_unit(seed).abs() * 0.05 + 1e-4)),
+            _ => half::f16::from_f32(k2_unit(seed) * 0.03),
+        };
+        t[b * 34..b * 34 + 2].copy_from_slice(&d.to_bits().to_le_bytes());
+        for i in 0..32 {
+            t[b * 34 + 2 + i] = match i { 0 => 0x80, 1 => 0x7f, 2 => 0, _ => k2_lcg(seed) as u8 };
+        }
+    }
+    t
+}
+
+/// Host reference of the Q8_0 row: `utils.rs` `embed_lookup` / `dequant_q8_0_row_host` (f64 q*d, cast to
+/// f32), then `*= scale` in f32.
+fn k2_q8_row_host(table: &[u8], id: usize, cols: usize, scale: f32) -> Vec<f32> {
+    let nb = cols / 32;
+    let mut out = vec![0f32; cols];
+    for b in 0..nb {
+        let blk = &table[(id * nb + b) * 34..(id * nb + b + 1) * 34];
+        let d = half::f16::from_bits(u16::from_le_bytes([blk[0], blk[1]])).to_f64();
+        for i in 0..32 {
+            let q = blk[2 + i] as i8;
+            out[b * 32 + i] = (q as f64 * d) as f32;
+        }
+    }
+    for x in out.iter_mut() { *x *= scale; }
+    out
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="none", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching,M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_g4_gather_rows_q8_0_scaled_and_gather_rows_f32_strided_vs_host() {
+    use laiath_kernels::dequant_q4_0 as dq;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let mut seed = 0x2026_1228_0b02_0002u64;
+    let vocab = 1200usize;
+    let mut cases = 0usize;
+    // cols: draft MtpTied width 1024 (scale 32) and the target hidden 2816 (scale sqrt(2816), inexact).
+    for &cols in &[1024usize, 2816] {
+        let table = k2_q8_table(vocab, cols, &mut seed);
+        // SOA split (weights.rs split_q8_to_soa): f16 scales then i8 values, block order.
+        let nb_all = vocab * cols / 32;
+        let mut sc = Vec::with_capacity(nb_all * 2);
+        let mut qs = Vec::with_capacity(nb_all * 32);
+        for b in 0..nb_all {
+            sc.extend_from_slice(&table[b * 34..b * 34 + 2]);
+            qs.extend_from_slice(&table[b * 34 + 2..b * 34 + 34]);
+        }
+        let dt = k2_up(&gpu, &table);
+        let dsc = k2_up(&gpu, &sc);
+        let dqs = k2_up(&gpu, &qs);
+        let scale = (cols as f32).sqrt();
+        let n_rows = 64usize;
+        let mut ids: Vec<i32> = (0..n_rows).map(|_| (k2_lcg(&mut seed) % vocab as u64) as i32).collect();
+        ids[0] = 0;
+        ids[1] = vocab as i32 - 1;
+        ids[2] = ids[3];
+        let dids = k2_up(&gpu, &ids);
+        // Placement into a concat row [pad 8 | gathered cols | rest]: dst_ld = 2*cols + 16, dst_col0 = 8.
+        for &(dst_ld, col0) in &[(cols, 0usize), (2 * cols + 16, 8)] {
+            for soa in [false, true] {
+                let sentinel = f32::from_bits(0x7f7f_1234);
+                let dd = k2_up(&gpu, &vec![sentinel; n_rows * dst_ld]);
+                let rc = unsafe {
+                    if soa {
+                        dq::laiath_gather_rows_q8_0_soa_scaled_f32(dsc.as_ptr(), dqs.as_ptr(), dids.as_ptr(), n_rows as i32,
+                            cols as i32, vocab as i32, scale, dd.as_mut_ptr(), dst_ld as i32, col0 as i32)
+                    } else {
+                        dq::laiath_gather_rows_q8_0_scaled_f32(dt.as_ptr(), dids.as_ptr(), n_rows as i32, cols as i32,
+                            vocab as i32, scale, dd.as_mut_ptr(), dst_ld as i32, col0 as i32)
+                    }
+                };
+                assert_eq!(rc, 0);
+                let got = k2_down(&gpu, &dd, n_rows * dst_ld);
+                let mut bad = 0usize;
+                for r in 0..n_rows {
+                    let want = k2_q8_row_host(&table, ids[r] as usize, cols, scale);
+                    let row = &got[r * dst_ld..(r + 1) * dst_ld];
+                    bad += row[col0..col0 + cols].iter().zip(&want).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+                    let outside = row[..col0].iter().chain(&row[col0 + cols..]).filter(|x| x.to_bits() != sentinel.to_bits()).count();
+                    assert_eq!(outside, 0, "write outside [col0, col0+cols) cols={cols} soa={soa} r={r}");
+                }
+                assert_eq!(bad, 0, "q8_0 gather != host dequant*scale cols={cols} soa={soa} dst_ld={dst_ld}: {bad} differ");
+                cases += 1;
+            }
+        }
+        // Out-of-table id -> NaN row (no read past the table).
+        let oob = k2_up(&gpu, &[vocab as i32, -1]);
+        let dd = k2_up(&gpu, &vec![0f32; 2 * cols]);
+        assert_eq!(unsafe { dq::laiath_gather_rows_q8_0_scaled_f32(dt.as_ptr(), oob.as_ptr(), 2, cols as i32, vocab as i32,
+            scale, dd.as_mut_ptr(), cols as i32, 0) }, 0);
+        assert!(k2_down(&gpu, &dd, 2 * cols).iter().all(|x| x.is_nan()), "out-of-table id must write NaN");
+    }
+    // Bad args: cols % 32, dst_ld too small.
+    let d = gpu.alloc::<f32>(64).unwrap();
+    let ids = k2_up(&gpu, &[0i32]);
+    let t = k2_up(&gpu, &vec![0u8; 68]);
+    unsafe {
+        assert_eq!(dq::laiath_gather_rows_q8_0_scaled_f32(t.as_ptr(), ids.as_ptr(), 1, 48, 1, 1.0, d.as_mut_ptr(), 48, 0), -4);
+        assert_eq!(dq::laiath_gather_rows_q8_0_scaled_f32(t.as_ptr(), ids.as_ptr(), 1, 64, 1, 1.0, d.as_mut_ptr(), 63, 0), -4);
+    }
+    println!("G4-K2 gather_rows_q8_0_scaled: {cases} cases (cols 1024/2816 x AOS/SOA x dense/strided placement, 64 ids) byte-equal to host dequant*scale; OOB id -> NaN; bad args -4");
+    // The f32 gather runs in the same test: two GPU tests in parallel threads share one global queue and the
+    // first GpuDevice drop tears it down under the other (this file's header asks for --test-threads=1).
+    k2_check_gather_rows_f32_strided(&gpu);
+    println!("*** PASS *** test_g4_gather_rows_q8_0_scaled_and_gather_rows_f32_strided_vs_host");
+}
+
+fn k2_check_gather_rows_f32_strided(gpu: &GpuDevice) {
+    use laiath_kernels::dequant_q4_0 as dq;
+    let mut seed = 0x2026_1228_0b02_0003u64;
+    let mut cases = 0usize;
+    for &(cols, src_ld, n_src) in &[(2816usize, 2816usize, 5usize), (300, 520, 9)] {
+        let src: Vec<f32> = (0..n_src * src_ld).map(|_| k2_unit(&mut seed) * 7.0).collect();
+        let dsrc = k2_up(gpu, &src);
+        for indexed in [false, true] {
+            let n_rows = if indexed { 7 } else { n_src };
+            let idx: Vec<i32> = (0..n_rows).map(|r| ((r * 3 + 1) % n_src) as i32).collect();
+            let didx = k2_up(gpu, &idx);
+            for &(dst_ld, col0) in &[(cols, 0usize), (2 * cols + 4, cols + 4)] {
+                let sentinel = f32::from_bits(0x7f7f_4321);
+                let dd = k2_up(gpu, &vec![sentinel; n_rows * dst_ld]);
+                let rc = unsafe {
+                    dq::laiath_gather_rows_f32_strided(dsrc.as_ptr(), src_ld as i32,
+                        if indexed { didx.as_ptr() } else { std::ptr::null() }, n_rows as i32, cols as i32,
+                        dd.as_mut_ptr(), dst_ld as i32, col0 as i32)
+                };
+                assert_eq!(rc, 0);
+                let got = k2_down(gpu, &dd, n_rows * dst_ld);
+                for r in 0..n_rows {
+                    let sr = if indexed { idx[r] as usize } else { r };
+                    let row = &got[r * dst_ld..(r + 1) * dst_ld];
+                    assert!(row[col0..col0 + cols].iter().zip(&src[sr * src_ld..sr * src_ld + cols]).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "f32 gather row {r} != src row {sr} (cols={cols} indexed={indexed})");
+                    assert!(row[..col0].iter().chain(&row[col0 + cols..]).all(|x| x.to_bits() == sentinel.to_bits()),
+                        "f32 gather wrote outside its columns (cols={cols} indexed={indexed} r={r})");
+                }
+                cases += 1;
+            }
+        }
+    }
+    println!("G4-K2 gather_rows_f32_strided: {cases} cases (identity/indexed x dense/strided placement, src_ld > cols) bitwise copy, columns outside untouched");
+}
+
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="none", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching,M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn k2_items_scaling() {
+    use laiath_kernels::dequant_q4_0 as dq;
+    use laiath_kernels::elementwise_q4_0 as ew;
+    // Host queries only; non-null dummy pointers (never dereferenced by `_items`).
+    let p64 = 8usize as *const u64;
+    let pf = 8usize as *const f32;
+    let pi = 8usize as *const i32;
+    let pu = 8usize as *const u8;
+    let pd = 8usize as *mut f32;
+    let kvw = |n: i32, mx: i32, kvs: i32| unsafe {
+        ew::laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(p64, p64, p64, p64, p64, std::ptr::null(), std::ptr::null(),
+            n, 16, kvs, mx, pf, pf)
+    };
+    for &kvs in &[2048i32, 1024, 520] {
+        let lanes = ((kvs as i64 + 255) / 256) * 256;
+        for &mx in &[1i32, 2, 3] {
+            let g1 = kvw(1, mx, kvs);
+            assert_eq!(g1, mx as i64 * 2 * lanes, "kv write gi(N=1) kvs={kvs} mx={mx}");
+            for &n in &[2i32, 4, 8] {
+                assert_eq!(kvw(n, mx, kvs), n as i64 * g1, "kv write gi(N) != N*gi(1) kvs={kvs} mx={mx} n={n}");
+            }
+        }
+        assert!(kvw(4, 3, kvs) > kvw(4, 2, kvs) && kvw(4, 2, kvs) > kvw(4, 1, kvs), "kv write gi must grow with Mx");
+    }
+    assert_eq!(kvw(0, 3, 1024), 0, "no launch at N=0");
+    assert_eq!(unsafe { ew::laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(p64, p64, p64, p64, p64, std::ptr::null(),
+        std::ptr::null(), 2, 0, 1024, 3, pf, pf) }, -2, "bad page_size");
+    for &cols in &[1024i32, 2816] {
+        let q8 = |n: i32| unsafe { dq::laiath_gather_rows_q8_0_scaled_f32_items(pu, pi, n, cols, 10, 1.0, pd, cols, 0) };
+        let q8s = |n: i32| unsafe { dq::laiath_gather_rows_q8_0_soa_scaled_f32_items(pu, pu, pi, n, cols, 10, 1.0, pd, cols, 0) };
+        let f32g = |n: i32| unsafe { dq::laiath_gather_rows_f32_strided_items(pf, cols, std::ptr::null(), n, cols, pd, cols, 0) };
+        assert_eq!(q8(1), cols as i64, "q8 gather gi(1) = cols (cols/32 groups of 32)");
+        assert_eq!(q8s(1), cols as i64);
+        assert_eq!(f32g(1), ((cols as i64 + 255) / 256) * 256);
+        for &n in &[2i32, 8, 64] {
+            assert_eq!(q8(n), n as i64 * q8(1), "q8 gather gi(n) != n*gi(1)");
+            assert_eq!(q8s(n), n as i64 * q8s(1), "q8 soa gather gi(n) != n*gi(1)");
+            assert_eq!(f32g(n), n as i64 * f32g(1), "f32 gather gi(n) != n*gi(1)");
+        }
+        assert_eq!(q8(0), 0);
+        assert_eq!(unsafe { dq::laiath_gather_rows_q8_0_scaled_f32_items(pu, pi, 2, cols + 1, 10, 1.0, pd, cols + 1, 0) }, -4);
+    }
+    println!("G4-K2 items: kv write gi = N*Mx*2*roundup(kv_stride,256) (N-linear, grows with Mx); gathers gi linear in n_rows; no-op 0, bad args negative");
+    println!("*** PASS *** k2_items_scaling");
+}
+
+// ==========================================================================
+// m-grid Q8_0 SOA AOS-parity matvec for the Gemma 4 batched verify / draft dense
+// route (`laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m`) and the bf16in_m entry
+// above m = 32 (more work-groups, tile 32). Shapes read from the box GGUFs
+// (gemma-4-26B-A4B-it UD-Q4_K_M and the published gemma4-assistant draft):
+// every dense and LM-head tensor is Q8_0; (nrows, ncols) below.
+// ==========================================================================
+mod k3_q8_0_mgrid {
+    use laiath_kernels::dequant as dq;
+    use laiath_kernels::gpu::{DeviceBuffer, GpuDevice};
+
+    /// Target: attn q (swa / full), k (swa / full), v, o (swa / full), dense gate/up, down, tied head.
+    pub const TARGET: [(usize, usize); 9] = [
+        (4096, 2816), (8192, 2816), (2048, 2816), (1024, 2816), (2816, 4096), (2816, 8192),
+        (2112, 2816), (2816, 2112), (262144, 2816),
+    ];
+    /// Published draft: attn q (swa / full), o (swa / full), gate/up, down, post- and pre-projection, draft head.
+    pub const DRAFT: [(usize, usize); 9] = [
+        (4096, 1024), (8192, 1024), (1024, 4096), (1024, 8192), (8192, 1024), (1024, 8192),
+        (2816, 1024), (1024, 5632), (262144, 1024),
+    ];
+    pub const MMAX: usize = 64;
+    pub const SENT: f32 = -12345.5;
+
+    pub fn lcg(s: &mut u64) -> u64 {
+        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *s
+    }
+
+    pub struct W {
+        pub sc: DeviceBuffer<u16>,
+        pub va: DeviceBuffer<i8>,
+        pub sc_h: Vec<u16>,
+        pub va_h: Vec<i8>,
+    }
+
+    /// Q8_0 SOA weights big enough for every shape (prefix views): fp16 scales, int8 values.
+    pub fn weights(gpu: &GpuDevice, elems: usize, seed: u64) -> W {
+        let mut s = seed;
+        let sc: Vec<u16> = (0..elems / 32)
+            .map(|_| half::f16::from_f32(0.002 + ((lcg(&mut s) >> 40) as f32 / 16777216.0) * 0.01).to_bits())
+            .collect();
+        let va: Vec<i8> = (0..elems).map(|_| (lcg(&mut s) >> 56) as u8 as i8).collect();
+        let w = W { sc: gpu.alloc::<u16>(sc.len()).unwrap(), va: gpu.alloc::<i8>(va.len()).unwrap(), sc_h: sc, va_h: va };
+        w.sc.copy_from_host(&w.sc_h).unwrap();
+        w.va.copy_from_host(&w.va_h).unwrap();
+        w
+    }
+
+    pub fn dn(b: &DeviceBuffer<f32>, n: usize) -> Vec<f32> {
+        let mut h = vec![0f32; b.len()];
+        b.copy_to_host(&mut h).unwrap();
+        h.truncate(n);
+        h
+    }
+
+    pub fn ndiff(a: &[f32], b: &[f32]) -> usize {
+        a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count()
+    }
+
+    pub fn gemma4_dev() -> GpuDevice {
+        let gpu = GpuDevice::init().expect("GPU init");
+        println!("Device: {}", gpu.device_name());
+        gpu
+    }
+
+    pub fn mgrid(w: &W, x: *const f32, o: *mut f32, nr: usize, nc: usize, m: usize) -> i32 {
+        unsafe {
+            dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(w.sc.as_ptr() as *const u8,
+                w.va.as_ptr() as *const u8, x, o, nr as i32, nc as i32, m as i32)
+        }
+    }
+
+    pub fn m1(w: &W, x: *const f32, o: *mut f32, nr: usize, nc: usize) -> i32 {
+        unsafe {
+            dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd(w.sc.as_ptr() as *const u8,
+                w.va.as_ptr() as *const u8, x, o, nr as i32, nc as i32)
+        }
+    }
+
+    pub fn bf16m(w: &W, x: *const u16, o: *mut f32, nr: usize, nc: usize, m: usize) -> i32 {
+        unsafe {
+            dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(w.sc.as_ptr() as *const u8,
+                w.va.as_ptr() as *const u8, x, o, nr as i32, nc as i32, m as i32)
+        }
+    }
+}
+
+/// U1 (WP-K3): `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m` at m {1, 2, 3, 12, 32, 64} is bit-equal per row
+/// to m calls of the m=1 entry `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd`, at every Gemma 4 target and
+/// published-draft dense / LM-head shape, for both Q8_0 SOA owners (a second copy of the same bytes at another
+/// allocation and offset stands for the `(scales, values)` tuple view); one NaN row stays isolated; rows >= m untouched;
+/// a repeat launch is bit-equal (R2R inside the test).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="gemma4", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn aosparity_m_gemma4_rows_bitident() {
+    use k3_q8_0_mgrid::*;
+    use laiath_kernels::dequant as dq;
+    let gpu = gemma4_dev();
+    let max_w = TARGET.iter().chain(DRAFT.iter()).map(|(r, c)| r * c).max().unwrap();
+    let max_nr = 262_144usize;
+    let max_nc = 8192usize;
+    let wa = weights(&gpu, max_w, 0x6e3a_0003_0000_0001);
+    let mut s = 0x6e3a_0003_00ff_0002u64;
+    let nan_row = 5usize;
+    let xs: Vec<f32> = (0..MMAX * max_nc).map(|_| ((lcg(&mut s) >> 40) as f32 / 16777216.0 - 0.5) * 4.0).collect();
+    let rf = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let out = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let out2 = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let mut cases = 0usize;
+    for (set, shapes) in [("target", &TARGET), ("draft", &DRAFT)] {
+        for &(nr, nc) in shapes.iter() {
+            // Input rows packed at the shape's ncols stride; one NaN in row nan_row.
+            let mut x: Vec<f32> = xs[..MMAX * nc].to_vec();
+            x[nan_row * nc + 7] = f32::NAN;
+            let dx = gpu.alloc::<f32>(x.len()).unwrap();
+            dx.copy_from_host(&x).unwrap();
+            // Second owner of the same bytes (tuple view): a copy 64 values / 2 scales further into its buffers.
+            let wb = if nr * nc <= 64 * 1024 * 1024 {
+                let bsc = gpu.alloc::<u16>(nr * nc / 32 + 2).unwrap();
+                let bva = gpu.alloc::<i8>(nr * nc + 64).unwrap();
+                let mut sc2 = vec![0u16; 2];
+                sc2.extend_from_slice(&wa.sc_h[..nr * nc / 32]);
+                let mut va2 = vec![0i8; 64];
+                va2.extend_from_slice(&wa.va_h[..nr * nc]);
+                bsc.copy_from_host(&sc2).unwrap();
+                bva.copy_from_host(&va2).unwrap();
+                Some((bsc, bva))
+            } else {
+                None
+            };
+            // Reference: MMAX calls of the m=1 entry, one per row.
+            for j in 0..MMAX {
+                let rc = m1(&wa, unsafe { dx.as_ptr().add(j * nc) }, unsafe { rf.as_mut_ptr().add(j * nr) }, nr, nc);
+                assert_eq!(rc, 0, "{set} {nr}x{nc}: m=1 entry rc row {j}");
+            }
+            gpu.sync();
+            let href = dn(&rf, MMAX * nr);
+            for m in [1usize, 2, 3, 12, 32, 64] {
+                out.copy_from_host(&vec![SENT; MMAX * max_nr]).unwrap();
+                assert_eq!(mgrid(&wa, dx.as_ptr(), out.as_mut_ptr(), nr, nc, m), 0, "{set} {nr}x{nc} m={m}: m-grid refused");
+                gpu.sync();
+                let h = dn(&out, MMAX * nr);
+                let nd = ndiff(&h[..m * nr], &href[..m * nr]);
+                assert_eq!(nd, 0, "{set} {nr}x{nc} m={m}: {nd} values differ bitwise from the m=1 entry");
+                assert!(h[m * nr..].iter().all(|v| v.to_bits() == SENT.to_bits()), "{set} {nr}x{nc} m={m}: rows >= m written");
+                for r in 0..m {
+                    let nn = h[r * nr..(r + 1) * nr].iter().filter(|v| v.is_nan()).count();
+                    if r == nan_row { assert_eq!(nn, nr, "{set} {nr}x{nc} m={m}: NaN row not NaN"); }
+                    else { assert_eq!(nn, 0, "{set} {nr}x{nc} m={m} row {r}: NaN leaked"); }
+                }
+                if let Some((bsc, bva)) = &wb {
+                    out2.copy_from_host(&vec![SENT; MMAX * max_nr]).unwrap();
+                    let rc = unsafe {
+                        dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m((bsc.as_ptr() as *const u8).add(4),
+                            (bva.as_ptr() as *const u8).add(64), dx.as_ptr(), out2.as_mut_ptr(), nr as i32, nc as i32, m as i32)
+                    };
+                    assert_eq!(rc, 0, "{set} {nr}x{nc} m={m}: tuple view refused");
+                    gpu.sync();
+                    let h2 = dn(&out2, MMAX * nr);
+                    let nd2 = ndiff(&h2[..m * nr], &href[..m * nr]);
+                    assert_eq!(nd2, 0, "{set} {nr}x{nc} m={m}: tuple view {nd2} values differ bitwise");
+                }
+                if m == MMAX {
+                    assert_eq!(mgrid(&wa, dx.as_ptr(), out2.as_mut_ptr(), nr, nc, m), 0);
+                    gpu.sync();
+                    let nd3 = ndiff(&dn(&out2, m * nr), &h[..m * nr]);
+                    assert_eq!(nd3, 0, "{set} {nr}x{nc}: repeat launch differs in {nd3} values (R2R)");
+                }
+                cases += 1;
+            }
+            println!("K3-U1 {set} nrows={nr} ncols={nc} tile={}: m-grid rows bitwise == m=1 entry at m 1,2,3,12,32,64{}",
+                dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nr as i32),
+                if wb.is_some() { " (both owners)" } else { " (one owner: head size)" });
+        }
+    }
+    // Refusals (no launch): m 0, ncols not a multiple of 32.
+    assert_eq!(mgrid(&wa, std::ptr::null(), std::ptr::null_mut(), 64, 2816, 0), -4, "m=0");
+    assert_eq!(mgrid(&wa, std::ptr::null(), std::ptr::null_mut(), 64, 100, 2), -4, "ncols=100");
+    println!("K3-U1 {cases} (shape, m) cases bitwise == m=1 entry; refusals -4");
+    println!("*** PASS *** aosparity_m_gemma4_rows_bitident");
+}
+
+/// `laiath_q8_0_soa_f32in_m_verify_gemv` (the Gemma 4 dense Q8_0 m-row verify GEMV, also run at m = 1 by the
+/// unbatched decode): at every Gemma 4 target dense / LM-head shape and m {1, 2, 3, 12, 13, 64}, each row is bit-equal
+/// to the same kernel at m = 1 on that row alone (row invariance), within 1e-4 of the row's max magnitude of the
+/// aosparity m=1 entry (`laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd`), one NaN row stays isolated, rows >= m
+/// are untouched and a repeat launch is bit-equal (R2R); refused shapes return -4.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="gemma4", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn q8_0_f32in_m_verify_gemv_rows() {
+    use k3_q8_0_mgrid::*;
+    use laiath_kernels::dequant as dq;
+    let gpu = gemma4_dev();
+    let max_w = TARGET.iter().map(|(r, c)| r * c).max().unwrap();
+    let max_nr = TARGET.iter().map(|s| s.0).max().unwrap();
+    let max_nc = TARGET.iter().map(|s| s.1).max().unwrap();
+    let w = weights(&gpu, max_w, 0x6e3a_0004_0000_0001);
+    let mut s = 0x6e3a_0004_00ff_0002u64;
+    let nan_row = 5usize;
+    let xs: Vec<f32> = (0..MMAX * max_nc).map(|_| ((lcg(&mut s) >> 40) as f32 / 16777216.0 - 0.5) * 4.0).collect();
+    let gemv = |x: *const f32, o: *mut f32, nr: usize, nc: usize, m: usize| unsafe {
+        dq::laiath_q8_0_soa_f32in_m_verify_gemv(w.sc.as_ptr() as *const u8, w.va.as_ptr() as *const u8,
+            x, o, nr as i32, nc as i32, m as i32)
+    };
+    let self1 = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let aos1 = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let out = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let out2 = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let mut cases = 0usize;
+    for &(nr, nc) in TARGET.iter() {
+        let mut x: Vec<f32> = xs[..MMAX * nc].to_vec();
+        x[nan_row * nc + 7] = f32::NAN;
+        let dx = gpu.alloc::<f32>(x.len()).unwrap();
+        dx.copy_from_host(&x).unwrap();
+        // References: the kernel itself at m = 1 per row, and the aosparity m = 1 entry per row.
+        for j in 0..MMAX {
+            let xp = unsafe { dx.as_ptr().add(j * nc) };
+            assert_eq!(gemv(xp, unsafe { self1.as_mut_ptr().add(j * nr) }, nr, nc, 1), 0, "{nr}x{nc}: m=1 row {j}");
+            assert_eq!(m1(&w, xp, unsafe { aos1.as_mut_ptr().add(j * nr) }, nr, nc), 0, "{nr}x{nc}: aos m=1 row {j}");
+        }
+        gpu.sync();
+        let hself = dn(&self1, MMAX * nr);
+        let haos = dn(&aos1, MMAX * nr);
+        let mut worst = 0f32;
+        for r in (0..MMAX).filter(|&r| r != nan_row) {
+            let row_s = &hself[r * nr..(r + 1) * nr];
+            let row_a = &haos[r * nr..(r + 1) * nr];
+            let amax = row_a.iter().fold(0f32, |a, v| a.max(v.abs())).max(1e-6);
+            let d = row_s.iter().zip(row_a).fold(0f32, |a, (p, q)| a.max((p - q).abs())) / amax;
+            assert!(d.is_finite() && d <= 1e-4, "{nr}x{nc} row {r}: rel diff {d:e} vs the aosparity m=1 entry");
+            worst = worst.max(d);
+        }
+        for m in [1usize, 2, 3, 12, 13, 64] {
+            out.copy_from_host(&vec![SENT; MMAX * max_nr]).unwrap();
+            assert_eq!(gemv(dx.as_ptr(), out.as_mut_ptr(), nr, nc, m), 0, "{nr}x{nc} m={m}: refused");
+            gpu.sync();
+            let h = dn(&out, MMAX * nr);
+            let nd = ndiff(&h[..m * nr], &hself[..m * nr]);
+            assert_eq!(nd, 0, "{nr}x{nc} m={m}: {nd} values differ bitwise from the same kernel at m=1");
+            assert!(h[m * nr..].iter().all(|v| v.to_bits() == SENT.to_bits()), "{nr}x{nc} m={m}: rows >= m written");
+            for r in 0..m {
+                let nn = h[r * nr..(r + 1) * nr].iter().filter(|v| v.is_nan()).count();
+                if r == nan_row { assert_eq!(nn, nr, "{nr}x{nc} m={m}: NaN row not NaN"); }
+                else { assert_eq!(nn, 0, "{nr}x{nc} m={m} row {r}: NaN leaked"); }
+            }
+            if m == 12 || m == MMAX {
+                assert_eq!(gemv(dx.as_ptr(), out2.as_mut_ptr(), nr, nc, m), 0);
+                gpu.sync();
+                let nd3 = ndiff(&dn(&out2, m * nr), &h[..m * nr]);
+                assert_eq!(nd3, 0, "{nr}x{nc} m={m}: repeat launch differs in {nd3} values (R2R)");
+            }
+            cases += 1;
+        }
+        println!("KO-Q8M {nr}x{nc}: rows bitwise == m=1 at m 1,2,3,12,13,64; max rel diff vs aosparity m=1 {worst:.3e}");
+    }
+    assert_eq!(gemv(std::ptr::null(), std::ptr::null_mut(), 64, 2816, 0), -4, "m=0");
+    assert_eq!(gemv(std::ptr::null(), std::ptr::null_mut(), 64, 100, 2), -4, "ncols=100");
+    assert_eq!(gemv(std::ptr::null(), std::ptr::null_mut(), 63, 2816, 2), -4, "odd nrows");
+    println!("KO-Q8M {cases} (shape, m) cases; refusals -4");
+    println!("*** PASS *** q8_0_f32in_m_verify_gemv_rows");
+}
+
+/// U2 (WP-K3): `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` at m {16, 32, 33, 48, 64}: every row is bit-equal to
+/// the same row of <= 15-row leaf launches (two different leaf splits), at the published-draft shapes the draft
+/// route sends through it; rows >= m untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="gemma4", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn q8_0_bf16in_m_above32() {
+    use k3_q8_0_mgrid::*;
+    let gpu = gemma4_dev();
+    let shapes = [(1024usize, 5632usize), (4096, 1024), (8192, 1024), (1024, 8192), (2816, 1024), (262144, 1024),
+                  (2048, 2816), (2816, 4096)];
+    let max_w = shapes.iter().map(|(r, c)| r * c).max().unwrap();
+    let max_nr = shapes.iter().map(|s| s.0).max().unwrap();
+    let w = weights(&gpu, max_w, 0x6e3a_0003_0b16_0001);
+    let mut s = 0x6e3a_0003_0b16_0002u64;
+    let a = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let a2 = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    let b = gpu.alloc::<f32>(MMAX * max_nr).unwrap();
+    for &(nr, nc) in &shapes {
+        let x: Vec<u16> = (0..MMAX * nc)
+            .map(|_| half::bf16::from_f32(((lcg(&mut s) >> 40) as f32 / 16777216.0 - 0.5) * 4.0).to_bits())
+            .collect();
+        let dx = gpu.alloc::<u16>(x.len()).unwrap();
+        dx.copy_from_host(&x).unwrap();
+        // Leaf split 1: 8 x 8 rows (M_MAX 8). Leaf split 2: 15,15,15,15,4 (M_MAX 15 and 4).
+        for (dst, split) in [(&a, vec![8usize; 8]), (&a2, vec![15, 15, 15, 15, 4])] {
+            let mut r0 = 0usize;
+            for mm in split {
+                let rc = bf16m(&w, unsafe { dx.as_ptr().add(r0 * nc) }, unsafe { dst.as_mut_ptr().add(r0 * nr) }, nr, nc, mm);
+                assert_eq!(rc, 0, "{nr}x{nc}: leaf ({r0},{mm})");
+                r0 += mm;
+            }
+        }
+        gpu.sync();
+        let (ha, ha2) = (dn(&a, MMAX * nr), dn(&a2, MMAX * nr));
+        assert_eq!(ndiff(&ha, &ha2), 0, "{nr}x{nc}: the two leaf splits disagree");
+        for m in [16usize, 32, 33, 48, 64] {
+            b.copy_from_host(&vec![SENT; MMAX * max_nr]).unwrap();
+            assert_eq!(bf16m(&w, dx.as_ptr(), b.as_mut_ptr(), nr, nc, m), 0, "{nr}x{nc} m={m}: refused");
+            gpu.sync();
+            let hb = dn(&b, MMAX * nr);
+            let nd = ndiff(&hb[..m * nr], &ha[..m * nr]);
+            assert_eq!(nd, 0, "{nr}x{nc} m={m}: {nd} values differ bitwise from the <= 15-row leaves");
+            assert!(hb[m * nr..].iter().all(|v| v.to_bits() == SENT.to_bits()), "{nr}x{nc} m={m}: rows >= m written");
+            assert!(hb[..m * nr].iter().filter(|v| **v != 0.0).count() > m * nr / 2, "{nr}x{nc} m={m}: output looks dead");
+        }
+        println!("K3-U2 nrows={nr} ncols={nc}: bf16in_m rows bitwise == <= 15-row leaves at m 16,32,33,48,64");
+    }
+    println!("*** PASS *** q8_0_bf16in_m_above32");
+}
+
+/// U3 (WP-K3, C-ITEMS): the `_items` queries return the global work-items the entries submit:
+/// m-grid gi(T) = ceil(T / tile) x gi(1) with gi(1) = nrows at every Gemma 4 shape and T 1..=64; bf16in_m
+/// gi(T) = ceil(T / 32) x gi(32) for T {33, 64}, gi(T) = gi(2) for T in 2..=32 (one tile); refusals -1.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="gemma4", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn k3_items_scaling() {
+    use k3_q8_0_mgrid::*;
+    use laiath_kernels::dequant as dq;
+    let (n, nf) = (std::ptr::null::<u8>(), std::ptr::null_mut::<f32>());
+    let items = |nr: usize, nc: usize, m: usize| unsafe {
+        dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(n, n, std::ptr::null(), nf, nr as i32, nc as i32, m as i32)
+    };
+    for &(nr, nc) in TARGET.iter().chain(DRAFT.iter()) {
+        let tile = dq::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nr as i32);
+        assert!(tile == 4 || tile == 16, "tile {tile}");
+        let g1 = items(nr, nc, 1);
+        assert_eq!(g1, nr as i64, "{nr}x{nc}: gi(1)");
+        for t in 1..=64usize {
+            let want = ((t as i64 + tile - 1) / tile) * g1;
+            assert_eq!(items(nr, nc, t), want, "{nr}x{nc} T={t}: gi != ceil(T/{tile}) x gi(1)");
+        }
+        println!("K3-U3 mgrid nrows={nr} ncols={nc} tile={tile}: gi(1)={g1} gi(64)={} = {} x gi(1)", items(nr, nc, 64), 64 / tile);
+    }
+    assert_eq!(items(64, 2816, 0), -1);
+    assert_eq!(items(64, 100, 1), -1);
+    let bitems = |nr: usize, nc: usize, m: usize| unsafe {
+        dq::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(n, n, std::ptr::null(), nf, nr as i32, nc as i32, m as i32)
+    };
+    for &(nr, nc) in DRAFT.iter() {
+        let g2 = bitems(nr, nc, 2);
+        assert!(g2 > 0, "{nr}x{nc}: bf16in_m gi(2)");
+        for t in 2..=32usize {
+            assert_eq!(bitems(nr, nc, t), g2, "{nr}x{nc} T={t}: one tile");
+        }
+        let g32 = bitems(nr, nc, 32);
+        for t in [33usize, 48, 64] {
+            assert_eq!(bitems(nr, nc, t), ((t as i64 + 31) / 32) * g32, "{nr}x{nc} T={t}: gi != ceil(T/32) x gi(32)");
+        }
+        assert!(bitems(nr, nc, 1) > 0, "{nr}x{nc}: bf16in_m gi(1)");
+        println!("K3-U3 bf16in_m nrows={nr} ncols={nc} tile=32: gi(1)={} gi(32)={g32} gi(33)={} gi(64)={}",
+            bitems(nr, nc, 1), bitems(nr, nc, 33), bitems(nr, nc, 64));
+    }
+    assert_eq!(bitems(64, 1024, 0), -1);
+    assert_eq!(bitems(64, 100, 2), -1);
+    println!("*** PASS *** k3_items_scaling");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Gemma 4 grouped MoE at T rows (laiath_moe_bucket_topk_active + the grouped gate+up+GeGLU and down kernels,
+// esimd_moe_batched.cpp / element_wise_int4.cpp). Shapes are the Gemma 4 26B-A4B ones: 128 experts, top_k 8,
+// hidden 2816, intermediate 704 (Q4_K gate_up 11 blocks per row, Q5_1 / Q8_0 down 22 blocks per row).
+// ---------------------------------------------------------------------------------------------------------------
+
+const K4_NE: usize = 128;
+const K4_TOPK: usize = 8;
+const K4_HID: usize = 2816;
+const K4_INTER: usize = 704;
+const K4_SENT: u32 = 0x7fc0_d00d;
+
+struct K4Rng(u64);
+
+impl K4Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn unit(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut v = Vec::with_capacity(n + 8);
+        while v.len() < n {
+            v.extend_from_slice(&self.next().to_le_bytes());
+        }
+        v.truncate(n);
+        v
+    }
+    fn halfs(&mut self, n: usize, lo: f32, hi: f32) -> Vec<u8> {
+        let mut v = Vec::with_capacity(2 * n);
+        for _ in 0..n {
+            v.extend_from_slice(&half::f16::from_f32(lo + (hi - lo) * self.unit()).to_bits().to_le_bytes());
+        }
+        v
+    }
+}
+
+fn k4_up<T: Copy>(gpu: &GpuDevice, v: &[T]) -> laiath_kernels::gpu::DeviceBuffer<T> {
+    let d = gpu.alloc::<T>(v.len().max(1)).expect("k4 alloc");
+    d.copy_from_host(v).expect("k4 h2d");
+    d
+}
+
+fn k4_d2h<T: Copy + Default>(gpu: &GpuDevice, b: &laiath_kernels::gpu::DeviceBuffer<T>, n: usize) -> Vec<T> {
+    gpu.sync();
+    let mut v = vec![T::default(); n];
+    b.copy_to_host(&mut v).expect("k4 d2h");
+    v
+}
+
+/// The Gemma 4 expert weights (random bytes in the SOA layouts of the pair kernels).
+struct K4Weights {
+    gu: [laiath_kernels::gpu::DeviceBuffer<u8>; 4],  // Q4_K fused gate_up: d, dmin, scales, qs
+    q51: [laiath_kernels::gpu::DeviceBuffer<u8>; 4], // Q5_1 down: d, m, qh, qs
+    q80: [laiath_kernels::gpu::DeviceBuffer<u8>; 2], // Q8_0 down: scales, values
+}
+
+fn k4_weights(gpu: &GpuDevice, seed: u64) -> K4Weights {
+    let mut rng = K4Rng(seed);
+    let gu_blocks = K4_NE * 2 * K4_INTER * (K4_HID / 256);
+    let dn_blocks = K4_NE * K4_HID * (K4_INTER / 32);
+    let gu = [
+        k4_up(gpu, &rng.halfs(gu_blocks, 0.0005, 0.003)),
+        k4_up(gpu, &rng.halfs(gu_blocks, 0.0002, 0.002)),
+        k4_up(gpu, &rng.bytes(gu_blocks * 12)),
+        k4_up(gpu, &rng.bytes(gu_blocks * 128)),
+    ];
+    let q51 = [
+        k4_up(gpu, &rng.halfs(dn_blocks, 0.001, 0.006)),
+        k4_up(gpu, &rng.halfs(dn_blocks, -0.05, 0.0)),
+        k4_up(gpu, &rng.bytes(dn_blocks * 4)),
+        k4_up(gpu, &rng.bytes(dn_blocks * 16)),
+    ];
+    let q80 = [k4_up(gpu, &rng.halfs(dn_blocks, 0.0005, 0.003)), k4_up(gpu, &rng.bytes(dn_blocks * 32))];
+    K4Weights { gu, q51, q80 }
+}
+
+/// Top-k expert ids `[t, 8]` (distinct within a token) for the three routings of the WP-K4 ULT:
+/// "one" = every token on the same 8 experts (each gets t rows), "distinct" = (37 * (t*8 + j)) mod 128 (spread),
+/// "mixed" = half of the picks from 10 hot experts, half uniform (uneven counts, some above one tile).
+fn k4_routing(kind: &str, t: usize, seed: u64) -> Vec<i32> {
+    let mut rng = K4Rng(seed);
+    let mut ids = Vec::with_capacity(t * K4_TOPK);
+    for tok in 0..t {
+        let mut row: Vec<i32> = Vec::with_capacity(K4_TOPK);
+        while row.len() < K4_TOPK {
+            let j = row.len();
+            let e = match kind {
+                "one" => [5i32, 17, 33, 64, 90, 101, 120, 127][j],
+                "distinct" => ((37 * (tok * K4_TOPK + j)) % K4_NE) as i32,
+                _ => {
+                    if rng.unit() < 0.5 { 3 + (rng.next() % 10) as i32 } else { (rng.next() % K4_NE as u64) as i32 }
+                }
+            };
+            if !row.contains(&e) {
+                row.push(e);
+            }
+        }
+        ids.extend(row);
+    }
+    ids
+}
+
+/// Outputs of one bucket call (`laiath_moe_bucket_topk_active`, or the old entry when `active` is false).
+struct K4Bucket {
+    flat_tokidx: laiath_kernels::gpu::DeviceBuffer<i32>,
+    flat_wgt: laiath_kernels::gpu::DeviceBuffer<f32>,
+    inv_perm: laiath_kernels::gpu::DeviceBuffer<i32>,
+    inv_wgt: laiath_kernels::gpu::DeviceBuffer<f32>,
+    offset: laiath_kernels::gpu::DeviceBuffer<i32>,
+    counts: laiath_kernels::gpu::DeviceBuffer<i32>,
+    eidx: laiath_kernels::gpu::DeviceBuffer<i32>,
+    active: laiath_kernels::gpu::DeviceBuffer<i32>,
+    active_count: laiath_kernels::gpu::DeviceBuffer<i32>,
+}
+
+fn k4_bucket(
+    gpu: &GpuDevice,
+    d_ids: &laiath_kernels::gpu::DeviceBuffer<i32>,
+    d_w: &laiath_kernels::gpu::DeviceBuffer<f32>,
+    t: usize,
+    active: bool,
+) -> K4Bucket {
+    use laiath_kernels::elementwise_q4_0 as ew0;
+    let pairs = t * K4_TOPK;
+    let sent_i = vec![-7i32; K4_NE + 1];
+    let b = K4Bucket {
+        flat_tokidx: gpu.alloc::<i32>(pairs).unwrap(),
+        flat_wgt: gpu.alloc::<f32>(pairs).unwrap(),
+        inv_perm: gpu.alloc::<i32>(pairs).unwrap(),
+        inv_wgt: gpu.alloc::<f32>(pairs).unwrap(),
+        offset: gpu.alloc::<i32>(K4_NE + 1).unwrap(),
+        counts: gpu.alloc::<i32>(K4_NE).unwrap(),
+        eidx: gpu.alloc::<i32>(pairs).unwrap(),
+        active: k4_up(gpu, &sent_i[..K4_NE]),
+        active_count: k4_up(gpu, &sent_i[..1]),
+    };
+    let rc = unsafe {
+        if active {
+            ew0::laiath_moe_bucket_topk_active(
+                d_ids.as_ptr(), d_w.as_ptr(), b.flat_tokidx.as_mut_ptr(), b.flat_wgt.as_mut_ptr(),
+                b.inv_perm.as_mut_ptr(), b.inv_wgt.as_mut_ptr(), b.offset.as_mut_ptr(), b.counts.as_mut_ptr(),
+                b.eidx.as_mut_ptr(), b.active.as_mut_ptr(), b.active_count.as_mut_ptr(),
+                t as i32, K4_TOPK as i32, K4_NE as i32,
+            )
+        } else {
+            ew0::laiath_moe_bucket_topk(
+                d_ids.as_ptr(), d_w.as_ptr(), b.flat_tokidx.as_mut_ptr(), b.flat_wgt.as_mut_ptr(),
+                b.inv_perm.as_mut_ptr(), b.inv_wgt.as_mut_ptr(), b.offset.as_mut_ptr(), b.counts.as_mut_ptr(),
+                b.eidx.as_mut_ptr(), t as i32, K4_TOPK as i32, K4_NE as i32,
+            )
+        }
+    };
+    assert_eq!(rc, 0, "bucket rc (active={active})");
+    b
+}
+
+fn k4_bits(v: &[f32]) -> impl Iterator<Item = u32> + '_ {
+    v.iter().map(|x| x.to_bits())
+}
+
+/// U1 (WP-K4, R21): the grouped gate+up+GeGLU and the grouped Q5_1 / Q8_0 down produce, for every (token, expert)
+/// pair, rows byte-equal to the pair kernels (`laiath_esimd_moe_gate_up_geglu_q4k_fused_soa_bf16in_rows4`,
+/// `laiath_esimd_dequant_matvec_{q5_1,q8_0}_soa_batched_perbatch`) at T {1, 3, 12, 32, 64} and the routings
+/// one / distinct / mixed. The grouped rows sit at the bucket position `inv_perm[t*8 + j]`; positions past
+/// T*8 stay untouched (sentinel). Each case runs the grouped chain twice (fresh bucket) and the per-pair hashes
+/// must agree (R2R within the process; the printed K4-U1-HASH lines compare across processes).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn moe_grouped_rowequal() {
+    use laiath_kernels::dequant as dq;
+    use laiath_kernels::dequant_q4_0 as dq0;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let w = k4_weights(&gpu, 0x2026_1228_0004_0001);
+    const PAD_ROWS: usize = 2;
+    let mut cases = 0usize;
+    for &t in &[1usize, 3, 12, 32, 64] {
+        for (ri, kind) in ["one", "distinct", "mixed"].iter().enumerate() {
+            let pairs = t * K4_TOPK;
+            let mut rng = K4Rng(0x4b34_0000_0000_0001 ^ ((t as u64) << 8) ^ ri as u64);
+            let ids = k4_routing(kind, t, 0x5eed_0000 + (t * 7 + ri) as u64);
+            let wgt: Vec<f32> = (0..pairs).map(|_| 0.05 + rng.unit()).collect();
+            let x: Vec<u16> = (0..t * K4_HID)
+                .map(|_| half::bf16::from_f32(2.0 * rng.unit() - 1.0).to_bits())
+                .collect();
+            let d_ids = k4_up(&gpu, &ids);
+            let d_w = k4_up(&gpu, &wgt);
+            let d_x = k4_up(&gpu, &x);
+
+            // Pair reference: one row per (token, expert) pair, input row = the token's row.
+            let x_pair: Vec<u16> = (0..pairs).flat_map(|i| x[(i / K4_TOPK) * K4_HID..(i / K4_TOPK + 1) * K4_HID].to_vec()).collect();
+            let d_xp = k4_up(&gpu, &x_pair);
+            let d_act_p = gpu.alloc::<f32>(pairs * K4_INTER).unwrap();
+            let d_d51_p = gpu.alloc::<f32>(pairs * K4_HID).unwrap();
+            let d_d80_p = gpu.alloc::<f32>(pairs * K4_HID).unwrap();
+            unsafe {
+                assert_eq!(0, dq0::laiath_esimd_moe_gate_up_geglu_q4k_fused_soa_bf16in_rows4(
+                    w.gu[0].as_ptr(), w.gu[1].as_ptr(), w.gu[2].as_ptr(), w.gu[3].as_ptr(), d_ids.as_ptr(),
+                    d_xp.as_ptr(), d_act_p.as_mut_ptr(), K4_INTER as i32, K4_HID as i32, pairs as i32));
+                assert_eq!(0, dq::laiath_esimd_dequant_matvec_q5_1_soa_batched_perbatch(
+                    w.q51[0].as_ptr(), w.q51[1].as_ptr(), w.q51[2].as_ptr(), w.q51[3].as_ptr(), d_ids.as_ptr(),
+                    d_act_p.as_ptr(), d_d51_p.as_mut_ptr(), K4_HID as i32, K4_INTER as i32, pairs as i32));
+                assert_eq!(0, dq::laiath_esimd_dequant_matvec_q8_0_soa_batched_perbatch(
+                    w.q80[0].as_ptr(), w.q80[1].as_ptr(), d_ids.as_ptr(),
+                    d_act_p.as_ptr(), d_d80_p.as_mut_ptr(), K4_HID as i32, K4_INTER as i32, pairs as i32));
+            }
+            let act_p = k4_d2h(&gpu, &d_act_p, pairs * K4_INTER);
+            let d51_p = k4_d2h(&gpu, &d_d51_p, pairs * K4_HID);
+            let d80_p = k4_d2h(&gpu, &d_d80_p, pairs * K4_HID);
+            assert!(act_p.iter().chain(&d51_p).chain(&d80_p).all(|v| v.is_finite()), "pair outputs finite");
+            assert!(act_p.iter().any(|v| *v != act_p[0]) && d51_p.iter().any(|v| *v != d51_p[0]), "pair outputs vary");
+
+            let mut hashes: Vec<(u64, u64, u64)> = Vec::new();
+            for run in 0..2 {
+                let b = k4_bucket(&gpu, &d_ids, &d_w, t, true);
+                let sent_act = vec![f32::from_bits(K4_SENT); (pairs + PAD_ROWS) * K4_INTER];
+                let sent_dn = vec![f32::from_bits(K4_SENT); (pairs + PAD_ROWS) * K4_HID];
+                let d_act = k4_up(&gpu, &sent_act);
+                let d_d51 = k4_up(&gpu, &sent_dn);
+                let d_d80 = k4_up(&gpu, &sent_dn);
+                let (ti, k, ne) = (t as i32, K4_TOPK as i32, K4_NE as i32);
+                unsafe {
+                    assert_eq!(0, dq0::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+                        w.gu[0].as_ptr(), w.gu[1].as_ptr(), w.gu[2].as_ptr(), w.gu[3].as_ptr(), d_x.as_ptr(),
+                        b.flat_tokidx.as_ptr(), b.offset.as_ptr(), b.counts.as_ptr(), b.active.as_ptr(),
+                        b.active_count.as_ptr(), d_act.as_mut_ptr(), ti, k, ne, K4_HID as i32, K4_INTER as i32));
+                    assert_eq!(0, dq0::laiath_esimd_moe_grouped_down_q5_1_soa(
+                        w.q51[0].as_ptr(), w.q51[1].as_ptr(), w.q51[2].as_ptr(), w.q51[3].as_ptr(), d_act.as_ptr(),
+                        b.offset.as_ptr(), b.counts.as_ptr(), b.active.as_ptr(), b.active_count.as_ptr(),
+                        d_d51.as_mut_ptr(), ti, k, ne, K4_HID as i32, K4_INTER as i32));
+                    assert_eq!(0, dq0::laiath_esimd_moe_grouped_down_q8_0_soa(
+                        w.q80[0].as_ptr(), w.q80[1].as_ptr(), d_act.as_ptr(),
+                        b.offset.as_ptr(), b.counts.as_ptr(), b.active.as_ptr(), b.active_count.as_ptr(),
+                        d_d80.as_mut_ptr(), ti, k, ne, K4_HID as i32, K4_INTER as i32));
+                }
+                let inv = k4_d2h(&gpu, &b.inv_perm, pairs);
+                let act = k4_d2h(&gpu, &d_act, (pairs + PAD_ROWS) * K4_INTER);
+                let d51 = k4_d2h(&gpu, &d_d51, (pairs + PAD_ROWS) * K4_HID);
+                let d80 = k4_d2h(&gpu, &d_d80, (pairs + PAD_ROWS) * K4_HID);
+                // Positions past T*8 are never written.
+                assert!(act[pairs * K4_INTER..].iter().all(|v| v.to_bits() == K4_SENT), "T={t} {kind}: act pad written");
+                assert!(d51[pairs * K4_HID..].iter().all(|v| v.to_bits() == K4_SENT), "T={t} {kind}: q5_1 pad written");
+                assert!(d80[pairs * K4_HID..].iter().all(|v| v.to_bits() == K4_SENT), "T={t} {kind}: q8_0 pad written");
+                let (mut bad_act, mut bad_51, mut bad_80) = (0usize, 0usize, 0usize);
+                let (mut g_act, mut g_51, mut g_80) = (Vec::new(), Vec::new(), Vec::new());
+                for i in 0..pairs {
+                    let p = inv[i] as usize;
+                    assert!(p < pairs, "inv_perm in range");
+                    let ga = &act[p * K4_INTER..(p + 1) * K4_INTER];
+                    let g5 = &d51[p * K4_HID..(p + 1) * K4_HID];
+                    let g8 = &d80[p * K4_HID..(p + 1) * K4_HID];
+                    bad_act += r4_ndiff_f32(ga, &act_p[i * K4_INTER..(i + 1) * K4_INTER]);
+                    bad_51 += r4_ndiff_f32(g5, &d51_p[i * K4_HID..(i + 1) * K4_HID]);
+                    bad_80 += r4_ndiff_f32(g8, &d80_p[i * K4_HID..(i + 1) * K4_HID]);
+                    g_act.extend_from_slice(ga);
+                    g_51.extend_from_slice(g5);
+                    g_80.extend_from_slice(g8);
+                }
+                if bad_act + bad_51 + bad_80 != 0 {
+                    println!("GROUPED-NOT-ROW-EQUAL T={t} routing={kind} run={run} gate_up_diff={bad_act} q5_1_diff={bad_51} q8_0_diff={bad_80}");
+                }
+                assert_eq!((bad_act, bad_51, bad_80), (0, 0, 0), "T={t} {kind}: grouped rows differ from the pair rows");
+                hashes.push((r4_fnv(k4_bits(&g_act)), r4_fnv(k4_bits(&g_51)), r4_fnv(k4_bits(&g_80))));
+            }
+            assert_eq!(hashes[0], hashes[1], "T={t} {kind}: grouped chain not repeatable");
+            println!(
+                "K4-U1-HASH T={t} routing={kind} act={:016x} q5_1={:016x} q8_0={:016x}",
+                hashes[0].0, hashes[0].1, hashes[0].2
+            );
+            cases += 1;
+        }
+    }
+    println!("*** PASS *** moe_grouped_rowequal cases={cases} (byte-equal to pair rows, R2R x2)");
+}
+
+/// U2 (WP-K4, R21): `laiath_moe_weighted_sum_f32_m_rows` with row_idx = the bucket inverse permutation and the
+/// router weights is, per token row, byte-equal to zeroing the accumulator and running 8 sequential
+/// `laiath_scaled_add_ptr` over the pair rows in j order (the pair path's combine), at T {1, 12}; zero weights and
+/// -0.0 / negative sources included.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn moe_weighted_sum_seq_order() {
+    use laiath_kernels::elementwise_q4_0 as ew0;
+    let gpu = GpuDevice::init().expect("GPU init");
+    for &t in &[1usize, 12] {
+        let pairs = t * K4_TOPK;
+        let mut rng = K4Rng(0x4b34_5532_0000_0001 ^ t as u64);
+        let src: Vec<f32> = (0..pairs * K4_HID)
+            .map(|i| if i % 53 == 0 { -0.0 } else { 40.0 * (2.0 * rng.unit() - 1.0) })
+            .collect();
+        let wgt: Vec<f32> = (0..pairs).map(|i| if i % 11 == 3 { 0.0 } else { rng.unit() }).collect();
+        // A bijection pair -> bucket position (as the bucket scatter writes it).
+        let mut perm: Vec<i32> = (0..pairs as i32).collect();
+        for i in (1..pairs).rev() {
+            let j = (rng.next() % (i as u64 + 1)) as usize;
+            perm.swap(i, j);
+        }
+        let mut src_g = vec![0f32; pairs * K4_HID];
+        for i in 0..pairs {
+            let p = perm[i] as usize;
+            src_g[p * K4_HID..(p + 1) * K4_HID].copy_from_slice(&src[i * K4_HID..(i + 1) * K4_HID]);
+        }
+        let (d_src, d_src_g, d_perm, d_w) = (k4_up(&gpu, &src), k4_up(&gpu, &src_g), k4_up(&gpu, &perm), k4_up(&gpu, &wgt));
+        let d_dst = gpu.alloc::<f32>(t * K4_HID).unwrap();
+        let rc = unsafe {
+            ew0::laiath_moe_weighted_sum_f32_m_rows(d_src_g.as_ptr(), d_perm.as_ptr(), d_w.as_ptr(), std::ptr::null(),
+                d_dst.as_mut_ptr(), std::ptr::null_mut(), t as i32, K4_TOPK as i32, K4_HID as i32)
+        };
+        assert_eq!(rc, 0);
+        let got = k4_d2h(&gpu, &d_dst, t * K4_HID);
+        let d_acc = k4_up(&gpu, &vec![0f32; t * K4_HID]);
+        for tok in 0..t {
+            for j in 0..K4_TOPK {
+                let i = tok * K4_TOPK + j;
+                let rc = unsafe {
+                    elementwise::laiath_scaled_add_ptr(d_acc.as_mut_ptr().add(tok * K4_HID), d_src.as_ptr().add(i * K4_HID),
+                        d_w.as_ptr().add(i), K4_HID as i32)
+                };
+                assert_eq!(rc, 0);
+            }
+        }
+        let want = k4_d2h(&gpu, &d_acc, t * K4_HID);
+        let nd = r4_ndiff_f32(&got, &want);
+        println!("K4-U2 T={t} ndiff={nd} hash={:016x}", r4_fnv(k4_bits(&got)));
+        assert_eq!(nd, 0, "T={t}: weighted_sum_f32_m_rows differs from 8 sequential scaled_add_ptr");
+    }
+    println!("*** PASS *** moe_weighted_sum_seq_order");
+}
+
+/// U3 (WP-K4, R24): each grouped `_items` query equals min(128, T*8) x ceil(T/4) x row_blocks x 16
+/// (row_blocks = rows_half/32 for gate+up, hidden/64 for down) at T {1, 4, 33, 64}, grows strictly with T,
+/// and refuses bad shapes (-4); the bucket items equal 2*round256(128) + 2*round256(T*8) + 256. The launches
+/// size their nd_range from the same C++ helper (`g4_grouped::grid_of`), so the query is the submitted global size.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn k4_items_scaling() {
+    use laiath_kernels::dequant_q4_0 as dq0;
+    use laiath_kernels::elementwise_q4_0 as ew0;
+    use std::ptr::{null, null_mut};
+    let (tile, lanes) = (dq0::GROUPED_MOE_TILE as i64, dq0::GROUPED_MOE_LANES as i64);
+    assert_eq!((tile, lanes), (4, 16));
+    let (k, ne, hid, inter) = (K4_TOPK as i32, K4_NE as i32, K4_HID as i32, K4_INTER as i32);
+    let mut prev = [0i64; 3];
+    for &t in &[1i32, 4, 33, 64] {
+        let slots = (t as i64 * k as i64).min(ne as i64);
+        let tiles = (t as i64 + tile - 1) / tile;
+        let want_gu = slots * tiles * (inter as i64 / 32) * lanes;
+        let want_dn = slots * tiles * (hid as i64 / 64) * lanes;
+        let got = unsafe {
+            [
+                dq0::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+                    null(), null(), null(), null(), null(), null(), null(), null(), null(), null(), null_mut(), t, k, ne, hid, inter),
+                dq0::laiath_esimd_moe_grouped_down_q5_1_soa_items(
+                    null(), null(), null(), null(), null(), null(), null(), null(), null(), null_mut(), t, k, ne, hid, inter),
+                dq0::laiath_esimd_moe_grouped_down_q8_0_soa_items(
+                    null(), null(), null(), null(), null(), null(), null(), null_mut(), t, k, ne, hid, inter),
+            ]
+        };
+        println!("K4-U3 T={t} gate_up={} q5_1={} q8_0={} tile={tile} lanes={lanes}", got[0], got[1], got[2]);
+        assert_eq!(got, [want_gu, want_dn, want_dn], "T={t}: items formula");
+        for i in 0..3 {
+            assert!(got[i] > prev[i], "T={t}: items must grow with T");
+        }
+        prev = got;
+        let bi = ew0::laiath_moe_bucket_topk_active_items(t, k, ne);
+        assert_eq!(bi, 2 * 256 + 2 * (((t * k + 255) / 256) * 256) as i64 + 256, "T={t}: bucket items");
+    }
+    let bad = unsafe {
+        [
+            dq0::laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+                null(), null(), null(), null(), null(), null(), null(), null(), null(), null(), null_mut(), 4, k, ne, 2800, inter),
+            dq0::laiath_esimd_moe_grouped_down_q5_1_soa_items(
+                null(), null(), null(), null(), null(), null(), null(), null(), null(), null_mut(), 4, k, ne, hid, 700),
+            dq0::laiath_esimd_moe_grouped_down_q8_0_soa_items(
+                null(), null(), null(), null(), null(), null(), null(), null_mut(), 0, k, ne, hid, inter),
+        ]
+    };
+    assert_eq!(bad, [-4, -4, -4]);
+    assert_eq!(ew0::laiath_moe_bucket_topk_active_items(4, k, 257), -1);
+    println!("*** PASS *** k4_items_scaling");
+}
+
+/// U4 (WP-K4, R21): `laiath_moe_bucket_topk_active` writes the hit experts in ascending id and their number,
+/// equal to the host set, leaves slots past the count untouched, and its other outputs equal the old
+/// `laiath_moe_bucket_topk`: expert_offset, expert_counts and inv_wgt byte-equal; flat_tokidx / flat_wgt /
+/// expert_indices_per_row / inv_perm consistent (the within-expert order is the atomic scatter's, so it is
+/// compared as the per-expert token set). Both null active outputs give the old outputs too. Routings one /
+/// distinct / mixed at T {1, 3, 12, 64}.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M3-batching", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn moe_bucket_active() {
+    use laiath_kernels::elementwise_q4_0 as ew0;
+    let gpu = GpuDevice::init().expect("GPU init");
+    for &t in &[1usize, 3, 12, 64] {
+        for (ri, kind) in ["one", "distinct", "mixed"].iter().enumerate() {
+            let pairs = t * K4_TOPK;
+            let ids = k4_routing(kind, t, 0xb0c4_0000 + (t * 5 + ri) as u64);
+            let mut rng = K4Rng(0x4b34_b0c4_0000_0001 ^ ((t as u64) << 4) ^ ri as u64);
+            let wgt: Vec<f32> = (0..pairs).map(|_| rng.unit()).collect();
+            let (d_ids, d_w) = (k4_up(&gpu, &ids), k4_up(&gpu, &wgt));
+            let old = k4_bucket(&gpu, &d_ids, &d_w, t, false);
+            let new = k4_bucket(&gpu, &d_ids, &d_w, t, true);
+            // Null active outputs: the old outputs, nothing else written.
+            let nul = k4_bucket(&gpu, &d_ids, &d_w, t, false);
+            let rc = unsafe {
+                ew0::laiath_moe_bucket_topk_active(
+                    d_ids.as_ptr(), d_w.as_ptr(), nul.flat_tokidx.as_mut_ptr(), nul.flat_wgt.as_mut_ptr(),
+                    nul.inv_perm.as_mut_ptr(), nul.inv_wgt.as_mut_ptr(), nul.offset.as_mut_ptr(), nul.counts.as_mut_ptr(),
+                    nul.eidx.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut(),
+                    t as i32, K4_TOPK as i32, K4_NE as i32,
+                )
+            };
+            assert_eq!(rc, 0);
+
+            // Host reference.
+            let mut cnt = vec![0i32; K4_NE];
+            for &e in &ids {
+                cnt[e as usize] += 1;
+            }
+            let hit: Vec<i32> = (0..K4_NE as i32).filter(|&e| cnt[e as usize] > 0).collect();
+            let mut off = vec![0i32; K4_NE + 1];
+            for e in 0..K4_NE {
+                off[e + 1] = off[e] + cnt[e];
+            }
+
+            let act = k4_d2h(&gpu, &new.active, K4_NE);
+            let ac = k4_d2h(&gpu, &new.active_count, 1)[0];
+            assert_eq!(ac as usize, hit.len(), "T={t} {kind}: active_count");
+            assert_eq!(&act[..hit.len()], &hit[..], "T={t} {kind}: active list (ascending hit experts)");
+            assert!(act[hit.len()..].iter().all(|&v| v == -7), "T={t} {kind}: slots past the count written");
+
+            for (name, b) in [("old", &old), ("new", &new), ("null", &nul)] {
+                let o = k4_d2h(&gpu, &b.offset, K4_NE + 1);
+                let c = k4_d2h(&gpu, &b.counts, K4_NE);
+                let iw = k4_d2h(&gpu, &b.inv_wgt, pairs);
+                let ft = k4_d2h(&gpu, &b.flat_tokidx, pairs);
+                let fw = k4_d2h(&gpu, &b.flat_wgt, pairs);
+                let ip = k4_d2h(&gpu, &b.inv_perm, pairs);
+                let ei = k4_d2h(&gpu, &b.eidx, pairs);
+                assert_eq!(o, off, "T={t} {kind} {name}: expert_offset");
+                assert_eq!(c, cnt, "T={t} {kind} {name}: expert_counts");
+                assert_eq!(r4_ndiff_f32(&iw, &wgt), 0, "T={t} {kind} {name}: inv_wgt");
+                let mut seen = vec![false; pairs];
+                for i in 0..pairs {
+                    let p = ip[i] as usize;
+                    let e = ids[i] as usize;
+                    assert!(p >= off[e] as usize && p < off[e + 1] as usize, "T={t} {kind} {name}: inv_perm in its expert range");
+                    assert!(!seen[p], "T={t} {kind} {name}: inv_perm not a bijection");
+                    seen[p] = true;
+                    assert_eq!(ft[p] as usize, i / K4_TOPK, "T={t} {kind} {name}: flat_tokidx");
+                    assert_eq!(fw[p].to_bits(), wgt[i].to_bits(), "T={t} {kind} {name}: flat_wgt");
+                    assert_eq!(ei[p] as usize, e, "T={t} {kind} {name}: expert_indices_per_row");
+                }
+            }
+            println!("K4-U4 T={t} routing={kind} active_count={ac} ok");
+        }
+    }
+    println!("*** PASS *** moe_bucket_active");
+}
+
+// ---------------------------------------------------------------------------
+// laiath_sample_rows (sycl/sample_rows.cpp): full-vocabulary sampled draw vs
+// the host sampler `laiath_sampling::sample_top_p_with_rand`.
+// ---------------------------------------------------------------------------
+
+/// Deterministic test data: xorshift64 uniforms and an approximate normal (sum of 4 uniforms).
+struct SampleRng(u64);
+impl SampleRng {
+    fn u(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 40) as f32) / ((1u64 << 24) as f32)
+    }
+    fn normal(&mut self) -> f32 {
+        (self.u() + self.u() + self.u() + self.u() - 2.0) * 1.732
+    }
+}
+
+/// Logits rows of four shapes: 0 peaked, 1 flat, 2 many exact ties, 3 a third masked to -inf.
+fn sample_test_row(kind: usize, n: usize, seed: u64) -> Vec<f32> {
+    let mut g = SampleRng(seed | 1);
+    let mut row: Vec<f32> = (0..n).map(|_| g.normal()).collect();
+    match kind {
+        0 => {
+            for v in row.iter_mut() {
+                *v *= 2.5;
+            }
+            row[7 % n] = 14.0;
+            row[(n / 3) % n] = 12.5;
+            row[(n / 2) % n] = 12.5;
+        }
+        1 => {}
+        2 => {
+            for v in row.iter_mut() {
+                *v = (*v * 2.0).round() / 2.0;
+            }
+        }
+        _ => {
+            for (i, v) in row.iter_mut().enumerate() {
+                if g.u() < 0.33 && i != 5 {
+                    *v = f32::NEG_INFINITY;
+                }
+            }
+        }
+    }
+    row
+}
+
+/// The edits of test row `i`: none, penalties on 64 ids, or a stop mask (including the row's argmax).
+fn sample_test_edits(i: usize, row: &[f32]) -> Vec<(u32, f32)> {
+    let n = row.len() as u32;
+    match i % 3 {
+        0 => Vec::new(),
+        1 => (0..64u32).map(|c| ((c * 7919 + 11) % n, 0.5 + 0.1 * c as f32)).collect::<std::collections::BTreeMap<_, _>>().into_iter().collect(),
+        _ => {
+            let top = laiath_sampling::argmax(row);
+            let mut ids = vec![0u32, 1, 2, top];
+            ids.sort_unstable();
+            ids.dedup();
+            ids.into_iter().map(|id| (id, f32::INFINITY)).collect()
+        }
+    }
+}
+
+/// Host semantics of an edit list (stop mask then penalties, as the speculative accept applies them).
+fn sample_apply_edits(row: &mut [f32], edits: &[(u32, f32)]) {
+    for &(id, sub) in edits {
+        let x = &mut row[id as usize];
+        *x = if sub == f32::INFINITY { f32::NEG_INFINITY } else { *x - sub };
+    }
+}
+
+/// f64 reference: where `tok` sits in the draw. Returns `(lo, hi, target)` in units of the candidate mass, where
+/// the draw takes the token whose interval [lo, hi) holds `target = r * nucleus mass`; `None` if `tok` is not in
+/// the nucleus.
+fn sample_ref_interval(row: &[f32], t: f32, top_p: f32, top_k: usize, r: f32, tok: u32) -> Option<(f64, f64, f64)> {
+    let inv_t = 1.0 / t;
+    let s: Vec<f32> = row.iter().map(|&v| v * inv_t).collect();
+    let mx = s.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut order: Vec<(f64, u32)> = s.iter().enumerate().map(|(i, &v)| (((v - mx) as f64).exp(), i as u32)).collect();
+    for e in order.iter_mut() {
+        if !(e.0 > 0.0) {
+            e.0 = 0.0;
+        }
+    }
+    order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
+    if top_k > 0 && top_k < order.len() {
+        order.truncate(top_k);
+    }
+    let sum: f64 = order.iter().map(|e| e.0).sum();
+    let mut cut = order.len();
+    if top_p < 1.0 {
+        let mut cum = 0.0;
+        for (i, e) in order.iter().enumerate() {
+            cum += e.0 / sum;
+            if cum >= top_p as f64 {
+                cut = i + 1;
+                break;
+            }
+        }
+    }
+    let nucleus: f64 = order[..cut].iter().map(|e| e.0 / sum).sum();
+    let mut lo = 0.0;
+    for e in &order[..cut] {
+        let hi = lo + e.0 / sum;
+        if e.1 == tok {
+            return Some((lo, hi, r as f64 * nucleus));
+        }
+        lo = hi;
+    }
+    None
+}
+
+/// `laiath_sample_rows` draws, for every row, a token whose f64 reference interval holds the draw target within
+/// 2e-5 (of the candidate mass), over four row shapes, edits (penalties, stop masks), temperature / top-k / top-p
+/// settings and 16 uniforms per row; where its token differs from the host sampler's, the host token is not closer
+/// to the f64 reference (the host's f32 running total over the sorted row drifts by more than one token's width on
+/// flat rows); it writes the edited rows bit-exactly, reports the drawn token's edited logit bit-exactly, and repeats
+/// its output bit-exactly.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI,Nightly", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_sample_rows_vs_host_sampler() {
+    const EPS: f64 = 2e-5;
+    const M: usize = 16;
+    let gpu = GpuDevice::init().expect("GPU init");
+    // (temperature, top_p, top_k)
+    let cfgs: [(f32, f32, usize); 6] = [(0.7, 1.0, 0), (1.0, 0.95, 0), (0.6, 0.95, 20), (1.0, 1.0, 50), (1.3, 0.8, 0), (0.7, 0.9, 1)];
+    let mut draws = 0usize;
+    let mut differ = 0usize;
+    let mut worst = 0.0f64;
+    let mut host_worst = 0.0f64;
+    let mut host_closer = 0usize;
+    for &n in &[248_320usize, 4099] {
+        let d_rows = gpu.alloc::<f32>(M * n).expect("alloc rows");
+        let d_work = gpu.alloc::<f32>(M * n).expect("alloc work");
+        let d_out = gpu.alloc::<u32>(2 * M).expect("alloc out");
+        let d_scr = gpu
+            .alloc::<u8>(laiath_kernels::elementwise_q4_0::laiath_sample_rows_scratch_bytes(n as i32, M as i32))
+            .expect("alloc scratch");
+        for kind in 0..4 {
+            let base = sample_test_row(kind, n, 0x5EED + kind as u64 * 977 + n as u64);
+            let rows: Vec<f32> = (0..M).flat_map(|_| base.iter().copied()).collect();
+            d_rows.copy_from_host(&rows).expect("h2d rows");
+            let edits: Vec<Vec<(u32, f32)>> = (0..M).map(|i| sample_test_edits(i, &base)).collect();
+            let edited: Vec<Vec<f32>> = edits
+                .iter()
+                .map(|e| {
+                    let mut r = base.clone();
+                    sample_apply_edits(&mut r, e);
+                    r
+                })
+                .collect();
+            for (ci, &(t, top_p, top_k)) in cfgs.iter().enumerate() {
+                let rand: Vec<f32> = (0..M)
+                    .map(|i| match i {
+                        0 => 0.0,
+                        1 => 0.999_999_94,
+                        _ => ((i as f32 + 0.37 * ci as f32) / M as f32).fract(),
+                    })
+                    .collect();
+                let words = laiath_kernels::elementwise_q4_0::sample_rows_params(&rand, &edits);
+                let d_params = gpu.alloc::<u32>(words.len()).expect("alloc params");
+                d_params.copy_from_host(&words).expect("h2d params");
+                let mut outs = [vec![0u32; 2 * M], vec![0u32; 2 * M]];
+                for out in outs.iter_mut() {
+                    let rc = unsafe {
+                        laiath_kernels::elementwise_q4_0::laiath_sample_rows(
+                            d_rows.as_ptr(), d_work.as_mut_ptr(), n as i32, M as i32, d_params.as_ptr(),
+                            1.0 / t, top_p, top_k as i32, d_out.as_mut_ptr(), d_scr.as_mut_ptr(),
+                        )
+                    };
+                    assert_eq!(rc, 0, "laiath_sample_rows rc");
+                    d_out.copy_to_host(out).expect("d2h out");
+                }
+                assert_eq!(outs[0], outs[1], "n={n} kind={kind} cfg={ci}: two launches differ");
+                if ci == 0 {
+                    let mut work = vec![0f32; M * n];
+                    d_work.copy_to_host(&mut work).expect("d2h work");
+                    for (i, e) in edited.iter().enumerate() {
+                        let got = &work[i * n..(i + 1) * n];
+                        assert!(
+                            got.iter().zip(e).all(|(a, b)| a.to_bits() == b.to_bits()),
+                            "n={n} kind={kind} row {i}: edited row differs from the host edits"
+                        );
+                    }
+                }
+                for i in 0..M {
+                    let tok = outs[0][2 * i];
+                    let logit = f32::from_bits(outs[0][2 * i + 1]);
+                    let host = laiath_sampling::sample_top_p_with_rand(&edited[i], t, top_p, top_k, rand[i]);
+                    assert!((tok as usize) < n, "n={n} kind={kind} cfg={ci} row {i}: token {tok} out of range");
+                    assert_eq!(logit.to_bits(), edited[i][tok as usize].to_bits(), "n={n} kind={kind} cfg={ci} row {i}: logit");
+                    let Some((lo, hi, target)) = sample_ref_interval(&edited[i], t, top_p, top_k, rand[i], tok) else {
+                        panic!("n={n} kind={kind} cfg={ci} row {i} r={}: token {tok} (host {host}) is outside the f64 nucleus", rand[i]);
+                    };
+                    let dev = (lo - target).max(target - hi).max(0.0);
+                    worst = worst.max(dev);
+                    assert!(
+                        dev <= EPS,
+                        "n={n} kind={kind} cfg={ci} row {i} r={}: token {tok} interval [{lo}, {hi}) misses {target} by {dev} (host {host})",
+                        rand[i]
+                    );
+                    draws += 1;
+                    if tok != host {
+                        differ += 1;
+                        // The host's own distance from the f64 reference (its f32 running total drifts on flat rows).
+                        let hdev = sample_ref_interval(&edited[i], t, top_p, top_k, rand[i], host)
+                            .map_or(f64::INFINITY, |(lo, hi, tg)| (lo - tg).max(tg - hi).max(0.0));
+                        host_worst = host_worst.max(hdev);
+                        if hdev < dev {
+                            host_closer += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "sample_rows: {draws} draws, worst device deviation {worst:e}; {differ} differ from the host token, host worst \
+         deviation there {host_worst:e}, host closer to the f64 reference in {host_closer}"
+    );
+    // Where the two differ, the device token is never the farther one from the f64 reference.
+    assert_eq!(host_closer, 0, "the host sampler is closer to the f64 reference than the device on {host_closer} draws");
+
+    // Cost at the Qwen3.6 vocabulary (wall time per launch incl. the 2m-word D2H that ends it), rows read in place
+    // (no edits: `work` = the rows), after a check that the in-place launch draws what the copying one draws.
+    let n = 248_320usize;
+    let base = sample_test_row(1, n, 42);
+    for &m in &[1usize, 4, 16] {
+        let rows: Vec<f32> = (0..m).flat_map(|_| base.iter().copied()).collect();
+        let d_rows = gpu.alloc::<f32>(m * n).expect("alloc rows");
+        let d_work = gpu.alloc::<f32>(m * n).expect("alloc work");
+        let d_out = gpu.alloc::<u32>(2 * m).expect("alloc out");
+        d_rows.copy_from_host(&rows).expect("h2d rows");
+        let rand: Vec<f32> = (0..m).map(|i| (i as f32 + 0.5) / m as f32).collect();
+        let words = laiath_kernels::elementwise_q4_0::sample_rows_params(&rand, &vec![Vec::new(); m]);
+        let d_params = gpu.alloc::<u32>(words.len()).expect("alloc params");
+        d_params.copy_from_host(&words).expect("h2d params");
+        let d_scr = gpu
+            .alloc::<u8>(laiath_kernels::elementwise_q4_0::laiath_sample_rows_scratch_bytes(n as i32, m as i32))
+            .expect("alloc scratch");
+        for &(top_p, top_k) in &[(1.0f32, 0usize), (0.95, 20)] {
+            let mut out = vec![0u32; 2 * m];
+            let mut copied = vec![0u32; 2 * m];
+            let rc = unsafe {
+                laiath_kernels::elementwise_q4_0::laiath_sample_rows(
+                    d_rows.as_ptr(), d_work.as_mut_ptr(), n as i32, m as i32, d_params.as_ptr(),
+                    1.0 / 0.7, top_p, top_k as i32, d_out.as_mut_ptr(), d_scr.as_mut_ptr(),
+                )
+            };
+            assert_eq!(rc, 0);
+            d_out.copy_to_host(&mut copied).expect("d2h out");
+            let iters = 20;
+            let mut t0 = std::time::Instant::now();
+            for it in 0..=iters {
+                if it == 1 {
+                    t0 = std::time::Instant::now();
+                }
+                let rc = unsafe {
+                    laiath_kernels::elementwise_q4_0::laiath_sample_rows(
+                        d_rows.as_ptr(), d_rows.as_ptr() as *mut f32, n as i32, m as i32, d_params.as_ptr(),
+                        1.0 / 0.7, top_p, top_k as i32, d_out.as_mut_ptr(), d_scr.as_mut_ptr(),
+                    )
+                };
+                assert_eq!(rc, 0);
+                d_out.copy_to_host(&mut out).expect("d2h out");
+            }
+            assert_eq!(out, copied, "m={m} top_p={top_p} top_k={top_k}: in-place and copying launches differ");
+            let us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+            println!("sample_rows cost: n={n} m={m} top_p={top_p} top_k={top_k}: {us:.1} us per launch");
+        }
+    }
+    println!("*** PASS *** test_sample_rows_vs_host_sampler");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer IQ3_XXS m-row verify GEMVs (sycl/esimd_muse_glimmer_verify_iq3xxs.cpp): input f32 [m, ncols], output
+// f32 [m, nrows], m = 1..16, rows bit-equal to the AR decode entry of the op (row invariance and R2R are checked in
+// tests/gpu_muse_glimmer_verify_rows_test.rs).
+// ---------------------------------------------------------------------------
+
+/// One verify entry under test: `call(w0, w1, x, y0, y1, m, nrows, ncols)`; single-weight entries ignore w1 / y1.
+type MgVfyCall = unsafe fn(*const u8, *const u8, *const f32, *mut f32, *mut f32, i32, i32, i32) -> i32;
+
+/// Shared contract of the four verify reference tests. On `nw` seeded synthetic IQ3_XXS weights (`mg_iq3_synth_weight`)
+/// of shape `nr` x `nc` and m = 5 input rows (N(0, 1); row 2 with 8 outlier channels of magnitude 40..75), every output
+/// row of every weight against an f64 dot of the exact dequantized weights gives cosine >= 0.9999 and
+/// max |y - exact| / max |exact| <= 1e-4; the 64 words past m * nrows of each output keep their sentinel. The same
+/// launch with every output offset by 4 bytes (4-byte but not 16-byte aligned: the LGRF entries run their main-DLL
+/// fallback there) returns 0 with the same bits and leaves the words outside the offset view untouched. Declined
+/// arguments (each shape in `bad_shapes`, m in {0, -1, 17}, nrows or ncols <= 0, each pointer null, each pointer not
+/// 4-byte aligned) return -1 and leave the sentinel-filled outputs untouched.
+/// Serializes the four verify reference tests: each owns a `GpuDevice` whose drop shuts the process-wide runtime down,
+/// so two of them running on parallel test threads would tear the queue down under each other.
+static MG_VFY_GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn mg_vfy_ref_check(tag: &str, call: MgVfyCall, nw: usize, nr: usize, nc: usize, seed: u64, bad_shapes: &[(i32, i32)]) {
+    let _serial = MG_VFY_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());  // dropped after `gpu`
+    let gpu = GpuDevice::init().expect("GPU init");
+    const M: usize = 5;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = seed;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let rb = (nc / 256) * IQ3XXS_BB;
+    let wh: Vec<Vec<u8>> = (0..nw).map(|_| mg_iq3_synth_weight(nr, nc, &mut next)).collect();
+    let mut gauss = || {
+        let u1 = ((next() >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
+        let u2 = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        ((-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()) as f32
+    };
+    let mut xh: Vec<f32> = (0..M * nc).map(|_| gauss()).collect();
+    for k in 0..8usize {
+        let ch = (k * 797 + 131) % nc;
+        xh[2 * nc + ch] = if k % 2 == 0 { 40.0 + 5.0 * k as f32 } else { -(40.0 + 5.0 * k as f32) };
+    }
+    let d_w: Vec<_> = wh.iter().map(|h| {
+        let d = gpu.alloc::<u8>(h.len()).expect("alloc w");
+        d.copy_from_host(h).expect("h2d w");
+        d
+    }).collect();
+    let d_x = gpu.alloc::<f32>(M * nc).expect("alloc x");
+    d_x.copy_from_host(&xh).expect("h2d x");
+    let d_y: Vec<_> = (0..nw).map(|_| gpu.alloc::<f32>(M * nr + PAD).expect("alloc y")).collect();
+    let sentinel = vec![f32::from_bits(SENT); M * nr + PAD];
+    let read = |d: &laiath_kernels::gpu::DeviceBuffer<f32>| {
+        let mut h = vec![0f32; M * nr + PAD];
+        d.copy_to_host(&mut h).expect("d2h y");
+        h
+    };
+    let (wp0, wp1) = (d_w[0].as_ptr(), d_w[nw - 1].as_ptr());
+    let (yp0, yp1) = (d_y[0].as_mut_ptr(), d_y[nw - 1].as_mut_ptr());
+    let xp = d_x.as_ptr();
+    for d in &d_y { d.copy_from_host(&sentinel).expect("h2d sentinel"); }
+    let rc = unsafe { call(wp0, wp1, xp, yp0, yp1, M as i32, nr as i32, nc as i32) };
+    assert_eq!(rc, 0, "{tag}: rc {rc}");
+    gpu.sync();
+    let mut wrow = vec![0f32; nc];
+    for s in 0..nw {
+        let got = read(&d_y[s]);
+        let touched = got[M * nr..].iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "{tag} out{s}: {touched} words past m * nrows written");
+        let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for n in 0..nr {
+            iq3_xxs_dequant_row_ref(&wh[s][n * rb..(n + 1) * rb], &mut wrow);
+            for r in 0..M {
+                let exact: f64 = wrow.iter().zip(xh[r * nc..(r + 1) * nc].iter()).map(|(a, b)| *a as f64 * *b as f64).sum();
+                let a = got[r * nr + n] as f64;
+                assert!(a.is_finite(), "{tag} out{s}: row {r} col {n} not finite");
+                gr += a * exact; g2 += a * a; r2 += exact * exact;
+                mx = mx.max((a - exact).abs()); rmax = rmax.max(exact.abs());
+            }
+        }
+        let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+        let rel = mx / rmax.max(1e-30);
+        println!("{tag} out{s}: m={M} cos={cos:.9} relmax={rel:.3e} (all {M} x {nr} outputs)");
+        assert!(cos >= 0.9999 && rel <= 1e-4, "{tag} out{s}: cos {cos} relmax {rel}");
+    }
+    {
+        let base: Vec<Vec<f32>> = d_y.iter().map(|d| read(d)).collect();
+        for d in &d_y { d.copy_from_host(&sentinel).expect("h2d sentinel"); }
+        let rc = unsafe { call(wp0, wp1, xp, yp0.add(1), yp1.add(1), M as i32, nr as i32, nc as i32) };
+        assert_eq!(rc, 0, "{tag} OFF4: rc {rc}");
+        gpu.sync();
+        for s in 0..nw {
+            let got = read(&d_y[s]);
+            let d = got[1..1 + M * nr].iter().zip(&base[s][..M * nr]).filter(|(p, q)| p.to_bits() != q.to_bits()).count();
+            let outside = got.iter().enumerate().filter(|(i, v)| (*i < 1 || *i > M * nr) && v.to_bits() != SENT).count();
+            assert_eq!(d, 0, "{tag} OFF4 out{s}: {d} words differ from the aligned launch");
+            assert_eq!(outside, 0, "{tag} OFF4 out{s}: {outside} words outside the offset view written");
+        }
+        println!("{tag} OFF4: outputs offset by 4 bytes give rc 0 and the aligned bits, words outside the view untouched");
+    }
+    let (nri, nci) = (nr as i32, nc as i32);
+    type Case = (String, *const u8, *const u8, *const f32, *mut f32, *mut f32, i32, i32, i32);
+    let mut cases: Vec<Case> = Vec::new();
+    for &(a, b) in bad_shapes { cases.push((format!("{a}x{b}"), wp0, wp1, xp, yp0, yp1, 3, a, b)); }
+    for m in [0, -1, 17] { cases.push((format!("m{m}"), wp0, wp1, xp, yp0, yp1, m, nri, nci)); }
+    cases.push(("nrows0".into(), wp0, wp1, xp, yp0, yp1, 3, 0, nci));
+    cases.push(("ncols0".into(), wp0, wp1, xp, yp0, yp1, 3, nri, 0));
+    cases.push(("null_weight0".into(), std::ptr::null(), wp1, xp, yp0, yp1, 3, nri, nci));
+    cases.push(("null_input".into(), wp0, wp1, std::ptr::null(), yp0, yp1, 3, nri, nci));
+    cases.push(("null_output0".into(), wp0, wp1, xp, std::ptr::null_mut(), yp1, 3, nri, nci));
+    unsafe {
+        cases.push(("weight0_unaligned".into(), wp0.add(1), wp1, xp, yp0, yp1, 3, nri, nci));
+        cases.push(("input_unaligned".into(), wp0, wp1, (xp as *const u8).add(2) as *const f32, yp0, yp1, 3, nri, nci));
+        cases.push(("output0_unaligned".into(), wp0, wp1, xp, (yp0 as *mut u8).add(1) as *mut f32, yp1, 3, nri, nci));
+        if nw == 2 {
+            cases.push(("null_weight1".into(), wp0, std::ptr::null(), xp, yp0, yp1, 3, nri, nci));
+            cases.push(("null_output1".into(), wp0, wp1, xp, yp0, std::ptr::null_mut(), 3, nri, nci));
+            cases.push(("weight1_unaligned".into(), wp0, wp1.add(2), xp, yp0, yp1, 3, nri, nci));
+            cases.push(("output1_unaligned".into(), wp0, wp1, xp, yp0, (yp1 as *mut u8).add(3) as *mut f32, 3, nri, nci));
+        }
+    }
+    for (name, w0p, w1p, x, y0, y1, m, a, b) in cases {
+        for d in &d_y { d.copy_from_host(&sentinel).expect("h2d sentinel"); }
+        let rc = unsafe { call(w0p, w1p, x, y0, y1, m, a, b) };
+        gpu.sync();
+        assert_eq!(rc, -1, "{tag} decline {name}: rc {rc}");
+        let touched: usize = d_y.iter().map(|d| read(d).iter().filter(|v| v.to_bits() != SENT).count()).sum();
+        assert_eq!(touched, 0, "{tag} decline {name}: {touched} output words written");
+        println!("{tag} decline {name}: rc {rc}, outputs untouched");
+    }
+}
+
+unsafe fn mg_vfy_qgate(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_qgate_pair(w0, w1, x, y0, y1, m, nr, nc) }
+}
+unsafe fn mg_vfy_attn_out(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_attn_out(w0, x, y0, m, nr, nc) }
+}
+unsafe fn mg_vfy_gate_up(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(w0, w1, x, y0, y1, m, nr, nc) }
+}
+unsafe fn mg_vfy_down(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_down(w0, x, y0, m, nr, nc) }
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_qgate_pair`: two 4096 x 6656 weights, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_qgate_pair_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVQG", mg_vfy_qgate, 2, 4096, 6656, 0x4d47_5651_4752_0001,
+        &[(6656, 4096), (19968, 6656), (8192, 6656), (4096, 4096)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_qgate_pair_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_attn_out`: one 6656 x 4096 weight, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_attn_out_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVAO", mg_vfy_attn_out, 1, 6656, 4096, 0x4d47_5641_4f52_0001,
+        &[(4096, 6656), (6656, 19968), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_attn_out_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up`: two 19968 x 6656 weights, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_gate_up_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVGU", mg_vfy_gate_up, 2, 19968, 6656, 0x4d47_5647_5552_0001,
+        &[(4096, 6656), (6656, 19968), (39936, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_gate_up_vs_cpu_ref");
+}
+
+unsafe fn mg_vfy_qgate_lgrf(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(w0, w1, x, y0, y1, m, nr, nc) }
+}
+unsafe fn mg_vfy_gate_up_lgrf(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(w0, w1, x, y0, y1, m, nr, nc) }
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf` (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp, the entry the
+/// muse verify forward calls): two 4096 x 6656 weights, m rows; contract `mg_vfy_ref_check` (the declines include the
+/// outputs not 4-byte aligned, which the LGRF entry declines before its fallback).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVQGL", mg_vfy_qgate_lgrf, 2, 4096, 6656, 0x4d47_5651_4752_0001,
+        &[(6656, 4096), (19968, 6656), (8192, 6656), (4096, 4096)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf` (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp, the entry the
+/// muse verify forward calls): two 19968 x 6656 weights, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVGUL", mg_vfy_gate_up_lgrf, 2, 19968, 6656, 0x4d47_5647_5552_0001,
+        &[(4096, 6656), (6656, 19968), (39936, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf_vs_cpu_ref");
+}
+
+unsafe fn mg_vfy_attn_out_lgrf(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(w0, x, y0, m, nr, nc) }
+}
+unsafe fn mg_vfy_down_lgrf(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(w0, x, y0, m, nr, nc) }
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf` (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp, the entry the
+/// muse verify forward calls): one 6656 x 4096 weight, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_attn_out_lgrf_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVAOL", mg_vfy_attn_out_lgrf, 1, 6656, 4096, 0x4d47_5641_4f52_0001,
+        &[(4096, 6656), (6656, 19968), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_attn_out_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf` (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp, the entry the
+/// muse verify forward calls): one 6656 x 19968 weight, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_down_lgrf_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVDNL", mg_vfy_down_lgrf, 1, 6656, 19968, 0x4d47_5644_4e52_0001,
+        &[(19968, 6656), (6656, 4096), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_down_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_down`: one 6656 x 19968 weight, m rows; contract `mg_vfy_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_down_vs_cpu_ref() {
+    mg_vfy_ref_check("MGVDN", mg_vfy_down, 1, 6656, 19968, 0x4d47_5644_4e52_0001,
+        &[(19968, 6656), (6656, 4096), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_down_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer IQ3_XXS m-row verify GEMVs on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp, LGRF lib): the
+// same four shapes, m = 1..16, their own numerics class (x split into exact-scaled fp16 high / low parts, fixed-order
+// block and slice combines), so the gate is an element-wise error bound against an f64 reference, not bit equality to
+// the AR decode entries. Row invariance over every m and R2R: tests/gpu_muse_glimmer_verify_rows_test.rs and
+// tests/gpu_r2r_determinism_test.rs.
+// ---------------------------------------------------------------------------
+
+/// One DPAS verify entry under test: `call(w0, w1, x, y0, y1, scratch, scratch_floats, m, nrows, ncols)`; single-weight
+/// entries ignore w1 / y1, every entry but ffn down ignores the scratch pair.
+type MgVfyDpCall = unsafe fn(*const u8, *const u8, *const f32, *mut f32, *mut f32, *mut f32, i32, i32, i32, i32) -> i32;
+
+/// The ffn down DPAS scratch the engine must pass: three K-slice planes of 16 x 6656 floats.
+const MG_VFY_DP_SCRATCH: usize = 3 * 16 * 6656;
+
+/// Shared contract of the four DPAS verify reference tests. On `nw` seeded synthetic IQ3_XXS weights
+/// (`mg_iq3_synth_weight`) of shape `nr` x `nc` and 16 input rows (row r uniform in [-2, 2) x 10^(r % 6 - 3), so the
+/// rows span 1e-3 .. 1e2, and every column k with k % 97 == r scaled by 40: outlier columns), the tolerance is stated
+/// before the run: every output element at m in {1, 5, 8, 16} satisfies |y - exact| <= 2^-19 x sum_k |w_k x_k| against
+/// an f64 dot of the exact dequantized weights (`iq3_xxs_dequant_row_ref`, exact in f32 for these weights), is finite,
+/// and is bit-identical to the same row of the m = 16 launch; the words past m * nrows of each output keep their
+/// sentinel (the ffn down scratch is the entry's workspace and is not checked after a launch). Declined
+/// arguments (each shape in `bad_shapes`, m in {0, -1, 17}, nrows or ncols <= 0, each pointer null, a weight or input
+/// pointer not 4-byte aligned, an output 4-byte but not 16-byte aligned; ffn down also a null scratch, a scratch not
+/// 4-byte aligned and a scratch one float short) return -1 and leave the sentinel-filled outputs and scratch untouched.
+fn mg_vfy_dpas_ref_check(tag: &str, call: MgVfyDpCall, nw: usize, nr: usize, nc: usize, seed: u64, bad_shapes: &[(i32, i32)]) {
+    let _serial = MG_VFY_GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());  // dropped after `gpu`
+    let gpu = GpuDevice::init().expect("GPU init");
+    const MM: usize = 16;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let tol = 2f64.powi(-19);
+    let mut st = seed;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let rb = (nc / 256) * IQ3XXS_BB;
+    let wh: Vec<Vec<u8>> = (0..nw).map(|_| mg_iq3_synth_weight(nr, nc, &mut next)).collect();
+    if nw == 2 { assert_ne!(wh[0], wh[1], "{tag}: the two synthetic weights must differ"); }
+    let mut xh = vec![0f32; MM * nc];
+    for r in 0..MM {
+        let mag = 10f32.powi(r as i32 % 6 - 3);
+        for k in 0..nc {
+            let mut v = ((next() >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 4.0 * mag;
+            if k % 97 == r { v *= 40.0; }
+            xh[r * nc + k] = v;
+        }
+    }
+    // f64 reference and sum |w x| per (row, column), threads over the weight rows.
+    let refs: Vec<(Vec<f64>, Vec<f64>)> = wh.iter().map(|w| {
+        let mut exact = vec![0f64; MM * nr];
+        let mut absum = vec![0f64; MM * nr];
+        let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(32);
+        let chunk = nr.div_ceil(nt);
+        let parts: Vec<(usize, Vec<f64>, Vec<f64>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..nt).map(|i| {
+                let (w, xh) = (&w, &xh);
+                s.spawn(move || {
+                    let (lo, hi) = (i * chunk, ((i + 1) * chunk).min(nr));
+                    let mut e = vec![0f64; MM * (hi.saturating_sub(lo))];
+                    let mut a = vec![0f64; MM * (hi.saturating_sub(lo))];
+                    let mut wrow = vec![0f32; nc];
+                    for n in lo..hi {
+                        iq3_xxs_dequant_row_ref(&w[n * rb..(n + 1) * rb], &mut wrow);
+                        for r in 0..MM {
+                            let (mut sv, mut av) = (0f64, 0f64);
+                            for (p, q) in wrow.iter().zip(xh[r * nc..(r + 1) * nc].iter()) {
+                                let t = *p as f64 * *q as f64;
+                                sv += t;
+                                av += t.abs();
+                            }
+                            e[(n - lo) * MM + r] = sv;
+                            a[(n - lo) * MM + r] = av;
+                        }
+                    }
+                    (lo, e, a)
+                })
+            }).collect();
+            hs.into_iter().map(|h| h.join().expect("ref thread")).collect()
+        });
+        for (lo, e, a) in parts {
+            for j in 0..e.len() / MM {
+                for r in 0..MM {
+                    exact[r * nr + lo + j] = e[j * MM + r];
+                    absum[r * nr + lo + j] = a[j * MM + r];
+                }
+            }
+        }
+        (exact, absum)
+    }).collect();
+
+    let d_w: Vec<_> = wh.iter().map(|h| {
+        let d = gpu.alloc::<u8>(h.len()).expect("alloc w");
+        d.copy_from_host(h).expect("h2d w");
+        d
+    }).collect();
+    let d_x = gpu.alloc::<f32>(MM * nc).expect("alloc x");
+    d_x.copy_from_host(&xh).expect("h2d x");
+    let d_y: Vec<_> = (0..nw).map(|_| gpu.alloc::<f32>(MM * nr + PAD).expect("alloc y")).collect();
+    let d_s = gpu.alloc::<f32>(MG_VFY_DP_SCRATCH).expect("alloc scratch");
+    let sentinel = vec![f32::from_bits(SENT); MM * nr + PAD];
+    let s_sentinel = vec![f32::from_bits(SENT); MG_VFY_DP_SCRATCH];
+    let read = |d: &laiath_kernels::gpu::DeviceBuffer<f32>, n: usize| {
+        let mut h = vec![0f32; n];
+        d.copy_to_host(&mut h).expect("d2h");
+        h
+    };
+    let (wp0, wp1) = (d_w[0].as_ptr(), d_w[nw - 1].as_ptr());
+    let (yp0, yp1) = (d_y[0].as_mut_ptr(), d_y[nw - 1].as_mut_ptr());
+    let (xp, sp, sn) = (d_x.as_ptr(), d_s.as_mut_ptr(), MG_VFY_DP_SCRATCH as i32);
+    let (nri, nci) = (nr as i32, nc as i32);
+
+    let mut base: Vec<Vec<f32>> = Vec::new();
+    for &m in &[16usize, 1, 5, 8] {
+        for d in &d_y { d.copy_from_host(&sentinel).expect("h2d sentinel"); }
+        let rc = unsafe { call(wp0, wp1, xp, yp0, yp1, sp, sn, m as i32, nri, nci) };
+        assert_eq!(rc, 0, "{tag} m={m}: rc {rc}");
+        gpu.sync();
+        for s in 0..nw {
+            let got = read(&d_y[s], MM * nr + PAD);
+            let touched = got[m * nr..].iter().filter(|v| v.to_bits() != SENT).count();
+            assert_eq!(touched, 0, "{tag} m={m} out{s}: {touched} words past m * nrows written");
+            let (exact, absum) = (&refs[s].0, &refs[s].1);
+            let (mut worst, mut over, mut relrow) = (0f64, 0usize, 0f64);
+            for r in 0..m {
+                let (mut en, mut mx) = (0f64, 0f64);
+                for n in 0..nr {
+                    let i = r * nr + n;
+                    let a = got[i] as f64;
+                    assert!(a.is_finite(), "{tag} m={m} out{s}: row {r} col {n} not finite");
+                    let dn = (a - exact[i]).abs();
+                    if !(dn <= tol * absum[i]) { over += 1; }
+                    if absum[i] > 0.0 { worst = worst.max(dn / absum[i]); }
+                    en = en.max(dn);
+                    mx = mx.max(exact[i].abs());
+                }
+                relrow = relrow.max(en / mx.max(1e-300));
+            }
+            println!("{tag} m={m} out{s}: max err/sum|wx|={worst:.3e} (tol {tol:.3e}) worst-row maxerr/max|exact|={relrow:.3e} over_tol={over}");
+            assert_eq!(over, 0, "{tag} m={m} out{s}: {over} elements over 2^-19 x sum|wx| (worst ratio {worst:e})");
+            if m == 16 {
+                base.push(got);
+            } else {
+                let d = got[..m * nr].iter().zip(&base[s][..m * nr]).filter(|(p, q)| p.to_bits() != q.to_bits()).count();
+                assert_eq!(d, 0, "{tag} m={m} out{s}: {d} words differ from the same rows of the m=16 launch");
+            }
+        }
+    }
+    println!("{tag}: m in {{1, 5, 8}} rows bit-identical to the m=16 rows, sentinel past m*nrows intact");
+
+    type Case = (String, *const u8, *const u8, *const f32, *mut f32, *mut f32, *mut f32, i32, i32, i32, i32);
+    let mut cases: Vec<Case> = Vec::new();
+    for &(a, b) in bad_shapes { cases.push((format!("{a}x{b}"), wp0, wp1, xp, yp0, yp1, sp, sn, 3, a, b)); }
+    for m in [0, -1, 17] { cases.push((format!("m{m}"), wp0, wp1, xp, yp0, yp1, sp, sn, m, nri, nci)); }
+    cases.push(("nrows0".into(), wp0, wp1, xp, yp0, yp1, sp, sn, 3, 0, nci));
+    cases.push(("ncols0".into(), wp0, wp1, xp, yp0, yp1, sp, sn, 3, nri, 0));
+    cases.push(("null_weight0".into(), std::ptr::null(), wp1, xp, yp0, yp1, sp, sn, 3, nri, nci));
+    cases.push(("null_input".into(), wp0, wp1, std::ptr::null(), yp0, yp1, sp, sn, 3, nri, nci));
+    cases.push(("null_output0".into(), wp0, wp1, xp, std::ptr::null_mut(), yp1, sp, sn, 3, nri, nci));
+    unsafe {
+        cases.push(("weight0_unaligned".into(), wp0.add(1), wp1, xp, yp0, yp1, sp, sn, 3, nri, nci));
+        cases.push(("input_unaligned".into(), wp0, wp1, (xp as *const u8).add(2) as *const f32, yp0, yp1, sp, sn, 3, nri, nci));
+        cases.push(("output0_not16".into(), wp0, wp1, xp, yp0.add(1), yp1, sp, sn, 3, nri, nci));
+        if nw == 2 {
+            cases.push(("null_weight1".into(), wp0, std::ptr::null(), xp, yp0, yp1, sp, sn, 3, nri, nci));
+            cases.push(("null_output1".into(), wp0, wp1, xp, yp0, std::ptr::null_mut(), sp, sn, 3, nri, nci));
+            cases.push(("weight1_unaligned".into(), wp0, wp1.add(2), xp, yp0, yp1, sp, sn, 3, nri, nci));
+            cases.push(("output1_not16".into(), wp0, wp1, xp, yp0, yp1.add(2), sp, sn, 3, nri, nci));
+        } else if nc == 19968 {
+            cases.push(("null_scratch".into(), wp0, wp1, xp, yp0, yp1, std::ptr::null_mut(), sn, 3, nri, nci));
+            cases.push(("scratch_unaligned".into(), wp0, wp1, xp, yp0, yp1, (sp as *mut u8).add(2) as *mut f32, sn, 3, nri, nci));
+            cases.push(("scratch_short".into(), wp0, wp1, xp, yp0, yp1, sp, sn - 1, 3, nri, nci));
+            cases.push(("scratch_negative".into(), wp0, wp1, xp, yp0, yp1, sp, -1, 3, nri, nci));
+        }
+    }
+    for (name, w0p, w1p, x, y0, y1, s, slen, m, a, b) in cases {
+        for d in &d_y { d.copy_from_host(&sentinel).expect("h2d sentinel"); }
+        d_s.copy_from_host(&s_sentinel).expect("h2d scratch sentinel");
+        let rc = unsafe { call(w0p, w1p, x, y0, y1, s, slen, m, a, b) };
+        gpu.sync();
+        assert_eq!(rc, -1, "{tag} decline {name}: rc {rc}");
+        let touched: usize = d_y.iter().map(|d| read(d, MM * nr + PAD).iter().filter(|v| v.to_bits() != SENT).count()).sum();
+        let s_touched = read(&d_s, MG_VFY_DP_SCRATCH).iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched + s_touched, 0, "{tag} decline {name}: {touched} output and {s_touched} scratch words written");
+        println!("{tag} decline {name}: rc {rc}, outputs and scratch untouched");
+    }
+}
+
+unsafe fn mg_vfy_qgate_dpas(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, _s: *mut f32, _sn: i32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(w0, w1, x, y0, y1, m, nr, nc) }
+}
+unsafe fn mg_vfy_gate_up_dpas(w0: *const u8, w1: *const u8, x: *const f32, y0: *mut f32, y1: *mut f32, _s: *mut f32, _sn: i32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(w0, w1, x, y0, y1, m, nr, nc) }
+}
+unsafe fn mg_vfy_attn_out_dpas(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, _s: *mut f32, _sn: i32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(w0, x, y0, m, nr, nc) }
+}
+unsafe fn mg_vfy_down_dpas(w0: *const u8, _w1: *const u8, x: *const f32, y0: *mut f32, _y1: *mut f32, s: *mut f32, sn: i32, m: i32, nr: i32, nc: i32) -> i32 {
+    unsafe { laiath_kernels::dequant::laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(w0, x, y0, s, sn, m, nr, nc) }
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf`: two 4096 x 6656 weights; contract `mg_vfy_dpas_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf_vs_cpu_ref() {
+    mg_vfy_dpas_ref_check("MGVQGD", mg_vfy_qgate_dpas, 2, 4096, 6656, 0x4d47_5651_4744_0001,
+        &[(6656, 4096), (19968, 6656), (8192, 6656), (4096, 4096)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf`: two 19968 x 6656 weights; contract `mg_vfy_dpas_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf_vs_cpu_ref() {
+    mg_vfy_dpas_ref_check("MGVGUD", mg_vfy_gate_up_dpas, 2, 19968, 6656, 0x4d47_5647_5544_0001,
+        &[(4096, 6656), (6656, 19968), (39936, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf`: one 6656 x 4096 weight; contract `mg_vfy_dpas_ref_check`.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf_vs_cpu_ref() {
+    mg_vfy_dpas_ref_check("MGVAOD", mg_vfy_attn_out_dpas, 1, 6656, 4096, 0x4d47_5641_4f44_0001,
+        &[(4096, 6656), (6656, 19968), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf_vs_cpu_ref");
+}
+
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf`: one 6656 x 19968 weight, scratch of 3 x 16 x 6656 floats;
+/// contract `mg_vfy_dpas_ref_check` (declines include a null, unaligned or short scratch).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf_vs_cpu_ref() {
+    mg_vfy_dpas_ref_check("MGVDND", mg_vfy_down_dpas, 1, 6656, 19968, 0x4d47_5644_4e44_0001,
+        &[(19968, 6656), (6656, 4096), (6656, 6656)]);
+    println!("*** PASS *** test_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer Q4_K lm_head m-row verify (`laiath_muse_glimmer_verify_q4k_lm_head`,
+// esimd_muse_glimmer_verify_kv_head.cpp): 202048 x 6656 SoA planes, m = 1..16 rows, rows invariant in m, within 1e-5 of the m = 1
+// lm_head entry. The K/V projections reuse `laiath_q8_0_matvec_decode_m_soa` (its own reference test above).
+// ---------------------------------------------------------------------------
+
+/// Contract: on seeded random SoA planes at the served shape (as `test_muse_glimmer_q4k_lm_head_m1_soa_vs_cpu_ref`) and
+/// m = 5 input rows in [-2, 2) (m = 5 runs one 8-row chunk with 3 clamped load rows), every output element is within
+/// |y - exact| / sum|t| <= 1e-5 of a host f64 dot of the f32-dequantized row, cosine >= 0.9999 per input row; the
+/// output words past 5 * nrows keep their sentinel. Declined arguments (m 0 / 17, nrows 202047, ncols 6400, null qs,
+/// qs not 16-byte or input not 16-byte aligned) return -1 with the output untouched.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_kv_head_vs_cpu_ref() {
+    use laiath_kernels::dequant::laiath_muse_glimmer_verify_q4k_lm_head as mg_vlm;
+    let gpu = GpuDevice::init().expect("GPU init");
+    const NR: usize = 202048;
+    const NC: usize = 6656;
+    const BPR: usize = NC / 256;
+    const NBLK: usize = NR * BPR;
+    const M: usize = 5;
+    const PAD: usize = 64;
+    const SENT: u32 = 0x7fc0_beef;
+    let mut st = 0x4d47_564c_4d52_0001u64;
+    let mut next = move || { st ^= st << 13; st ^= st >> 7; st ^= st << 17; st };
+    let d: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(2e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let dm: Vec<u16> = (0..NBLK).map(|_| half::f16::from_f32(1e-3 * (0.25 + ((next() >> 40) & 0xFFFF) as f32 / 65536.0)).to_bits()).collect();
+    let mut sc = vec![0u8; NBLK * 12];
+    let mut qs = vec![0u8; NBLK * 128];
+    for c in sc.chunks_exact_mut(8).chain(qs.chunks_exact_mut(8)) { c.copy_from_slice(&next().to_le_bytes()); }
+    let x: Vec<f32> = (0..M * NC).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 4.0 - 2.0).collect();
+    let dd = gpu.alloc::<u16>(NBLK).expect("alloc d");
+    dd.copy_from_host(&d).expect("h2d d");
+    let dmn = gpu.alloc::<u16>(NBLK).expect("alloc dmin");
+    dmn.copy_from_host(&dm).expect("h2d dmin");
+    let dsc = gpu.alloc::<u8>(sc.len()).expect("alloc sc");
+    dsc.copy_from_host(&sc).expect("h2d sc");
+    let dqs = gpu.alloc::<u8>(qs.len() + 64).expect("alloc qs");
+    dqs.copy_from_host(&qs).expect("h2d qs");
+    let dx = gpu.alloc::<f32>(M * NC + 16).expect("alloc x");
+    dx.copy_from_host(&x).expect("h2d x");
+    let dy = gpu.alloc::<f32>(M * NR + PAD).expect("alloc y");
+    let sentinel = vec![f32::from_bits(SENT); M * NR + PAD];
+    dy.copy_from_host(&sentinel).expect("h2d sentinel");
+    let (pd, pm, ps, pq) = (dd.as_ptr() as *const u8, dmn.as_ptr() as *const u8, dsc.as_ptr(), dqs.as_ptr());
+    let rc = unsafe { mg_vlm(pd, pm, ps, pq, dx.as_ptr(), dy.as_mut_ptr(), M as i32, NR as i32, NC as i32) };
+    assert_eq!(rc, 0, "mgvlm rc {rc}");
+    gpu.sync();
+    let mut got = vec![0f32; M * NR + PAD];
+    dy.copy_to_host(&mut got).expect("d2h y");
+    let bad_sent = got[M * NR..].iter().filter(|v| v.to_bits() != SENT).count();
+    assert_eq!(bad_sent, 0, "mgvlm: {bad_sent} words past m * nrows written");
+    // Host reference, row-parallel: per weight row, (exact, sum|t|) for each of the M input rows.
+    let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let chunk = NR.div_ceil(nt);
+    let mut refs = vec![[(0f64, 0f64); M]; NR];
+    std::thread::scope(|s| {
+        for (ci, o) in refs.chunks_mut(chunk).enumerate() {
+            let (d, dm, sc, qs, x) = (&d, &dm, &sc, &qs, &x);
+            s.spawn(move || {
+                let mut w = vec![0f32; NC];
+                for (ri, slot) in o.iter_mut().enumerate() {
+                    let row = ci * chunk + ri;
+                    for b in 0..BPR {
+                        let bi = row * BPR + b;
+                        let (dv, mv) = (half::f16::from_bits(d[bi]).to_f32(), half::f16::from_bits(dm[bi]).to_f32());
+                        let q = &sc[bi * 12..bi * 12 + 12];
+                        for j in 0..8usize {
+                            let (s6, m6) = if j < 4 {
+                                (q[j] & 63, q[j + 4] & 63)
+                            } else {
+                                ((q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
+                            };
+                            for l in 0..32usize {
+                                let by = qs[bi * 128 + (j / 2) * 32 + l];
+                                let nib = if j % 2 == 0 { by & 0xF } else { by >> 4 };
+                                w[b * 256 + j * 32 + l] = dv * s6 as f32 * nib as f32 - mv * m6 as f32;
+                            }
+                        }
+                    }
+                    for (t, sl) in slot.iter_mut().enumerate() {
+                        let xr = &x[t * NC..(t + 1) * NC];
+                        let (mut exact, mut mag) = (0f64, 0f64);
+                        for k in 0..NC {
+                            let p = w[k] as f64 * xr[k] as f64;
+                            exact += p;
+                            mag += p.abs();
+                        }
+                        *sl = (exact, mag);
+                    }
+                }
+            });
+        }
+    });
+    for t in 0..M {
+        let (mut dot, mut ng, mut nw, mut rel, mut max_abs) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for row in 0..NR {
+            let (exact, mag) = refs[row][t];
+            let y = got[t * NR + row] as f64;
+            assert!(y.is_finite(), "mgvlm input row {t} row {row} not finite");
+            let e = (y - exact).abs() / mag.max(1e-30);
+            assert!(e <= 1e-5, "mgvlm input row {t} row {row}: |y-exact|/sum|t| {e:e} (y {y}, exact {exact})");
+            rel = rel.max(e);
+            max_abs = max_abs.max((y - exact).abs());
+            dot += y * exact;
+            ng += y * y;
+            nw += exact * exact;
+        }
+        let cos = dot / (ng.sqrt() * nw.sqrt());
+        assert!(cos >= 0.9999, "mgvlm input row {t}: cosine {cos}");
+        println!("MGVLM m={M} input row {t} {NR}x{NC} cos={cos:.9} rel={rel:.3e} max_abs={max_abs:.3e}");
+    }
+    let y = dy.as_mut_ptr();
+    let xin = dx.as_ptr();
+    let declines: [(&str, *const u8, *const f32, i32, i32, i32); 7] = [
+        ("m_0", pq, xin, 0, NR as i32, NC as i32),
+        ("m_17", pq, xin, 17, NR as i32, NC as i32),
+        ("nrows_202047", pq, xin, M as i32, NR as i32 - 1, NC as i32),
+        ("ncols_6400", pq, xin, M as i32, NR as i32, 6400),
+        ("null_qs", std::ptr::null(), xin, M as i32, NR as i32, NC as i32),
+        ("qs_plus8", unsafe { pq.add(8) }, xin, M as i32, NR as i32, NC as i32),
+        ("input_plus4b", pq, unsafe { xin.add(1) }, M as i32, NR as i32, NC as i32),
+    ];
+    for &(name, q, xi, m, n, k) in &declines {
+        dy.copy_from_host(&sentinel).expect("h2d sentinel");
+        let rc = unsafe { mg_vlm(pd, pm, ps, q, xi, y, m, n, k) };
+        assert_eq!(rc, -1, "mgvlm decline {name}: rc {rc}");
+        gpu.sync();
+        let mut h = vec![0f32; M * NR + PAD];
+        dy.copy_to_host(&mut h).expect("d2h");
+        let touched = h.iter().filter(|v| v.to_bits() != SENT).count();
+        assert_eq!(touched, 0, "mgvlm decline {name}: {touched} output words written");
+        println!("MGVLM decline {name}: rc {rc}, output untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_verify_kv_head_vs_cpu_ref");
+}
+
+// ---------------------------------------------------------------------------
+// Muse-Glimmer m-row verify attention (`laiath_muse_glimmer_verify_attn_gated_lgrf`, LGRF lib,
+// sycl/esimd_muse_glimmer_verify_attn_gated_lgrf.cpp): rows r in 0..m at positions pos_start + r, 32/2/128, page 64,
+// window 0 or 2048, sigmoid gate.
+// ---------------------------------------------------------------------------
+
+/// Muse-Glimmer verify attention vs the f64 CPU reference (`mgda_reference` per row): m = 5 at pos_start 4000 and
+/// 8190 (rows across 8192, the multi-page chunk switch of global rows) with window 2048 and 0, every row cos >=
+/// 0.9999 and relmax <= 2e-3 (bf16 P), two runs bit-identical with NaN-poisoned part buffers, dst words past m rows untouched.
+/// Declined arguments (m 0 / 17, head counts, head_dim, page, window, null gate, pos_start -1, pos_start + m past
+/// 131072, part_slots one short, misaligned q) return -1 with dst untouched; part_slots exactly m * 32 * nchg serves.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_attn_vs_cpu_ref() {
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_gated_lgrf as mg_va;
+    const M: usize = 5;
+    const ROW: usize = 32 * 128;
+    const BLOCKS: usize = 200;
+    const NPG: usize = 160; // 10240 positions
+    const SLOTS: usize = M * 4096;
+    const SENT: u32 = 0x7fc0_beef;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let (hd, page) = (128usize, 64usize);
+    let mut s = 0x6d67_7661_7265_6631u64;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let mut gauss = move || {
+        let a = ((next() >> 11) as f64 / (1u64 << 53) as f64).max(1e-300);
+        let b = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    };
+    let bf = |v: f64| -> u16 { let u = (v as f32).to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let u: Vec<f64> = (0..2 * hd).map(|_| gauss()).collect();
+    let mut q = vec![0f32; M * ROW];
+    for r in 0..M {
+        for h in 0..32 {
+            for d in 0..hd { q[r * ROW + h * hd + d] = (1.5 * u[(h / 16) * hd + d] + gauss()) as f32; }
+        }
+    }
+    let gate: Vec<f32> = (0..M * ROW).map(|_| (1.5 * gauss()) as f32).collect();
+    let mut k: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let v: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let bt: Vec<i32> = (0..NPG as i32).map(|i| (i * 37 + 11) % BLOCKS as i32).collect();
+    // hot keys on the tested blocks and on the window edges of their rows
+    for pos in (1950..1960).chain(4000..4006).chain(6140..6150).chain(8190..8196) {
+        let row = bt[pos / page] as usize * page + pos % page;
+        for g in 0..2 {
+            for d in 0..hd { k[(row * 2 + g) * hd + d] = bf(0.25 * u[g * hd + d] + 0.1 * gauss()); }
+        }
+    }
+    let d_q = gpu.alloc::<f32>(q.len() + 4).expect("alloc");
+    let d_g = gpu.alloc::<f32>(gate.len()).expect("alloc");
+    let d_k = gpu.alloc::<u16>(k.len()).expect("alloc");
+    let d_v = gpu.alloc::<u16>(v.len()).expect("alloc");
+    let d_bt = gpu.alloc::<i32>(bt.len()).expect("alloc");
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).expect("alloc");
+    let d_pm = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_pl = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_dst = gpu.alloc::<f32>((M + 1) * ROW).expect("alloc");
+    let mut qpad = q.clone();
+    qpad.extend_from_slice(&[0f32; 4]);
+    d_q.copy_from_host(&qpad).expect("h2d");
+    d_g.copy_from_host(&gate).expect("h2d");
+    d_k.copy_from_host(&k).expect("h2d");
+    d_v.copy_from_host(&v).expect("h2d");
+    d_bt.copy_from_host(&bt).expect("h2d");
+    let (nan_po, nan_s) = (vec![f32::NAN; SLOTS * hd], vec![f32::NAN; SLOTS]);
+    let sentinel = vec![f32::from_bits(SENT); (M + 1) * ROW];
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let call = |qp: *const f32, slots: i32, m: i32, nq: i32, nkv: i32, hdim: i32, pos: i32, pg: i32, win: i32, g: *const f32|
+        -> (i32, Vec<f32>) {
+        d_po.copy_from_host(&nan_po).expect("h2d");
+        d_pm.copy_from_host(&nan_s).expect("h2d");
+        d_pl.copy_from_host(&nan_s).expect("h2d");
+        d_dst.copy_from_host(&sentinel).expect("h2d");
+        let rc = unsafe {
+            mg_va(qp, d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(), slots, m, nq, nkv, hdim,
+                scale, pos, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), pg, win, g)
+        };
+        gpu.sync();
+        let mut h = vec![0f32; (M + 1) * ROW];
+        d_dst.copy_to_host(&mut h).expect("d2h");
+        (rc, h)
+    };
+    let (qp, gp) = (d_q.as_ptr(), d_g.as_ptr());
+    for &pos in &[4000usize, 8190] {
+        for &win in &[2048usize, 0] {
+            let (rc, first) = call(qp, SLOTS as i32, M as i32, 32, 2, 128, pos as i32, 64, win as i32, gp);
+            assert_eq!(rc, 0, "mgva pos={pos} win={win}: rc {rc}");
+            assert!(first[M * ROW..].iter().all(|x| x.to_bits() == SENT), "mgva pos={pos} win={win}: wrote past m rows");
+            let (rc2, second) = call(qp, SLOTS as i32, M as i32, 32, 2, 128, pos as i32, 64, win as i32, gp);
+            assert_eq!(rc2, 0);
+            assert!(first.iter().zip(&second).all(|(a, b)| a.to_bits() == b.to_bits()), "mgva pos={pos} win={win}: R2R");
+            for r in 0..M {
+                let refv = mgda_reference(&q[r * ROW..(r + 1) * ROW], &gate[r * ROW..(r + 1) * ROW], &k, &v, &bt, pos + r + 1, win);
+                let got = &first[r * ROW..(r + 1) * ROW];
+                let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+                for (a, b) in got.iter().zip(&refv) {
+                    let a = *a as f64;
+                    gr += a * b; g2 += a * a; r2 += b * b;
+                    mx = mx.max((a - b).abs()); rmax = rmax.max(b.abs());
+                }
+                let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+                let rel = mx / rmax.max(1e-30);
+                println!("MGVA pos={pos} win={win} row={r} cos={cos:.8} relmax={rel:.3e}");
+                assert!(cos >= 0.9999 && rel <= 2e-3, "mgva pos={pos} win={win} row={r}: cos {cos} relmax {rel}");
+            }
+        }
+    }
+    // pos 8190, m 5, global: the rows reach attend 8195 (129 pages -> 65 chunks of 2), so nchg = 128 (row 1, attend
+    // 8192) and the call needs exactly 5 * 32 * 128 slots.
+    let need_8190 = (M * 32 * 128) as i32;
+    type Decl = (&'static str, *const f32, i32, i32, i32, i32, i32, i32, i32, i32, *const f32);
+    let declines: [Decl; 13] = [
+        ("m 0", qp, SLOTS as i32, 0, 32, 2, 128, 4000, 64, 2048, gp),
+        ("m 17", qp, SLOTS as i32, 17, 32, 2, 128, 4000, 64, 2048, gp),
+        ("n_q_heads 16", qp, SLOTS as i32, M as i32, 16, 2, 128, 4000, 64, 2048, gp),
+        ("n_kv_heads 4", qp, SLOTS as i32, M as i32, 32, 4, 128, 4000, 64, 2048, gp),
+        ("head_dim 256", qp, SLOTS as i32, M as i32, 32, 2, 256, 4000, 64, 2048, gp),
+        ("page 32", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 32, 2048, gp),
+        ("window 1024", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 1024, gp),
+        ("gate null", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 2048, std::ptr::null()),
+        ("pos_start -1", qp, SLOTS as i32, M as i32, 32, 2, 128, -1, 64, 0, gp),
+        ("pos_start + m 131073", qp, SLOTS as i32, M as i32, 32, 2, 128, 131073 - M as i32, 64, 0, gp),
+        ("part_slots one short", qp, need_8190 - 1, M as i32, 32, 2, 128, 8190, 64, 0, gp),
+        ("part_slots exact serves", qp, need_8190, M as i32, 32, 2, 128, 8190, 64, 0, gp),
+        ("q misaligned", unsafe { qp.add(1) }, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 2048, gp),
+    ];
+    for &(name, qq, slots, m, nq, nkv, hdim, pos, pg, win, g) in &declines {
+        let (rc, h) = call(qq, slots, m, nq, nkv, hdim, pos, pg, win, g);
+        if name.ends_with("serves") {
+            assert_eq!(rc, 0, "mgva {name}: rc {rc}");
+            println!("MGVA {name}: rc 0");
+            continue;
+        }
+        assert_eq!(rc, -1, "mgva decline {name}: rc {rc}");
+        assert!(h.iter().all(|x| x.to_bits() == SENT), "mgva decline {name}: dst written");
+        println!("MGVA decline {name}: rc -1, dst untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_verify_attn_vs_cpu_ref");
+}
+
+/// Muse-Glimmer verify attention with the chunk K / V shared by the rows
+/// (`laiath_muse_glimmer_verify_attn_rows_gated_lgrf`, sycl/esimd_muse_glimmer_verify_attn_rows_gated_lgrf.cpp) vs the
+/// f64 CPU reference (`mgda_reference` per row): m = 8 (several rows per work-group) and m = 5 (one row per
+/// work-group) at pos_start 4000 and 8188 (rows across 8192, the multi-page chunk switch of global rows, so one launch
+/// holds rows of two chunk sizes), window 2048 and 0: every row cos >= 0.9999 and relmax <= 2e-3 and bit-equal to the
+/// first entry (`laiath_muse_glimmer_verify_attn_gated_lgrf`) at the same m, two runs bit-identical with NaN-poisoned
+/// part buffers, dst words past m rows untouched. The first entry's declined arguments return -1 here too with dst
+/// untouched; part_slots exactly m * 32 * nchg serves.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_attn_rows_vs_cpu_ref() {
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_gated_lgrf as mg_va;
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_rows_gated_lgrf as mg_vr;
+    const M: usize = 8;
+    const ROW: usize = 32 * 128;
+    const BLOCKS: usize = 200;
+    const NPG: usize = 160; // 10240 positions
+    const SLOTS: usize = M * 4096;
+    const SENT: u32 = 0x7fc0_beef;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let (hd, page) = (128usize, 64usize);
+    let mut s = 0x6d67_7672_7265_6632u64;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let mut gauss = move || {
+        let a = ((next() >> 11) as f64 / (1u64 << 53) as f64).max(1e-300);
+        let b = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    };
+    let bf = |v: f64| -> u16 { let u = (v as f32).to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let u: Vec<f64> = (0..2 * hd).map(|_| gauss()).collect();
+    let mut q = vec![0f32; M * ROW];
+    for r in 0..M {
+        for h in 0..32 {
+            for d in 0..hd { q[r * ROW + h * hd + d] = (1.5 * u[(h / 16) * hd + d] + gauss()) as f32; }
+        }
+    }
+    let gate: Vec<f32> = (0..M * ROW).map(|_| (1.5 * gauss()) as f32).collect();
+    let mut k: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let v: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let bt: Vec<i32> = (0..NPG as i32).map(|i| (i * 37 + 11) % BLOCKS as i32).collect();
+    // hot keys on the tested blocks and on the window edges of their rows
+    for pos in (1950..1962).chain(4000..4008).chain(6140..6150).chain(8188..8196) {
+        let row = bt[pos / page] as usize * page + pos % page;
+        for g in 0..2 {
+            for d in 0..hd { k[(row * 2 + g) * hd + d] = bf(0.25 * u[g * hd + d] + 0.1 * gauss()); }
+        }
+    }
+    let d_q = gpu.alloc::<f32>(q.len() + 4).expect("alloc");
+    let d_g = gpu.alloc::<f32>(gate.len()).expect("alloc");
+    let d_k = gpu.alloc::<u16>(k.len()).expect("alloc");
+    let d_v = gpu.alloc::<u16>(v.len()).expect("alloc");
+    let d_bt = gpu.alloc::<i32>(bt.len()).expect("alloc");
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).expect("alloc");
+    let d_pm = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_pl = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_dst = gpu.alloc::<f32>((M + 1) * ROW).expect("alloc");
+    let mut qpad = q.clone();
+    qpad.extend_from_slice(&[0f32; 4]);
+    d_q.copy_from_host(&qpad).expect("h2d");
+    d_g.copy_from_host(&gate).expect("h2d");
+    d_k.copy_from_host(&k).expect("h2d");
+    d_v.copy_from_host(&v).expect("h2d");
+    d_bt.copy_from_host(&bt).expect("h2d");
+    let (nan_po, nan_s) = (vec![f32::NAN; SLOTS * hd], vec![f32::NAN; SLOTS]);
+    let sentinel = vec![f32::from_bits(SENT); (M + 1) * ROW];
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    type Entry = unsafe fn(*const f32, *mut f32, *mut f32, *mut f32, *mut f32, i32, i32, i32, i32, i32, f32, i32,
+        *const u16, *const u16, *const i32, i32, i32, *const f32) -> i32;
+    let call = |f: Entry, qp: *const f32, slots: i32, m: i32, nq: i32, nkv: i32, hdim: i32, pos: i32, pg: i32, win: i32,
+                g: *const f32| -> (i32, Vec<f32>) {
+        d_po.copy_from_host(&nan_po).expect("h2d");
+        d_pm.copy_from_host(&nan_s).expect("h2d");
+        d_pl.copy_from_host(&nan_s).expect("h2d");
+        d_dst.copy_from_host(&sentinel).expect("h2d");
+        let rc = unsafe {
+            f(qp, d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(), slots, m, nq, nkv, hdim,
+                scale, pos, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), pg, win, g)
+        };
+        gpu.sync();
+        let mut h = vec![0f32; (M + 1) * ROW];
+        d_dst.copy_to_host(&mut h).expect("d2h");
+        (rc, h)
+    };
+    let (qp, gp) = (d_q.as_ptr(), d_g.as_ptr());
+    for &m in &[M, 5] {
+        for &pos in &[4000usize, 8188] {
+            for &win in &[2048usize, 0] {
+                let tag = format!("mgvr m={m} pos={pos} win={win}");
+                let (rc, first) = call(mg_vr, qp, SLOTS as i32, m as i32, 32, 2, 128, pos as i32, 64, win as i32, gp);
+                assert_eq!(rc, 0, "{tag}: rc {rc}");
+                assert!(first[m * ROW..].iter().all(|x| x.to_bits() == SENT), "{tag}: wrote past m rows");
+                let (rc2, second) = call(mg_vr, qp, SLOTS as i32, m as i32, 32, 2, 128, pos as i32, 64, win as i32, gp);
+                assert_eq!(rc2, 0);
+                assert!(first.iter().zip(&second).all(|(a, b)| a.to_bits() == b.to_bits()), "{tag}: R2R");
+                let (rca, base) = call(mg_va, qp, SLOTS as i32, m as i32, 32, 2, 128, pos as i32, 64, win as i32, gp);
+                assert_eq!(rca, 0, "{tag}: first entry rc {rca}");
+                for r in 0..m {
+                    let got = &first[r * ROW..(r + 1) * ROW];
+                    assert!(got.iter().zip(&base[r * ROW..(r + 1) * ROW]).all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "{tag} row={r}: not bit-equal to the first entry");
+                    let refv = mgda_reference(&q[r * ROW..(r + 1) * ROW], &gate[r * ROW..(r + 1) * ROW], &k, &v, &bt,
+                        pos + r + 1, win);
+                    let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+                    for (a, b) in got.iter().zip(&refv) {
+                        let a = *a as f64;
+                        gr += a * b; g2 += a * a; r2 += b * b;
+                        mx = mx.max((a - b).abs()); rmax = rmax.max(b.abs());
+                    }
+                    let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+                    let rel = mx / rmax.max(1e-30);
+                    println!("MGVR m={m} pos={pos} win={win} row={r} cos={cos:.8} relmax={rel:.3e}");
+                    assert!(cos >= 0.9999 && rel <= 2e-3, "{tag} row={r}: cos {cos} relmax {rel}");
+                }
+            }
+        }
+    }
+    // pos 8188, m 8, global: the rows reach attend 8196 (129 pages -> 65 chunks of 2), so nchg = 128 (rows 0..=3,
+    // attend 8189..8192) and the call needs exactly 8 * 32 * 128 slots.
+    let need = (M * 32 * 128) as i32;
+    type Decl = (&'static str, *const f32, i32, i32, i32, i32, i32, i32, i32, i32, *const f32);
+    let declines: [Decl; 13] = [
+        ("m 0", qp, SLOTS as i32, 0, 32, 2, 128, 4000, 64, 2048, gp),
+        ("m 17", qp, SLOTS as i32, 17, 32, 2, 128, 4000, 64, 2048, gp),
+        ("n_q_heads 16", qp, SLOTS as i32, M as i32, 16, 2, 128, 4000, 64, 2048, gp),
+        ("n_kv_heads 4", qp, SLOTS as i32, M as i32, 32, 4, 128, 4000, 64, 2048, gp),
+        ("head_dim 256", qp, SLOTS as i32, M as i32, 32, 2, 256, 4000, 64, 2048, gp),
+        ("page 32", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 32, 2048, gp),
+        ("window 1024", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 1024, gp),
+        ("gate null", qp, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 2048, std::ptr::null()),
+        ("pos_start -1", qp, SLOTS as i32, M as i32, 32, 2, 128, -1, 64, 0, gp),
+        ("pos_start + m 131073", qp, SLOTS as i32, M as i32, 32, 2, 128, 131073 - M as i32, 64, 0, gp),
+        ("part_slots one short", qp, need - 1, M as i32, 32, 2, 128, 8188, 64, 0, gp),
+        ("part_slots exact serves", qp, need, M as i32, 32, 2, 128, 8188, 64, 0, gp),
+        ("q misaligned", unsafe { qp.add(1) }, SLOTS as i32, M as i32, 32, 2, 128, 4000, 64, 2048, gp),
+    ];
+    for &(name, qq, slots, m, nq, nkv, hdim, pos, pg, win, g) in &declines {
+        let (rc, h) = call(mg_vr, qq, slots, m, nq, nkv, hdim, pos, pg, win, g);
+        if name.ends_with("serves") {
+            assert_eq!(rc, 0, "mgvr {name}: rc {rc}");
+            println!("MGVR {name}: rc 0");
+            continue;
+        }
+        assert_eq!(rc, -1, "mgvr decline {name}: rc {rc}");
+        assert!(h.iter().all(|x| x.to_bits() == SENT), "mgvr decline {name}: dst written");
+        println!("MGVR decline {name}: rc -1, dst untouched");
+    }
+    println!("*** PASS *** test_muse_glimmer_verify_attn_rows_vs_cpu_ref");
+}
+
+/// Muse-Glimmer verify attention at m = 1 on long contexts (the single-token decode route past 8192 keys in
+/// muse_glimmer/layer.rs decode_attention): attend 16384 and 65536, window 0 and 2048, scrambled 1024-page block table
+/// over 1100 blocks, hot keys at the tip and on the window edge, against the f64 CPU reference (`mgda_reference`):
+/// cos >= 0.9999 and relmax <= 2e-3, two runs bit-identical with NaN-poisoned part buffers, 4096 part slots.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+    model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+fn test_muse_glimmer_verify_attn_m1_long_vs_cpu_ref() {
+    use laiath_kernels::attention::laiath_muse_glimmer_verify_attn_gated_lgrf as mg_va;
+    const ROW: usize = 32 * 128;
+    const BLOCKS: usize = 1100;
+    const NPG: usize = 1024; // 65536 positions
+    const SLOTS: usize = 4096;
+    let gpu = GpuDevice::init().expect("GPU init");
+    let (hd, page) = (128usize, 64usize);
+    let mut s = 0x6d67_7661_6d31_6c6eu64;
+    let mut next = move || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); s };
+    let mut gauss = move || {
+        let a = ((next() >> 11) as f64 / (1u64 << 53) as f64).max(1e-300);
+        let b = (next() >> 11) as f64 / (1u64 << 53) as f64;
+        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+    };
+    let bf = |v: f64| -> u16 { let u = (v as f32).to_bits(); ((u.wrapping_add(0x7FFF + ((u >> 16) & 1))) >> 16) as u16 };
+    let u: Vec<f64> = (0..2 * hd).map(|_| gauss()).collect();
+    let mut q = vec![0f32; ROW];
+    for h in 0..32 {
+        for d in 0..hd { q[h * hd + d] = (1.5 * u[(h / 16) * hd + d] + gauss()) as f32; }
+    }
+    let gate: Vec<f32> = (0..ROW).map(|_| (1.5 * gauss()) as f32).collect();
+    let mut k: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let v: Vec<u16> = (0..BLOCKS * page * 2 * hd).map(|_| bf(gauss())).collect();
+    let bt: Vec<i32> = (0..NPG as i32).map(|i| (i * 37 + 11) % BLOCKS as i32).collect();
+    // hot keys at the tip and on the window lower edge of attend 16384 and 65536, and far inside the global span
+    for pos in (5000..5010).chain(14330..14342).chain(16376..16384).chain(40000..40010).chain(63482..63494)
+        .chain(65528..65536) {
+        let row = bt[pos / page] as usize * page + pos % page;
+        for g in 0..2 {
+            for d in 0..hd { k[(row * 2 + g) * hd + d] = bf(0.25 * u[g * hd + d] + 0.1 * gauss()); }
+        }
+    }
+    let d_q = gpu.alloc::<f32>(q.len()).expect("alloc");
+    let d_g = gpu.alloc::<f32>(gate.len()).expect("alloc");
+    let d_k = gpu.alloc::<u16>(k.len()).expect("alloc");
+    let d_v = gpu.alloc::<u16>(v.len()).expect("alloc");
+    let d_bt = gpu.alloc::<i32>(bt.len()).expect("alloc");
+    let d_po = gpu.alloc::<f32>(SLOTS * hd).expect("alloc");
+    let d_pm = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_pl = gpu.alloc::<f32>(SLOTS).expect("alloc");
+    let d_dst = gpu.alloc::<f32>(ROW).expect("alloc");
+    d_q.copy_from_host(&q).expect("h2d");
+    d_g.copy_from_host(&gate).expect("h2d");
+    d_k.copy_from_host(&k).expect("h2d");
+    d_v.copy_from_host(&v).expect("h2d");
+    d_bt.copy_from_host(&bt).expect("h2d");
+    let (nan_po, nan_s) = (vec![f32::NAN; SLOTS * hd], vec![f32::NAN; SLOTS]);
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let call = |attend: usize, win: usize| -> (i32, Vec<f32>) {
+        d_po.copy_from_host(&nan_po).expect("h2d");
+        d_pm.copy_from_host(&nan_s).expect("h2d");
+        d_pl.copy_from_host(&nan_s).expect("h2d");
+        let rc = unsafe {
+            mg_va(d_q.as_ptr(), d_dst.as_mut_ptr(), d_po.as_mut_ptr(), d_pm.as_mut_ptr(), d_pl.as_mut_ptr(), SLOTS as i32,
+                1, 32, 2, 128, scale, attend as i32 - 1, d_k.as_ptr(), d_v.as_ptr(), d_bt.as_ptr(), page as i32,
+                win as i32, d_g.as_ptr())
+        };
+        gpu.sync();
+        let mut h = vec![0f32; ROW];
+        d_dst.copy_to_host(&mut h).expect("d2h");
+        (rc, h)
+    };
+    for &attend in &[16384usize, 65536] {
+        for &win in &[0usize, 2048] {
+            let (rc, first) = call(attend, win);
+            assert_eq!(rc, 0, "mgva m1 attend={attend} win={win}: rc {rc}");
+            let (rc2, second) = call(attend, win);
+            assert_eq!(rc2, 0, "mgva m1 attend={attend} win={win} run 2: rc {rc2}");
+            assert!(first.iter().zip(&second).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "mgva m1 attend={attend} win={win}: R2R");
+            let refv = mgda_reference(&q, &gate, &k, &v, &bt, attend, win);
+            let (mut gr, mut g2, mut r2, mut mx, mut rmax) = (0f64, 0f64, 0f64, 0f64, 0f64);
+            for (a, b) in first.iter().zip(&refv) {
+                let a = *a as f64;
+                gr += a * b; g2 += a * a; r2 += b * b;
+                mx = mx.max((a - b).abs()); rmax = rmax.max(b.abs());
+            }
+            let cos = gr / (g2.sqrt() * r2.sqrt()).max(1e-30);
+            let rel = mx / rmax.max(1e-30);
+            println!("MGVA m1 attend={attend} win={win} cos={cos:.8} relmax={rel:.3e}");
+            assert!(cos >= 0.9999 && rel <= 2e-3, "mgva m1 attend={attend} win={win}: cos {cos} relmax {rel}");
+        }
+    }
+    println!("*** PASS *** test_muse_glimmer_verify_attn_m1_long_vs_cpu_ref");
 }

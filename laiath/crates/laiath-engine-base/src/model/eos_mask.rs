@@ -54,6 +54,11 @@ pub const EOS_MASK_ARCH_DEFAULT: &[(ModelArch, usize, &str)] = &[
         0,
         "no early-EOS workaround is known: the 2a grid has match:exact short answers (me_2a_smoke.py:85-87); masking the stop token 200006 for the first 4 tokens forces junk to max_tokens (decision d-s1q-eos-mask-zero)",
     ),
+    (
+        ModelArch::MuseGlimmer,
+        0,
+        "no early-EOS workaround is known: masking <|eot|> (200008) for the first 4 tokens forces junk to max_tokens on the 2a short exact answers",
+    ),
 ];
 
 /// Every other registry arch: resolves via `EOS_MASK_LEGACY_DEFAULT`

@@ -90,10 +90,17 @@ impl DumpWriter {
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
         f.write_all(&bytes)?;
         g.lens.insert(rel.clone(), offset + bytes.len() as u64);
-        let row = serde_json::json!({
-            "call": call, "rank": rank, "layer": layer, "tensor": tensor, "pos0": pos0, "m": m,
-            "file": rel.to_string_lossy().replace('\\', "/"), "offset": offset, "n": data.len(),
-        });
+        let mut row = serde_json::Map::new();
+        row.insert("call".to_string(), serde_json::Value::from(call));
+        row.insert("rank".to_string(), serde_json::Value::from(rank));
+        row.insert("layer".to_string(), serde_json::Value::from(layer));
+        row.insert("tensor".to_string(), serde_json::Value::from(tensor));
+        row.insert("pos0".to_string(), serde_json::Value::from(pos0));
+        row.insert("m".to_string(), serde_json::Value::from(m));
+        row.insert("file".to_string(), serde_json::Value::from(rel.to_string_lossy().replace('\\', "/")));
+        row.insert("offset".to_string(), serde_json::Value::from(offset));
+        row.insert("n".to_string(), serde_json::Value::from(data.len()));
+        let row = serde_json::Value::Object(row);
         writeln!(g.index, "{row}")?;
         g.index.flush()?;
         Ok(())

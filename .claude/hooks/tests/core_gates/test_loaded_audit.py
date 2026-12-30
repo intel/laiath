@@ -152,5 +152,117 @@ class TestAudit(Base):
             self.assertIn('NORMATIVE_MISS_ACTION = "warn"', f.read())
 
 
+class TestPitfallRepeat(Base):
+    """V12: two `pitfall.match` rows of one registry row in one session give one notice (the hook's emitter writes the fixtures)."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, HOOKS_DIR)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pitfall_advisor_fx", os.path.join(HOOKS_DIR, "pitfall-advisor.py"))
+        self.adv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.adv)
+
+    def emit(self, root, sid, row="launch-rpath"):
+        self.adv.emit_event(root, sid, "debug", row, "failure")
+
+    def run_stop(self, root, sid, report=f"Done.\nLoaded: {NORM}, {GUIDE}\n", extra_env=None, live=False):
+        tp = os.path.join(self.root, "tr.jsonl")
+        with open(tp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": PROMPT}}) + "\n")
+            for i, path in enumerate((NORM, GUIDE)):
+                f.write(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": f"t{i}", "name": "Read", "input": {"file_path": os.path.join(self.root, path)}}]}}) + "\n")
+        payload = {"agent_type": "implement", "agent_id": "a1", "agent_transcript_path": tp,
+                   "last_assistant_message": report, "session_id": sid}
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=root, **(extra_env or {}))
+        r = subprocess.run([sys.executable, "-I", "-S", HOOK], input=json.dumps(payload), text=True,
+                           capture_output=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 0)
+        return r
+
+    def repeat_rows(self, root):
+        out = []
+        for d in ("telemetry_local", os.path.join(".laiath", "telemetry")):
+            path = os.path.join(root, d, "events.ndjson")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    out += [json.loads(x) for x in f if '"pitfall.repeat"' in x]
+        return out
+
+    def test_two_sessions_no_notice_two_in_one_gives_one(self):
+        self.emit(self.root, "sessA000")
+        self.emit(self.root, "sessB000")
+        self.assertEqual(self.run_stop(self.root, "sessA000").stdout.strip(), "")
+        self.emit(self.root, "sessA000")  # positive control: second match in A
+        out = json.loads(self.run_stop(self.root, "sessA000").stdout)
+        self.assertEqual(out["systemMessage"].count("matched 2 times"), 1)
+        self.assertIn("pitfall launch-rpath matched 2 times in this session", out["systemMessage"])
+
+    def test_clean_loaded_report_still_notifies(self):
+        self.emit(self.root, "sessC000")
+        self.emit(self.root, "sessC000")
+        self.assertIn("matched 2 times", json.loads(self.run_stop(self.root, "sessC000").stdout)["systemMessage"])
+
+    def test_second_stop_of_session_is_silent(self):
+        self.emit(self.root, "sessD000")
+        self.emit(self.root, "sessD000")
+        self.assertIn("matched", self.run_stop(self.root, "sessD000").stdout)
+        self.assertEqual(self.run_stop(self.root, "sessD000").stdout.strip(), "")
+        self.assertEqual(len(self.repeat_rows(self.root)), 1)
+
+    def test_interim_stop_is_skipped(self):
+        sys.path.insert(0, HOOKS_DIR)
+        import _subagent_live
+        self.emit(self.root, "sessE000")
+        self.emit(self.root, "sessE000")
+        # control: without live work the same input notifies (covered above); here live work is forced via a stub
+        stub = os.path.join(self.root, "_subagent_live.py")
+        self.assertTrue(hasattr(_subagent_live, "stop_live_ids"))
+        # run the hook in-process with live work stubbed
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sla_live", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod._has_live_work = lambda p: True
+        self.assertEqual(mod._repeat_notices({"session_id": "sessE000"}, self.root), [])
+        mod._has_live_work = lambda p: False
+        self.assertEqual(len(mod._repeat_notices({"session_id": "sessE000"}, self.root)), 1)
+        self.assertFalse(os.path.exists(stub))
+
+    def test_scratch_root_with_dot_laiath_telemetry(self):
+        scratch = os.path.join(self.root, "scratch")
+        os.makedirs(os.path.join(scratch, ".laiath", "telemetry"))
+        self.emit(scratch, "sessF000")
+        self.emit(scratch, "sessF000")
+        r = self.run_stop(scratch, "sessF000")
+        self.assertIn("matched 2 times", r.stdout)
+        rows = self.repeat_rows(scratch)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["row"], rows[0]["count"]), ("launch-rpath", 2))
+
+    def test_large_file_is_fast_and_corrupt_line_skipped(self):
+        path = os.path.join(self.root, "telemetry_local", "events.ndjson")
+        filler = (json.dumps({"event_name": "x", "pad": "y" * 900}) + "\n").encode()
+        with open(path, "wb") as f:
+            for _ in range(50 * 1024 * 1024 // len(filler)):
+                f.write(filler)
+        self.emit(self.root, "sessG000")
+        with open(path, "ab") as f:
+            f.write(b'{"event_name": "pitfall.match", corrupt\n')
+        self.emit(self.root, "sessG000")
+        import time
+        t0 = time.time()
+        r = self.run_stop(self.root, "sessG000")
+        self.assertLess(time.time() - t0, 2.0)
+        self.assertIn("matched 2 times", r.stdout)
+
+    def test_only_system_message_even_when_block_is_set(self):
+        self.emit(self.root, "sessH000")
+        self.emit(self.root, "sessH000")
+        r = self.run_stop(self.root, "sessH000", extra_env={"NORMATIVE_MISS_ACTION": "block"})
+        self.assertEqual(list(json.loads(r.stdout)), ["systemMessage"])
+
+
 if __name__ == "__main__":
     unittest.main()

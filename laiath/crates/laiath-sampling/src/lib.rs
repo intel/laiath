@@ -129,21 +129,40 @@ pub fn log_softmax_topk(logits: &[f32], k: usize) -> (f32, Vec<(u32, f32)>) {
     }
 
     let kk = k.min(logits.len());
-    // Index-tagged sort: logit desc, then index asc (lower index wins ties).
-    let mut scored: Vec<(f32, u32)> =
-        logits.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
-    scored.sort_by(|a, b| {
+    // Order: logit desc, then index asc (lower index wins ties). The index makes it a total order on non-NaN logits,
+    // so the k best under it are the first k of a full sort. A full sort of a ~248k vocabulary row cost about 15 ms
+    // per row on the host (DFlash2 greedy + logprobs verify rows); one pass keeping the k best costs about 0.5 ms.
+    let cmp = |a: &(f32, u32), b: &(f32, u32)| {
         b.0.partial_cmp(&a.0)
             .unwrap_or(Ordering::Equal)
             .then(a.1.cmp(&b.1))
-    });
-    let top = scored
-        .iter()
-        .take(kk)
-        .map(|&(v, id)| (id, v - logsumexp))
-        .collect();
+    };
+    let mut best: Vec<(f32, u32)> = Vec::with_capacity(kk.min(TOPK_STREAM_MAX) + 1);
+    if kk <= TOPK_STREAM_MAX {
+        for (i, &v) in logits.iter().enumerate() {
+            let e = (v, i as u32);
+            if best.len() == kk && cmp(&e, &best[kk - 1]) != Ordering::Less {
+                continue;
+            }
+            let at = best.partition_point(|t| cmp(t, &e) == Ordering::Less);
+            best.insert(at, e);
+            best.truncate(kk);
+        }
+    } else {
+        best = logits.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
+        if kk < best.len() {
+            best.select_nth_unstable_by(kk, cmp);
+            best.truncate(kk);
+        }
+        best.sort_by(cmp);
+    }
+    let top = best.iter().map(|&(v, id)| (id, v - logsumexp)).collect();
     (logsumexp, top)
 }
+
+/// Largest `k` [`log_softmax_topk`] selects in one pass with a sorted buffer (the API caps `top_logprobs` at 20);
+/// a larger `k` partitions a copy of the row instead.
+const TOPK_STREAM_MAX: usize = 64;
 
 /// Sample from logits using temperature + top-p (nucleus) sampling.
 ///
@@ -175,6 +194,54 @@ fn nucleus_k64(x: &(f32, u32)) -> u64 {
     (((!x.0.to_bits()) as u64) << 32) | x.1 as u64
 }
 
+/// Below this length [`sort_prob_desc_stable`] uses the comparison sort (same order, less fixed cost).
+const RADIX_MIN: usize = 2048;
+
+/// Stable sort by probability descending: the order of `sort_by(|a, b| b.0.partial_cmp(&a.0))`, equal p keep
+/// their input order. Valid only for finite p >= +0.0 (never -0.0, never NaN): then `!p.to_bits()` ascends as p
+/// descends. LSD radix on that 32-bit key, 3 passes of 11 bits (a pass whose digit is the same for every entry is
+/// skipped); each pass is stable, so the whole sort is. A full vocabulary row costs about a quarter of `sort_by`.
+fn sort_prob_desc_stable(v: &mut Vec<(f32, u32)>) {
+    let n = v.len();
+    if n < RADIX_MIN {
+        v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+        return;
+    }
+    const BITS: u32 = 11;
+    const BUCKETS: usize = 1 << BITS;
+    const MASK: u32 = (BUCKETS as u32) - 1;
+    let key = |e: &(f32, u32)| !e.0.to_bits();
+    let mut hist = [[0usize; BUCKETS]; 3];
+    for e in v.iter() {
+        let k = key(e);
+        hist[0][(k & MASK) as usize] += 1;
+        hist[1][((k >> BITS) & MASK) as usize] += 1;
+        hist[2][((k >> (2 * BITS)) & MASK) as usize] += 1;
+    }
+    let mut buf: Vec<(f32, u32)> = Vec::new();
+    for (pass, h) in hist.iter_mut().enumerate() {
+        if h.iter().any(|&c| c == n) {
+            continue; // one digit for every entry: the pass would not move anything
+        }
+        let mut start = 0usize;
+        for c in h.iter_mut() {
+            let t = *c;
+            *c = start;
+            start += t;
+        }
+        if buf.len() != n {
+            buf = vec![(0.0f32, 0u32); n];
+        }
+        let shift = pass as u32 * BITS;
+        for e in v.iter() {
+            let b = ((key(e) >> shift) & MASK) as usize;
+            buf[h[b]] = *e;
+            h[b] += 1;
+        }
+        std::mem::swap(v, &mut buf);
+    }
+}
+
 /// Cumulative top-p cutoff over an already sorted list: `Some(i + 1)` at the first `i` with `cum >= top_p`.
 fn cum_cutoff(sorted: &[(f32, u32)], top_p: f32) -> Option<usize> {
     let mut cum = 0.0f32;
@@ -202,15 +269,20 @@ fn nucleus_candidates(logits: &[f32], temperature: f32, top_p: f32, top_k: usize
         scored.truncate(top_k);
     }
 
-    // 3. Softmax over candidates
+    // 3. Softmax over candidates (in place: the same per-element exp and the same sequential sum as a new list)
     let max_val = scored.iter().map(|x| x.0).fold(f32::NEG_INFINITY, f32::max);
-    let mut probs: Vec<(f32, u32)> = scored.iter()
-        .map(|&(s, id)| ((s - max_val).exp(), id))
-        .collect();
+    for e in &mut scored {
+        e.0 = (e.0 - max_val).exp();
+    }
+    let mut probs = scored;
     let sum: f32 = probs.iter().map(|x| x.0).sum();
     for p in &mut probs {
         p.0 /= sum;
     }
+    // A finite positive sum means no NaN term, and exp >= +0.0, so every p is a finite value >= +0.0 (never -0.0):
+    // `p.to_bits()` is then monotone in p and the radix key orders exactly as `partial_cmp`. Any NaN term makes the
+    // sum NaN (and every p NaN): that row keeps the comparison sort.
+    let radix_ok = sum.is_finite() && sum > 0.0;
 
     // 4./5. Sort by probability descending, then Top-P: the smallest prefix whose cumulative probability >= top_p.
     // top_k == 0 (full vocab) and top_p < 1.0: one exact top-N try (select N by the total key, sort them, run the
@@ -218,13 +290,22 @@ fn nucleus_candidates(logits: &[f32], temperature: f32, top_p: f32, top_k: usize
     // top_p >= 1.0 keeps the full sort: the f32 cumulative sum stalls below 1.0, the cutoff is `len`, and `sum2`
     // needs the full sorted order. A NaN sum keeps the full sort too (the key is not a total order there).
     let mut cutoff = None;
-    if full_vocab && top_p < 1.0 && !sum.is_nan() && probs.len() > NUCLEUS_TRY {
+    if full_vocab && top_p < 1.0 && radix_ok && probs.len() > NUCLEUS_TRY {
         probs.select_nth_unstable_by_key(NUCLEUS_TRY - 1, nucleus_k64);
         probs[..NUCLEUS_TRY].sort_unstable_by_key(nucleus_k64);
         cutoff = cum_cutoff(&probs[..NUCLEUS_TRY], top_p);
         if cutoff.is_none() {
-            probs.sort_unstable_by_key(nucleus_k64);
+            // Full vocabulary: ids are exactly 0..len, so a scatter by id restores the index order the select
+            // permuted; the stable radix sort of an index-ordered list is the (p desc, id asc) order of the key.
+            let mut by_id = vec![(0.0f32, 0u32); probs.len()];
+            for &e in &probs {
+                by_id[e.1 as usize] = e;
+            }
+            probs = by_id;
+            sort_prob_desc_stable(&mut probs);
         }
+    } else if radix_ok {
+        sort_prob_desc_stable(&mut probs);
     } else {
         probs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
     }
@@ -286,6 +367,90 @@ pub fn row_prob(params: &SamplingParams, logits: &[f32], history: &[u32], tok: u
         .find(|&&(_, id)| id == tok)
         .map(|&(p, _)| p as f64)
         .unwrap_or(0.0)
+}
+
+/// Logprobs of one sampled or chosen token, taken from its host logits row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowLogprobs {
+    pub chosen_logprob: f32,
+    /// Finite `(token_id, logprob)` alternatives, best first.
+    pub top: Vec<(u32, f32)>,
+}
+
+/// The AR logprob block: logprob of `chosen` (`-inf` when out of range) and the top `k` finite alternatives.
+/// Pass the row as [`sample_row`] left it (masked and penalised; temperature is not applied to it).
+pub fn row_logprobs(logits: &[f32], chosen: u32, k: usize) -> RowLogprobs {
+    let (logsumexp, mut top) = log_softmax_topk(logits, k);
+    let chosen_logprob = logits
+        .get(chosen as usize)
+        .map(|&l| l - logsumexp)
+        .unwrap_or(f32::NEG_INFINITY);
+    top.truncate(k);
+    // Masked (-inf) entries are not alternatives.
+    top.retain(|&(_, lp)| lp.is_finite());
+    RowLogprobs { chosen_logprob, top }
+}
+
+/// Result of [`sampled_accept`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledRun {
+    /// The drawn tokens: the accepted drafts followed by the bonus token.
+    pub tokens: Vec<u32>,
+    /// Number of drafts the draws reproduced.
+    pub accepted: usize,
+    /// One entry per drawn token when logprobs were asked for, else empty.
+    pub logprobs: Vec<RowLogprobs>,
+}
+
+impl SampledRun {
+    /// `(accept length, bonus token)` of a well-formed run: exactly one token past the accepted prefix, and not the
+    /// `u32::MAX` padding value. A speculative path reads both from here only and treats `None` as an error.
+    pub fn accepted_bonus(&self) -> Option<(usize, u32)> {
+        if self.tokens.len() != self.accepted + 1 {
+            return None;
+        }
+        let bonus = self.tokens[self.accepted];
+        (bonus != u32::MAX).then_some((self.accepted, bonus))
+    }
+}
+
+/// Speculative accept for a sampled request. `rows` holds `m` host rows of `vocab` logits, row `i` predicting the
+/// token after `drafts[..i]`, with `drafts.len() == m - 1`. Each row is drawn as AR would draw it (`pre_mask(i, row)`,
+/// then [`sample_row`] with `history ++` the tokens drawn so far) until a draw differs from its draft or the rows end,
+/// so a seeded request advances its RNG once per returned token. `logprobs: Some(k)` records [`row_logprobs`] of
+/// every drawn token (`k` may be 0: chosen only). The rows are modified in place.
+///
+/// Reuse before new: no sampled accept existed (every speculative accept is an argmax prefix match). The draw and
+/// the logprobs reuse `sample_top_p_with_rand`, `xorshift64_f32`, `apply_penalties` and `log_softmax_topk` unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn sampled_accept(
+    rows: &mut [f32],
+    vocab: usize,
+    drafts: &[u32],
+    p: &SamplingParams,
+    history: &[u32],
+    rng_state: &mut u64,
+    logprobs: Option<usize>,
+    pre_mask: &mut dyn FnMut(usize, &mut [f32]),
+) -> SampledRun {
+    debug_assert_eq!(rows.len(), (drafts.len() + 1) * vocab, "rows must be (drafts + 1) x vocab");
+    let mut seen = history.to_vec();
+    let mut tokens = Vec::with_capacity(drafts.len() + 1);
+    let mut row_lps = Vec::new();
+    for (i, row) in rows.chunks_exact_mut(vocab).enumerate() {
+        pre_mask(i, row);
+        let tok = sample_row(p, row, &seen, rng_state);
+        if let Some(k) = logprobs {
+            row_lps.push(row_logprobs(row, tok, k));
+        }
+        tokens.push(tok);
+        seen.push(tok);
+        if drafts.get(i) != Some(&tok) {
+            break;
+        }
+    }
+    let accepted = tokens.len().saturating_sub(1);
+    SampledRun { tokens, accepted, logprobs: row_lps }
 }
 
 /// Simple pseudo-random f32 in [0, 1) using thread-local state.
@@ -375,6 +540,47 @@ mod tests {
         let logits = [1.0f32, 2.0];
         let (_lse, top) = log_softmax_topk(&logits, 10);
         assert_eq!(top.len(), 2, "k clamped to vocab size");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn log_softmax_topk_equals_full_sort() {
+        // The top-k selection must return exactly the first k of the full index-tagged sort it replaced, ties
+        // (lower index first) and -inf entries included, on both the one-pass (k <= 64) and the partition arm.
+        fn full_sort(logits: &[f32], k: usize) -> Vec<(u32, f32)> {
+            let mut s: Vec<(f32, u32)> = logits.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
+            s.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then(a.1.cmp(&b.1)));
+            s.into_iter().take(k).map(|(v, id)| (id, v)).collect()
+        }
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for row in 0..12 {
+            let n = 1 + row * 997;
+            let logits: Vec<f32> = (0..n)
+                .map(|i| {
+                    let (next, r) = xorshift64_f32(state);
+                    state = next;
+                    match row % 4 {
+                        0 => (r * 8.0).round() / 2.0, // many ties
+                        1 if i % 3 == 0 => f32::NEG_INFINITY,
+                        2 => 1.0, // all equal
+                        _ => r * 30.0 - 15.0,
+                    }
+                })
+                .collect();
+            for k in [1usize, 3, 20, 64, 65, 200] {
+                let (lse, top) = log_softmax_topk(&logits, k);
+                let want: Vec<(u32, f32)> =
+                    full_sort(&logits, k).into_iter().map(|(id, v)| (id, v - lse)).collect();
+                assert_eq!(top.len(), want.len(), "row {row} k {k}");
+                for (got, want) in top.iter().zip(&want) {
+                    assert!(got.0 == want.0 && got.1.to_bits() == want.1.to_bits(), "row {row} k {k}: {got:?} vs {want:?}");
+                }
+            }
+        }
     }
 
     #[laiath_test_macros::laiath_test(
@@ -758,6 +964,62 @@ mod nucleus_tests {
         judgment = "deterministic-assert"
     )]
     #[test]
+    fn nucleus_radix_sort_equals_head_full_vocab() {
+        // The radix sort must give the stable comparison sort's list (bits and ids) and draws on full-size rows with
+        // ties, exact-zero probabilities (underflow and -inf masks), negative logits and NaN rows.
+        let mut rs = rands(6);
+        for j in 0..6 {
+            rs.push(0.999 + 0.000_166 * j as f32); // the tail, where tie and zero order decides the pick
+        }
+        let mut tied = random_row(V, 7, 6.0);
+        for (i, v) in tied.iter_mut().enumerate() {
+            *v = (*v * 2.0).round() / 2.0 - 3.0; // many equal-p groups, mostly negative logits
+            if i % 11 == 0 {
+                *v = f32::NEG_INFINITY; // masked ids: p = +0.0
+            }
+        }
+        let mut wide = random_row(V, 8, 120.0); // exp underflows to +0.0 for most ids: a large zero tie group
+        wide[5] = 40.0;
+        wide[V - 1] = 40.0; // two equal maxima at the two ends
+        let flat_neg = vec![-7.5f32; V];
+        let mut nan_row = random_row(V, 9, 4.0);
+        nan_row[12_345] = f32::NAN;
+        let mut inf_row = random_row(V, 10, 4.0);
+        inf_row[3] = f32::INFINITY;
+        let masked = vec![f32::NEG_INFINITY; V];
+        let mut total = 0usize;
+        for (row, what) in [
+            (&tied, "tied"), (&wide, "wide"), (&flat_neg, "flat-neg"),
+            (&nan_row, "nan"), (&inf_row, "+inf"), (&masked, "all-masked"),
+        ] {
+            for &(top_p, top_k) in &[(1.0f32, 0usize), (0.95, 0), (1.0, 50), (0.9, 4096)] {
+                total += check(row, 0.7, top_p, top_k, &rs, what);
+            }
+        }
+        // Direct check on a permuted input (the top_k path sorts the select's order): ties keep their input order.
+        let mut s = 31u64;
+        let mut perm: Vec<(f32, u32)> = (0..V as u32)
+            .map(|i| (((lcg(&mut s) * 64.0).floor() / 64.0) * if i % 5 == 0 { 0.0 } else { 1.0 }, i))
+            .collect();
+        for i in (1..perm.len()).rev() {
+            let j = (lcg(&mut s) * (i + 1) as f32) as usize % (i + 1);
+            perm.swap(i, j);
+        }
+        let mut want = perm.clone();
+        want.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+        let mut got = perm;
+        sort_prob_desc_stable(&mut got);
+        assert!(got.iter().zip(&want).all(|(a, b)| a.0.to_bits() == b.0.to_bits() && a.1 == b.1), "permuted input");
+        println!("RAN nucleus_radix_sort_equals_head_full_vocab comparisons={total}");
+        assert!(total > 0);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "none", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
     fn row_prob_sums_to_one_and_matches_sampling() {
         let params = SamplingParams { temperature: 0.8, top_p: 0.9, top_k: 0, presence_penalty: 0.3, frequency_penalty: 0.2 };
         let row = random_row(300, 5, 4.0);
@@ -848,5 +1110,288 @@ mod nucleus_tests {
             }
         }
         assert!(ok, "top_p 1.0 must cost no more than HEAD x 1.10");
+    }
+}
+
+#[cfg(test)]
+mod spec_accept_tests {
+    use super::*;
+
+    const VOCAB: usize = 4096;
+    const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+    /// The id the test stop mask removes at the first positions.
+    const STOP_ID: u32 = 7;
+
+    fn params(temperature: f32, top_p: f32, top_k: usize, presence: f32, frequency: f32) -> SamplingParams {
+        SamplingParams { temperature, top_p, top_k, presence_penalty: presence, frequency_penalty: frequency }
+    }
+
+    /// A deterministic toy model: the logits row is a hash of the prefix. A few fixed ids are boosted so tokens
+    /// repeat (penalties act) and `STOP_ID` is likely (the mask acts).
+    fn toy_row(prefix: &[u32]) -> Vec<f32> {
+        let mut st = prefix
+            .iter()
+            .fold(0xCBF2_9CE4_8422_2325u64, |h, &t| (h ^ u64::from(t)).wrapping_mul(0x100_0000_01B3))
+            | 1;
+        let mut row: Vec<f32> = (0..VOCAB)
+            .map(|_| {
+                let (next, r) = xorshift64_f32(st);
+                st = next;
+                r * 4.0
+            })
+            .collect();
+        for id in [STOP_ID, 11, 13] {
+            row[id as usize] += 9.0;
+        }
+        row
+    }
+
+    /// Masks `STOP_ID` while the absolute generated position is below `until`.
+    fn mask_stop(position: usize, until: usize, row: &mut [f32]) {
+        if position < until {
+            row[STOP_ID as usize] = f32::NEG_INFINITY;
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn sample_row_is_ar_top_p_arm() {
+        // Frozen copy of the top-p arm of the AR sampler as it was before `sample_row` existed.
+        fn ar_arm(logits: &mut [f32], params: &SamplingParams, history: &[u32], rng_state: &mut u64) -> u32 {
+            if !params.penalties_are_noop() {
+                apply_penalties(logits, history, params.presence_penalty, params.frequency_penalty);
+            }
+            if *rng_state != 0 {
+                let (next, r) = xorshift64_f32(*rng_state);
+                *rng_state = next;
+                sample_top_p_with_rand(logits, params.temperature, params.top_p, params.top_k, r)
+            } else {
+                sample_top_p(logits, params.temperature, params.top_p, params.top_k)
+            }
+        }
+        let sets = [
+            params(1.0, 1.0, 0, 0.0, 0.0),
+            params(0.7, 0.9, 40, 0.0, 0.0),
+            params(1.5, 1.0, 0, 0.5, 0.3),
+            params(0.6, 0.95, 20, 0.5, 0.0),
+        ];
+        let (mut a_rng, mut b_rng) = (SEED, SEED);
+        let mut history: Vec<u32> = Vec::new();
+        for n in 0..200usize {
+            let p = sets[n % sets.len()];
+            let row = toy_row(&[n as u32]);
+            let (mut a, mut b) = (row.clone(), row);
+            let want = ar_arm(&mut a, &p, &history, &mut a_rng);
+            let got = sample_row(&p, &mut b, &history, &mut b_rng);
+            assert_eq!(got, want, "row {n}");
+            assert_eq!(b_rng, a_rng, "rng state after row {n}");
+            assert_eq!(b, a, "row contents after row {n}");
+            history.push(want);
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn sampled_accept_equals_ar_stream() {
+        const LEN: usize = 32;
+        const MASK_UNTIL: usize = 4;
+        // (params, logprobs)
+        let table = [
+            (params(1.0, 1.0, 0, 0.0, 0.0), Some(3)),
+            (params(0.7, 0.9, 40, 0.0, 0.0), Some(3)),
+            (params(1.5, 1.0, 0, 0.5, 0.3), Some(3)),
+            (params(1.0, 1.0, 0, 0.0, 0.0), Some(0)),
+            (params(0.7, 1.0, 1, 0.5, 0.0), Some(3)),
+            (params(0.7, 0.9, 40, 0.0, 0.0), None),
+        ];
+        for (p, lp) in table {
+            // AR reference: one `sample_row` per token; long enough for the last round's drafts.
+            let mut ar: Vec<u32> = Vec::new();
+            let mut ar_lps: Vec<RowLogprobs> = Vec::new();
+            let mut ar_rng = vec![SEED];
+            let mut rng = SEED;
+            while ar.len() < LEN + 16 {
+                let mut row = toy_row(&ar);
+                mask_stop(ar.len(), MASK_UNTIL, &mut row);
+                let tok = sample_row(&p, &mut row, &ar, &mut rng);
+                if let Some(k) = lp {
+                    ar_lps.push(row_logprobs(&row, tok, k));
+                }
+                ar.push(tok);
+                ar_rng.push(rng);
+            }
+            assert!(!ar[..MASK_UNTIL].contains(&STOP_ID));
+
+            for m in [1usize, 2, 5, 16] {
+                // 0 = drafts are AR's next ids, 1 = first draft wrong, 2 = alternating correct prefix lengths.
+                for mode in 0..3 {
+                    let mut done: Vec<u32> = Vec::new();
+                    let mut rng = SEED;
+                    let mut round = 0usize;
+                    while done.len() < LEN {
+                        let at = done.len();
+                        let good = match mode {
+                            0 => m - 1,
+                            1 => 0,
+                            _ => round % m,
+                        };
+                        let drafts: Vec<u32> = (0..m - 1)
+                            .map(|i| if i < good { ar[at + i] } else { (ar[at + i] + 1) % VOCAB as u32 })
+                            .collect();
+                        let mut rows = Vec::with_capacity(m * VOCAB);
+                        let mut prefix = done.clone();
+                        for i in 0..m {
+                            rows.extend(toy_row(&prefix));
+                            if let Some(&d) = drafts.get(i) {
+                                prefix.push(d);
+                            }
+                        }
+                        let run = sampled_accept(&mut rows, VOCAB, &drafts, &p, &done, &mut rng, lp, &mut |i, row| {
+                            mask_stop(at + i, MASK_UNTIL, row)
+                        });
+                        let n = run.tokens.len();
+                        let ctx = format!("{p:?} lp={lp:?} m={m} mode={mode} at={at}");
+                        assert_eq!(n, good + 1, "{ctx}");
+                        assert_eq!(run.accepted_bonus(), Some((good, ar[at + good])), "{ctx}");
+                        assert_eq!(run.tokens[..], ar[at..at + n], "{ctx}");
+                        assert_eq!(rng, ar_rng[at + n], "{ctx}");
+                        match lp {
+                            Some(_) => assert_eq!(run.logprobs[..], ar_lps[at..at + n], "{ctx}"),
+                            None => assert!(run.logprobs.is_empty(), "{ctx}"),
+                        }
+                        if lp == Some(0) {
+                            assert!(run.logprobs.iter().all(|l| l.top.is_empty() && l.chosen_logprob.is_finite()));
+                        }
+                        done.extend(run.tokens);
+                        round += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn sampled_accept_first_token_equals_ar_draw() {
+        let p = params(1.0, 1.0, 0, 0.0, 0.0);
+        let mut prefill = toy_row(&[1, 2, 3]);
+        // Dominant unless masked, so a lost mask changes the drawn id.
+        prefill[STOP_ID as usize] = 40.0;
+
+        let mut ar_row = prefill.clone();
+        mask_stop(0, 1, &mut ar_row);
+        let mut ar_rng = SEED;
+        let want = sample_row(&p, &mut ar_row, &[], &mut ar_rng);
+        let want_lp = row_logprobs(&ar_row, want, 3);
+
+        let mut rows = prefill;
+        let mut rng = SEED;
+        let run = sampled_accept(&mut rows, VOCAB, &[], &p, &[], &mut rng, Some(3), &mut |i, row| {
+            mask_stop(i, 1, row)
+        });
+        assert_ne!(want, STOP_ID);
+        assert_eq!(run.tokens, vec![want]);
+        assert_eq!(run.accepted_bonus(), Some((0, want)));
+        assert_eq!(run.logprobs, vec![want_lp]);
+        assert_eq!(rng, ar_rng);
+        assert_eq!(rng, xorshift64_f32(SEED).0, "exactly one RNG step");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn row_logprobs_is_ar_block() {
+        // Frozen copy of the AR logprob block.
+        fn ar_block(logits: &[f32], next_token: u32, k: usize) -> (f32, Vec<(u32, f32)>) {
+            let (logsumexp, mut top) = log_softmax_topk(logits, k);
+            let chosen_logprob = logits
+                .get(next_token as usize)
+                .map(|&l| l - logsumexp)
+                .unwrap_or(f32::NEG_INFINITY);
+            top.truncate(k);
+            top.retain(|&(_, lp)| lp.is_finite());
+            (chosen_logprob, top)
+        }
+        let plain = vec![1.0f32, 3.0, 2.0, 0.0, -1.0];
+        let mut masked = vec![f32::NEG_INFINITY; 5];
+        masked[1] = 0.5;
+        masked[3] = 1.5;
+        // (row, chosen, k): the masked row, a chosen id outside the top-k, k = 0, an out-of-range id.
+        let table = [
+            (&plain, 1u32, 3usize),
+            (&plain, 4, 2),
+            (&plain, 2, 0),
+            (&plain, 99, 2),
+            (&masked, 3, 4),
+            (&masked, 0, 3),
+        ];
+        for (row, chosen, k) in table {
+            let (chosen_logprob, top) = ar_block(row, chosen, k);
+            assert_eq!(row_logprobs(row, chosen, k), RowLogprobs { chosen_logprob, top }, "chosen={chosen} k={k}");
+        }
+        assert_eq!(row_logprobs(&masked, 3, 4).top.len(), 2, "masked entries are not alternatives");
+        assert!(row_logprobs(&plain, 4, 2).top.iter().all(|&(id, _)| id != 4));
+        assert_eq!(row_logprobs(&plain, 99, 2).chosen_logprob, f32::NEG_INFINITY);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn accepted_bonus_table() {
+        // (tokens, accepted, want)
+        let table: [(&[u32], usize, Option<(usize, u32)>); 6] = [
+            (&[4, 5, 6], 2, Some((2, 6))),
+            (&[9], 0, Some((0, 9))),
+            (&[3], 0, Some((0, 3))),
+            (&[4, u32::MAX], 1, None),
+            (&[4, 5, 6], 1, None),
+            (&[], 0, None),
+        ];
+        for (tokens, accepted, want) in table {
+            let run = SampledRun { tokens: tokens.to_vec(), accepted, logprobs: Vec::new() };
+            assert_eq!(run.accepted_bonus(), want, "tokens={tokens:?} accepted={accepted}");
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl = "ALL", suite = "Pre-Checkin,CI", tier = "T1", status = "active", needs_gpu = "no",
+        model = "model-agnostic", feature = "M5-spec-decode", exe = "none", api = "none",
+        judgment = "deterministic-assert"
+    )]
+    #[test]
+    fn sampled_accept_cap_rows() {
+        let p = params(1.0, 1.0, 0, 0.0, 0.0);
+        let drafts = [21u32, 22, 23, 24];
+        for cap in [0usize, 1, 3] {
+            // Row i puts all its mass on drafts[i], so every draw equals the next draft.
+            let mut rows = vec![0.0f32; (cap + 1) * VOCAB];
+            for (i, row) in rows.chunks_exact_mut(VOCAB).enumerate() {
+                row[drafts[i] as usize] = 100.0;
+            }
+            let mut rng = SEED;
+            let run = sampled_accept(&mut rows, VOCAB, &drafts[..cap], &p, &[], &mut rng, None, &mut |_, _| {});
+            assert_eq!(run.accepted, cap);
+            assert_eq!(run.accepted_bonus(), Some((cap, drafts[cap])), "cap={cap}");
+            let stepped = (0..=cap).fold(SEED, |st, _| xorshift64_f32(st).0);
+            assert_eq!(rng, stepped, "cap={cap}: one RNG step per row");
+        }
     }
 }

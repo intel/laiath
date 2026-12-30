@@ -307,6 +307,10 @@ pub(crate) fn decode_step_impl_qwen(
     if crate::model::arch_dispatch::is_llama(weights) {
         return crate::model::forward::llama::decode_step_llama(weights, token_id, session, gpu, gpu_cache, opts);
     }
+    // muse-glimmer (sliding window + NoPE global attention): own paged decode step.
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        return crate::model::forward::muse_glimmer::decode::decode_step_muse_glimmer(weights, token_id, session, gpu, gpu_cache, opts);
+    }
 
     let pos = session.pos;
     let seq_q = 1usize; // single new token

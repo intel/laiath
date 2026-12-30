@@ -67,7 +67,7 @@ def close(a, b, tol=1e-6):
     return abs(a - b) <= abs(b) * tol
 
 
-def test_rounds_by_ctx(rb, out, sp, spec, mi2) -> None:
+def _check_rounds_by_ctx(rb, out, sp, spec, mi2) -> None:
     """rounds_by_ctx: tokens/rounds replaces 1+sum(accept) at its ctx only; bad entries and unmatched keys refuse."""
     def go(rbc, *ctx):
         sp.write_text(json.dumps(dict(spec, draft_kv_bytes={"2048": 0, "1024": 0}, rounds_by_ctx=rbc)),
@@ -90,7 +90,7 @@ def test_rounds_by_ctx(rb, out, sp, spec, mi2) -> None:
     row("rounds-by-ctx")
 
 
-def test_rounds_by_ctx_offload(rb, out, sp, spec, mi2) -> None:
+def _check_rounds_by_ctx_offload(rb, out, sp, spec, mi2) -> None:
     """rounds_by_ctx_offload: own E and bound per ctx, resident keys untouched, absent ctx gets none; bad entries refuse."""
     def go(rbc, *ctx, resident=None):
         extra = {"rounds_by_ctx": resident} if resident else {}
@@ -604,6 +604,14 @@ def main() -> int:
     assert rb("--ctx", 8192, info=i8mi).returncode == 0
     o = json.loads(out.read_text())
     assert o["xmx_int8_tflops"] == 35.0 and o["xmx_int8_source"] == "profile", o
+    # no measured int8 but the profile's probe override records int8_peak_x (integer DPAS at the bf16 rate)
+    del prof["xmx"]["int8_sustained_tflops"]
+    prof["xmx"]["int8_peak_x"] = 1.0
+    (pdir / "fx.json").write_text(json.dumps(prof), encoding="utf-8")
+    assert rb("--ctx", 8192, info=i8mi).returncode == 0
+    o = json.loads(out.read_text())
+    assert o["xmx_int8_tflops"] == 20.0 and o["xmx_int8_source"] == "assumed:1x-bf16:profile", o
+    assert gate.int8_peak(155.0, None, 1.0) == (155.0, "assumed:1x-bf16:profile")
     i8mi.write_text(json.dumps(dict(i5, weight_bytes_per_token=4_000_000_000, gemm_int8_flops_per_token=10**13)),
                     encoding="utf-8")
     p = rb("--ctx", 8192, info=i8mi)
@@ -662,8 +670,8 @@ def main() -> int:
     assert rb("--ctx", 2048, "--spec-info", sp, "--batch", 2, info=mi2).returncode == 2  # spec-info is batch 1
     profile(bw=105.707)
     row("spec-tier-penalty")
-    test_rounds_by_ctx(rb, out, sp, spec, mi2)
-    test_rounds_by_ctx_offload(rb, out, sp, spec, mi2)
+    _check_rounds_by_ctx(rb, out, sp, spec, mi2)
+    _check_rounds_by_ctx_offload(rb, out, sp, spec, mi2)
 
     # untrusted / unconfirmed -> 1; missing profile, block, ctx -> 2
     profile(trusted=False)
@@ -826,6 +834,11 @@ def main() -> int:
     row("conv-prefill-swa")
     print("ALL SUITES OK")
     return 0
+
+
+def test_main() -> None:
+    """pytest entry: the whole suite (the `_check_*` helpers take main()'s fixtures, so pytest must not collect them)."""
+    assert main() == 0
 
 
 if __name__ == "__main__":

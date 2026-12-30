@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::memory::BlockId;
 use crate::GdnSlotId;
@@ -427,6 +427,14 @@ pub struct ReleasePathReport {
     pub freed: usize,
     /// Internal nodes whose GDN snapshot was stripped now (KV kept).
     pub gdn_stripped: usize,
+    /// Internal nodes whose GDN strip was queued for the device-op thread
+    /// instead of run now (issue 507: the strip copies the snapshot to host,
+    /// and a GPU copy must not be issued off that thread). Not counted in
+    /// `gdn_stripped`: the strip happens at the driver's next drain, and it
+    /// re-checks eligibility there and skips the node when a hint holder
+    /// (session ref or tier-2 hint), a running request's ref or a pin holds it
+    /// again, or when it is now a leaf or has no slots.
+    pub gdn_strip_deferred: usize,
     /// Nodes kept because another holder (ref, pin, running request) or a
     /// failed removal remains.
     pub shared_kept: usize,
@@ -1057,6 +1065,23 @@ pub struct RadixTree {
     /// of any descendant entry (its first blocks hold the shared prefix)
     /// instead of returning a miss. Set once at engine init.
     fa_tombstone_donor: AtomicBool,
+    /// Issue 507: when true, a spill (GPU to host copy through a spill hook)
+    /// asked for by a thread other than `device_op_thread` is queued in
+    /// `deferred_device_ops` instead of run. Set once at engine init, only on
+    /// a discrete GPU (see `set_defer_offthread_device_ops`).
+    defer_offthread_device_ops: AtomicBool,
+    /// The engine driver thread, bound by `bind_device_op_thread` when the
+    /// driver loop starts. Unbound: every spill runs inline.
+    device_op_thread: OnceLock<std::thread::ThreadId>,
+    /// Spills queued for `device_op_thread`, de-duplicated, at most
+    /// `DEFERRED_DEVICE_OPS_CAP`. A leaf mutex: nothing else is locked under it.
+    deferred_device_ops: Mutex<VecDeque<DeferredDeviceOp>>,
+    /// Pushes dropped at the cap.
+    deferred_device_ops_dropped: AtomicU64,
+    /// Entries into a spill site (a function that can call a copying spill
+    /// hook) from a thread other than `device_op_thread` while deferral is on.
+    /// Stays 0 when every off-thread caller goes through the deferral.
+    offthread_device_op_entries: AtomicU64,
 }
 
 /// One content-keyed GDN pin: the snapshot at `prefix.len()` of any entry
@@ -1223,7 +1248,35 @@ pub enum DemoteOutcome {
     /// node may still report `Demoted` when it is an internal `Backed`
     /// node.
     Declined,
+    /// Issue 507: the caller is not the device-op thread (see
+    /// `RadixTree::bind_device_op_thread`), so the demote, which copies KV
+    /// (and GDN) from the GPU, was queued for that thread instead of run.
+    /// Nothing was mutated yet; the queued demote runs at the driver's next
+    /// drain with the same eligibility checks as an inline call.
+    Deferred,
 }
+
+/// Issue 507: a spill that a thread other than the device-op thread asked
+/// for. It is queued by token path and run later by the device-op thread in
+/// `RadixTree::drain_deferred_device_ops`, through the same public entry the
+/// caller used, so every eligibility and write-lock re-check applies at that
+/// time (a stale item is a no-op).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeferredDeviceOp {
+    /// `strip_gdn_from_node(prefix)`.
+    StripGdn(Vec<TokenId>),
+    /// `demote_path_kv_to_host(path, swa_window_only)`.
+    DemoteKvToHost(Vec<TokenId>, bool),
+    /// `demote_path_kv_to_disk(path)`.
+    DemoteKvToDisk(Vec<TokenId>),
+    /// `request_backup_impl(path, force, swa_window_only)`.
+    Backup(Vec<TokenId>, bool, bool),
+}
+
+/// Max queued deferred device ops. A push past it is dropped (counted and
+/// logged): the node keeps its GPU copy, which is data-safe, and the
+/// driver-side pressure eviction can still spill it.
+const DEFERRED_DEVICE_OPS_CAP: usize = 4096;
 
 /// FR-4 (2026-05-13): result of `RadixTree::evict_one_lru_inline`.
 ///
@@ -1785,6 +1838,11 @@ impl RadixTree {
             gdn_pin_kv_budget: AtomicUsize::new(usize::MAX),
             hint_saves: std::sync::Mutex::new(HashMap::new()),
             fa_tombstone_donor: AtomicBool::new(false),
+            defer_offthread_device_ops: AtomicBool::new(false),
+            device_op_thread: OnceLock::new(),
+            deferred_device_ops: Mutex::new(VecDeque::new()),
+            deferred_device_ops_dropped: AtomicU64::new(0),
+            offthread_device_op_entries: AtomicU64::new(0),
         }
     }
 
@@ -4248,6 +4306,7 @@ impl RadixTree {
         hit_count: u64,
         force: bool,
     ) -> Vec<(usize, DiskId)> {
+        self.note_device_op_site("maybe_spill_gdn");
         // Prompt-offset pins: a pinned position is never offered to the hook.
         let offer = self.unpinned_spill_offer(slots, full_path, positions);
         let (slots, positions) = match &offer {
@@ -4309,6 +4368,7 @@ impl RadixTree {
         hit_count: u64,
         force: bool,
     ) -> SpillIds {
+        self.note_device_op_site("maybe_spill_gdn_host_then_disk");
         // Prompt-offset pins: a pinned position is never offered to a hook.
         let offer = self.unpinned_spill_offer(slots, full_path, positions);
         let (slots, positions) = match &offer {
@@ -4318,6 +4378,18 @@ impl RadixTree {
         if slots.is_empty() {
             return (Vec::new(), Vec::new());
         }
+        self.spill_gdn_host_then_disk_inner(slots, full_path, positions, hit_count, force)
+    }
+
+    /// Body of `maybe_spill_gdn_host_then_disk` after the pin filter.
+    fn spill_gdn_host_then_disk_inner(
+        &self,
+        slots: &[GdnSlotId],
+        full_path: &[TokenId],
+        positions: &[usize],
+        hit_count: u64,
+        force: bool,
+    ) -> SpillIds {
         // Host-spill first (ADR §7.1 ladder: `gdn_slot_ids -G1-> gdn_host_ids
         // -G3-> gdn_disk_ids`, direct disk edge retained for decline/off).
         // Deliberately NOT gated on `should_spill_on_evict`/`force` — that
@@ -4545,6 +4617,15 @@ impl RadixTree {
         if is_pinned {
             return DemoteOutcome::Pinned;
         }
+        // Issue 507: the cores copy KV/GDN from the GPU; off the device-op
+        // thread the demote is queued (the checks above read metadata only).
+        if self.must_defer_device_op() {
+            return if self.push_deferred_device_op(DeferredDeviceOp::DemoteKvToDisk(full_path.to_vec())) {
+                DemoteOutcome::Deferred
+            } else {
+                DemoteOutcome::Declined
+            };
+        }
         // The read guard above is dropped; `node` is only an Arc from here on.
         // No wrapper lock is held into the cores — each takes its own locks on
         // this same node, and holding ours across their write-lock acquisition
@@ -4607,6 +4688,18 @@ impl RadixTree {
         if !self.has_kv_host_spill_hook() {
             return self.demote_path_kv_to_disk(full_path);
         }
+        // Issue 507: the host cores copy KV from the GPU; off the device-op
+        // thread the whole host-then-disk demote is queued.
+        if self.must_defer_device_op() {
+            return if self.push_deferred_device_op(DeferredDeviceOp::DemoteKvToHost(
+                full_path.to_vec(),
+                swa_window_only,
+            )) {
+                DemoteOutcome::Deferred
+            } else {
+                DemoteOutcome::Declined
+            };
+        }
         if self
             .demote_leaf_kv_to_host_core(full_path, /* fire_block_release */ true, swa_window_only)
             .is_some()
@@ -4656,6 +4749,7 @@ impl RadixTree {
         fire_block_release: bool,
         swa_window_only: bool,
     ) -> Option<EvictedEntry> {
+        self.note_device_op_site("demote_leaf_kv_to_host_core");
         // Only attempt if a KV host-spill hook is installed.
         {
             let h = self.kv_host_spill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -5524,6 +5618,7 @@ impl RadixTree {
         fire_block_release: bool,
         force: bool,
     ) -> Option<EvictedEntry> {
+        self.note_device_op_site("demote_leaf_kv_to_disk_core");
         // Only attempt if a KV spill hook is installed.
         {
             let h = self.kv_spill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6127,6 +6222,7 @@ impl RadixTree {
         full_path: &[TokenId],
         fire_block_release: bool,
     ) -> Option<EvictedEntry> {
+        self.note_device_op_site("demote_internal_kv_to_disk_core");
         // Need a KV spill hook.
         {
             let h = self.kv_spill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6427,6 +6523,7 @@ impl RadixTree {
         full_path: &[TokenId],
         fire_block_release: bool,
     ) -> Option<EvictedEntry> {
+        self.note_device_op_site("demote_internal_kv_to_host_core");
         // Need a KV host-spill hook.
         {
             let h = self.kv_host_spill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6744,6 +6841,17 @@ impl RadixTree {
                 return false;
             }
         }
+        // Issue 507: the backup copies KV/GDN from the GPU; off the
+        // device-op thread it is queued and reports false (nothing backed yet).
+        if self.must_defer_device_op() {
+            let queued = self.push_deferred_device_op(DeferredDeviceOp::Backup(
+                full_path.to_vec(),
+                force,
+                swa_window_only,
+            ));
+            tracing::debug!(event = "radix_backup_deferred", path_len = full_path.len(), queued);
+            return false;
+        }
         // Walk to the node.
         let mut current = self.root.clone();
         let mut remaining = full_path;
@@ -6774,6 +6882,7 @@ impl RadixTree {
         force: bool,
         swa_window_only: bool,
     ) -> bool {
+        self.note_device_op_site("request_backup_node");
         let current = current.clone();
         // Gather KV blocks + resident GDN slots under the read lock. Eligible
         // only if Resident with something to back up. KV order is LOGICAL
@@ -10322,6 +10431,167 @@ impl RadixTree {
         self.fa_tombstone_donor.load(Ordering::Relaxed)
     }
 
+    /// Issue 507: turn on the deferral of off-thread spills. The engine sets
+    /// it at init on a discrete GPU, where a GPU copy issued from a second
+    /// thread while the driver thread takes a shared-USM page fault deadlocks
+    /// inside the Level Zero driver. Off by default (and on integrated GPUs):
+    /// every spill then runs inline on the calling thread, as before.
+    pub fn set_defer_offthread_device_ops(&self, on: bool) {
+        self.defer_offthread_device_ops.store(on, Ordering::Relaxed);
+    }
+
+    /// Issue 507: bind the calling thread as the device-op thread (the engine
+    /// driver thread calls it when its loop starts). Only the first call
+    /// binds; returns whether the caller is the bound thread.
+    pub fn bind_device_op_thread(&self) -> bool {
+        let me = std::thread::current().id();
+        *self.device_op_thread.get_or_init(|| me) == me
+    }
+
+    /// True when deferral is on and a device-op thread is bound.
+    pub fn defers_offthread_device_ops(&self) -> bool {
+        self.defer_offthread_device_ops.load(Ordering::Relaxed) && self.device_op_thread.get().is_some()
+    }
+
+    /// True when a spill asked for on this thread must be queued for the
+    /// device-op thread: deferral is on, a device-op thread is bound and this
+    /// is another thread.
+    fn must_defer_device_op(&self) -> bool {
+        self.defer_offthread_device_ops.load(Ordering::Relaxed)
+            && self
+                .device_op_thread
+                .get()
+                .is_some_and(|t| *t != std::thread::current().id())
+    }
+
+    /// Queue `op` for the device-op thread. Returns false when it was dropped
+    /// at the cap (nothing queued); an identical op already queued counts as
+    /// queued.
+    fn push_deferred_device_op(&self, op: DeferredDeviceOp) -> bool {
+        let mut q = self
+            .deferred_device_ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if q.contains(&op) {
+            return true;
+        }
+        if q.len() >= DEFERRED_DEVICE_OPS_CAP {
+            drop(q);
+            let n = self.deferred_device_ops_dropped.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                event = "radix_deferred_device_op_dropped",
+                dropped_total = n,
+                cap = DEFERRED_DEVICE_OPS_CAP,
+                "deferred spill queue full; the node keeps its GPU copy"
+            );
+            return false;
+        }
+        q.push_back(op);
+        true
+    }
+
+    /// Count (and log) an entry into a spill site from a thread other than
+    /// the device-op thread while deferral is on. Every public off-thread
+    /// entry defers before it reaches a site, so this stays 0 unless a
+    /// caller bypasses the deferral.
+    fn note_device_op_site(&self, site: &'static str) {
+        if self.must_defer_device_op() {
+            let n = self.offthread_device_op_entries.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                event = "radix_offthread_device_op",
+                site,
+                thread = std::thread::current().name().unwrap_or("?"),
+                total = n,
+                "spill site entered off the device-op thread"
+            );
+        }
+    }
+
+    /// Number of spills queued for the device-op thread.
+    pub fn deferred_device_ops_len(&self) -> usize {
+        self.deferred_device_ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    /// Pushes dropped at the queue cap since the tree was built.
+    pub fn deferred_device_ops_dropped(&self) -> u64 {
+        self.deferred_device_ops_dropped.load(Ordering::Relaxed)
+    }
+
+    /// Entries into a spill site off the device-op thread (see
+    /// `note_device_op_site`).
+    pub fn offthread_device_op_entries(&self) -> u64 {
+        self.offthread_device_op_entries.load(Ordering::Relaxed)
+    }
+
+    /// Issue 507: run every queued spill on the calling thread, which must be
+    /// the device-op thread (the engine driver loop calls it between ticks,
+    /// with no coordinator lock held: the block release hook takes it). Each
+    /// op goes through the same public entry the off-thread caller used, so
+    /// a node that was re-referenced, pinned, evicted or already spilled
+    /// since the push is left alone. Returns the number of ops run.
+    pub fn drain_deferred_device_ops(&self) -> usize {
+        debug_assert!(
+            !self.must_defer_device_op(),
+            "drain_deferred_device_ops called off the device-op thread"
+        );
+        let batch: Vec<DeferredDeviceOp> = {
+            let mut q = self
+                .deferred_device_ops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            q.drain(..).collect()
+        };
+        let n = batch.len();
+        let (mut stripped, mut demoted, mut backed) = (0usize, 0usize, 0usize);
+        for op in batch {
+            match op {
+                DeferredDeviceOp::StripGdn(p) => {
+                    // The release freed this node only because no hint holder
+                    // remained; a plan may have acquired it again since (tier
+                    // 1 or 2 take a session ref, tier 2 also a p2 hint). The
+                    // counters are read from the entry handle, with no node
+                    // lock held across the strip (it takes the write lock).
+                    let hint_held = self.find_exact_entry_no_touch(&p).map_or(true, |e| {
+                        e.meta.session_ref.load(Ordering::Relaxed) != 0
+                            || e.meta.hint_p2_refs.load(Ordering::Relaxed) != 0
+                    });
+                    if !hint_held && self.strip_gdn_from_node(&p) > 0 {
+                        stripped += 1;
+                    }
+                }
+                DeferredDeviceOp::DemoteKvToHost(p, swa) => {
+                    if self.demote_path_kv_to_host(&p, swa) == DemoteOutcome::Demoted {
+                        demoted += 1;
+                    }
+                }
+                DeferredDeviceOp::DemoteKvToDisk(p) => {
+                    if self.demote_path_kv_to_disk(&p) == DemoteOutcome::Demoted {
+                        demoted += 1;
+                    }
+                }
+                DeferredDeviceOp::Backup(p, force, swa) => {
+                    if self.request_backup_impl(&p, force, swa) {
+                        backed += 1;
+                    }
+                }
+            }
+        }
+        if n > 0 {
+            tracing::info!(
+                event = "radix_deferred_device_ops_drained",
+                thread = std::thread::current().name().unwrap_or("?"),
+                ops = n,
+                gdn_stripped = stripped,
+                demoted,
+                backed,
+            );
+        }
+        n
+    }
+
     /// Pin the GDN snapshot at position `prefix.len()` of every entry under
     /// `prefix` (content-keyed, per position; never a whole-entry pin).
     /// `kv_blocks` is recorded for WP4b's KV budget. Cap full: stale pins are
@@ -11483,7 +11753,16 @@ impl RadixTree {
                     report.shared_kept += 1;
                 }
             } else if strippable {
-                if has_slots && self.strip_gdn_from_node(prefix) > 0 {
+                if has_slots && self.must_defer_device_op() {
+                    // Issue 507: the strip copies the snapshot to host; off
+                    // the device-op thread it is queued, and the node keeps
+                    // its slots and refs until the driver runs it.
+                    if self.push_deferred_device_op(DeferredDeviceOp::StripGdn(prefix.to_vec())) {
+                        report.gdn_strip_deferred += 1;
+                    } else {
+                        report.shared_kept += 1;
+                    }
+                } else if has_slots && self.strip_gdn_from_node(prefix) > 0 {
                     report.gdn_stripped += 1;
                 }
             } else {
@@ -11936,12 +12215,12 @@ impl RadixTree {
     /// lock and reuse), and it can become an FA candidate: an entry with KV
     /// blocks, or a tombstone with children (reclaimed with its last child).
     /// Refs per entry mirror `remove_leaf_inline`: unique ids across layers,
-    /// x2 when `mtp_filled`. A lower bound, never an over-count: with a KV
-    /// demote hook installed (disk or host offload) and any internal node
-    /// holding KV blocks, it returns an empty map, because the eviction loop
-    /// stops at the first internal demote that declines (`evict_one_lru_inline`
-    /// returns `None`, `alloc_n_with_evict` breaks) and a leaf demote keeps
-    /// the parent internal, so no node's reclaim is certain. Read-only.
+    /// x2 when `mtp_filled`. A lower bound, never an over-count. A KV demote
+    /// hook (disk or host offload) does not change the count: a demote frees
+    /// the node's GPU blocks like a delete, and an internal node whose demote
+    /// declines is still reclaimed by `evict_one_lru_inline_freeing` (host
+    /// router reclaim, then the LRU leaf, last `remove_entry_inline` of the
+    /// node's own entry), so the drain does not stop there. Read-only.
     pub fn fa_reclaimable_block_refs(&self, exclude_prefix: &[TokenId]) -> HashMap<BlockId, u32> {
         fn walk(
             tree: &RadixTree,
@@ -11949,19 +12228,10 @@ impl RadixTree {
             path: &mut Vec<TokenId>,
             on_prefix: Option<&[TokenId]>,
             out: &mut HashMap<BlockId, u32>,
-            internal_kv: &mut bool,
         ) -> bool {
             // Same sanctioned parent-then-child read-lock descent as
             // `eviction_debug_stats` (INV-NODE-ORDER, G-NEW-Y).
             let node = node_ref.read().unwrap();
-            if !node.children.is_empty()
-                && node
-                    .entry
-                    .as_ref()
-                    .is_some_and(|e| e.block_refs.iter().any(|l| !l.is_empty()))
-            {
-                *internal_kv = true;
-            }
             let base = path.len();
             path.extend_from_slice(&node.tokens);
             // `on_prefix` is the part of `exclude_prefix` left when entering
@@ -11974,7 +12244,7 @@ impl RadixTree {
                 .map(|p| &p[matched..]);
             let mut children_ok = true;
             for child in node.children.values() {
-                if !walk(tree, child, path, rest, out, internal_kv) {
+                if !walk(tree, child, path, rest, out) {
                     children_ok = false;
                 }
             }
@@ -12003,12 +12273,8 @@ impl RadixTree {
         let root = self.root.read().unwrap();
         let prefix = (!exclude_prefix.is_empty()).then_some(exclude_prefix);
         let mut path = Vec::new();
-        let mut internal_kv = false;
         for child in root.children.values() {
-            walk(self, child, &mut path, prefix, &mut out, &mut internal_kv);
-        }
-        if internal_kv && (self.has_kv_spill_hook() || self.has_kv_host_spill_hook()) {
-            return HashMap::new();
+            walk(self, child, &mut path, prefix, &mut out);
         }
         out
     }
@@ -16040,7 +16306,7 @@ mod gdn_pin_tests {
         });
         match rx.recv_timeout(std::time::Duration::from_secs(10)) {
             Ok(v) => v,
-            Err(e) => panic!("eviction call did not return within 10 s (deadlock): {e}"),
+            Err(e) => std::panic::panic_any(format!("eviction call did not return within 10 s (deadlock): {e}")),
         }
     }
 

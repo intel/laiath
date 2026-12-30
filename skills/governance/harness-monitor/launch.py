@@ -5,6 +5,7 @@
 import argparse
 import contextlib
 import csv
+import importlib.util
 import json
 import os
 import re
@@ -65,6 +66,101 @@ def pick_port(requested=None, start=DEFAULT_PORT, tries=MAX_TRIES, host="127.0.0
         if port_free(p, host):
             return p
     raise SystemExit(f"no free port in {start}..{start + tries - 1}; pass --port")
+
+
+def _last_error_line(log, offset=0):
+    """The last `error:` line the child wrote to `log` after `offset` (the real cause of a refusal), or None."""
+    try:
+        with open(log, "rb") as fh:
+            fh.seek(offset)
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    hits = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("error:")]
+    return hits[-1] if hits else None
+
+
+def _is_loopback(host):
+    h = _clean_host(host).lower()
+    if h == "localhost":
+        return True
+    import ipaddress
+    try:
+        return ipaddress.ip_address(h.split("%")[0]).is_loopback  # a name such as 127.example.com is not loopback
+    except ValueError:
+        return False
+
+
+def lan_approved(d_id):
+    """True when decision `d_id` is an escalated record the user answered with an approval (the ledger decide.py reads)."""
+    try:
+        spec = importlib.util.spec_from_file_location("_decide_cli", REPO / ".laiath" / "scripts" / "decide.py")
+        decide = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault("_decide_cli", decide)
+        spec.loader.exec_module(decide)
+        lib = decide.load_lib()
+        root = decide.get_root(lib, None)
+        rows = lib.effective_ledger(lib.read_jsonl(lib.ledger_path(root)))
+    except Exception:
+        return False
+    d_id = (d_id or "").strip().lower()
+    for r in rows:
+        d = r.get("decision") or {}
+        if str(d.get("id")).lower() != d_id or not d.get("escalated_to_user") or d.get("resolved_by") != "user":
+            continue
+        # only an authorization question about the monitor counts, never another approved record
+        if d.get("user_only_reason") != "authorization" or "monitor" not in str(d.get("subject") or "").lower():
+            continue
+        ans = str(d.get("user_answer") or "").strip().lower()
+        if ans.startswith(("allow", "approve", "yes")) and not re.search(r"cancel|decline|skip|no\b|deny", ans):
+            return True
+    return False
+
+
+def make_self_signed(repo, host):
+    """Write a throwaway 24 h certificate and key under <repo>/.laiath/tmp/monitor-tls/ and return (cert, key) paths."""
+    out = Path(repo) / ".laiath" / "tmp" / "monitor-tls"
+    out.mkdir(parents=True, exist_ok=True)
+    cert, key = out / "monitor-selfsigned.pem", out / "monitor-selfsigned.key"
+    h = _clean_host(host)
+    names = ["localhost", h] if h not in ("0.0.0.0", "::", "") else ["localhost"]
+    try:
+        import ipaddress
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+        k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "laiath-harness-monitor")])
+        sans = [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+        for n in names:
+            try:
+                sans.append(x509.IPAddress(ipaddress.ip_address(n)))
+            except ValueError:
+                sans.append(x509.DNSName(n))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())
+             .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
+             .not_valid_after(now + datetime.timedelta(hours=24))
+             .add_extension(x509.SubjectAlternativeName(sans), critical=False).sign(k, hashes.SHA256()))
+        cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+        key_pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                  serialization.NoEncryption())
+        with contextlib.suppress(OSError):
+            key.unlink()
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # 0600 from creation, no world-readable window
+        with os.fdopen(fd, "wb") as kf:
+            kf.write(key_pem)
+    except ImportError:
+        san = ",".join(["IP:127.0.0.1"] + [("IP:" if re.fullmatch(r"[0-9.]+|[0-9a-fA-F:]+", n) else "DNS:") + n for n in names])
+        r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                            "/CN=laiath-harness-monitor", "-addext", f"subjectAltName={san}",
+                            "-keyout", str(key), "-out", str(cert)], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit(f"could not generate a self-signed certificate (no cryptography module; openssl failed: {r.stderr.strip()[:200]})")
+    with contextlib.suppress(OSError):
+        os.chmod(key, 0o600)
+    return str(cert), str(key)
 
 
 def find_monitor():
@@ -199,6 +295,42 @@ STATE_ROOT = REPO / ".laiath" / "tmp"
 
 def registry_dir():
     return STATE_ROOT / "harness-monitor-sessions"
+
+
+ACTIVE_TASK_AGE_S = 24 * 3600  # an in_progress task untouched for longer is not "active" for the binding rule
+CHOICE_EXIT = 5
+
+
+def active_task_roots(repo, now=None):
+    """Roots of the active tasks of `repo`: in_progress `task.json` files updated within ACTIVE_TASK_AGE_S, plus the
+    task of this session's pointer `.laiath/.sessions/<sid>.task`; a child collapses to its parent (epic parent + children = one root).
+    Returns a sorted list of task dir names."""
+    tdir = Path(repo) / ".laiath" / "tasks"
+    now = time.time() if now is None else now
+    meta = {}
+    for f in tdir.glob("*/task.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict):
+            meta[f.parent.name] = (d, f.stat().st_mtime)
+    active = {n for n, (d, mt) in meta.items() if d.get("status") == "in_progress" and now - mt <= ACTIVE_TASK_AGE_S}
+    sid = session_id()
+    if sid:
+        ptr = Path(repo) / ".laiath" / ".sessions" / (safe_sid(sid) + ".task")
+        with contextlib.suppress(OSError):
+            name = Path(ptr.read_text(encoding="utf-8").strip().replace("\\", "/")).name
+            if name in meta:
+                active.add(name)
+    roots = set()
+    for n in active:
+        seen = set()
+        while n not in seen and (meta.get(n, ({},))[0].get("parent") or "") in meta:
+            seen.add(n)
+            n = meta[n][0]["parent"]
+        roots.add(n)
+    return sorted(roots)
 
 
 def session_id():
@@ -399,10 +531,14 @@ def spawn_monitor(mon, ns, host, tls, state, sid):
         alive = proc.poll() is None
         if alive:
             proc.terminate()
+        elif proc.poll() == 2:  # the monitor refused to start (a usage or policy error), not a lost port race
+            err = _last_error_line(log, log_offset)
+            raise SystemExit(f"monitor exited with code 2: {err or 'no error line in the log'}; see {log}")
         if bound is None and alive:
             raise SystemExit(f"monitor did not report listening port within 15 s; see {log}")
         if ns.port is not None:
-            raise SystemExit(f"monitor failed to bind port {port} (exit code {proc.poll()}); see {log}")
+            err = _last_error_line(log, log_offset)
+            raise SystemExit(f"monitor failed to bind port {port} (exit code {proc.poll()})" + (f": {err}" if err else "") + f"; see {log}")
         start = port + 1  # auto-picked port lost a race: try the next one
     raise SystemExit(f"no monitor port bound in {MAX_TRIES} tries from {DEFAULT_PORT}; pass --port")
 
@@ -423,6 +559,8 @@ def main(argv=None):
     ap.add_argument("--state-dir")
     ap.add_argument("--tls-cert")
     ap.add_argument("--tls-key")
+    ap.add_argument("--tls-self-signed", action="store_true",
+                    help="non-loopback only: serve with a throwaway 24 h certificate; needs env LAIATH_MONITOR_LAN_APPROVED=<d-id>")
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("-r", "--restart", action="store_true")
@@ -439,6 +577,21 @@ def main(argv=None):
         ap.error("--tls-cert and --tls-key must be given together")
     host = _clean_host(ns.host)
     tls = bool(ns.tls_cert and ns.tls_key)
+    if not tls and not _is_loopback(host):
+        routes = ("allowed routes: (a) an SSH tunnel to the loopback monitor (ssh -L <port>:127.0.0.1:<port> <box>); "
+                  "(b) --tls-cert and --tls-key with a certificate you supply; "
+                  "(c) --tls-self-signed (a throwaway 24 h untrusted certificate; needs the user's approval, "
+                  "env LAIATH_MONITOR_LAN_APPROVED=<d-id>). The monitor serves task state without a login.")
+        if not ns.tls_self_signed:
+            print(f"NONLOOPBACK-NEEDS-CONSENT host={host}\n{routes}", file=sys.stderr)
+            return 6
+        if not lan_approved(os.environ.get("LAIATH_MONITOR_LAN_APPROVED", "")):
+            print(f"LAN-NEEDS-APPROVAL host={host}: no approved decision record named by LAIATH_MONITOR_LAN_APPROVED\n{routes}",
+                  file=sys.stderr)
+            return 6
+        ns.tls_cert, ns.tls_key = make_self_signed(ns.repo, host)
+        tls = True
+        print(f"self-signed certificate {ns.tls_cert} (24 h, untrusted: clients must trust this file or accept a warning; never commit it)")
     mon = find_monitor()
     if not ns.restart and not ns.keep_old:
         live = read_records()
@@ -455,6 +608,15 @@ def main(argv=None):
                 print(f"hint: --task {ns.task} differs from the running monitor's task; it only applies with -r")
             print(OPTIONS)
             return 0
+    if not ns.task and os.environ.get("LAIATH_MONITOR_TASK_BIND") != "off":
+        roots = active_task_roots(ns.repo)
+        if len(roots) == 1:
+            ns.task = f".laiath/tasks/{roots[0]}"
+        elif len(roots) > 1:
+            print("TASK-CHOICE: several unrelated active tasks; relaunch with --task <chosen>")
+            for i, r in enumerate(roots, 1):
+                print(f"{i}. .laiath/tasks/{r}")
+            return CHOICE_EXIT
     if not ns.keep_old:
         for r in stop_records():
             print(f"stopped old monitor pid {r['pid']} port {r['port']}")

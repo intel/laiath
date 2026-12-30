@@ -1,0 +1,23 @@
+{
+ "note": "Incident fixtures for test_pitfall_replay.py. source_lines are copied verbatim from the cited task artifact (untracked, so the text is committed here); sha256 pins the text. The commands are the launch and probe forms those lines describe: a server started from a hand-written run_stage.sh with no library path, and a probe posting the model id default.",
+ "incidents": [
+  {
+   "id": "launch-no-libpath",
+   "source": ".laiath/tasks/12-28-qwen4-postvision-verify/debug-graph.json",
+   "lines": "39-40",
+   "source_lines": "   \"conclusion\": \"FAILED - superseded by exp-2b: laiath-api exit 127, liblaiath_kernels.so not found (LD_LIBRARY_PATH missing in run_stage.sh); no feature ran\",\n   \"failure_reason\": \"all 4 stages SERVER_NOT_READY exit=127 (command not found at server launch); no VERDICT lines\"",
+   "sha256": "dd8864a51a631ff80cf1186ffa584d7ae35213d76620b7bfaea097f4d5a2eda4",
+   "command": "cd ~/q4pv && ./laiath-api --model Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --port 8080 > logs/server.log 2>&1",
+   "expect_row": "P-LAUNCH-LIBPATH"
+  },
+  {
+   "id": "probe-model-default",
+   "source": ".laiath/tasks/12-28-qwen4-postvision-verify/debug-graph.json",
+   "lines": "59-60",
+   "source_lines": "   \"conclusion\": \"FAILED - probe defect: every request 404 (model \\\"default\\\"); superseded by exp-2c. Memory at ready seen: mc1 28.2GB used, mc4 28.7GB used, 2.5GB free\",\n   \"failure_reason\": \"all requests 404 model_not_found: probe sent model \\\"default\\\", server serves Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002; no functional signal\"",
+   "sha256": "1626bffb00bb947c6a89d85f0c6efad034d9aabab489e9a45b5ed0f1bb0fb267",
+   "command": "python3 -c \"import requests; requests.post('http://localhost:8080/v1/chat/completions', json={'model': 'default', 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 8})\"",
+   "expect_row": "P-MODEL-ID-UNSERVED"
+  }
+ ]
+}

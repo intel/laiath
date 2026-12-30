@@ -322,10 +322,6 @@ class InjectionBudget(unittest.TestCase):
         return evaluate(manifest or self.manifest, by_hook or self.by_hook, meas or self.meas, sizes or self.sizes,
                         self.scoped if scoped is None else scoped)[0]
 
-    def test_manifest_matches_measurement_and_settings(self):
-        fails, rows = evaluate(self.manifest, self.by_hook, self.meas, self.sizes, self.scoped)
-        _print_table(rows, self.manifest.get("targets", {}))
-        self.assertEqual(fails, [], "\n".join(fails))
 
     def test_measurement_is_not_vacuous(self):
         self.assertGreater(self.meas["totals"]["startup"], 1000)

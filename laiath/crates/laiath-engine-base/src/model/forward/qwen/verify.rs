@@ -269,6 +269,11 @@ pub fn batched_verify_n_sessions_m_qwen(
     use laiath_kernels::elementwise_q4_0 as elementwise;
     use laiath_kernels::dequant_q4_0 as dequant;
 
+    // The batch's rows go into the first cache's verify-logits buffer.
+    if let Some(gc) = gpu_caches.first_mut() {
+        gc.verify_rows_m = None;
+    }
+
     if crate::model::arch_dispatch::is_inkling2_loop(weights) {
         // S3 WP2 (C-VERIFY): no Qwen GDN pool involved; each session is one all-row chunk forward.
         ensure_inkling2_verify_shapes(tokens_per_session.len(), sessions.len(), gpu_caches.len(), mask_eos_flags.len())?;
@@ -301,6 +306,9 @@ pub fn batched_verify_n_sessions_m_qwen(
     }
     if crate::model::arch_dispatch::is_llama(weights) {
         return Err(crate::model::forward::llama::llama_capability_error("batched_verify_n_sessions_m"));
+    }
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        return Err(crate::model::forward::muse_glimmer::muse_glimmer_capability_error("batched_verify_n_sessions_m"));
     }
     // The 12-10 DA-1 / scope C7 [invariant] (no fused N x M rotated verify) is retired by task
     // 12-12 (C-ROTF): a Hadamard-rotated trunk verifies N sessions with ragged M in ONE rotated
@@ -2264,6 +2272,7 @@ pub fn batched_verify_n_sessions_m_qwen(
     gpu_caches[0].gdn_ptr_arr_conv = Some(gdn_ptr_conv);
     gpu_caches[0].gdn_ptr_arr_conv_new = Some(gdn_ptr_conv_new);
     gpu_caches[0].gdn_ptr_arr_cap = cap_needed;
+    gpu_caches[0].verify_rows_m = Some(m_total);
 
     // Build per-session results.
     let mut results: Vec<BatchedVerifyResult> = Vec::with_capacity(n);
@@ -2444,11 +2453,17 @@ pub fn fast_batched_verify_qwen(
     use laiath_kernels::elementwise_q4_0 as elementwise;
     use laiath_kernels::dequant_q4_0 as dequant;
 
+    // Only the multi-row LM head below leaves rows; every earlier return leaves none.
+    gpu_cache.verify_rows_m = None;
+
     if crate::model::arch_dispatch::is_inkling2_loop(weights) {
         return inkling2_verify_one(weights, tokens, session, gpu, gpu_cache, eos_id, mask_eos);
     }
     if crate::model::arch_dispatch::is_llama(weights) {
         return Err(crate::model::forward::llama::llama_capability_error("fast_batched_verify"));
+    }
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        return Err(crate::model::forward::muse_glimmer::muse_glimmer_capability_error("fast_batched_verify"));
     }
     // One-shot (DSpark sets it just before this call); taken at entry so it never
     // outlives one verify, even on an early return / Err.
@@ -3744,6 +3759,7 @@ pub fn fast_batched_verify_qwen(
 
     // Return scratch to the cache.
     gpu_cache.scratch_batched = Some(buf);
+    gpu_cache.verify_rows_m = Some(m);
 
     // Flush any Candidate slot still pending from this call's prefetch
     // round(s) before `ssd_prefetch` drops — see `flush`'s doc comment on

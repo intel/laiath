@@ -4,7 +4,7 @@ description: Research-only flow (study a paper / survey / compare designs; no co
 
 # /laiath:research-flow
 
-Procedure for a research-only task (`task.json` `meta.workflow: "research"`). Interactive only. Not run: scope, plan, WP briefs, testset, implement, Build+ULT, runner/executor, check.
+Procedure for a research-only task (`task.json` `meta.workflow: "research"`). Interactive only. Not run: scope, plan, WP briefs, testset, implement, Build+ULT, runner, check.
 
 ## 0. Entry
 - Research-only = study a paper / survey / compare designs, no code change. Main decides at the first prompt; ask one question if unclear.

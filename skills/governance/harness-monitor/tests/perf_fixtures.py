@@ -254,10 +254,19 @@ _KO_CLOCK = [0]
 
 def ko_node(nid, stage='verify', kept=True, speedup=1.5, ms=0.3, name='chunk-level load/compute split',
             source='skill', skill='skills/kernel/gemv/SKILL.md', recs=(), direction='micro', phase='mid',
-            checked=True, passed=True, support=None):
+            checked=True, passed=True, support=None, base=None, roofline_pct=None, profiling=None,
+            over_base=None, noise_bound=None, ledger=None, boundary=None, note=None, hw_profile=None,
+            hw_status=None, hw_reason=None, fusion=None, dram_pct=None, node_type=None, sweep_results=None,
+            best_config=None, noise_check=None, perf_warmup=None, perf_iters=None, impl=None):
     """One README-shaped memory node; `stage` is the last section written: new | design | impl | verify.
-    `support` (dict) goes to `verify.support_check`."""
-    n = {'node_id': nid, 'parent_id': 0, 'node_type': 'fixed', 'status': 'new' if stage == 'new' else 'running'}
+    `support` (dict) goes to `verify.support_check`; the other new kwargs are written only when not None
+    (`base` also sets `parent_id`); `note`, `dram_pct` go to `verify.perf`, `hw_profile`, `fusion` to
+    `verify.hw_profile` / `verify.fusion_check`, `hw_status` / `hw_reason` to `verify.hw_profile_status` / `_reason`.
+    `node_type` sets the node's `node_type`; `sweep_results`, `best_config`, `noise_check` go to `verify`,
+    `perf_warmup` / `perf_iters` to `verify.perf.warmup` / `iters`; `impl` (dict) replaces the default impl block."""
+    n = {'node_id': nid, 'parent_id': 0, 'node_type': node_type or 'fixed', 'status': 'new' if stage == 'new' else 'running'}
+    if base is not None:
+        n['parent_id'] = base
     if stage == 'new':
         return n
     pat = {'source': source, 'name': name, 'rationale': 'rationale of ' + name}
@@ -265,8 +274,12 @@ def ko_node(nid, stage='verify', kept=True, speedup=1.5, ms=0.3, name='chunk-lev
         pat['skill_path'] = skill
     n['design'] = {'direction_class': direction, 'search_phase': phase, 'pattern': pat,
                    'impl_skill_recommendations': [{'skill_path': r} for r in recs]}
+    for key, val in (('base_node_id', base), ('profiling_summary', profiling), ('ledger_action', ledger)):
+        if val is not None:
+            n['design'][key] = val
     if stage in ('impl', 'verify'):
-        n['impl'] = {'build_status': 'pass', 'build_attempts': 1, 'kernel_source_path': f'scratch/impl_node{nid}/k.cpp'}
+        n['impl'] = impl if impl is not None else {
+            'build_status': 'pass', 'build_attempts': 1, 'kernel_source_path': f'scratch/impl_node{nid}/k.cpp'}
     if stage == 'verify':
         n['status'] = 'verified'
         n['verify'] = {'correctness': {'passed': passed, 'checked': checked},
@@ -274,6 +287,28 @@ def ko_node(nid, stage='verify', kept=True, speedup=1.5, ms=0.3, name='chunk-lev
                        'accepted': bool(kept), 'verified': True}
         if support is not None:
             n['verify']['support_check'] = support
+        if roofline_pct is not None:
+            n['verify']['perf']['roofline_pct'] = roofline_pct
+        if over_base is not None:
+            n['verify']['perf']['speedup_over_base'] = over_base
+        if noise_bound is not None:
+            n['verify']['noise_bound'] = noise_bound
+        if boundary is not None:
+            n['verify']['boundary_failures'] = boundary
+        if note is not None:
+            n['verify']['perf']['note'] = note
+        if dram_pct is not None:
+            n['verify']['perf']['dram_bw_pct_of_peak'] = dram_pct
+        for key, val in (('sweep_results', sweep_results), ('best_config', best_config), ('noise_check', noise_check)):
+            if val is not None:
+                n['verify'][key] = val
+        for key, val in (('warmup', perf_warmup), ('iters', perf_iters)):
+            if val is not None:
+                n['verify']['perf'][key] = val
+        for key, val in (('hw_profile', hw_profile), ('hw_profile_status', hw_status),
+                         ('hw_profile_reason', hw_reason), ('fusion_check', fusion)):
+            if val is not None:
+                n['verify'][key] = val
     return n
 
 
@@ -283,10 +318,15 @@ def ko_base(ms):
 
 
 def ko_run(root, task, run_id, kernel, nodes, trace=(), report=False, integration=None, meta=None,
-           exec_target=None, current=True, local=True, launch_sub=None, inputs=()):
+           exec_target=None, current=True, local=True, launch_sub=None, inputs=(), roofline=None, hw_numbers=None, trace_meta=None, bench=None,
+           timing=None, contract_meta=None, raw_trace=None, design_inputs=None):
     """Write a kernel_optimizer run in the real shapes. `trace` = ((role, meta), ...) -> trace/<n>_<role>_output.json;
     `integration` adds an integration_agent output with that status; `inputs` = roles that get a
-    trace/<n>_<role>_input.json (no output) after the outputs, step numbers continuing.
+    trace/<n>_<role>_input.json (no output) after the outputs, step numbers continuing; `hw_numbers`, `trace_meta`
+    and `bench` write `trace/hw_numbers.json`, `trace/meta.json` and `trace/2_benchmark_agent_output.json` (`{'perf': bench}`);
+    `timing` writes `memory/timing_convention.json`, `contract_meta` writes `trace/contract_meta.json`, `raw_trace`
+    ({file name: dict}) is written as-is under `trace/` (impl, benchmark and integration outputs in their real shapes),
+    `design_inputs` ({trace step: payload dict}) writes `trace/<step>_design_agent_input.json` next to the design output of that step.
     Runs created later get later mtimes."""
     root = Path(root)
     run = root / 'ko' / 'workflow' / '.runs' / run_id
@@ -310,6 +350,22 @@ def ko_run(root, task, run_id, kernel, nodes, trace=(), report=False, integratio
         _w(run / 'trace' / f'{len(tr) + j:02d}_{role}_input.json', {'role': role, 'step': len(tr) + j})
     for n in nodes:
         _w(run / 'memory' / f"node_{n['node_id']}.json", n)
+    if roofline is not None:
+        _w(run / 'trace' / 'roofline.json', roofline)
+    if hw_numbers is not None:
+        _w(run / 'trace' / 'hw_numbers.json', hw_numbers)
+    if trace_meta is not None:
+        _w(run / 'trace' / 'meta.json', trace_meta)
+    if bench is not None:
+        _w(run / 'trace' / '2_benchmark_agent_output.json', {'role': 'benchmark_agent', 'step': 2, 'perf': bench})
+    if timing is not None:
+        _w(run / 'memory' / 'timing_convention.json', timing)
+    if contract_meta is not None:
+        _w(run / 'trace' / 'contract_meta.json', contract_meta)
+    for fname, body in (raw_trace or {}).items():
+        _w(run / 'trace' / fname, body)
+    for step, payload in (design_inputs or {}).items():
+        _w(run / 'trace' / f'{step:02d}_design_agent_input.json', {'role': 'design_agent', 'step': step, **payload})
     if report:
         _w(run / 'report.html', '<html></html>')
     _KO_CLOCK[0] += 1
@@ -321,7 +377,8 @@ def ko_run(root, task, run_id, kernel, nodes, trace=(), report=False, integratio
 FULL_SCENARIOS = ('wf-absent', 'wf-remote', 'wf-unreadable', 'wf-no-trace', 'wf-refused', 'wf-declined',
                   'wf-lite-budget', 'wf-attempt-propose', 'wf-attempt-write', 'wf-attempt-test', 'wf-attempt-kept',
                   'wf-attempt-dropped', 'wf-multi-round', 'wf-stop-no-gain', 'wf-stop-goal',
-                  'wf-before-round')
+                  'wf-before-round', 'wf-tree', 'wf-kv-compute', 'wf-kv-fused', 'wf-kv-moe-mem',
+                  'wf-r4-compute', 'wf-r4-memory', 'wf-r4-fused', 'wf-r4-moe')
 _ACC = ('director_agent', {'verdict': 'accept'})
 _REF = ('benchmark_agent', {})
 TASK = 'ep-s1-perf'
@@ -367,6 +424,58 @@ def build_full(root, name):
         node = {'propose': ko_node(1, stage='new'), 'write': ko_node(1, stage='design'),
                 'test': ko_node(1, stage='impl'), 'kept': ko_node(1), 'dropped': ko_node(1, kept=False, speedup=0.9)}[kind]
         ko_run(root, TASK, 'r-att', 'k_att', [ko_base(0.5), node], trace=[_ACC, _REF])
+    elif name == 'wf-tree':
+        b0 = ko_base(0.5)
+        b0['verify']['perf']['roofline_pct'] = 40
+        prof = {'bottleneck_summary': 'load chain bound: one chunk in flight', 'designed_without_measurement': False}
+        ns = [b0,
+              ko_node(1, base=0, direction='macro', speedup=1.4, over_base=1.4, roofline_pct=56, profiling=prof),
+              ko_node(2, base=1, direction='macro', kept=False, speedup=1.2, over_base=0.86,
+                      ledger={'action': 'create', 'ledger_node_id': 2}),
+              ko_node(3, base=1, direction='micro', speedup=1.7, over_base=1.21, roofline_pct=68),
+              ko_node(4, base=3, direction='micro', kept=False, speedup=1.72, noise_bound=True),
+              ko_node(5, base=1, direction='macro', speedup=1.6, over_base=1.14, roofline_pct=76,
+                      ledger={'action': 'graft_comeback', 'ledger_node_id': 2}),
+              ko_node(6, base=5, direction='micro', kept=False, passed=False, speedup=0.0),
+              ko_node(7, base=5, direction='micro', kept=False, support={'ok': False, 'cases': []})]
+        ko_run(root, TASK, 'r-tree', 'k_tree', ns, trace=[_ACC, _REF], roofline={'roofline_ms': 0.2, 'bound': 'memory'})
+    elif name == 'wf-kv-compute':
+        stalls = {'instruction_fetch_pct': 4.0, 'barrier_pct': 6.0, 'sbid_pct': 30.0, 'dist_or_acc_pct': 8.0,
+                  'send_pct': 22.0, 'pipe_pct': 20.0, 'control_pct': 10.0}
+        prof = {'xve': {'active_pct': 72, 'stalled_pct': 20, 'occupancy_pct': 85, 'xmx_active_pct': 61},
+                'asm': {'dpas_count': 512}, 'stalls': stalls}
+        ns = [ko_base(0.5), ko_node(1, base=0, speedup=1.5, over_base=1.5, roofline_pct=50, hw_profile=prof)]
+        ko_run(root, TASK, 'r-kvc', 'k_kvc', ns, trace=[_ACC, _REF],
+               roofline={'roofline_ms': 0.05, 'bound': 'compute', 'ai': 390, 'ridge_point': 270, 'compute_ms': 0.05,
+                         'compute_ms_xmx': 0.05, 'memory_ms': 0.035},
+               hw_numbers={'xmx_tflops': 170.4, 'xve_tflops': 42.6, 'bw_gbps': 592.3},
+               trace_meta={'kernel': {'name': 'moe_q4k_grouped_gemm', 'op_kind': 'moe'}})
+    elif name == 'wf-kv-fused':
+        stages = [{'name': 'qkv', 'ops': ['gemv']}, {'name': 'attn', 'ops': ['sdp']}, {'name': 'moe', 'ops': ['moe']}]
+        bench = {'latency_ms': 0.9, 'gap_ms': 0.15, 'kernels_per_call': 9,
+                 'stages': [{'name': 'qkv', 'device_ms': 0.2, 'kernels': 2}, {'name': 'attn', 'device_ms': 0.3, 'kernels': 3},
+                            {'name': 'moe', 'device_ms': 0.25, 'kernels': 4}]}
+        fus = {'fusion_scope': 'mega', 'kernels_per_call': 3, 'max_kernels_per_call': 8, 'compliant': True}
+        ns = [ko_base(0.9), ko_node(1, base=0, ms=0.6, speedup=1.5, over_base=1.5, roofline_pct=40, fusion=fus,
+                                    hw_status='unavailable', hw_reason='no profiler on the box', dram_pct=55)]
+        ko_run(root, TASK, 'r-kvf', 'decoder_layer_mono', ns, trace=[_ACC, _REF], bench=bench,
+               roofline={'roofline_ms': 0.4, 'bound': 'memory', 'ai': 1.2, 'ridge_point': 70, 'compute_ms': 0.1,
+                         'memory_ms': 0.4},
+               hw_numbers={'xmx_tflops': 170.4, 'xve_tflops': 42.6, 'bw_gbps': 592.3},
+               trace_meta={'kernel': {'name': 'decoder_layer_mono', 'fusion_scope': 'mega', 'stages': stages}})
+    elif name == 'wf-kv-moe-mem':
+        note = 'roofline_pct uses bytes actually read; roofline.json counts the whole expert pool'
+        ns = [ko_base(0.1736),
+              ko_node(1, base=0, ms=0.124, speedup=1.4, over_base=1.4, roofline_pct=78.2, note=note),
+              ko_node(2, base=1, kept=False, ms=0.19, speedup=0.9, over_base=0.9, roofline_pct=60, note=note),
+              ko_node(3, base=1, ms=0.14, speedup=1.24, over_base=1.12, roofline_pct=70, note=note)]
+        ko_run(root, TASK, 'r-kvm', 'moe_fp4_chunked', ns, trace=[_ACC, _REF],
+               roofline={'roofline_ms': 0.3236, 'bound': 'memory', 'ai': 0.0015, 'ridge_point': 71.9,
+                         'compute_ms': 0.001, 'memory_ms': 0.3236},
+               hw_numbers={'xmx_tflops': 170.4, 'xve_tflops': 42.6, 'bw_gbps': 592.3},
+               trace_meta={'kernel': {'name': 'moe_fp4_chunked', 'op_kind': 'moe'}})
+    elif name.startswith('wf-r4-'):
+        _r4(root, name)
     elif name == 'wf-multi-round':
         _multi_round(root, child)
     elif name == 'wf-stop-no-gain':
@@ -378,6 +487,125 @@ def build_full(root, name):
         ko_run(root, TASK, 'r-goal', 'sdp_prefill_cascade', [ko_base(0.5), ko_node(1, ms=0.25, speedup=2.0)],
                trace=[_ACC, _REF], report=True, integration='integrated')
     return child
+
+
+def _r4(root, name):
+    """Round-4 KO views: one run per kernel class (compute with a sweep, memory without counters, fused, MoE)."""
+    clocks = {'nominal_clock_mhz': 2100, 'measured_clock_mhz': 2100}
+    if name == 'wf-r4-compute':
+        stalls = {'instruction_fetch_pct': 4.0, 'barrier_pct': 6.0, 'sbid_pct': 41.0, 'dist_or_acc_pct': 8.0,
+                  'send_pct': 12.0, 'pipe_pct': 10.0, 'control_pct': 5.0}
+        b0 = ko_base(0.5)
+        b0['verify']['hw_profile'] = {'xve': {'active_pct': 60.0}, 'stalls': dict(stalls, sbid_pct=47.0)}
+        cells = [{'config': {'XPF': x, 'WG_M': 256, 'TM': 32}, 'config_id': f'c{i}', 'grf': 'double', 'build_ok': True,
+                  'correctness_passed': True, 'optimized_ms': ms, 'spill_bytes': 4096 if i == 0 else 0}
+                 for i, (x, ms) in enumerate(((1, 0.4), (2, 0.3), (3, 0.35)))]
+        def sup(m8, m512, b257, warn=None):
+            cs = [{'name': nm, 'correctness_passed': True, 'build_ok': True, 'latency_ms': ms, 'baseline_ms': bs,
+                   'perf_status': 'slower_warn' if nm == warn else 'ok'}
+                  for nm, ms, bs in (('m8', m8, 0.12), ('m512', m512, 0.6), ('b257', b257, 0.2))]
+            return {'ok': True, 'cases': cs}
+        n1 = ko_node(1, node_type='sweep', base=0, sweep_results=cells,
+                     best_config={'XPF': 2, 'WG_M': 256, 'TM': 32, 'config_id': 'c1'}, ms=0.3,
+                     speedup=1.67, over_base=1.67, roofline_pct=55, impl={'build_status': 'pass'},
+                     support=sup(0.1, 0.5, 0.18),
+                     hw_profile={'xve': {'active_pct': 72.0}, 'stalls': stalls,
+                                 'asm': {'dpas_count': 160, 'send_count': 163, 'mov_count': 685,
+                                         'spill_fill_detected': False},
+                                 'stalls_note': 'sampled on one launch'},
+                     noise_check={'pairs': 6, 'gain_pct': 51.8, 'noise_pct': 1.13},
+                     perf_warmup=20, perf_iters=800)
+        n1['verify']['perf'].update({'grf_mode': 'double', 'act_freq_mhz': 2100})
+        n1['design']['tunable_params'] = [{'name': 'XPF'}]
+        ns = [b0, n1,
+              ko_node(2, base=1, kept=False, ms=0.32, speedup=1.56, over_base=0.94, roofline_pct=52,
+                      support=sup(0.1, 0.62, 0.18, warn='m512')),
+              ko_node(3, base=1, kept=False, ms=0.33, speedup=1.52, over_base=0.91, roofline_pct=50,
+                      best_config={'XPF': 3, 'WG_M': 256}, support=sup(0.11, 0.55, 0.19)),
+              ko_node(4, base=1, kept=False, ms=0.31, speedup=1.61, over_base=0.97, roofline_pct=53, direction='macro',
+                      support=sup(0.04, 0.52, 0.17))]
+        cache = {'l3_flush': True, 'shared_inputs': [{'name': 'a', 'status': 'cold'}],
+                 'counter_check': 'ok', 'cache_lint_ok': True}
+        commit = {'sha': 'abcdef1234', 'branch': 'feat/k', 'files_changed': ['a', 'b']}
+        raw = {'20_impl_agent_output.json': {'role': 'impl_agent', 'node_id': 1, 'build': {'attempts': 2}},
+               '21_benchmark_agent_output.json': {'role': 'benchmark_agent', 'meta': {'perf': {
+                   'cache_state': cache,
+                   'support_cases': [{'name': 'm8', 'latency_ms': 0.12, 'roofline_ms': 0.05},
+                                     {'name': 'm512', 'latency_ms': 0.6, 'roofline_ms': None}],
+                   'boundary_cases': [{'name': 'b257', 'latency_ms': 0.2, 'roofline_ms': None}]}}},
+               'roofline_case_m512.json': {'roofline_ms': 0.25, 'bound': 'compute'},
+               '30_integration_agent_output.json': {'role': 'integration_agent', 'meta': {
+                   'status': 'integrated', 'ran': True, 'bench_available': True,
+                   'pipeline': {'applied': True, 'commit': commit}}}}
+        # one design and one verify output per attempt node, in node order after the benchmark output
+        for j, nid in enumerate((1, 2, 3, 4)):
+            raw[f'{22 + 2 * j}_design_agent_output.json'] = {'role': 'design_agent', 'node_id': nid}
+            raw[f'{23 + 2 * j}_verify_agent_output.json'] = {'role': 'verify_agent', 'output': {'node_id': nid}}
+        # the run writes budget_used in each design input; the last design input has none (value and reason both render)
+        dins = {22 + 2 * j: {'inputs': {'budget_used': (0, 1, '2/5')[j]}} for j in range(3)}
+        dins[28] = {'inputs': {'budget_attempt': 4}}
+        ko_run(root, TASK, 'r-r4c', 'k_r4c', ns, trace=[_ACC, _REF], inputs=('impl_agent',), raw_trace=raw,
+               design_inputs=dins,
+               roofline={'roofline_ms': 0.2, 'bound': 'compute', 'ai': 390, 'ridge_point': 270, 'compute_ms': 0.2,
+                         'memory_ms': 0.1},
+               hw_numbers=dict(clocks, xmx_tflops=170.4, xve_tflops=42.6, bw_gbps=592.3),
+               timing={'warmup': 20, 'iterations': 800},
+               trace_meta={'kernel': {'name': 'k_r4c', 'op_kind': 'gemm'}, 'tolerance': {'metric': 'rel', 'value': 0.01},
+                           'budget': {'attempts': 5}})
+    elif name == 'wf-r4-memory':
+        sup = {'ok': True, 'cases': [
+            {'name': 'd8', 'correctness_passed': True, 'build_ok': True, 'latency_ms': 0.08, 'baseline_ms': 0.09,
+             'perf_status': 'ok'},
+            {'name': 'p512', 'correctness_passed': True, 'build_ok': True, 'latency_ms': 1.3, 'baseline_ms': 1.2,
+             'perf_status': 'slower_warn'}]}
+        ns = [ko_base(0.5), ko_node(1, base=0, ms=0.4, speedup=1.25, over_base=1.25, roofline_pct=45,
+                                    hw_status='unavailable', hw_reason='no profiler on the box', support=sup)]
+        raw = {'01_benchmark_agent_output.json': {'role': 'benchmark_agent', 'step': 1, 'meta': {'perf': {
+                   'support_cases': [{'name': 'd8', 'latency_ms': 0.09, 'roofline_ms': None},
+                                     {'name': 'p512', 'latency_ms': 1.2, 'roofline_ms': None}]}}},
+               'roofline_case_d8.json': {'roofline_ms': 0.16, 'bound': 'memory'},
+               'roofline_case_p512.json': {'roofline_ms': 0.4, 'bound': 'memory'}}
+        ko_run(root, TASK, 'r-r4m', 'k_r4m', ns, trace=[_ACC, _REF], raw_trace=raw,
+               roofline={'roofline_ms': 0.3, 'bound': 'memory', 'ai': 2.0, 'ridge_point': 70, 'compute_ms': 0.05,
+                         'memory_ms': 0.3},
+               hw_numbers=dict(xmx_tflops=170.4, xve_tflops=42.6, bw_gbps=592.3),
+               trace_meta={'kernel': {'name': 'k_r4m', 'op_kind': 'rmsnorm'}})
+    elif name == 'wf-r4-fused':
+        stages = [{'name': 'qkv', 'ops': ['gemv']}, {'name': 'attn', 'ops': ['sdp']}, {'name': 'moe', 'ops': ['moe']}]
+        bench = {'latency_ms': 0.9, 'gap_ms': 0.15, 'kernels_per_call': 9,
+                 'stages': [{'name': 'qkv', 'device_ms': 0.2, 'kernels': 2}, {'name': 'attn', 'device_ms': 0.3, 'kernels': 3},
+                            {'name': 'moe', 'device_ms': 0.25, 'kernels': 4}]}
+        fus = {'fusion_scope': 'mega', 'max_kernels_per_call': 8, 'compliant': True}
+        ns = [ko_base(0.9),
+              ko_node(1, base=0, kept=False, ms=0.8, speedup=1.1, over_base=1.1, roofline_pct=35,
+                      fusion=dict(fus, kernels_per_call=4)),
+              ko_node(2, base=0, ms=0.6, speedup=1.5, over_base=1.5, roofline_pct=40,
+                      fusion=dict(fus, kernels_per_call=2))]
+        raw = {'22_integration_agent_output.json': {'role': 'integration_agent', 'ran': False,
+                                                    'description': 'integration did not run'}}
+        ko_run(root, TASK, 'r-r4f', 'decoder_layer_mono', ns, trace=[_ACC, _REF], bench=bench, raw_trace=raw,
+               roofline={'roofline_ms': 0.4, 'bound': 'memory', 'ai': 1.2, 'ridge_point': 70, 'compute_ms': 0.1,
+                         'memory_ms': 0.4},
+               hw_numbers=dict(xmx_tflops=170.4, xve_tflops=42.6, bw_gbps=592.3),
+               trace_meta={'kernel': {'name': 'decoder_layer_mono', 'fusion_scope': 'mega', 'stages': stages}})
+    elif name == 'wf-r4-moe':
+        sup = {'ok': True, 'cases': [
+            {'name': 'e8', 'correctness_passed': True, 'build_ok': True, 'latency_ms': 0.1, 'baseline_ms': 0.11,
+             'perf_status': 'ok'},
+            {'name': 'e256', 'correctness_passed': True, 'build_ok': True, 'latency_ms': 0.5, 'baseline_ms': 0.4,
+             'perf_status': 'slower_warn'}]}
+        ns = [ko_base(0.17), ko_node(1, base=0, ms=0.12, speedup=1.4, over_base=1.4, roofline_pct=70,
+                                     impl={'build_status': 'pass', 'build_attempts': 3}, support=sup)]
+        raw = {'01_benchmark_agent_output.json': {'role': 'benchmark_agent', 'step': 1, 'meta': {'perf': {
+                   'support_cases': [{'name': 'e8', 'latency_ms': 0.11, 'roofline_ms': None},
+                                     {'name': 'e256', 'latency_ms': 0.4, 'roofline_ms': None}]}}},
+               'roofline_case_e8.json': {'roofline_ms': 0.03, 'bound': 'memory'},
+               'roofline_case_e256.json': {'roofline_ms': 0.12, 'bound': 'memory'}}
+        ko_run(root, TASK, 'r-r4e', 'moe_fp4_chunked', ns, trace=[_ACC, _REF], raw_trace=raw,
+               roofline={'roofline_ms': 0.3, 'bound': 'memory', 'ai': 0.0015, 'ridge_point': 71.9, 'compute_ms': 0.001,
+                         'memory_ms': 0.3},
+               hw_numbers=dict(xmx_tflops=170.4, xve_tflops=42.6, bw_gbps=592.3),
+               contract_meta={'kernel': {'name': 'moe_fp4_chunked', 'op_kind': 'moe'}, 'lite_mode': True})
 
 
 def _multi_round(root, child):

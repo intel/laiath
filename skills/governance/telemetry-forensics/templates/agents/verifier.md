@@ -5,7 +5,7 @@ Agent type: check
 ## Task
 Verify a fix or an audit result as a cold-start reviewer. Read only the artifacts and the transcript named below. The dispatcher gives no conclusion of its own; reach yours from the raw rows and the live source. Judge each finding as confirmed, corrected, downgraded, UNVERIFIED or new.
 
-For a pause/stop gate, follow [pause-stop-verify-replay.md](../../references/pause-stop-verify-replay.md): the dispatcher's execution agent (`runner` or `executor`) executes `.laiath/scripts/gate_replay.py` and gives you the raw report path. You read the report and the sampled rows; you do not run it.
+For a pause/stop gate, follow [pause-stop-verify-replay.md](../../references/pause-stop-verify-replay.md): the dispatcher's execution agent (`runner`) executes `.laiath/scripts/gate_replay.py` and gives you the raw report path. You read the report and the sampled rows; you do not run it.
 
 ## Inputs the dispatcher fills
 - Artifacts: `<paths: findings, fix diff, ledger>`

@@ -20,6 +20,9 @@ greedy streamed sessions (a wave), `--requests` waves, then `--prefill-requests`
 One clock (`time.monotonic()` in this process) stamps every SSE token event and every server log line (me_client
 Server receipt times). PERF_CONC lines carry the window aggregate, cover and steps_full (a join n=N line before the
 window, no join/leave inside it) of each wave.
+`--steps-source spec-done` takes steps_full from the server's SPEC-DONE lines instead, for a speculative scheduler
+that prints no join line: every request of the wave has one such line with batch=N, and none is received inside the
+window, with a guard of at least two verify rounds.
 
 Prefill clock (H0: acceptance at the clock of THIS run's prefill): the sampler is on by default (Linux
 --freq-card auto: one KO sysfs sampler per xe card for the whole server run; afterwards the card the server process
@@ -1116,6 +1119,41 @@ def steps_full_wave(timed, t_send, w0, w1, guard, n=4):
     return own
 
 
+def steps_full_spec_done(timed, rids, w0, w1, guard, n):
+    """True when every request id of the wave has exactly one received `SPEC-DONE ... batch=<n>` server line and none
+    of those lines was received in [W start, W end - guard] (a member that finished inside the window means the window
+    did not hold all N). The line format is the engine's batched speculative done line (laiath-engine-base
+    spec_decode/request_kind.rs). timed = [(line, receipt monotonic time)]; a line with no receipt time counts for the
+    batch test only; a line of another request is ignored."""
+    if not rids:
+        return False
+    for rid in rids:
+        done_re = re.compile(rf"SPEC-DONE req={re.escape(rid)} path=\S+ finish=\S+ tokens=\d+ drafted=\d+ "
+                             rf"accepted=\d+ batch=(\d+)")
+        found = [(int(m.group(1)), t) for m, t in ((done_re.search(line), t) for line, t in timed) if m]
+        if len(found) != 1:
+            return False
+        batch, t = found[0]
+        if batch != n or (t is not None and w0 <= t <= w1 - guard):
+            return False
+    return True
+
+
+def spec_done_guard(w):
+    """Guard of one wave's window end when steps_full comes from SPEC-DONE lines: max(the wave's event-gap guard,
+    2 x R), R = median over the members of their streamed span per verify round (features.m5_cycles). A verify round
+    emits its tokens back to back, so the median event gap alone is about 0, while the first finisher's done line and
+    its last token event race. None when a member has no round count or fewer than 2 events."""
+    spans = []
+    for r in w.get("recs") or []:
+        ev = r.get("events") or []
+        cycles = (r.get("features") or {}).get("m5_cycles")
+        if len(ev) < 2 or not isinstance(cycles, (int, float)) or cycles <= 0:
+            return None
+        spans.append((max(ev) - min(ev)) / cycles)
+    return max(w["guard"], 2.0 * statistics.median(spans)) if spans else None
+
+
 def radix_count_grouped(timed, phases, expect, retested=0):
     """C-RADIX-COUNT for N > 1 (RT-2): lines are grouped by the driver phase that was running when they were received
     (phases = [(label, start monotonic)]); capture_ok += min(cold routes, stored captures) per group, so the
@@ -1138,11 +1176,21 @@ def radix_count_grouped(timed, phases, expect, retested=0):
             f"verdict={'ok' if ok else 'FAIL'}"), ok
 
 
-def conc_report(n_conc, waves, timed):
-    """-> (wave lines, PERF_CONC summary line, ok). Sets w['steps_ok']; ok = every wave valid and steps_full == valid."""
+def conc_report(n_conc, waves, timed, source="inkling2"):
+    """-> (wave lines, PERF_CONC summary line, ok). Sets w['steps_ok']; ok = every wave valid and steps_full == valid.
+    source names the server lines steps_full is read from: inkling2 (join/leave lines) or spec-done (the batched
+    speculative done lines, which also raises w['guard'] to spec_done_guard before the wave line is built)."""
     lines, steps = [], 0
     for k, w in enumerate(waves):
-        w["steps_ok"] = bool(w["valid"] and steps_full_wave(timed, w["t_send"], w["w0"], w["w1"], w["guard"], n_conc))
+        if source == "spec-done":
+            guard = spec_done_guard(w)
+            if guard is not None:
+                w["guard"] = guard
+            w["steps_ok"] = bool(w["valid"] and guard is not None and steps_full_spec_done(
+                timed, w.get("rids"), w["w0"], w["w1"], guard, n_conc))
+        else:
+            w["steps_ok"] = bool(w["valid"] and steps_full_wave(timed, w["t_send"], w["w0"], w["w1"], w["guard"],
+                                                                n_conc))
         steps += w["steps_ok"]
         lines.append(f"PERF_CONC wave={k} valid={str(w['valid']).lower()} agg_tok_s={w['agg']:.3f} "
                      f"window_s={w['window']:.3f} cover={w['cover']:.3f} guard_ms={w['guard'] * 1000:.1f} "
@@ -1173,8 +1221,9 @@ def measure_concurrent(a, srv, words, target, max_tokens, markers, seeds, pw, se
     def one_wave(k, radix, suffix, idx=None):
         phases.append((f"wave{k}{suffix}", _mono()))
         tenant_snap("start")
+        rids = [f"perf{k * N + j + 1}{suffix}" for j in range(N)]
         rk, info = run_wave(srv.base, words, target, max_tokens, [seeds[k * N + j] for j in range(N)], markers,
-                            a.thinking, a.prompt_slack, [f"perf{k * N + j + 1}{suffix}" for j in range(N)], radix)
+                            a.thinking, a.prompt_slack, rids, radix)
         tenant_snap("end")
         t_end = time.time()
         st = wave_stats(rk)
@@ -1189,6 +1238,7 @@ def measure_concurrent(a, srv, words, target, max_tokens, markers, seeds, pw, se
             r["cpu_c"] = cpu_temp()[0] if not smoke else None
         st["t_send"] = info["mono"]
         st["recs"] = rk
+        st["rids"] = rids
         tenant_snap("commit", idx)
         return rk, st
 
@@ -1297,6 +1347,9 @@ def main(argv=None):
     ap.add_argument("--concurrency", type=int, default=1, metavar="N",
                     help="N > 1: N co-batched streamed sessions per wave (--requests waves) plus --prefill-requests "
                          "solo requests; the decode point is the aggregate tok/s of a wave (default 1: sequential)")
+    ap.add_argument("--steps-source", choices=("inkling2", "spec-done"), default="inkling2",
+                    help="--concurrency > 1: server lines that show a wave ran co-batched: inkling2 join/leave lines "
+                         "(default) or the batched speculative SPEC-DONE batch=<N> lines")
     ap.add_argument("--prefill-requests", type=int, default=3, metavar="P",
                     help="--concurrency > 1: solo requests after the waves for the prefill point")
     ap.add_argument("--prefill-max-tokens", type=int, default=64, help="--concurrency > 1: max_tokens of those requests")
@@ -1607,7 +1660,9 @@ def main(argv=None):
     all_ok = len(valid) == n
     pre_recs = [r for r in valid if r.get("kind") == "prefill"] if conc > 1 else valid  # the prefill point's records
     if conc > 1:
-        w_lines, c_line, c_ok = conc_report(conc, waves, timed)
+        w_lines, c_line, c_ok = conc_report(conc, waves, timed, a.steps_source)
+        if a.steps_source == "spec-done":
+            print("PERF_STEPS source=spec-done", flush=True)
         for l in w_lines + [c_line]:
             print(l, flush=True)
         all_ok = all_ok and c_ok

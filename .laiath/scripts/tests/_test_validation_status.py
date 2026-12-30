@@ -9340,6 +9340,16 @@ def test_knob_twin_driver_input() -> None:
            f"knob-twin x10: env knob needs twin (rc={rc}, out={out!r})")
     rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:], "--twin", "B")
     expect(rc == 0 and "INTEGRITY-ACCEPTED case:A" in out, f"knob-twin x10: accept with twin (rc={rc}, out={out!r})")
+    drv3 = "python3 .laiath/tasks/12-25-muse-glimmer-b70-enable-s1-quality/scenarios/mg_replay.py"
+    rdeps = '["a.json", "b.json"]'
+    repo, task = _kt_setup(f"{drv3} --replay a.json --manifest b.json --gguf g --out o", a_deps=rdeps)  # x11: replay inputs exempt
+    rc, out, _ = _brun(repo, "integrity", str(task))
+    expect(rc == 3 and "knob-added --replay" not in out and "knob-added --manifest" not in out and "knob-added --gguf" in out,
+           f"knob-twin x11: replay inputs exempt, --gguf stays (rc={rc}, out={out!r})")
+    repo, task = _kt_setup(f"{drv3} --replay a.json --manifest b.json", a_deps='["a.json"]')  # x11b: manifest not in deps
+    rc, out, _ = _brun(repo, "integrity", str(task))
+    expect(rc == 3 and "knob-added --manifest" in out and "knob-added --replay" not in out,
+           f"knob-twin x11b: --manifest outside deps stays a knob (rc={rc}, out={out!r})")
     print("SUITE knob-twin driver-input OK")
 
 
@@ -9388,6 +9398,35 @@ def test_knob_twin_logged() -> None:
     _kt_logs(task, [""])
     rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
     expect(rc == 6 and refused in out, f"knob-twin-logged c2: no SERVER_ARGV (rc={rc}, out={out!r})")
+
+    # d1-d5: a flag the case's own driver sets per server, with per-server values (a driver that starts two servers).
+    def drv_setup(cmd: str, src: str) -> tuple:
+        repo, task = _kt_setup(cmd, a_server=srv)
+        (repo / "drv.py").write_text(src, encoding="utf-8")
+        return repo, task
+
+    lit = 'argv += ["--default-thinking", v]\n'
+    repo, task = drv_setup("python3 drv.py", lit)  # d1: driver literal, every log, declared value in one -> no twin
+    _kt_logs(task, ["--default-thinking off", "--default-thinking on"])
+    rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
+    expect(rc == 0 and "INTEGRITY-ACCEPTED case:A" in out and "REFUSED" not in out,
+           f"knob-twin-logged d1: driver-set per-server flag (rc={rc}, out={out!r})")
+    repo, task = drv_setup("python3 drv.py", "argv = []\n")  # d2: driver does not hold the flag
+    _kt_logs(task, ["--default-thinking off", "--default-thinking on"])
+    rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
+    expect(rc == 6 and refused in out, f"knob-twin-logged d2: no driver literal (rc={rc}, out={out!r})")
+    repo, task = drv_setup("python3 drv.py --default-thinking off", lit)  # d3: run.cmd passes it
+    _kt_logs(task, ["--default-thinking off", "--default-thinking on"])
+    rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
+    expect(rc == 6 and refused in out, f"knob-twin-logged d3: run.cmd passes the flag (rc={rc}, out={out!r})")
+    repo, task = drv_setup("python3 drv.py", lit)  # d4: missing from one logged line
+    _kt_logs(task, ["--default-thinking off", "--gguf m.gguf"])
+    rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
+    expect(rc == 6 and refused in out, f"knob-twin-logged d4: not in every log (rc={rc}, out={out!r})")
+    repo, task = drv_setup("python3 drv.py", lit)  # d5: no logged line carries the declared value
+    _kt_logs(task, ["--default-thinking on", "--default-thinking auto"])
+    rc, out, _ = _brun(repo, acc[0], str(task), *acc[1:])
+    expect(rc == 6 and refused in out, f"knob-twin-logged d5: declared value never logged (rc={rc}, out={out!r})")
     print("SUITE knob-twin logged OK")
 
 
@@ -16865,6 +16904,18 @@ def test_ship_task_rel() -> None:
     expect(rel == "" and why.startswith("TASK-DIR-NOT-SHIPPED ") and why.endswith("no mirror"),
            "ship-rel: no mirror -> TASK-DIR-NOT-SHIPPED refusal")
     expect(vs._ship_task_check(wtt, wt) == (".laiath/tasks/t1", ""), "ship-rel: in-root unchanged")
+    # A linked worktree whose `.laiath/tasks` is a symlink to the main checkout's task store ships the task dir by
+    # its repo-relative path, whether named through the link or by the main-checkout path.
+    lwt = base / "linked"
+    (lwt / ".laiath").mkdir(parents=True)
+    try:
+        os.symlink(main_root / ".laiath" / "tasks", lwt / ".laiath" / "tasks", target_is_directory=True)
+    except OSError as e:
+        print(f"ship-rel: symlinked-tasks case skipped (no symlink support: {e})")
+        return
+    for task in (lwt / ".laiath" / "tasks" / "t2", main_root / ".laiath" / "tasks" / "t2"):
+        rel, why = vs._ship_task_check(task, lwt)
+        expect(rel == ".laiath/tasks/t2" and why == "", f"ship-rel: symlinked tasks dir ships {task} (got {rel!r} {why!r})")
 
 
 def main() -> None:

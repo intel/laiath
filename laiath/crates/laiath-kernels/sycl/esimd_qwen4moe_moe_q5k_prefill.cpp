@@ -694,6 +694,7 @@ typedef int (*PfV1Fn)(int fmt, const float* x, const void* const* gp, const void
                       float* out, uint16_t* xb, uint32_t* xs3, float* xinv, const int* tiles, const int* list,
                       const int* meta, uint16_t* act, float* asum, float* down, const int* pos, const float* wgt, int m,
                       int maxt);
+extern "C" int laiath_h_moe_defer_record(const float* down, const int* pos, const float* wgt, int m);  // esimd_hc_mix.cpp (q4m-dec-H4)
 inline PfV1Fn pf_v1_fn() {
 #if defined(_WIN32)
     return nullptr;
@@ -765,7 +766,7 @@ int laiath_qwen4moe_moe_q5k_prefill(
             const void* gp[5] = {gate_d, gate_dmin, gate_scales, gate_qh, gate_qs};
             const void* upp[5] = {up_d, up_dmin, up_scales, up_qh, up_qs};
             const void* dp[5] = {down_ql, down_qh, down_scales, down_d, nullptr};
-            const int rc = pf_v1_fn()(2, x, gp, upp, dp, out, xb, (uint32_t*)logits, xinv, tiles, list, meta, act, asum,
+            const int rc = pf_v1_fn()(2, x, gp, upp, dp, laiath_h_moe_defer_record(down, posm, wgt, m) ? nullptr : out, xb, (uint32_t*)logits, xinv, tiles, list, meta, act, asum,
                                       down, posm, wgt, m, L.maxt);
             if (rc) return rc;
         } else {

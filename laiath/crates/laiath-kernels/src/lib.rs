@@ -55,6 +55,7 @@ pub mod qwen4moe;
 
 // qwen4moe MTP verify LM head (m <= 5 rows, one weight pass, fused argmax).
 pub mod qwen4moe_lm_head;
+pub mod q8_0_dpas_rows;
 
 // qwen4moe MTP verify m-row Q8_0 matvec (up to 3 matrices sharing one input, one launch).
 pub mod qwen4moe_q8_mrow;

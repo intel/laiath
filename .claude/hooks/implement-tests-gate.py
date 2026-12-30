@@ -306,7 +306,7 @@ def _msg(verdict, rid, what, nxt, details=(), stop=""):
 RUN_DENY_REASON = _msg(
     "denied", "run-denied", "a WP or FIX brief implement runs no validation_status.py write subcommand.",
     "an implement runs no test, lint or sweep itself; run the brief's ## ULT row commands directly, as written, instead of validation_status.py <sub>.",
-    ["an implement runs no test, lint or sweep itself; it runs only its brief's ## ULT rows directly; recorded case runs go through main's runner or executor; a FIX brief ends with "
+    ["an implement runs no test, lint or sweep itself; it runs only its brief's ## ULT rows directly; recorded case runs go through main's runner; a FIX brief ends with "
      "`FIX-READY: <ids>`."],
     RC15_STOP + "; a denied command is not retried through another route.")
 
@@ -618,7 +618,8 @@ def _valid_pause_hit(payload, role, kinds=None):
             sid = payload.get("session_id")
             append_event(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or "",
                          {"event_name": "valid_pause.hit", "timestamp": time.time(), "session_id": sid if isinstance(sid, str) else "",
-                          "hook": NAME, "role": role, "kind": p.kind})
+                          "hook": NAME, "role": role, "kind": p.kind,
+                          **(getattr(p, "extra", None) or {})})
         except Exception:
             pass
         return True

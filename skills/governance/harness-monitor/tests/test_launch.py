@@ -143,6 +143,10 @@ class Ports(unittest.TestCase):
         orig_sess = os.environ.get("CLAUDE_CODE_SESSION_ID")
         os.environ["CLAUDE_CODE_SESSION_ID"] = "f22-port-zero-test"
         launch.MONITOR = srv_script
+        # HOOK-CHANGE-TRIAGE 2026-12-29 launch.py now exits 6 for a non-loopback host without TLS before spawning; this test
+        # covers port 0 and the 0.0.0.0 -> 127.0.0.1 URL mapping with a plain fake child, so bypass that gate. verdict: TEST-WRONG
+        orig_lb = launch._is_loopback
+        launch._is_loopback = lambda h: True
         pid = None
         try:
             buf, err = io.StringIO(), io.StringIO()
@@ -164,6 +168,7 @@ class Ports(unittest.TestCase):
             self.assertEqual(recs[0]["host"], "0.0.0.0")
             self.assertEqual(recs[0]["url"], f"http://127.0.0.1:{real_port}/")
         finally:
+            launch._is_loopback = orig_lb
             launch.MONITOR = orig_mon
             if pid:
                 launch.kill_pid(pid)

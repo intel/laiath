@@ -388,6 +388,21 @@
    "owner": "workflow",
    "shed": "none",
    "verified_by": "core_gates/test_find_repo_root_worktree.py"
+  },
+  {
+   "hook": "pitfall-advisor.py",
+   "events": {
+    "PostToolUse": [
+     "Bash"
+    ]
+   },
+   "max_chars": 1000,
+   "fires": "per-event",
+   "placement": "P2",
+   "priority": 5,
+   "owner": "hooks",
+   "shed": "none",
+   "verified_by": "core_gates/test_pitfall_advisor.py"
   }
  ],
  "always_loaded": {

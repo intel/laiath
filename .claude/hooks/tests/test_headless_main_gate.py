@@ -351,12 +351,12 @@ _STDIN_FORMS = ["bash < {f}", "sh -s < {f}", "cat {f} | bash", "xargs -a {f} -I{
 def test_run_deny_names_executor_and_runner():
     out = run_hook(bash(VS + " run .laiath/tasks/t --tier smoke"))
     # HOOK-CHANGE-TRIAGE 2026-12-24: deny text drops the "4 min" figure and cites the waiting-time playbook; verdict: TEST-WRONG; action: assertion updated.
-    assert "dispatch `runner`" in out and "`executor`" in out and "waiting-time-playbook" in out
+    assert "dispatch `runner`" in out and "`executor`" not in out
 
 
 def test_bash_source_deny_names_executor_and_runner():
     out = run_hook(bash("cargo build"))
-    assert "`runner`" in out and "`executor`" in out and "`research`" in out
+    assert "`runner" in out and "`executor`" not in out and "`research`" in out
 
 
 @pytest.mark.parametrize("fmt", _SHELL_FORMS + _STDIN_FORMS)

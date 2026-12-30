@@ -25,6 +25,8 @@ use laiath_kernels::gpu::GpuDevice;
 use super::super::weights::{LayerWeights, ModelWeights};
 use super::super::forward::ScratchBuffers;
 use super::super::forward::gemma4::prefill_dense_m_bucket;
+use super::super::forward::gemma4::rows::{g4_sess_pack, G4SessLayout, G4SessRow, RaggedRows};
+use super::super::forward::int4::GpuSessionCache;
 use super::super::utils::{quant_matvec_batched_soa_kq, quant_matvec_batched_soa_kq_bf16in};
 use super::attention::fa_decode_sdp_with_paging;
 
@@ -35,6 +37,169 @@ thread_local! {
     /// `LAIATH_GEMMA4_PAGED_SUBSTAGE_DUMP` is set. `None` disables the dump.
     pub(crate) static PAGED_DUMP_LAYER_IDX: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Widest head the N-session SDP serves (FA layers); the partial buffers are
+/// sized for it so every layer of a round asks for the same size.
+const G4_SDP_MAX_HEAD_DIM: usize = 512;
+
+/// The per-session device arrays of one verify round or draft pass: one u64
+/// bundle (layout [`G4SessLayout`]), uploaded once and reused by every layer.
+pub(crate) struct SessArrays {
+    dev: laiath_kernels::gpu::DeviceBuffer<u64>,
+    layout: G4SessLayout,
+    page_size: usize,
+    max_end: usize,
+}
+
+impl SessArrays {
+    pub(crate) fn upload(gpu: &GpuDevice, sessions: &[G4SessRow], page_size: usize) -> Result<Self> {
+        let packed = g4_sess_pack(sessions, page_size)?;
+        let dev = gpu.alloc::<u64>(packed.words.len())?;
+        dev.copy_from_host(&packed.words)?;
+        Ok(Self { dev, layout: packed.layout, page_size, max_end: packed.max_end })
+    }
+
+    fn array(&self, offset: usize) -> *const u64 {
+        // SAFETY: every `G4SessLayout` offset lies inside the `words()`-long buffer.
+        unsafe { self.dev.as_ptr().add(offset) }
+    }
+}
+
+/// One session's entry of [`SessArrays`], taken from its paged KV cache.
+pub(crate) fn g4_sess_row(
+    gc: &GpuSessionCache,
+    pos0: usize,
+    kv_len0: usize,
+    m_valid: usize,
+    skip_row0: bool,
+) -> Result<G4SessRow> {
+    let tables = gc.fa_block_tables_dev.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Gemma4 nsess attention requires fa_block_tables_dev populated"))?;
+    let backing = gc.fa_backing.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Gemma4 nsess attention requires bf16 paged KV backing"))?;
+    let ranks = gc.layer_map.iter().map(|&(_, rank)| rank + 1).max().unwrap_or(0);
+    if tables.len() < ranks {
+        return Err(anyhow::anyhow!(
+            "Gemma4 nsess attention: {} block tables for {ranks} attention ranks", tables.len()
+        ));
+    }
+    let pools = (0..ranks)
+        .map(|rank| [
+            backing.k_mut_ptr(rank) as u64,
+            backing.v_mut_ptr(rank) as u64,
+            tables[rank].as_ptr() as u64,
+        ])
+        .collect();
+    Ok(G4SessRow { pools, pos0, kv_len0, m_valid, skip_row0, nblk: gc.block_table_cap() })
+}
+
+/// Grow-only SDP partial buffers. Called before the SDP with a size that is the
+/// same for every layer of a round, so a reallocation only happens while no
+/// launch of the round holds the old buffers.
+fn ensure_nsess_part(buf: &mut ScratchBuffers, gpu: &GpuDevice, slots: usize) -> Result<()> {
+    if buf.sdp_part_out.len() >= slots * G4_SDP_MAX_HEAD_DIM
+        && buf.sdp_part_max.len() >= slots
+        && buf.sdp_part_lse.len() >= slots
+    {
+        return Ok(());
+    }
+    let cap = slots.next_multiple_of(1024);
+    buf.sdp_part_out = gpu.alloc(cap * G4_SDP_MAX_HEAD_DIM)?;
+    buf.sdp_part_max = gpu.alloc(cap)?;
+    buf.sdp_part_lse = gpu.alloc(cap)?;
+    Ok(())
+}
+
+/// Paged KV write and SDP of one Gemma 4 layer for N sessions x Mx rows: one
+/// ragged KV write launch (skipped when `write_kv` is false) and the two SDP
+/// launches. `q` is `[t, n_heads*head_dim]`, `k` / `v` are `[t, kv_stride]`,
+/// `out` is `[t, n_heads*head_dim]`; `t = n * mx`, session-major. Rows of `out`
+/// past a session's `m_valid` are left untouched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gemma4_attn_nsess(
+    layer: &LayerWeights,
+    weights: &ModelWeights,
+    buf: &mut ScratchBuffers,
+    gpu: &GpuDevice,
+    rows: &RaggedRows,
+    sess: &SessArrays,
+    rank: usize,
+    window: i32,
+    write_kv: bool,
+    q: *const f32,
+    k: *const f32,
+    v: *const f32,
+    out: *mut f32,
+) -> Result<()> {
+    use laiath_kernels::attention as sdp;
+
+    let layout = sess.layout;
+    if rows.n != layout.n || rank >= layout.ranks {
+        return Err(anyhow::anyhow!(
+            "Gemma4 nsess attention: rows n={} rank={rank} against a bundle of n={} ranks={}",
+            rows.n, layout.n, layout.ranks
+        ));
+    }
+    let n = rows.n as i32;
+    let mx = rows.mx as i32;
+    let max_end = sess.max_end as i32;
+    let page_size = sess.page_size as i32;
+    let n_heads = weights.n_heads as i32;
+    let n_kv = layer.n_kv_heads as i32;
+    let head_dim = layer.head_dim as i32;
+    let k_pools = sess.array(layout.k_pool(rank));
+    let v_pools = sess.array(layout.v_pool(rank));
+    let tables = sess.array(layout.bt(rank));
+    let kv_len0 = sess.array(layout.kv_len0());
+    let m_valid = sess.array(layout.m_valid());
+    let nblk = sess.array(layout.nblk());
+
+    if write_kv {
+        let rc = unsafe {
+            laiath_kernels::elementwise_q4_0::laiath_kv_write_pos_bf16_paged_m_nsess_ragged(
+                k_pools, v_pools, tables,
+                sess.array(layout.pos0()), nblk, m_valid, sess.array(layout.skip_row0()),
+                n, page_size, (layer.n_kv_heads * layer.head_dim) as i32, mx, k, v,
+            )
+        };
+        if rc != 0 {
+            return Err(anyhow::anyhow!("Gemma4 nsess KV write failed (rc={rc})"));
+        }
+    }
+
+    // Window 0 has the most chunk slots, so this size covers every layer.
+    let slots = sdp::laiath_esimd_gemma4_sdp_paged_nsess_part_slots(n, mx, max_end, 0, n_heads);
+    if slots <= 0 {
+        return Err(anyhow::anyhow!(
+            "Gemma4 nsess SDP: no partial slots for n={n} mx={mx} max_end={max_end}"
+        ));
+    }
+    ensure_nsess_part(buf, gpu, slots as usize)?;
+
+    // Scale 1.0: the Q/K norms fold 1/sqrt(head_dim) into the projections.
+    let rc = unsafe {
+        sdp::laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+            q,
+            buf.sdp_part_out.as_mut_ptr(), buf.sdp_part_max.as_mut_ptr(), buf.sdp_part_lse.as_mut_ptr(),
+            k_pools, v_pools, tables, kv_len0, m_valid, nblk,
+            n, mx, max_end, page_size, window, n_heads, n_kv, head_dim, 1.0,
+        )
+    };
+    if rc != 0 {
+        return Err(anyhow::anyhow!("Gemma4 nsess SDP failed (rc={rc})"));
+    }
+    let rc = unsafe {
+        sdp::laiath_esimd_gemma4_sdp_paged_nsess_merge(
+            buf.sdp_part_out.as_ptr(), buf.sdp_part_max.as_ptr(), buf.sdp_part_lse.as_ptr(),
+            out, kv_len0, m_valid,
+            n, mx, max_end, window, n_heads, head_dim,
+        )
+    };
+    if rc != 0 {
+        return Err(anyhow::anyhow!("Gemma4 nsess SDP merge failed (rc={rc})"));
+    }
+    Ok(())
 }
 
 /// Multi-token paged-KV attention for Gemma 4. Used by:
@@ -112,9 +277,7 @@ pub(crate) fn gemma4_attn_paged_with_idx(
     skip_first_row_kv_write: bool,
 ) -> Result<()> {
     // Default I/O windows: row 0 of the per-pass scratch (single-session /
-    // chunked-prefill convention). The `_io` variant lets the N×M batched
-    // verify host point attention at a per-session M-row slice of the shared
-    // M_total buffers (#668 task — N×M flatten verify).
+    // chunked-prefill convention). The `_io` variant takes explicit windows.
     let in_ptr = buf.scratch.as_ptr();
     let pos_ptr = buf.positions.as_ptr();
     let out_ptr = buf.attn_out.as_mut_ptr();
@@ -132,9 +295,7 @@ pub(crate) fn gemma4_attn_paged_with_idx(
 ///   * `out_ptr` — attention output destination, `seq_q * hidden` f32 (write).
 ///
 /// All other scratch (`fa_q/fa_k/fa_v/fa_out`, the bf16 mirrors, `sdp_part_*`)
-/// is used at row 0 with `seq_q` rows; the batched-verify host calls this
-/// per-session SEQUENTIALLY on an in-order queue, so reusing that scratch at
-/// row 0 across sessions is safe. The body is byte-for-byte the previous
+/// is used at row 0 with `seq_q` rows. The body is byte-for-byte the previous
 /// `gemma4_attn_paged_with_idx` with `buf.scratch`/`buf.positions`/`buf.attn_out`
 /// replaced by the three pointer params — so the single-session callers (which
 /// pass the row-0 defaults) are unchanged.

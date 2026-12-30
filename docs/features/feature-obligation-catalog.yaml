@@ -1,0 +1,48 @@
+# Feature obligation catalog: for each pair of engine features that interact, the work the
+# "owner" feature must do so the pair behaves correctly, and the evidence class it came from.
+# Read by .laiath/scripts/testset_modes.py (modes table) and the feature-graph lint (pairs).
+schema: laiath.feature-obligation-catalog/v1
+modes:
+  spec:
+    engagement: {rounds: 1, accepted: 1}
+    conflicts: {argv: [--no-mtp, --no-dspark], request: [logprobs]}
+  radix:
+    engagement: {prefix_hits: 1}
+    # --no-dflash2-radix is the only radix-off flag in the engine CLI; it is scoped to the
+    # DFlash2 radix-prefix path. There is no general radix-off flag.
+    conflicts: {argv: [--no-dflash2-radix]}
+  batch:
+    engagement: {overlap: 2}
+    conflicts: {argv: []}
+  vision:
+    engagement: {images: 1}
+    conflicts: {argv: []}
+  ar:
+    engagement: {}
+    conflicts: {argv: []}
+pairs:
+  - id: radix+batch/shared-prefix-eviction
+    modes: [radix, batch]
+    owner: batch
+    summary: "concurrent sessions sharing a radix prefix must not read each other's KV or recurrent state, and eviction must not free a page another session still reads"
+    evidence: "Observed class: concurrent sessions that hit the same radix prefix, where eviction under concurrency freed a page another session still read."
+  - id: radix+spec/kv-pages
+    modes: [radix, spec]
+    owner: spec
+    summary: "spec rounds on a radix-hit prefix read and append KV pages the radix tree shares"
+    evidence: "Observed class: the spec arm after a radix hit was off by default, so the shared-page path was unreachable in the default config and no default-config case exercised it."
+  - id: spec+batch/verify-batching
+    modes: [spec, batch]
+    owner: batch
+    summary: "batched verify rounds keep per-session draft and accept state"
+    evidence: "Observed class: a shared per-step state slot let one session's verify overwrite another session's draft and accept state."
+  - id: vision+radix/image-key
+    modes: [vision, radix]
+    owner: vision
+    summary: "the radix key includes the image content, so equal text with different images does not share a prefix"
+    evidence: "Design-derived (no recorded defect): a text-only radix key would share a prefix between prompts that differ only in the image."
+  - id: vision+batch/encoder-batching
+    modes: [vision, batch]
+    owner: vision
+    summary: "the vision encoder run for one session is not batched with, and does not overwrite, another session's embeddings"
+    evidence: "Design-derived (no recorded defect): a shared encoder output buffer across batched sessions could mix image embeddings."

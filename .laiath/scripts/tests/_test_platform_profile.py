@@ -717,6 +717,86 @@ def test_linux_live_raw_replay():
     row("linux live raw replay")
 
 
+class OverrideFake(LiveFake):
+    """A device listed in a probe-override file: the override probes print RESULT lines (several per run)."""
+
+    def run(self, cmd, timeout=None, cwd=None):
+        c = [str(x) for x in cmd]
+        if c[:2] == ["env", "ONEAPI_DEVICE_SELECTOR=level_zero:gpu"] and c[2].endswith(".exe"):
+            self.argvs.append(c)
+            self.files[self.log] = self.files.get(self.log, "") + "".join("SAMPLE %d 2400\n" % i for i in range(4))
+            dev = "Device: %s\n" % self.probe_device
+            if "bw_probe" in c[2]:
+                return 0, dev + "RESULT sg16 x32 %8.1f GB/s\nRESULT sg32 x16 %8.1f GB/s\n" % (90.0, 101.5), ""
+            case = c[3]
+            if case == "pair_bf16":
+                return 0, dev + "RESULT pair_bf16   chains=4  1.0 ms 60.00 TFLOPS\nRESULT pair_bf16   chains=8  1.0 ms 61.25 TFLOPS\n" \
+                    "RESULT dpas_bf16   chains=8  1.0 ms 30.00 TFLOPS\n", ""
+            vals = {"dpas_s8": 61.0, "pair_hf8": 122.0, "xve_fp16": 3.9}
+            if case in vals:
+                return 0, dev + "RESULT %-11s chains=8  1.0 ms %.2f TFLOPS\n" % (case, vals[case]), ""
+            return 2, "", "unknown case"
+        return super().run(cmd, timeout, cwd)
+
+
+def test_linux_live_probe_override():
+    """A pci id listed in the override file: its probes are staged / built / run with their args, the run value is the
+    best RESULT of the named case, extra formats are measured once, the lock is lock_mhz clamped to RP0, int8_peak_x is
+    recorded, and a raw replay reproduces the profile. Fake ids only (the real overlay is internal)."""
+    ov = {"overrides": [{"id": "fake-part", "pci_device_ids": ["0xB082"], "lock_mhz": 2400,
+                         "build_flags": ["-fsycl", "-O2", "-fsycl-targets=fake_target"],
+                         "bw": {"src": "bw_probe/bw_oneshot_probe.cpp", "args": [2]},
+                         "xmx": {"src": "xmx_probe/xmx_dtype_probe.cpp", "args": ["pair_bf16"], "case": "pair_bf16"},
+                         "formats": {"int8": ["dpas_s8"], "fp8": ["pair_hf8"], "xve_fp16": ["xve_fp16"]},
+                         "int8_peak_x": 1.0}]}
+    with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as raw:
+        ovf = Path(td) / "ov.json"
+        ovf.write_text(json.dumps(ov), encoding="utf-8")
+        f = OverrideFake()
+        rc, prof, err = _live(f, ["--lock-clock", "--probe-overrides", str(ovf)], raw_dir=raw)
+        assert rc == 0 and prof["trusted"] is True, (rc, prof and prof["reasons"], err)
+        assert prof["bandwidth"]["runs_gbps"] == [101.5] * 5 and prof["xmx"]["runs_tflops"] == [61.25] * 5, prof
+        assert prof["xmx"]["formats_tflops"] == {"int8": 61.0, "fp8": 122.0, "xve_fp16": 3.9}, prof["xmx"]
+        assert prof["xmx"]["int8_sustained_tflops"] == 61.0 and prof["xmx"]["int8_peak_x"] == 1.0, prof["xmx"]
+        assert prof["probe_override"]["id"] == "fake-part", prof["probe_override"]
+        assert sorted(f.puts) == sorted("/tmp/fake/tools/" + x for x in
+                                        ("lock_freq.sh", "bw_probe/bw_oneshot_probe.cpp",
+                                         "xmx_probe/xmx_dtype_probe.cpp")), f.puts
+        builds = [c for c in f.argvs if c[0] == "icpx" and "--version" not in c]
+        assert len(builds) == 2 and all("-fsycl-targets=fake_target" in c for c in builds), builds
+        assert prof["probes"]["xmx_probe"]["args"] == ["pair_bf16"] and prof["probes"]["bw_probe"]["args"] == ["2"]
+        assert prof["lock"]["min_mhz"] == 2400, prof["lock"]
+        runs = [c for c in f.argvs if c[:1] == ["env"] and c[2].endswith("xmx_dtype_probe.exe")]
+        assert [c[3] for c in runs] == ["pair_bf16"] * 6 + ["dpas_s8", "pair_hf8", "xve_fp16"], runs
+        assert (Path(raw) / "xmx_formats.txt").is_file() and (Path(raw) / "probe_override.json").is_file()
+        with tempfile.TemporaryDirectory() as td2:
+            g = LiveFake()
+            import exec_target as et
+            saved = et._KINDS["local"]
+            et._KINDS["local"] = lambda ref, runner: g
+            try:
+                rc2 = pp.main(["measure", "--id", "t", "--input-dir", raw, "--os", "linux", "--platforms-dir", td2])
+            finally:
+                et._KINDS["local"] = saved
+            p2 = json.loads((Path(td2) / "t.json").read_text())
+        assert rc2 == 0 and p2["xmx"]["sustained_tflops"] == 61.25 and p2["bandwidth"]["median_gbps"] == 101.5, p2
+        assert p2["xmx"]["formats_tflops"] == prof["xmx"]["formats_tflops"] and p2["xmx"]["int8_peak_x"] == 1.0, p2
+    # no override for this pci id -> the default probes (LiveFake's default sysfs id b082 is not listed)
+    ov["overrides"][0]["pci_device_ids"] = ["dead"]
+    with tempfile.TemporaryDirectory() as td:
+        ovf = Path(td) / "ov.json"
+        ovf.write_text(json.dumps(ov), encoding="utf-8")
+        f = LiveFake()
+        rc, prof, err = _live(f, ["--lock-clock", "--probe-overrides", str(ovf)])
+        assert rc == 0 and prof["probe_override"] is None and "formats_tflops" not in prof["xmx"], prof
+        assert sorted(f.puts) == sorted("/tmp/fake/tools/" + x for x in pp.STAGE_FILES), f.puts
+    assert pp.probe_override_for("8086:b082", [{"pci_device_ids": ["b082"]}]) is not None
+    assert pp.probe_override_for(None, [{"pci_device_ids": ["b082"]}]) is None
+    assert pp.parse_result_max("RESULT a x 1.0 ms 5.00 TFLOPS\nRESULT b x 1.0 ms 9.00 TFLOPS\n", "a") == 5.0
+    assert pp.parse_result_max("nothing") is None
+    row("linux live probe override")
+
+
 def _with_stub_tools(fn):
     """Run fn() with a REPO whose kernel_optimizer tools hold the staged files (the submodule may be absent)."""
     with tempfile.TemporaryDirectory() as repo:
@@ -814,6 +894,7 @@ if __name__ == "__main__":
     test_linux_live_ok()
     test_linux_live_failures()
     test_linux_live_raw_replay()
+    test_linux_live_probe_override()
     test_measure_prints_phase_lines_before_a_build_failure()
     test_measure_phase_order_on_a_full_run()
     test_measure_marker_exists_during_a_run_and_is_removed_after()

@@ -24,7 +24,7 @@ See also: `scheduler.md` (scheduler policy, driver loop, admission, bypass paths
 - Plain autoregressive (AR) decode batches N sessions x 1 token (`batched_decode_n_sessions_lp_qwen`, `batched_decode_n_sessions_gemma4`), only for greedy, grammar-free sessions, N >= 2.
 - Speculative decode batches N sessions x M tokens (M = k+1 seed+draft tokens) in ONE forward pass: `batched_verify_n_sessions_m_qwen` (Qwen MTP, DFlash2), `batched_verify_n_m_gemma4` (Gemma 4 MTP). Draft steps are also run over N sessions.
 - "One forward pass" is not "one kernel launch per op". Per layer: GDN conv/recurrence, projections, norms, MoE (when its fused path is eligible), LM head and argmax are single launches over all rows; FA KV-write is a host for-loop over sessions; FA SDP is one launch only for eligible bf16-paged shapes and a per-session loop otherwise (section 3).
-- Sampled (temperature > 0) and grammar sessions always decode solo.
+- On AR, sampled (temperature > 0) and grammar sessions always decode solo; a sampled request served by an MTP or DFlash2 scheduler arm shares the batched verify and draws from its own rows (`speculative-request-kind-routing.md`).
 
 ## 2. Scope
 
@@ -180,7 +180,7 @@ Scheduler / server metrics:
 ## 8. Limits
 
 - Prefill is never cross-session batched (section 2).
-- Temperature > 0, grammar, and (Gemma 4) logprob sessions decode solo; MTP admission also refuses grammar sessions. A temperature > 0 request is NOT kept off the MTP path: the MTP admission and verify filters (`state.rs`) do not read `slot.sampling`, and MTP prefill and verify use argmax (`state.rs`), so such a request decodes greedily (details in `scheduler.md` section 6).
+- On the AR path, sampled (temperature > 0), grammar and (Gemma 4) logprob sessions decode solo; MTP admission also refuses grammar sessions. Since issue 375, the Qwen MTP, Gemma 4 MTP and DFlash2 scheduler arms serve sampled and logprobs requests in the batched verify; a request an arm cannot serve is routed to AR at admission with one `SPEC-ROUTE` or `DF2-ROUTE` line (`speculative-request-kind-routing.md`).
 - `--dropkv-budget` is rejected at startup when `max_concurrent > 1` (`dropkv_gate.rs`).
 - Gemma 4 with NVMe offload and `max_concurrent >= 2` is refused at init (`lib.rs`).
 - DSpark is single-session; `max_concurrent` is clamped (`lib.rs`).

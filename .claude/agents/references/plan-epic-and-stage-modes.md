@@ -89,6 +89,10 @@ the first Next-dispatches item instead.
 - Roofline (anchor `roofline-from-platform`): at plan L1, take the model block from
   `capability_probe.py <gguf> --model-info [--ctx N]` and run
   `python .laiath/scripts/roofline_basis.py --platform <id> --model-info <file> [--ctx N] --out <task>/platform-derived.json`.
+  The platform numbers are the measured profile of the run's card (`platform_profile.py measure`, re-measure when the
+  card or its fingerprint changes), never datasheet peaks; plan and gate read the same profile. A part with a probe
+  override (internal overlay; e.g. paired-DPAS parts, parts with a capped compute ceiling) records its own bf16 / int8
+  / other-format peaks, and its int8 / bf16 ratio, in the profile; use them as they are.
   Speculative decode (MTP, DFlash, any verify width W > 1) prices a whole round, verify + draft: pass
   `--spec-width W --accept-len A --draft mtp|model` (a W > 1 basis without its draft is refused). W = the width the
   run verifies (MTP: K + 1; DFlash2: the configured verify width, e.g. 3 or 5), A = the expected tokens per round
@@ -143,7 +147,11 @@ the first Next-dispatches item instead.
   consecutive rounds without an end-to-end gain (the unmet points are offered again); a `run` answer optimizes
   in the session and `stage-exit` uses the re-measured value). A stage perf case's `deps` include the kernel sources
   `laiath/crates/laiath-kernels/` so an optimization commit makes it stale (a fresh case is never re-run by name);
-  plan designs no case and no WP for the offer.
+  plan designs no case and no WP for the offer. Per-round accuracy gate (anchor `perf-round-accuracy`; the
+  round's optimization batch, `skills/pipeline/laiath-kernel-reuse-levels.md` §6): a batch of bitwise changes keeps
+  the greedy-text md5 and the `docs/features/model-forward-contract.md` §5.6 equivalence tests; a batch with a
+  non-bitwise kernel or a policy change runs the §5.6 near-tie logit flip check instead. BFCL never runs inside a
+  round (it stays an optional tier2 guard, `.laiath/acceptance/tool_call.md`); no testset case is added for either.
 - Epic test scope (anchor `epic-test-scope`): when `task.json` has `meta.epic_tests`, map each of its `run` items
   and each mandatory item applicable here to case ids in the testset `epic_items:` (b-schema). A mandatory item is
   never waived or not_included; a bound item (catalog `bind`) is never deferred (`bound-deferred`); a deferral of a deferrable item needs `light` cases (rung canary or cheap) or a stated `light: none`
@@ -152,6 +160,23 @@ the first Next-dispatches item instead.
 - The stage `design-alignment.md` carries one DA row per `[epic-invariant]` bullet of the frozen section
   (anchor `epic-invariant-da`).
 - The stage scope.json is a projection of the parent rows (anchor `stage-projection`, rule text in scope.md).
+
+### Epic-lite mode (anchor `epic-lite-mode`)
+
+When the task has several features whose combinations must keep working (for example a prefix cache, speculative
+decoding, continuous batching, vision), plan writes `<task>/feature-graph.json` (schema id `laiath.feature-graph/v1`,
+schema `.laiath/schemas/feature-graph.schema.json`; plan may write it, `plan-write-gate`).
+
+- Fields: `testsets` (name -> directory of a `validation-testset.yaml`); `features` (`id`, `mode`, `phase`, `switch`,
+  `default`, `wps`, `contracts`, `default_instance`); `edges` (`from`, `to`, `kind` hard|soft, `contract`, and
+  `obligations` each with `owner`, `summary`, `wp`, `verify`, `catalog`, or `na` with a reason, or `no_obligation` with a reason);
+  `combos` (`id`, `supported`, `reason` when unsupported).
+- Verify ref grammar: `[<testset name>/]<case id>[@<combo>]`, combo = mode names joined by `+`; the case must
+  exist in the named testset and, with `@<combo>`, expand to that combo through the testset `modes:` axis.
+- Catalog: `docs/features/feature-obligation-catalog.yaml` lists the obligation pairs `radix+batch/shared-prefix-eviction`,
+  `radix+spec/kv-pages`, `spec+batch/verify-batching`, `vision+radix/image-key`, `vision+batch/encoder-batching`;
+  each pair whose two modes are both in the graph is covered by an obligation citing it in `catalog`, or by an `na` obligation with a reason.
+- Before it returns, plan runs `python .laiath/scripts/feature_graph.py lint <task>` and clears every finding.
 
 ## Sizing, Token Count & Build Standards
 

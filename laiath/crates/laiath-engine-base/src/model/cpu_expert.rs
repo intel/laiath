@@ -1137,7 +1137,9 @@ pub fn rt() -> Option<&'static CpuRt> {
 #[cfg(feature = "sycl")]
 pub fn print_lines() {
     if let Some(r) = RT.get() {
-        eprintln!("{}", r.cpu.stats_line());
+        let line = r.cpu.stats_line();
+        eprintln!("{line}");
+        super::expert_ssd_store::publish_stream_line("cpu", &line);
         if let Some(v) = r.cpu.verify_line() {
             eprintln!("{v}");
         }

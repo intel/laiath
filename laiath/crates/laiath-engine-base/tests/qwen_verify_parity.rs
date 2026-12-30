@@ -440,7 +440,7 @@ mod dflash2_batched_gate4 {
                 let mut pool = laiath_engine_base::model::gdn_pertok_pool::GdnPertokPool::new(1);
                 dflash2_verify_step(
                     &weights, &rctx, &ds.scratch, &mut ds.session, &gpu, &mut ds.cache,
-                    &mut pool, &mut ds.slot,
+                    &mut pool, &mut ds.slot, None,
                 ).expect("solo dflash2_verify_step");
                 // `next_tokens` isn't returned directly by the step fn (it
                 // does accept/commit internally) — reconstruct it the same
@@ -474,7 +474,7 @@ mod dflash2_batched_gate4 {
                 }
                 dflash2_verify_step_batched(
                     &weights, &rctx, &scratch_refs, &mut sess_refs, &gpu, &mut cache_refs,
-                    &mut pool, &mut slot_refs,
+                    &mut pool, &mut slot_refs, &mut [], &[],
                 ).expect("dflash2_verify_step_batched");
             }
 

@@ -552,6 +552,10 @@ pub struct GpuSessionCache {
     /// Persistent [M_max, vocab_size] f32 logit buffer paired with
     /// `verify_hidden_batch`. Reused across verify rounds.
     pub verify_logits_batch: Option<laiath_kernels::gpu::DeviceBuffer<f32>>,
+    /// Rows of `verify_logits_batch` the last multi-row forward on this cache wrote; `None` when it left none. Every
+    /// writer of the buffer resets it on entry and sets it after the rows are written (readers:
+    /// `spec_decode::verify_rows`).
+    pub verify_rows_m: Option<usize>,
     /// The M the above two buffers are sized for.
     pub verify_batch_cap: usize,
     /// CB Phase 3: dedicated `[N, hidden]` scratch for the multi-session
@@ -2507,6 +2511,7 @@ impl GpuSessionCache {
             batched_seq_len: 0,
             verify_hidden_batch: None,
             verify_logits_batch: None,
+            verify_rows_m: None,
             verify_batch_cap: 0,
             multi_scratch: None,
             multi_seq_len: 0,
@@ -5401,29 +5406,31 @@ impl GpuSessionCache {
     /// `gdn_states_bf16` directly — if we only restored f32, the next step
     /// would read a stale shadow (from whatever speculative branch was rolled
     /// back), producing divergent output.
+    ///
+    /// Both ends of every copy are GPU buffers (`gpu.alloc`: the checkpoint in
+    /// `checkpoint_gdn`, the cache arenas in `from_session`), so the copies use
+    /// the d2d entry: the h2d entry's pinned bounce CPU-reads the GPU-resident
+    /// shared-USM source, a page fault that deadlocks libze against a concurrent
+    /// copy from another thread (#507). On `Err` the GDN state is partly restored
+    /// and must not be used or published.
     pub fn restore_gdn(
         &mut self,
         checkpoint: &GpuGdnCheckpoint,
         session: &mut crate::cache::Session,
-    ) {
+    ) -> Result<(), anyhow::Error> {
         session.pos = checkpoint.pos;
-        for (dst, src) in self.gdn_states.iter().zip(&checkpoint.gdn_states) {
-            unsafe {
-                laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                    dst.as_mut_ptr() as *mut u8,
-                    src.as_ptr() as *const u8,
-                    (src.len() * 4) as i64,
-                );
+        let d2d = |what: &str, i: usize, dst: *mut u8, src: *const u8, bytes: i64| -> Result<(), anyhow::Error> {
+            let rc = unsafe { laiath_kernels::gpu::laiath_gpu_memcpy_d2d(dst, src, bytes) };
+            if rc != 0 {
+                return Err(anyhow::anyhow!("restore_gdn: {what} d2d failed at gdn layer {i} rc={rc}"));
             }
+            Ok(())
+        };
+        for (i, (dst, src)) in self.gdn_states.iter().zip(&checkpoint.gdn_states).enumerate() {
+            d2d("state", i, dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8, (src.len() * 4) as i64)?;
         }
-        for (dst, src) in self.gdn_conv_states.iter().zip(&checkpoint.gdn_conv_states) {
-            unsafe {
-                laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                    dst.as_mut_ptr() as *mut u8,
-                    src.as_ptr() as *const u8,
-                    (src.len() * 4) as i64,
-                );
-            }
+        for (i, (dst, src)) in self.gdn_conv_states.iter().zip(&checkpoint.gdn_conv_states).enumerate() {
+            d2d("conv state", i, dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8, (src.len() * 4) as i64)?;
         }
         // DEBUG (default-off): when the checkpoint captured the LIVE bf16 shadows
         // (LAIATH_GDN_CKPT_BF16=1), restore them DIRECTLY (D→D) so the probe feeds
@@ -5431,23 +5438,13 @@ impl GpuSessionCache {
         // truncate(f32) below. This is the A/B that proves the measured
         // MTP-verify≠AR conv-state divergence is a restore-resync artifact.
         if !checkpoint.gdn_conv_states_bf16.is_empty() {
-            for (dst, src) in self.gdn_states_bf16.iter().zip(&checkpoint.gdn_states_bf16) {
-                unsafe {
-                    laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                        dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8,
-                        (src.len() * 2) as i64,
-                    );
-                }
+            for (i, (dst, src)) in self.gdn_states_bf16.iter().zip(&checkpoint.gdn_states_bf16).enumerate() {
+                d2d("bf16 state", i, dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8, (src.len() * 2) as i64)?;
             }
-            for (dst, src) in self.gdn_conv_states_bf16.iter().zip(&checkpoint.gdn_conv_states_bf16) {
-                unsafe {
-                    laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
-                        dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8,
-                        (src.len() * 2) as i64,
-                    );
-                }
+            for (i, (dst, src)) in self.gdn_conv_states_bf16.iter().zip(&checkpoint.gdn_conv_states_bf16).enumerate() {
+                d2d("bf16 conv state", i, dst.as_mut_ptr() as *mut u8, src.as_ptr() as *const u8, (src.len() * 2) as i64)?;
             }
-            return;
+            return Ok(());
         }
         // Re-sync bf16 shadows to keep the bf16-fast-path state coherent.
         if !self.gdn_states_bf16.is_empty() {
@@ -5466,6 +5463,7 @@ impl GpuSessionCache {
                 }
             }
         }
+        Ok(())
     }
 }
 

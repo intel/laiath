@@ -19,7 +19,17 @@ Operational entry point for **starting** an already-built `laiath-api` HTTP serv
 | 1 | Immediate exit `-1073741515` (`0xC0000135` `STATUS_DLL_NOT_FOUND`) after `setvars.bat` | `setvars.bat` dispatcher broken on 2026.1 layout | Skip `setvars.bat`; append `oneAPI/<component>/latest/bin` dirs directly in `run_laiath_api.bat` (Step 0). |
 | 2 | `api-ms-win-*.dll` missing / `STATUS_DLL_NOT_FOUND` when invoking `cmd.exe` from git-bash | MSYS strips `%SystemRoot%\System32` from `PATH` | Restore `%SystemRoot%\System32;...` at top of `run_laiath_api.bat` (Step 0). |
 | 3 | Recent `laiath-engine` / `laiath-engine-base` edits missing at runtime | `cargo build -p laiath-api` does not rebuild `laiath_engine.dll` cdylib | Build both `-p laiath-api -p laiath-engine --features sycl,http` or run `/laiath:build-laiath-api`. |
-| 4 | First HTTP request returns `HTTP 403 Forbidden` | Request used `"model": "default"` or Python `urllib` default User-Agent | Query `curl http://127.0.0.1:<port>/v1/models` for canonical GGUF-stem model ID and use `curl`. |
+| 4 | First HTTP request returns `HTTP 404` `model_not_found` (or `HTTP 403` from the Python `urllib` default User-Agent) | Request used `"model": "default"`, which is not a served id | Query `curl http://127.0.0.1:<port>/v1/models` for the canonical GGUF-stem model ID and use `curl`; or run `tools/server/laiath_server.sh probe`. |
+
+---
+
+## Agent launch rule
+
+Owner of the launch and probe rule for every agent type (registry ids `P-LAUNCH-LIBPATH`, `P-MODEL-ID-UNSERVED`, `P-SMOKE-FIRST`).
+
+- Never hand-write a server launch or a probe request. Use `tools/server/laiath_server.sh start|probe|smoke|stop` (it wraps `tools/server/lib_laiath_server.sh`): it puts `target/release` on the library path, waits for `/ready`, reads the served model id from `/v1/models` (never send `"model": "default"`, which returns 404 `model_not_found`), aborts on the first non-200 chat response (exit 4; exit 3 when no id is served), allows one server at a time and kills it on exit.
+- Before any run that takes more than a few minutes, run `tools/server/laiath_server.sh smoke <gguf>` once in the foreground (start, one request, stop). It prints `SMOKE-OK model=<id>` and writes a marker under `.laiath/tmp/shared/smoke/`.
+- A binary built after the rpath change finds `liblaiath_kernels.so` through rpath `$ORIGIN`. An older binary does not (exit 127, `liblaiath_kernels.so` not found): a hand launch must put the executable directory on `LD_LIBRARY_PATH`.
 
 ---
 

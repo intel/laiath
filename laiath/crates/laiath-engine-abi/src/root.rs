@@ -569,6 +569,8 @@ impl RootModule for EngineRootRef {
     /// - **v0.37.0**: `REngineRequest` appends `priority`, `REngineConfig` appends
     ///   `priority_scheduling`, `RSchedulerSnapshot` appends preemption/priority metrics.
     ///   Layout change: API exe and engine DLL must be rebuilt together.
+    /// - **v0.38.0**: `RFeatureTrace` appends `route` and `route_reason` (speculation route of a qwen4moe request);
+    ///   `RPollOutcomeVariant` storage 64 -> 72 words. Layout change: rebuild API exe and engine DLL together.
     // NOTE: abi_stable `load_from_file` checks this version at load (see
     // laiath-api/src/engine_loader.rs). It is derived from `ENGINE_ABI_VERSION`
     // (lib.rs) so the two cannot differ.

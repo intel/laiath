@@ -98,7 +98,7 @@ def _check_task_dir(repo: Path, task_rel: str) -> str:
     if Path(task_rel).is_absolute() or task_rel.startswith(("/", chr(92))):
         return "task-dir-empty"
     try:
-        (repo / task_rel).resolve().relative_to(repo.resolve())
+        remote_test.task_dir_path(repo, task_rel)
     except ValueError:
         return "task-dir-empty (outside trusted root)"
     return ""
@@ -145,7 +145,7 @@ def _stream(out_path: str, repo: Path, commit: str, task_rel: str) -> None:
                 _emit(tf, src, m)
             if task_rel:
                 root = repo.resolve()
-                t = (repo / task_rel).resolve()
+                t = remote_test.task_dir_path(repo, task_rel)
                 if t.is_dir():
                     for n in sorted(remote_test._walk(t, root)):
                         ti = tf.gettarinfo(str(root / n), arcname=n)

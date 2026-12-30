@@ -31,7 +31,11 @@ from gen_render_goldens import build_environment, render_one  # noqa: E402
 
 
 # arch -> text whose ids mark a rendered tool call (default `<function name="`); Inkling's template emits the invoke token
-TOOL_CALL_MARKER = {"inkling2_loop": "<|content_invoke_tool_json|>"}
+TOOL_CALL_MARKER = {
+    "inkling2_loop": "<|content_invoke_tool_json|>",
+    # muse-glimmer's template opens a tool call with the recipient header `<|start|>assistant to=<function name>`
+    "muse-glimmer": "<|start|>assistant to=",
+}
 
 
 def main():
@@ -60,9 +64,14 @@ def main():
     requests = []
     for i, req in enumerate(lines):
         # Tier B compares served ids, and the served API always renders the generation prompt (compare.py:62 does the same); the corpus marker is for the in-process render goldens only.
-        # bos_token as HF and the served engine (arch llama) pass it: the template opens with `{{- bos_token }}` (V16).
+        # bos_token as HF and the served engine (arch llama, muse-glimmer) pass it: the template opens with `{{- bos_token }}` (V16).
         rendered = render_one(template, {**req, "add_generation_prompt": True},
-                              bos_token=tok.bos_token if row.get("arch") == "llama" else None)  # an error here is loud: the corpus must render
+                              bos_token=tok.bos_token if row.get("arch") in ("llama", "muse-glimmer") else None)  # an error here is loud: the corpus must render
+        # muse-glimmer: the engine side pins the date to the same instant (gen_render_goldens.render_one strftime_now)
+        if row.get("arch") == "muse-glimmer" and rendered.count("Current date: 2026-01-01.") != 1:
+            print(f"[gen_tierb_reference] request {i}: rendered text lacks exactly one 'Current date: 2026-01-01.'",
+                  file=sys.stderr)
+            return 1
         requests.append({"i": i, "ids": tok.encode(rendered, add_special_tokens=False)})
 
     fn_ids = tok.encode(TOOL_CALL_MARKER.get(row.get("arch"), '<function name="'), add_special_tokens=False)

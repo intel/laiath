@@ -2,7 +2,7 @@
 
 High-performance LLM inference engine for Intel Xe3 iGPUs (Panther Lake) and the Arc Pro B70 discrete GPU.
 
-Serves **Qwen3.6 35B-A3B** with MTP speculative decoding, radix prefix caching and continuous batching across concurrent sessions (measured decode rates are in [Supported Models](#supported-models)). Also supports **gemma-4-26B-A4B-it**, **Qwen3.8-27B** (MTP, DSpark, and DFlash2 speculative decoding) and **MiniCPM-V-4.7-35B-A3B** (DSpark, SSD expert offload). Supported GPUs: Intel Xe3 iGPU (Panther Lake / PTL) and Intel Arc Pro B70 dGPU.
+Serves **Qwen3.6 35B-A3B** with MTP speculative decoding, radix prefix caching and continuous batching across concurrent sessions (measured decode rates are in [Supported Models](#supported-models)). Also supports **gemma-4-26B-A4B-it**, **Qwen3.8-27B** (MTP, DSpark, and DFlash2 speculative decoding) , **MiniCPM-V-4.7-35B-A3B** (DSpark, SSD expert offload) and **Qwen4-35B-A3B** (MTP and DFlash2 speculative decoding, 3-tier expert offload). Supported GPUs: Intel Xe3 iGPU (Panther Lake / PTL) and Intel Arc Pro B70 dGPU.
 
 ## Prerequisites
 
@@ -14,8 +14,8 @@ Serves **Qwen3.6 35B-A3B** with MTP speculative decoding, radix prefix caching a
 - **Linux:** compute-runtime **26.05.37020.3** with IGC **2.28.4** (includes `ocloc`, which is not part of oneAPI on Linux).
 - **Intel GPU** — Xe3 iGPU (Panther Lake / PTL) or Arc Pro B70 discrete GPU
 - **Windows 11** or Linux with up-to-date Intel GPU drivers. On Linux: the compute runtime packages `intel-opencl-icd libze-intel-gpu1 libze1 libze-dev intel-ocloc clinfo` (with `intel-metrics-discovery` and `xpu-smi` optional), and your user in the `render` and `video` groups (a new login is needed).
-- **GGUF model file** — see [Supported Models](#supported-models) (`Qwen3.6-35B-A3B`, `gemma-4-26B-A4B-it`, `Qwen3.8-27B`, or `MiniCPM-V-4.7-35B-A3B`)
-- *(optional, for speculative decoding)* a sibling `*-MTP.gguf` draft head, or a DSpark draft checkpoint (Qwen3.8-27B, MiniCPM-V-4.7-35B-A3B) / DFlash2 draft checkpoint (Qwen3.8-27B only)
+- **GGUF model file** — see [Supported Models](#supported-models) (`Qwen3.6-35B-A3B`, `gemma-4-26B-A4B-it`, `Qwen3.8-27B`, `MiniCPM-V-4.7-35B-A3B`, or `Qwen4-35B-A3B`)
+- *(optional, for speculative decoding)* a sibling `*-MTP.gguf` draft head, or a DSpark draft checkpoint (Qwen3.8-27B, MiniCPM-V-4.7-35B-A3B) / DFlash2 draft checkpoint (Qwen3.8-27B and Qwen4-35B-A3B)
 
 ## Environment Setup
 
@@ -116,7 +116,7 @@ target/release/laiath-api.exe \
 # K=2 chained drafting is the default; set LAIATH_GEMMA4_MTP_K=1 to force K=1.
 target/release/laiath-api.exe \
   --gguf /path/to/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf \
-  --mtp-gguf /path/to/gemma-4-26B-A4B-it-MTP.gguf \
+  --mtp-gguf /path/to/mtp-gemma-4-26B-A4B-it.gguf \
   --max-concurrent 1 --max-ctx 8192 --port 8080
 
 # Qwen3.8-27B with DSpark speculative decoding.
@@ -359,12 +359,13 @@ See [`../docs/architecture/authoritative-architecture.md`](../docs/architecture/
 | [Qwen3.6-35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/blob/edc6f12e7bb90602ca1d34faecbec9844137b7fe/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf) (UD-Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/Qwen3.6-35B-A3B-GGUF/file/view/a2a9fd3585d658243e64acd133f247980392f82b/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf) | GGUF Q4_K_M | ~49.2 tok/s single (MTP, PTL) | Primary target |
 | [gemma-4-26B-A4B-it](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/blob/b19ae878a3d8d38352d69c370321f94ff98023a0/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf) (UD-Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/gemma-4-26B-A4B-it-GGUF/file/view/2269ea6f731256436d9a207880a7a5fa37482264/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf) | GGUF Q4_K_M | ~25.3 tok/s single (MTP, PTL) | 30 layers (25 SWA + 5 FA), 8/128 MoE; MTP speculative decoding + long-context to 32K (SWA KV offload) |
 | [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/blob/65ca473c4b541e5be2d509e2407b7d43988dfc90/Qwen3.8-27B-Q4_K_M.gguf) (Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/Qwen3.8-27B-GGUF/file/view/d7e4524557ccb88b39f5ab3a925f62f7fec49502/Qwen3.8-27B-Q4_K_M.gguf) | GGUF Q4_K_M | ~77.6 tok/s single (DFlash2, B70) | 64 layers (48 GDN + 16 FA), dense FFN; MTP, DSpark, DFlash2, and DSpine speculative decoding |
-| [MiniCPM-V-4.7-35B-A3B](https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf/blob/79be4992b5d7a100c5976b9c309cf7f68ba7f141/MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf) (Q4_K_M) | GGUF Q4_K_M (~21.2 GB) | DSpark 1.24–1.32× over AR, 1K–16K context | `qwen35moe` arch, 40 layers (30 GDN + 10 FA), MoE; DSpark speculative decoding and SSD expert offload |
+| [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/UD-Q4_K_M) (UD-Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF/tree/665334bb323f5d8132b7589111c5e794695a14a1/UD-Q4_K_M) | GGUF Q4_K_M (~35.2 GB, two files) | ~307.9 tok/s single (DFlash2, B70; 1K to 32K average) | `qwen4moe` arch, 40 layers (30 GDN + 10 FA), MoE 8/256 experts; MTP and DFlash2 speculative decoding, vision, 3-tier expert offload |
+| [MiniCPM-V-4.7-35B-A3B](https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf/blob/79be4992b5d7a100c5976b9c309cf7f68ba7f141/MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf) (Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/openbmb/MiniCPM-V-4.7-35B-A3B-gguf/file/view/5fcbaa6634a98f5c8c52cd199ca93682cfaedb28/MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf) (newer file revision) | GGUF Q4_K_M (~21.2 GB) | DSpark 1.24–1.32× over AR, 1K–16K context | `qwen35moe` arch, 40 layers (30 GDN + 10 FA), MoE; DSpark speculative decoding and SSD expert offload |
 | [Ternary-Bonsai-2.5-27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/f71afa90d5f8f07f0518b6105eaf9b50e2c6d210/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf) (PTQ1_0, MTP) · [ModelScope](https://www.modelscope.cn/models/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/file/view/7d514b3e5efec2964456e23ddf012cc209b71ca8/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf) | GGUF PTQ1_0 (~6.2 GB) | ~29.2 tok/s single (MTP, PTL) | `qwen35` arch, 65 layers, dense FFN, Hadamard-rotated ternary weights; the Q2_0 and PQ2_0 `-mtp` files of the same commit are also in use |
 | [MiniCPM5-2B](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/blob/b74025117049301344ce12fd704b2059fda58811/MiniCPM5-2B-Q4_K_M.gguf) (Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/openbmb/MiniCPM5-2B-GGUF/file/view/7b592407d80c86fd561a9a02411a504b6bd96b88/MiniCPM5-2B-Q4_K_M.gguf) | GGUF Q4_K_M (~1.6 GB) | ~217.9 tok/s single (B70) | `llama` arch, 42 layers, dense |
 | [Inkling-2-Mini](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/19bf97a66719d0165f6f8082a9d59581912a3863/Inkling-2-Mini-UD-Q4_K_M.gguf) (UD-Q4_K_M) · [ModelScope](https://www.modelscope.cn/models/unsloth/Inkling-2-Mini-GGUF/file/view/3e31b8fa95d7c8339b4180adf1e8c6f1e060dcdd/Inkling-2-Mini-UD-Q4_K_M.gguf) | GGUF Q4_K_M (~16.6 GB) | ~19.5 tok/s single (no draft, PTL) | `inkling2_loop` arch, 24 layers, MoE 8/128 experts; MTP speculative decoding, batched decode |
 
-Decode rates, except the MiniCPM-V row, are measured with one session at temperature 0, one run each, best of the perf-sweep 1K to 8K prompts (about 600 to 6,500 prompt tokens), engine at commit `dad88ad04`. PTL is a Panther Lake iGPU (Arc B390); B70 is an Arc Pro B70 dGPU.
+The Qwen4-35B-A3B rate is the average over the 1K to 32K perf-sweep prompts at commit `0e5f91d41` (issue 553). The other decode rates, except the MiniCPM-V row, are measured with one session at temperature 0, one run each, best of the perf-sweep 1K to 8K prompts (about 600 to 6,500 prompt tokens), engine at commit `dad88ad04`. PTL is a Panther Lake iGPU (Arc B390); B70 is an Arc Pro B70 dGPU.
 
 ## Tool Calling
 

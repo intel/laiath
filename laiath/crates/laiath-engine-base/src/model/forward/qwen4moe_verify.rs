@@ -576,7 +576,31 @@ pub fn verify_qwen4moe_snap(
     want_hc_rows: bool,
     snaps: Option<&Qwen4MoeRowSnaps>,
 ) -> Result<VerifyOut> {
+    verify_qwen4moe_snap_rows(weights, ids, session, gpu, gc, want_logits, want_hc_rows, snaps, None)
+}
+
+/// [`verify_qwen4moe_snap`] that also leaves the `[m, vocab]` f32 logits rows of the call on the device in
+/// `logits_rows` (row r at `r * vocab`, the same values a host copy of `want_logits` holds), with no host copy of them:
+/// the sampled verify draws its targets from there. `None` is [`verify_qwen4moe_snap`].
+#[allow(clippy::too_many_arguments)]
+pub fn verify_qwen4moe_snap_rows(
+    weights: &ModelWeights,
+    ids: &[u32],
+    session: &mut crate::cache::Session,
+    gpu: &GpuDevice,
+    gc: &mut GpuSessionCache,
+    want_logits: bool,
+    want_hc_rows: bool,
+    snaps: Option<&Qwen4MoeRowSnaps>,
+    logits_rows: Option<&DeviceBuffer<f32>>,
+) -> Result<VerifyOut> {
     let m = ids.len();
+    if let Some(l) = logits_rows {
+        anyhow::ensure!(
+            l.len() >= m * weights.vocab_size,
+            "qwen4moe verify: device logits rows hold {} values, {m} rows of {} need more", l.len(), weights.vocab_size
+        );
+    }
     super::qwen4moe_verify_rule::note_verify_call(m);
     // Every scoped note and refuse of this call counts only inside an iGPU verify (RT-242).
     let _scope = super::qwen4moe_verify_rule::VerifyScope::enter(laiath_kernels::gpu::q4m_igpu_batch_kernels() && m >= 2);
@@ -600,8 +624,10 @@ pub fn verify_qwen4moe_snap(
     let vocab = weights.vocab_size;
     let low_rank = hc_low_rank(weights)?;
     let kv = Qwen4MoeKv::from_gguf(&weights.gguf, &weights.config).map_err(|e| anyhow::anyhow!(e))?;
+    crate::spec_decode::dflash2::g_mark(6);
 
     ple_history_sync(&gc.ple_history, &mut session.ple_history);
+    crate::spec_decode::dflash2::g_mark(7);
 
     // Same scratch acquisition as the prefill (`gc.chunked_scratch`); a 2048-row prefill scratch already covers M <= 8.
     // t316: a fresh verify scratch is sized for VERIFY_M_MAX rows, not this call's m. Sized at m, the first wider
@@ -638,8 +664,10 @@ pub fn verify_qwen4moe_snap(
         }
     }
 
+    crate::spec_decode::dflash2::g_mark(8);
     let result = verify_body(
         weights, g4, &kv, ids, session, gpu, gc, &mut buf, &mut s, eps, vocab, hidden, want_logits, want_hc_rows, snaps,
+        logits_rows.map(|l| l.as_mut_ptr()),
     );
 
     buf.qwen4moe_pf = Some(s);
@@ -655,6 +683,36 @@ pub fn verify_qwen4moe_snap(
 fn verify_head_rows() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LAIATH_Q4M_VERIFY_HEAD_ROWS").map_or(true, |v| v != "0"))
+}
+
+/// `LAIATH_Q4M_VERIFY_HEAD_DPAS` (read once; default off, `1` enables): the verify LM head + argmax of m <= 8 rows runs
+/// the dGPU XMX kernel `laiath_qwen4moe_lm_head_rows_q8_0_dpas` (one pass over the Q8_0 weight, m-flat cost; row r
+/// bitwise independent of m / position / other rows, tolerance vs the m = 1 aosparity kernel) instead of
+/// `laiath_qwen4moe_lm_head_rows_q8_0` (bit-equal to m = 1, cost grows with m). Not on the iGPU.
+pub(crate) fn verify_head_dpas() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        laiath_diag::diag_env!("LAIATH_Q4M_VERIFY_HEAD_DPAS").is_ok_and(|v| v == "1")
+            && !laiath_kernels::gpu::q4m_igpu_batch_kernels()
+    })
+}
+
+/// The verify m-row LM head + argmax (no logits): the XMX kernel when [`verify_head_dpas`] and m <= 8 (falls back when
+/// it refuses the shape, rc -5), else `laiath_qwen4moe_lm_head_rows_q8_0`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn verify_head_rows_call(
+    sc: *const u16, va: *const i8, x: *const f32, argmax: *mut i32, vocab: i32, hidden: i32, m: i32,
+) -> i32 {
+    use laiath_kernels::q8_0_dpas_rows as qd;
+    unsafe {
+        if verify_head_dpas() && (1..=qd::Q8_DPAS_ROWS_M_MAX as i32).contains(&m) {
+            let rc = qd::laiath_qwen4moe_lm_head_rows_q8_0_dpas(sc, va, x, std::ptr::null_mut(), argmax, vocab, hidden, m);
+            if rc != -5 {
+                return rc;
+            }
+        }
+        laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(sc, va, x, std::ptr::null_mut(), argmax, vocab, hidden, m)
+    }
 }
 
 /// The Q8_0 SOA (scales, values) of the output weight when the one-pass head applies: knob on, m within the
@@ -696,10 +754,12 @@ fn verify_body(
     want_logits: bool,
     want_hc_rows: bool,
     snaps: Option<&Qwen4MoeRowSnaps>,
+    logits_dev: Option<*mut f32>,
 ) -> Result<VerifyOut> {
     let m = ids.len();
     let pos0 = session.pos;
-    run_chunk(weights, g4, kv, ids, pos0, session, gpu, gc, buf, s, snaps, 0, None)?;
+    let pos_delta = session.mrope_position_delta;
+    run_chunk(weights, g4, kv, ids, pos0, session, gpu, gc, buf, s, snaps, 0, None, pos_delta)?;
 
     // Snapshot verify (WP-R1A, LAIATH_Q4M_VERIFY_PERROW_HC): the head mix of every row is the AR decode head mix
     // (COMBINE + output hc down/up + collapse into `s.mixed` row r, res updated in place as hc_a does).
@@ -750,14 +810,21 @@ fn verify_body(
                 }
             }
         }
+        // `logits_dev`: the exact one-pass head also writes the m logits rows there (bit-identical to the per-row
+        // matvec), as the ragged batch verify's head does when it writes logits.
         let rc = unsafe {
-            laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(
-                sc, va, s.mixed.as_ptr(), std::ptr::null_mut(), buf.argmax_out.as_mut_ptr(),
-                vocab as i32, hidden as i32, m as i32,
-            )
+            match logits_dev {
+                Some(p) => laiath_kernels::qwen4moe_lm_head::laiath_qwen4moe_lm_head_rows_q8_0(
+                    sc, va, s.mixed.as_ptr(), p, buf.argmax_out.as_mut_ptr(), vocab as i32, hidden as i32, m as i32,
+                ),
+                None => verify_head_rows_call(
+                    sc, va, s.mixed.as_ptr(), buf.argmax_out.as_mut_ptr(), vocab as i32, hidden as i32, m as i32,
+                ),
+            }
         };
         check_rc("verify LM head rows", rc)?;
         let mut a = vec![0i32; m];
+        crate::spec_decode::dflash2::g_mark(15);
         buf.argmax_out.copy_to_host(&mut a)?;
         argmax.extend(a.iter().map(|&t| t as u32));
     } else if !want_logits && buf.argmax_out.len() >= m {
@@ -769,19 +836,23 @@ fn verify_body(
                 }
             }
             let row = unsafe { s.mixed.as_ptr().add(r * hidden) };
+            // `logits_dev`: row r's logits go straight to its device row (same kernels, no copy).
+            let out = match logits_dev {
+                Some(p) => unsafe { p.add(r * vocab) },
+                None => buf.logits.as_mut_ptr(),
+            };
             let rc = unsafe {
                 crate::model::utils::quant_matvec_batched_soa_kq(
                     weights.output_dtype, weights.output.as_ptr(), &weights.output_soa, &weights.output_kq_soa,
-                    row, buf.logits.as_mut_ptr(), 1, vocab as i32, hidden as i32, gpu,
+                    row, out, 1, vocab as i32, hidden as i32, gpu,
                 )
             };
             check_rc("verify LM head", rc)?;
-            let rc = unsafe {
-                elementwise::laiath_argmax_f32(buf.logits.as_ptr(), vocab as i32, 0, 0, buf.argmax_out.as_mut_ptr().add(r))
-            };
+            let rc = unsafe { elementwise::laiath_argmax_f32(out, vocab as i32, 0, 0, buf.argmax_out.as_mut_ptr().add(r)) };
             check_rc("verify argmax", rc)?;
         }
         let mut a = vec![0i32; m];
+        crate::spec_decode::dflash2::g_mark(15);
         buf.argmax_out.copy_to_host(&mut a)?;
         argmax.extend(a.iter().map(|&t| t as u32));
     }
@@ -809,7 +880,16 @@ fn verify_body(
             elementwise::laiath_argmax_f32(buf.logits.as_ptr(), vocab as i32, 0, 0, buf.argmax_out.as_mut_ptr())
         };
         check_rc("verify argmax", rc)?;
+        if let Some(p) = logits_dev {
+            let rc = unsafe {
+                laiath_kernels::gpu::laiath_gpu_memcpy_d2d_async(
+                    p.add(r * vocab) as *mut u8, buf.logits.as_ptr() as *const u8, (vocab * std::mem::size_of::<f32>()) as i64,
+                )
+            };
+            check_rc("verify logits row copy", rc)?;
+        }
         let mut a = [0i32; 1];
+        crate::spec_decode::dflash2::g_mark(15);
         buf.argmax_out.copy_to_host(&mut a)?;
         argmax.push(a[0] as u32);
         if want_logits {
@@ -1081,5 +1161,56 @@ mod tests {
         let want = vec![(32, 64), (96, 64), (160, 2)];
         println!("U3 slices={slices:?} (slice cap {Q4M_MTP_PREFILL_SLICE})");
         assert_eq!(slices, want, "130-row chunk slices");
+    }
+
+    /// The sampled verify draws from the device rows of [`verify_qwen4moe_snap_rows`]: from the same state they equal
+    /// the host rows of `want_logits` bit for bit, and the argmax is the same (m = 1, 4, 8 with row snapshots).
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+        model="model-agnostic", feature="qwen4moe-verify", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    #[ignore]
+    fn verify_snap_rows_dev_equals_host_logits() {
+        let path = std::env::var("LAIATH_Q4M_GGUF").expect("LAIATH_Q4M_GGUF must name the first GGUF shard");
+        let (gguf,) = load(&path);
+        let _g = QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let gpu = GpuDevice::init().expect("GPU init");
+        let mut weights = ModelWeights::load(&gguf, &gpu).expect("load weights");
+        weights.convert_layers_q8_to_soa(&gpu).expect("convert_layers_q8_to_soa");
+        let weights = weights;
+        let vocab = weights.vocab_size;
+        let ids = prompt(32);
+        let cont: Vec<u32> = (0..VERIFY_M_MAX as u32).map(|i| 2000 + i * 17).collect();
+
+        for m in [1usize, 4, 8] {
+            // One verify of `cont[..m]` with row snapshots from a fresh prefill of `ids`.
+            let run = |want_logits: bool, rows: Option<&DeviceBuffer<f32>>| -> VerifyOut {
+                let (mut s, mut g, _) = prefilled(&weights, &gpu, &ids);
+                g.ensure_paged_block_capacity_self(ids.len() + m - 1).expect("paged blocks");
+                let mut snaps = Qwen4MoeRowSnaps::new();
+                snaps.ensure(&gpu, &g, VERIFY_M_MAX - 1).expect("row snapshots");
+                verify_qwen4moe_snap_rows(
+                    &weights, &cont[..m], &mut s, &gpu, &mut g, want_logits, false, Some(&snaps), rows,
+                )
+                .expect("verify")
+            };
+            let host = run(true, None);
+            let want = host.logits.as_ref().expect("host logits");
+            assert_eq!(want.len(), m * vocab);
+            // NaN fill: a row the verify does not write cannot compare equal.
+            let dev = gpu.alloc::<f32>(m * vocab).expect("device rows");
+            dev.copy_from_host(&vec![f32::NAN; m * vocab]).expect("NaN fill");
+            let out = run(false, Some(&dev));
+            assert!(out.logits.is_none(), "m={m}: the device-rows call returned host logits");
+            let got = d2h(dev.as_ptr(), m * vocab);
+            assert!(want.iter().all(|v| v.is_finite()), "m={m}: non-finite host logits");
+            let diff = got.iter().zip(want).position(|(a, b)| a.to_bits() != b.to_bits());
+            println!("DEVROWS m={m} first_diff={diff:?} argmax={:?} host_argmax={:?}", out.argmax, host.argmax);
+            assert_eq!(diff, None, "m={m}: device rows differ from the host rows");
+            assert_eq!(out.argmax, host.argmax, "m={m}: argmax differs");
+            assert_eq!(out.argmax.len(), m);
+        }
     }
 }

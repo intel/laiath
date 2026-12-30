@@ -31,7 +31,7 @@ python3 subtasks.py progress
 
 `kind` is one of `design, implement, validate, debug, check, audit, other`. `add`
 without `--kind` stores the owner's default (plan/research -> design;
-implement/kernel-implement/kernel-design-impl -> implement; runner / executor -> validate;
+implement/kernel-implement/kernel-design-impl -> implement; runner -> validate;
 debug -> debug; check/red-team -> check; task-done-audit -> audit; else other).
 Legacy items without `kind` are read through the same owner default. A `plan` re-spawn on `contract-wrong` is registered `--owner plan --kind audit`.
 
@@ -47,7 +47,7 @@ Work-package fields (all optional; `null`/`{}` on legacy items):
 
 | field | meaning |
 |---|---|
-| `brief` | Repo-relative posix path of the WP brief (`<task>/wp/WP<n>.md`). Must exist; normalized from absolute/`./` forms; unique among non-cancelled items. |
+| `brief` | Repo-relative posix path of the WP brief (`<task>/wp/WP<n>.md`). Must exist; normalized from absolute/`./` forms; unique per owner among non-cancelled items (a research item and the implement item of the same WP may share a brief; a second item of the same owner is refused). |
 | `est_calls` | Planned tool-call budget (int >= 1). |
 | `actual_calls` | Sum of `agent_calls`; written by `implement-tests-gate.py` at implement SubagentStop. |
 | `agent_calls` | `{agent_id: tool_use count}`; per-agent overwrite, so repeat stops are safe. |

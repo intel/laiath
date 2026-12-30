@@ -15,7 +15,7 @@ use std::mem::offset_of;
 )]
 #[test]
 fn tokenize_fields_appended_last() {
-    assert_eq!(ENGINE_ABI_VERSION, "0.37.0");
+    assert_eq!(ENGINE_ABI_VERSION, "0.38.0");
     let last_old = offset_of!(RFeatureTrace, pinned_bytes);
     let us = offset_of!(RFeatureTrace, tokenize_us);
     let reused = offset_of!(RFeatureTrace, tokenize_reused_tokens);

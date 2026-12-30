@@ -31,7 +31,7 @@ Method and conduct failures seen in two internal audit sessions (see `an interna
 | PAT-25 | Violating the option-pipeline and ask-user policy | Decisions made without scout and reviewer; plain-text questions | Pipeline above T0, ask only the four kinds | audit conversation review |
 | PAT-26 | Held-for-approval lists in prose | A prose list instead of a recorded decision | Record or route it | audit conversation review |
 | PAT-27 | Announced step not started | "I'll dispatch" with no call | Tool call first, then report | audit conversation review |
-| PAT-28 | Wait on a non-live id | "Waiting on runner or executor <id>" with no running agent | Check the agent list | audit conversation review |
+| PAT-28 | Wait on a non-live id | "Waiting on runner <id>" with no running agent | Check the agent list | audit conversation review |
 | PAT-29 | "Starting X next" slipped past the detector | A new wording of the announced step | Add the wording as a replay corpus row | audit conversation review |
 | PAT-30 | Mistake stated, root cause not located | "I was wrong" with no `file:line` | Locate and verify standalone | audit conversation review |
 | PAT-31 | Report without proceeding | Idle stop with open items | Start the next item | audit conversation review |

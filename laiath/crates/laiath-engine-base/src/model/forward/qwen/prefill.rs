@@ -214,6 +214,9 @@ pub fn forward_qwen(
     if crate::model::arch_dispatch::is_llama(weights) {
         return super::super::llama::forward_llama_prefill(weights, input_ids, gpu);
     }
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        return super::super::muse_glimmer::forward_muse_glimmer_prefill(weights, input_ids, gpu);
+    }
 
     let seq_len = input_ids.len();
     let hidden_size = weights.hidden_size;
@@ -619,6 +622,13 @@ pub fn prefill_with_cache_qwen(
             anyhow::bail!("llama prefill does not support pending_vits (images)");
         }
         return super::super::llama::prefill_with_cache_llama(weights, input_ids, session, gpu, gpu_cache);
+    }
+    // muse-glimmer: own paged prefill body.
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        if !pending_vits.is_empty() {
+            anyhow::bail!("muse-glimmer prefill does not support pending_vits (images)");
+        }
+        return super::super::muse_glimmer::prefill_with_cache_muse_glimmer(weights, input_ids, session, gpu, gpu_cache);
     }
     crate::model::expert_prefetch::mc5_prefetch_with(|rt| rt.reset_row());
 
@@ -1162,22 +1172,27 @@ pub fn prefill_with_cache_qwen(
                 // every subsequent decode step.
                 if let Some(ref mut gc) = gpu_cache {
                     let gdn_idx = gc.sub_idx(il);
-                    // f32 state + conv state: d2d copy from buf → gc.
+                    // f32 state + conv state: d2d copy from buf → gc. Both sides are GPU
+                    // buffers (`gpu.alloc`), so use the d2d entry: the h2d entry's pinned
+                    // bounce CPU-reads the GPU-resident shared-USM source, a page fault that
+                    // deadlocks libze against a concurrent copy from another thread (#507).
                     unsafe {
                         let n_state =
                             (session.gdn_state(il).len() * std::mem::size_of::<f32>()) as i64;
-                        laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
+                        let rc = laiath_kernels::gpu::laiath_gpu_memcpy_d2d(
                             gc.gdn_states[gdn_idx].as_mut_ptr() as *mut u8,
                             buf.gdn_state.as_ptr() as *const u8,
                             n_state,
                         );
+                        if rc != 0 { return Err(anyhow::anyhow!("gdn state d2d to gpu_cache failed at layer {il} rc={rc}")); }
                         let n_conv =
                             (session.gdn_conv_state(il).len() * std::mem::size_of::<f32>()) as i64;
-                        laiath_kernels::gpu::laiath_gpu_memcpy_h2d_raw(
+                        let rc = laiath_kernels::gpu::laiath_gpu_memcpy_d2d(
                             gc.gdn_conv_states[gdn_idx].as_mut_ptr() as *mut u8,
                             buf.conv_state_new.as_ptr() as *const u8,
                             n_conv,
                         );
+                        if rc != 0 { return Err(anyhow::anyhow!("gdn conv state d2d to gpu_cache failed at layer {il} rc={rc}")); }
                     }
                     // bf16 shadow, if the cache has one.
                     if !gc.gdn_states_bf16.is_empty() {
@@ -2104,6 +2119,14 @@ pub fn prefill_from_pos_qwen(
             anyhow::bail!("llama prefill does not support pending_vits (images)");
         }
         return super::super::llama::prefill_from_pos_llama(
+            weights, input_ids, session, gpu, gpu_cache, start_pos,
+        );
+    }
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        if !pending_vits.is_empty() {
+            anyhow::bail!("muse-glimmer prefill does not support pending_vits (images)");
+        }
+        return super::super::muse_glimmer::prefill_from_pos_muse_glimmer(
             weights, input_ids, session, gpu, gpu_cache, start_pos,
         );
     }

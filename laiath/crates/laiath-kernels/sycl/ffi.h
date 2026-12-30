@@ -950,6 +950,45 @@ LAIATH_API int laiath_moe_weighted_sum_f32_m(const float* src, const float* w, c
 LAIATH_API int laiath_moe_weighted_sum_f32_m_rows(const float* src, const int* row_idx,
                                                   const float* w, const float* add, float* dst,
                                                   uint16_t* dst_bf16, int m, int k, int n);
+// Gemma 4 grouped MoE at T rows (esimd_moe_batched.cpp, element_wise_int4.cpp).
+// laiath_moe_bucket_topk plus the hit-expert list written in its pass 3 (ascending
+// expert id) and its length; both nullable. Same five submits.
+LAIATH_API int laiath_moe_bucket_topk_active(const int* topk_idx, const float* topk_wgt,
+                                             int* flat_tokidx, float* flat_wgt, int* inv_perm,
+                                             float* inv_wgt, int* expert_offset, int* expert_counts,
+                                             int* expert_indices_per_row, int* active_experts,
+                                             int* active_count, int M, int K, int n_experts);
+LAIATH_API int64_t laiath_moe_bucket_topk_active_items(int M, int K, int n_experts);
+// Grouped gate+up+GeGLU (Q4_K fused SOA, bf16 in): output row p = bucket position p,
+// each row byte-equal to the rows4 pair kernel row. -4 on bad args.
+LAIATH_API int laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in(
+    const void* fused_d, const void* fused_dmin, const void* fused_scales, const void* fused_qs,
+    const uint16_t* x_bf16, const int* flat_tokidx, const int* expert_offset,
+    const int* expert_counts, const int* active_experts, const int* active_count, float* output,
+    int T, int top_k, int n_experts, int hidden, int rows_half);
+LAIATH_API int64_t laiath_esimd_moe_grouped_gate_up_geglu_q4k_soa_bf16in_items(
+    const void* fused_d, const void* fused_dmin, const void* fused_scales, const void* fused_qs,
+    const uint16_t* x_bf16, const int* flat_tokidx, const int* expert_offset,
+    const int* expert_counts, const int* active_experts, const int* active_count, float* output,
+    int T, int top_k, int n_experts, int hidden, int rows_half);
+// Grouped down, input/output rows at bucket position, each row byte-equal to the
+// perbatch pair kernel row. -4 on bad args.
+LAIATH_API int laiath_esimd_moe_grouped_down_q5_1_soa(
+    const void* d, const void* m, const void* qh, const void* qs, const float* input,
+    const int* expert_offset, const int* expert_counts, const int* active_experts,
+    const int* active_count, float* output, int T, int top_k, int n_experts, int hidden, int inter);
+LAIATH_API int64_t laiath_esimd_moe_grouped_down_q5_1_soa_items(
+    const void* d, const void* m, const void* qh, const void* qs, const float* input,
+    const int* expert_offset, const int* expert_counts, const int* active_experts,
+    const int* active_count, float* output, int T, int top_k, int n_experts, int hidden, int inter);
+LAIATH_API int laiath_esimd_moe_grouped_down_q8_0_soa(
+    const void* scales, const void* values, const float* input, const int* expert_offset,
+    const int* expert_counts, const int* active_experts, const int* active_count, float* output,
+    int T, int top_k, int n_experts, int hidden, int inter);
+LAIATH_API int64_t laiath_esimd_moe_grouped_down_q8_0_soa_items(
+    const void* scales, const void* values, const float* input, const int* expert_offset,
+    const int* expert_counts, const int* active_experts, const int* active_count, float* output,
+    int T, int top_k, int n_experts, int hidden, int inter);
 // Token x row tiled laiath_matvec_f32_batched; bit-identical output. -4 on bad args.
 LAIATH_API int laiath_matvec_f32_batched_tiled(const float* weight, const float* input,
                                                float* output, int M, int nrows, int ncols);
@@ -966,6 +1005,47 @@ LAIATH_API int laiath_kv_write_pos_bf16_paged_m_nsess(const uint64_t* k_pool_arr
                                                       int n_sessions, int page_size,
                                                       int kv_stride, int m,
                                                       const float* k_src, const float* v_src);
+// Gemma 4 batched speculative path (element_wise_int4.cpp). Ragged form of the
+// N-session write: m_valid_arr / skip_row0_arr are nullable DEVICE u64 arrays of
+// n_sessions; row j of session s is written only when j < m_valid[s] and not
+// (j == 0 && skip_row0[s]). Sources are [n_sessions * mx, kv_stride].
+// The pre-ragged entry above forwards here with both arrays null.
+LAIATH_API int laiath_kv_write_pos_bf16_paged_m_nsess_ragged(
+    const uint64_t* k_pool_arr, const uint64_t* v_pool_arr, const uint64_t* bt_arr,
+    const uint64_t* pos_arr, const uint64_t* nblk_arr, const uint64_t* m_valid_arr,
+    const uint64_t* skip_row0_arr, int n_sessions, int page_size, int kv_stride, int mx,
+    const float* k_src, const float* v_src);
+LAIATH_API int64_t laiath_kv_write_pos_bf16_paged_m_nsess_ragged_items(
+    const uint64_t* k_pool_arr, const uint64_t* v_pool_arr, const uint64_t* bt_arr,
+    const uint64_t* pos_arr, const uint64_t* nblk_arr, const uint64_t* m_valid_arr,
+    const uint64_t* skip_row0_arr, int n_sessions, int page_size, int kv_stride, int mx,
+    const float* k_src, const float* v_src);
+// Q8_0 row gathers: dst[r*dst_ld + dst_col0 + c] = dequant(row ids[r])[c] * scale
+// (f32), byte-equal to the host embed_lookup Q8_0 arm then `*= scale`. ids are a
+// DEVICE int32 [n_rows]; an id outside [0, vocab) writes NaN. AOS: packed 34-byte
+// blocks; SOA: split_q8_to_soa (f16 scales, i8 values). -4 on bad args.
+LAIATH_API int laiath_gather_rows_q8_0_scaled_f32(const uint8_t* table_q8_0, const int32_t* ids,
+                                                  int n_rows, int cols, int vocab, float scale,
+                                                  float* dst, int dst_ld, int dst_col0);
+LAIATH_API int64_t laiath_gather_rows_q8_0_scaled_f32_items(const uint8_t* table_q8_0,
+                                                            const int32_t* ids, int n_rows,
+                                                            int cols, int vocab, float scale,
+                                                            float* dst, int dst_ld, int dst_col0);
+LAIATH_API int laiath_gather_rows_q8_0_soa_scaled_f32(const uint8_t* scales_f16,
+                                                      const uint8_t* qs_i8, const int32_t* ids,
+                                                      int n_rows, int cols, int vocab, float scale,
+                                                      float* dst, int dst_ld, int dst_col0);
+LAIATH_API int64_t laiath_gather_rows_q8_0_soa_scaled_f32_items(
+    const uint8_t* scales_f16, const uint8_t* qs_i8, const int32_t* ids, int n_rows, int cols,
+    int vocab, float scale, float* dst, int dst_ld, int dst_col0);
+// Strided f32 row copy: dst[r*dst_ld + dst_col0 + c] = src[(idx ? idx[r] : r)*src_ld + c].
+LAIATH_API int laiath_gather_rows_f32_strided(const float* src, int src_ld,
+                                              const int32_t* idx_or_null, int n_rows, int cols,
+                                              float* dst, int dst_ld, int dst_col0);
+LAIATH_API int64_t laiath_gather_rows_f32_strided_items(const float* src, int src_ld,
+                                                        const int32_t* idx_or_null, int n_rows,
+                                                        int cols, float* dst, int dst_ld,
+                                                        int dst_col0);
 // laiath_rope_neox_mrope_qk (n_tokens 1) then
 // laiath_kv_write_pos_bf16_paged_m_nsess(n_sessions 1, m 1, k, v) in one launch,
 // bit for bit (q, k in place; pool bytes). kv_stride must be n_k_heads * head_dim.
@@ -1049,6 +1129,14 @@ LAIATH_API int laiath_esimd_rms_norm(
 /// reduce. Fixes the decode anti-pattern where nrows=1 reduces all ncols on a
 /// single EU thread. Drop-in for any ncols>0 / nrows>=1.
 LAIATH_API int laiath_esimd_rms_norm_mt(
+    const float* x, const float* weight, float* dst,
+    int nrows, int ncols, float eps);
+/// Muse-Glimmer decode RMSNorm (f32 in/out), only nrows == 1 and ncols == 6656 with
+/// x, weight and dst 16-byte aligned; anything else returns -1 and launches nothing
+/// (the caller then runs laiath_esimd_rms_norm_mt). One 16-thread work-group, x read
+/// once, fixed reduction order (bit-exact run to run; the order differs from
+/// rms_norm_mt). dst may alias x; dst must not overlap weight.
+LAIATH_API int laiath_muse_glimmer_rms_norm_f32_6656(
     const float* x, const float* weight, float* dst,
     int nrows, int ncols, float eps);
 /// S4 perf r4 (F2): rms_norm_mt of x0 rows into dst[r*dst_ld + c] and of x1 rows into
@@ -1969,6 +2057,73 @@ LAIATH_API int laiath_qwen4moe_hc_q8_widen_bf16(
 LAIATH_API int laiath_qwen4exp_idx_pool_m(
     uint16_t* idx_pool, const int32_t* block_table, int fa_rank, int n_blocks, int page_size,
     int pos_start, int m, const float* k_norm, int n_rot, float freq_base, float eps);
+// Gemma 4 N-session x M-row paged bf16 GQA SDP (sdp_gemma4_paged_nsess_lgrf.cpp, LGRF
+// satellite DLL, so declared without LAIATH_API). Phase 1 + merge serve every session and
+// every row; shapes (n_q, n_kv, hd) = (16, 8, 256) windowed and (16, 2, 512). The u64
+// arrays of N are device memory: k/v pool base (layer pre-offset), int32 block table,
+// kv_len0, m_valid, nblk. Row j < m_valid[s] attends [max(0, kv_len0+j-window), kv_len0+j);
+// max_end >= kv_len0[s] + m_valid[s] - 1. Partials: part_slots(...) slots of head_dim
+// floats (part_out) and of one float (part_max, part_lse). The _items queries return the
+// global work-items the launch submits (same helper). Return 0 ok, 1 not served, <0 error.
+int laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+    const float* q, float* part_out, float* part_max, float* part_lse,
+    const uint64_t* k_pool_arr, const uint64_t* v_pool_arr, const uint64_t* bt_arr,
+    const uint64_t* kv_len0_arr, const uint64_t* m_valid_arr, const uint64_t* nblk_arr,
+    int n_sessions, int mx, int max_end, int page_size, int window,
+    int n_q_heads, int n_kv_heads, int head_dim, float scale);
+int64_t laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+    const float* q, float* part_out, float* part_max, float* part_lse,
+    const uint64_t* k_pool_arr, const uint64_t* v_pool_arr, const uint64_t* bt_arr,
+    const uint64_t* kv_len0_arr, const uint64_t* m_valid_arr, const uint64_t* nblk_arr,
+    int n_sessions, int mx, int max_end, int page_size, int window,
+    int n_q_heads, int n_kv_heads, int head_dim, float scale);
+int laiath_esimd_gemma4_sdp_paged_nsess_merge(
+    const float* part_out, const float* part_max, const float* part_lse, float* out,
+    const uint64_t* kv_len0_arr, const uint64_t* m_valid_arr,
+    int n_sessions, int mx, int max_end, int window, int n_q_heads, int head_dim);
+int64_t laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+    const float* part_out, const float* part_max, const float* part_lse, float* out,
+    const uint64_t* kv_len0_arr, const uint64_t* m_valid_arr,
+    int n_sessions, int mx, int max_end, int window, int n_q_heads, int head_dim);
+int64_t laiath_esimd_gemma4_sdp_paged_nsess_part_slots(
+    int n_sessions, int mx, int max_end, int window, int n_q_heads);
+int laiath_esimd_gemma4_sdp_paged_nsess_row_group(void);
+int64_t laiath_esimd_gemma4_sdp_paged_nsess_last_items(int which);
+
+/// m-grid Q8_0 SOA AOS-parity matvec (esimd_dequant_matvec.cpp; Gemma 4 batched verify and draft dense route):
+/// input f32 [m, ncols], output f32 [m, nrows], ONE launch at every m >= 1 (m = 1 included). Each row is
+/// bit-identical to `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd` on that input row, for both Q8_0 SOA
+/// owners (KQuantSoa::Q8_0 and the (scales, values) tuple; same bytes). ND-range range<2>(ceil(m / TM), nrows);
+/// TM = `..._tile(nrows)` (16 at nrows >= 65536, else 4); loops only over K blocks and the TM rows of the tile.
+/// Refused (-4, no launch) only when m < 1, nrows < 1 or ncols is not a positive multiple of 32.
+LAIATH_API int laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(
+    const void* scales_base, const void* values_base,
+    const float* input, float* output, int nrows, int ncols, int m);
+/// Global work-items the entry above submits for the same arguments (-1 when it refuses).
+LAIATH_API long long laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(
+    const void* scales_base, const void* values_base,
+    const float* input, float* output, int nrows, int ncols, int m);
+/// Register tile TM (rows per work-item) the entry above uses at this nrows.
+LAIATH_API long long laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(int nrows);
+/// Global work-items `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` submits for the same arguments (-1 when it
+/// refuses). m > 32 is served by ceil(m / 32) tiles of 32 rows as extra work-groups of the same launch.
+LAIATH_API long long laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(
+    const void* scales_base, const void* values_base,
+    const uint16_t* input, float* output, int nrows, int ncols, int m);
+
+/// Full-vocabulary sampled draw of m logits rows (sycl/sample_rows.cpp): per row, the token the host sampler
+/// (temperature, top_k, top_p, one uniform) returns for the same edited row. logits [m, n] is read only; work
+/// [m, n] receives each row after its edits (the row the host logprobs read). params (u32 words, device):
+/// rand[m] (f32 bits) | off[m + 1] | ids[E] | sub[E] (f32 bits), E = off[m]; row i's edits are
+/// [off[i], off[i + 1]), ids unique per row, sub = +inf masks the id to -inf, else the logit loses sub.
+/// top_k <= 0 or >= n and top_p >= 1 disable the cut. out [2m] u32: token, then the edited logit bits of that
+/// token. work may equal logits when no row has an edit (E = 0): the rows are then read in place. scratch:
+/// laiath_sample_rows_scratch_bytes(n, m) device bytes, no initial content. In-order queue, no host
+/// sync.
+LAIATH_API int laiath_sample_rows(
+    const float* logits, float* work, int n, int m, const uint32_t* params,
+    float inv_t, float top_p, int top_k, uint32_t* out, void* scratch);
+LAIATH_API size_t laiath_sample_rows_scratch_bytes(int n, int m);
 
 #ifdef __cplusplus
 }

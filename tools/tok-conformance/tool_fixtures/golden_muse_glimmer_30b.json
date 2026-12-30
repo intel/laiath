@@ -1,0 +1,881 @@
+{
+  "key": "muse_glimmer_30b",
+  "template_jinja": "laiath/crates/laiath-model/src/testdata/muse_glimmer_30b_chat_template.jinja",
+  "template_sha256": "ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3",
+  "cases": [
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": true
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_bool<|message|><atem:function_calls>\n<atem:invoke name=\"f_bool\">\n<atem:parameter name=\"p\">true</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "bool",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_bool",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_bool",
+          "arguments": {
+            "p": false
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_bool<|message|><atem:function_calls>\n<atem:invoke name=\"f_bool\">\n<atem:parameter name=\"p\">false</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 0
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_int<|message|><atem:function_calls>\n<atem:invoke name=\"f_int\">\n<atem:parameter name=\"p\">0</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": -7
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_int<|message|><atem:function_calls>\n<atem:invoke name=\"f_int\">\n<atem:parameter name=\"p\">-7</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "int",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_int",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_int",
+          "arguments": {
+            "p": 42
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_int<|message|><atem:function_calls>\n<atem:invoke name=\"f_int\">\n<atem:parameter name=\"p\">42</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 3.5
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_number<|message|><atem:function_calls>\n<atem:invoke name=\"f_number\">\n<atem:parameter name=\"p\">3.5</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": 9.0
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_number<|message|><atem:function_calls>\n<atem:invoke name=\"f_number\">\n<atem:parameter name=\"p\">9.0</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "number",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_number",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_number",
+          "arguments": {
+            "p": -0.25
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_number<|message|><atem:function_calls>\n<atem:invoke name=\"f_number\">\n<atem:parameter name=\"p\">-0.25</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "hello"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_string<|message|><atem:function_calls>\n<atem:invoke name=\"f_string\">\n<atem:parameter name=\"p\">hello</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "42"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_string<|message|><atem:function_calls>\n<atem:invoke name=\"f_string\">\n<atem:parameter name=\"p\">42</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "true"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_string<|message|><atem:function_calls>\n<atem:invoke name=\"f_string\">\n<atem:parameter name=\"p\">true</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "line1\nline2"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_string<|message|><atem:function_calls>\n<atem:invoke name=\"f_string\">\n<atem:parameter name=\"p\">line1\nline2</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "string",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_string",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_string",
+          "arguments": {
+            "p": "héllo 世界"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_string<|message|><atem:function_calls>\n<atem:invoke name=\"f_string\">\n<atem:parameter name=\"p\">héllo 世界</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "celsius"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_enum<|message|><atem:function_calls>\n<atem:invoke name=\"f_enum\">\n<atem:parameter name=\"p\">celsius</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "enum",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_enum",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_enum",
+          "arguments": {
+            "p": "2"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_enum<|message|><atem:function_calls>\n<atem:invoke name=\"f_enum\">\n<atem:parameter name=\"p\">2</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "null",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_null",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_null",
+          "arguments": {
+            "p": null
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_null<|message|><atem:function_calls>\n<atem:invoke name=\"f_null\">\n<atem:parameter name=\"p\">null</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": [
+              1,
+              "a",
+              true,
+              null
+            ]
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_array<|message|><atem:function_calls>\n<atem:invoke name=\"f_array\">\n<atem:parameter name=\"p\">[1, \"a\", true, null]</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "array",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_array",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_array",
+          "arguments": {
+            "p": []
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_array<|message|><atem:function_calls>\n<atem:invoke name=\"f_array\">\n<atem:parameter name=\"p\">[]</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {
+              "k": 1,
+              "s": "x"
+            }
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_object<|message|><atem:function_calls>\n<atem:invoke name=\"f_object\">\n<atem:parameter name=\"p\">{\"k\": 1, \"s\": \"x\"}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "object",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_object",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_object",
+          "arguments": {
+            "p": {}
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_object<|message|><atem:function_calls>\n<atem:invoke name=\"f_object\">\n<atem:parameter name=\"p\">{}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "nested",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_nested",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_nested",
+          "arguments": {
+            "p": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_nested<|message|><atem:function_calls>\n<atem:invoke name=\"f_nested\">\n<atem:parameter name=\"p\">{\"a\": {\"b\": [1, 2, {\"c\": null}]}}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "optional",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {
+            "p": "7"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_optional<|message|><atem:function_calls>\n<atem:invoke name=\"f_optional\">\n<atem:parameter name=\"p\">7</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "optional",
+      "omitted": true,
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_optional",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_optional",
+          "arguments": {}
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_optional<|message|><atem:function_calls>\n<atem:invoke name=\"f_optional\">\n</atem:invoke>\n</atem:function_calls>"
+    },
+    {
+      "type": "combined",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f_all",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "bool": {
+                  "type": "boolean"
+                },
+                "int": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "number"
+                },
+                "string": {
+                  "type": "string"
+                },
+                "enum": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "2"
+                  ]
+                },
+                "null": {
+                  "type": "null"
+                },
+                "array": {
+                  "type": "array"
+                },
+                "object": {
+                  "type": "object"
+                },
+                "nested": {
+                  "type": "object",
+                  "properties": {
+                    "a": {
+                      "type": "object",
+                      "properties": {
+                        "b": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  }
+                },
+                "optional": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bool",
+                "int",
+                "number",
+                "string",
+                "enum",
+                "null",
+                "array",
+                "object",
+                "nested"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "f_str",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "p": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "p"
+              ]
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "name": "f_all",
+          "arguments": {
+            "bool": true,
+            "int": 0,
+            "number": 3.5,
+            "string": "hello",
+            "enum": "celsius",
+            "null": null,
+            "array": [
+              1,
+              "a",
+              true,
+              null
+            ],
+            "object": {
+              "k": 1,
+              "s": "x"
+            },
+            "nested": {
+              "a": {
+                "b": [
+                  1,
+                  2,
+                  {
+                    "c": null
+                  }
+                ]
+              }
+            },
+            "optional": "7"
+          }
+        },
+        {
+          "name": "f_str",
+          "arguments": {
+            "p": "second"
+          }
+        }
+      ],
+      "rendered": "<|start|>assistant to=f_all<|message|><atem:function_calls>\n<atem:invoke name=\"f_all\">\n<atem:parameter name=\"bool\">true</atem:parameter>\n<atem:parameter name=\"int\">0</atem:parameter>\n<atem:parameter name=\"number\">3.5</atem:parameter>\n<atem:parameter name=\"string\">hello</atem:parameter>\n<atem:parameter name=\"enum\">celsius</atem:parameter>\n<atem:parameter name=\"null\">null</atem:parameter>\n<atem:parameter name=\"array\">[1, \"a\", true, null]</atem:parameter>\n<atem:parameter name=\"object\">{\"k\": 1, \"s\": \"x\"}</atem:parameter>\n<atem:parameter name=\"nested\">{\"a\": {\"b\": [1, 2, {\"c\": null}]}}</atem:parameter>\n<atem:parameter name=\"optional\">7</atem:parameter>\n</atem:invoke>\n</atem:function_calls><|eom|><|start|>assistant to=f_str<|message|><atem:function_calls>\n<atem:invoke name=\"f_str\">\n<atem:parameter name=\"p\">second</atem:parameter>\n</atem:invoke>\n</atem:function_calls>"
+    }
+  ]
+}

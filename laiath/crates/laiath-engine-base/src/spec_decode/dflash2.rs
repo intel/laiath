@@ -27,7 +27,7 @@
 //!     `DFlashWeights::load_from_gguf_dflash2` never populates
 //!     `markov_w1`/`markov_w2`/`confidence_proj` (see
 //!     `dflash2_gguf_load_test.rs`), so there is no per-round dynamic
-//!     truncation. The solo qwen4moe round verifies `LAIATH_DFLASH2_VERIFY_WIDTH`
+//!     truncation. The solo qwen4moe and muse-glimmer round verifies `LAIATH_DFLASH2_VERIFY_WIDTH`
 //!     rows (2..=block_size, default `DF2_VERIFY_WIDTH_DEFAULT` = 3; draft still
 //!     runs the full block); qwen35 and the batched path stay at `block_size`.
 //!   - The +/-2048 sliding-window band (ADR-009 §4.3) and the
@@ -271,6 +271,27 @@ pub struct DFlash2GenerateResult {
     /// — the single implementation of the `sum(acceptance_lengths) / rounds`
     /// formula. Callers should read this field rather than re-deriving it.
     pub mean_accept_len: f64,
+    /// The `on_round` hook returned `false`: the caller cancelled between rounds.
+    pub cancelled: bool,
+}
+
+/// Length kept of an output of `output_len` ids: at most `prompt_len + max_new_tokens`, then cut after the stop id at
+/// `stop_idx`. `DFlash2SlotState::finalize` and the per-round emission (`round_emit_range`) both cut with it, so the
+/// ids emitted round by round are the ids of the final result.
+pub fn dflash2_kept_len(
+    output_len: usize,
+    prompt_len: usize,
+    max_new_tokens: usize,
+    stop_idx: Option<usize>,
+) -> usize {
+    let len = (prompt_len + max_new_tokens).min(output_len);
+    stop_idx.map_or(len, |i| len.min(i + 1))
+}
+
+/// Indices in the output of the ids one round commits, clipped to `kept_len`. `round_start` is the anchor's index
+/// before the verify, `round_end` the bonus token's index after it.
+pub fn round_emit_range(round_start: usize, round_end: usize, kept_len: usize) -> std::ops::Range<usize> {
+    (round_start + 1).min(kept_len)..(round_end + 1).min(kept_len)
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +530,82 @@ pub(crate) fn gather_embed_row(
 
 /// Device top-k of `draft_logits_gpu` rows into the `ids_out` / `vals_out` device pointers (`rows * k` elements each:
 /// `topk_ids_gpu`/`topk_val_gpu` on the batched path, `stage_gpu` slices on the solo path, R4-3b / RT-113).
+/// q4m_dec D (12-22): DF2 subset-vocabulary draft head. `LAIATH_DF2_DRAFT_VOCAB=<file>` (u32 LE token ids, any order;
+/// default unset = full head) makes the draft lm_head GEMM + top-k run over those rows of the target `output.weight`
+/// only, gathered ONCE into a compact Q8_0 SOA copy (same per-row bytes, same SOA kernel, so each kept row's logit is
+/// bit-identical to the full head's). The top-k returns compact indices; they are mapped back to token ids on the host
+/// before `candidate_selector_select`. Draft-only: the verify decides every emitted token, so output is unchanged and
+/// only acceptance can move (tokens outside the subset can no longer be proposed). The EOS id and the trailing
+/// special-token block are always added. Solo (non-batched, non-oracle) path, Q8_0 SOA output weight only.
+#[cfg(feature = "sycl")]
+pub(crate) struct Df2SubsetHead {
+    scales: DeviceBuffer<u8>,
+    values: DeviceBuffer<u8>,
+    ids: Vec<u32>,
+}
+
+#[cfg(feature = "sycl")]
+static DF2_SUBSET_HEAD: std::sync::Mutex<Option<Option<Df2SubsetHead>>> = std::sync::Mutex::new(None);
+
+/// q4m-dec-H `LAIATH_H_DRAFT_HEAD_DPAS=1` (read once; default off): the subset draft head (`LAIATH_DF2_DRAFT_VOCAB`)
+/// runs the dGPU XMX m-row Q8_0 kernel (`laiath_q8_0_dpas_rows_bf16in`, one pass over the weight, m-flat cost; row r
+/// independent of `sel`) instead of the SOA matvec, whose cost grows with `sel` (verify width 6-8). Draft logits only
+/// (proposal side; the verify decides the output): tolerance vs the SOA head, accept checked e2e. Falls back on -5.
+#[cfg(feature = "sycl")]
+fn df2_head_dpas() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| laiath_diag::diag_env!("LAIATH_H_DRAFT_HEAD_DPAS").is_ok_and(|v| v == "1"))
+}
+
+#[cfg(feature = "sycl")]
+fn df2_subset_build(weights: &ModelWeights, eos: u32, gpu: &GpuDevice) -> Option<Df2SubsetHead> {
+    let path = std::env::var("LAIATH_DF2_DRAFT_VOCAB").ok().filter(|p| !p.is_empty() && p != "0")?;
+    let (vocab, hidden) = (weights.vocab_size, weights.hidden_size);
+    let (sc, va) = match &weights.output_kq_soa {
+        Some(crate::model::weights::KQuantSoa::Q8_0 { scales, values })
+            if weights.output_dtype == 8 && hidden % 32 == 0 && values.len() >= vocab * hidden => (scales, values),
+        _ => { eprintln!("[dflash2] LAIATH_DF2_DRAFT_VOCAB ignored: output weight is not Q8_0 SOA"); return None; }
+    };
+    let raw = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => { eprintln!("[dflash2] LAIATH_DF2_DRAFT_VOCAB {path}: {e}"); return None; }
+    };
+    let mut ids: Vec<u32> = raw.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .filter(|&t| (t as usize) < vocab).collect();
+    ids.push(eos);
+    let tail_lo = std::env::var("LAIATH_DF2_DRAFT_VOCAB_TAIL").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(248044);
+    ids.extend((tail_lo.min(vocab)..vocab).map(|t| t as u32));
+    ids.sort_unstable();
+    ids.dedup();
+    if df2_head_dpas() {
+        // q4m-dec-H: the XMX m-row Q8_0 kernel needs nrows % 64 == 0 -> pad the subset with the lowest ids not in it
+        // (real vocabulary rows, mapped back through `ids` like every other row; at most 63 extra candidates).
+        let set: std::collections::HashSet<u32> = ids.iter().copied().collect();
+        let need = (64 - ids.len() % 64) % 64;
+        let extra: Vec<u32> = (0..vocab as u32).filter(|t| !set.contains(t)).take(need).collect();
+        ids.extend(extra);
+        ids.sort_unstable();
+    }
+    let n = ids.len();
+    if n == 0 || n >= vocab { return None; }
+    let (sb, vb) = (hidden / 32 * 2, hidden);
+    let mut hs = vec![0u8; vocab * sb];
+    let mut hv = vec![0u8; vocab * vb];
+    if sc.copy_to_host(&mut hs).is_err() || va.copy_to_host(&mut hv).is_err() { return None; }
+    let mut gs = Vec::with_capacity(n * sb);
+    let mut gv = Vec::with_capacity(n * vb);
+    for &t in &ids {
+        let t = t as usize;
+        gs.extend_from_slice(&hs[t * sb..(t + 1) * sb]);
+        gv.extend_from_slice(&hv[t * vb..(t + 1) * vb]);
+    }
+    let scales = gpu.alloc::<u8>(gs.len()).ok()?;
+    let values = gpu.alloc::<u8>(gv.len()).ok()?;
+    if scales.copy_from_host(&gs).is_err() || values.copy_from_host(&gv).is_err() { return None; }
+    eprintln!("[dflash2] subset draft head: {n} of {vocab} rows ({} MB) from {path}", (gs.len() + gv.len()) >> 20);
+    Some(Df2SubsetHead { scales, values, ids })
+}
+
 /// S1/perf t267: `k == 16` (the Qwen4-35B-A3B drafter's `selector_top_k`)
 /// takes `laiath_topk_rows_k16` (multi-WG per row, no unused log-sum-exp),
 /// whose ids/values are bit-identical to `laiath_logprobs_topk_rows`; any other
@@ -584,6 +681,40 @@ fn host_topk(logits: &[f32], rows: usize, vocab: usize, k: usize) -> (Vec<f32>, 
 /// sketch, see this task's report). `unary`/`candidates` are `[t, top_k]`
 /// from `host_topk`. `pred_cb`/`succ_cb` are `[vocab, rank]` host f32
 /// (`DFlashWeights::selector_pred_cb`/`selector_succ_cb`).
+fn g_sel_prefetch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G_SEL_PF").is_ok_and(|v| v == "1"))
+}
+
+fn g4_sel_ilp() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G4_SEL_ILP").is_ok_and(|v| v == "1"))
+}
+
+/// `dots[k] = sum_r succ_cb[cands[k]][r] * pred[r]`, every k summed in r order from -0.0 (== `Iterator::sum`), 8
+/// candidates' chains interleaved per pass.
+fn sel_dots_ilp(cands: &[u32], succ_cb: &[f32], pred: &[f32], rank: usize, dots: &mut [f32]) {
+    const W: usize = 8;
+    let mut k0 = 0usize;
+    while k0 < cands.len() {
+        let n = (cands.len() - k0).min(W);
+        let mut rows: [&[f32]; W] = [&[]; W];
+        for j in 0..W {
+            let c = cands[k0 + j.min(n - 1)] as usize;
+            rows[j] = &succ_cb[c * rank..(c + 1) * rank];
+        }
+        let mut acc = [-0.0f32; W];
+        for r in 0..rank {
+            let p = pred[r];
+            for j in 0..W {
+                acc[j] += rows[j][r] * p;
+            }
+        }
+        dots[k0..k0 + n].copy_from_slice(&acc[..n]);
+        k0 += n;
+    }
+}
+
 #[cfg(feature = "sycl")]
 fn candidate_selector_select(
     hp: &[f32],
@@ -599,11 +730,47 @@ fn candidate_selector_select(
     let mut predecessor = anchor_id as usize;
     let mut path = vec![0u32; t];
     let mut pred_vec = vec![0f32; rank];
+    // q4m_dec G (`LAIATH_G_SEL_PF=1`, default off): the t * top_k successor rows (random rows of a [vocab, rank] f32
+    // codebook, mostly cache misses) are prefetched up front, so their misses overlap instead of serialising in the
+    // chain below; same arithmetic, same result.
+    #[cfg(target_arch = "x86_64")]
+    if g_sel_prefetch() {
+        use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+        for &c in candidates.iter().take(t * top_k) {
+            let row = &succ_cb[c as usize * rank..(c as usize + 1) * rank];
+            for off in (0..rank).step_by(16) {
+                // SAFETY: prefetch of an in-bounds address; no memory is read architecturally.
+                unsafe { _mm_prefetch(row.as_ptr().add(off) as *const i8, _MM_HINT_T0) };
+            }
+        }
+    }
+    // q4m_dec G4 (`LAIATH_G4_SEL_ILP=1`, default off): the top_k dot products of one step run as 8 interleaved
+    // accumulator chains (lane j = candidate j, each chain still sums r = 0..rank in order starting at -0.0, exactly
+    // what `Iterator::sum` does) instead of one dependent add chain after another (~4 cycles per add). Same IEEE ops
+    // per candidate in the same order -> bit-identical scores and path.
+    let ilp = g4_sel_ilp();
+    let mut dots = vec![0f32; top_k];
     for ti in 0..t {
         let hp_row = &hp[ti * rank..(ti + 1) * rank];
         let pred_row = &pred_cb[predecessor * rank..(predecessor + 1) * rank];
         for r in 0..rank {
             pred_vec[r] = pred_row[r] * hp_row[r];
+        }
+        if ilp {
+            let cands = &candidates[ti * top_k..(ti + 1) * top_k];
+            sel_dots_ilp(cands, succ_cb, &pred_vec, rank, &mut dots);
+            let mut best_idx = 0usize;
+            let mut best_score = f32::MIN;
+            for k in 0..top_k {
+                let score = unary[ti * top_k + k] + dots[k];
+                if score > best_score {
+                    best_score = score;
+                    best_idx = k;
+                }
+            }
+            predecessor = candidates[ti * top_k + best_idx] as usize;
+            path[ti] = predecessor as u32;
+            continue;
         }
         let mut best_idx = 0usize;
         let mut best_score = f32::MIN;
@@ -726,14 +893,11 @@ impl DFlash2SlotState {
         let DFlash2SlotState {
             mut output_ids, rounds, acceptance_lengths, stop_hit, max_new_tokens, prompt_len, ..
         } = self;
-        let length_cap = (prompt_len + max_new_tokens).min(output_ids.len());
-        output_ids.truncate(length_cap);
-        if let Some(stop_idx) = stop_hit {
-            output_ids.truncate(stop_idx + 1);
-        }
+        let kept_len = dflash2_kept_len(output_ids.len(), prompt_len, max_new_tokens, stop_hit);
+        output_ids.truncate(kept_len);
         let total_produced: usize = acceptance_lengths.iter().sum();
         let mean_accept_len = if rounds > 0 { total_produced as f64 / rounds as f64 } else { 0.0 };
-        DFlash2GenerateResult { output_ids, acceptance_lengths, rounds, mean_accept_len }
+        DFlash2GenerateResult { output_ids, acceptance_lengths, rounds, mean_accept_len, cancelled: false }
     }
 }
 
@@ -767,6 +931,12 @@ pub struct DFlash2RoundCtx<'a> {
     /// step when `conf_on`; cleared by the lookup branch (RT-114). Held here, not on `DFlash2SlotState`, so no
     /// out-of-crate `DFlash2SlotState` literal changes.
     chain_conf: std::sync::Mutex<Vec<f32>>,
+    /// Device logits rows of the solo qwen4moe verify of a sampled or logprobs request, grow-only; `None` until the
+    /// first such round. Held here for the same reason as `chain_conf`.
+    q4m_rows_dev: std::sync::Mutex<Option<DeviceBuffer<f32>>>,
+    /// Verbose-log only (`LAIATH_DFLASH2_VERBOSE`): the draft ctx's `win_floor` per `scratch_index`, written by the
+    /// draft steps (the verify steps have no ctx), read by the `[dflash2] round` prints.
+    win_floors: std::sync::Mutex<std::collections::HashMap<usize, usize>>,
 }
 
 #[cfg(feature = "sycl")]
@@ -786,12 +956,13 @@ impl<'a> DFlash2RoundCtx<'a> {
         eos_token_id: u32,
     ) -> Result<Self> {
         let width = draft.block_size; // ADR-009 A14: block_size IS the verify width.
-        if width < 2 || width > 8 {
+        if !dflash2_width_admitted(weights.config.arch_tag(), width) {
+            let max_w = dflash2_max_block_size(weights.config.arch_tag());
             bail!(
-                "dflash2 verify width {width} (draft.block_size) must be in [2, 8] — 8 is this \
+                "dflash2 verify width {width} (draft.block_size) must be in [2, {max_w}] — 8 is this \
                  codebase's existing MTP/DSpark verify-width ceiling (qwen_mtp_draft_size clamp, \
-                 laiath-engine/src/state.rs); ADR-009 §4.7/R2 forbids reusing DSpark's `+1` \
-                 convention here"
+                 laiath-engine/src/state.rs; a muse-glimmer target admits up to 16); ADR-009 §4.7/R2 \
+                 forbids reusing DSpark's `+1` convention here"
             );
         }
         let drafts = width - 1;
@@ -819,7 +990,8 @@ impl<'a> DFlash2RoundCtx<'a> {
             selector_rank, selector_top_k, embd_dtype, host_topk_oracle, eos_token_id,
             sliding_window: draft.config.sliding_window,
             target_layers, selector_hidden_proj, pred_cb, succ_cb,
-            conf_on: false, chain_conf: std::sync::Mutex::new(Vec::new()),
+            conf_on: false, chain_conf: std::sync::Mutex::new(Vec::new()), win_floors: Default::default(),
+            q4m_rows_dev: std::sync::Mutex::new(None),
         })
     }
 }
@@ -844,13 +1016,17 @@ pub fn dflash2_draft_step(
     use laiath_kernels::{elementwise, elementwise_q4_0, onednn};
 
     slot.rounds += 1;
+    laiath_kernels::trace::g_set_phase(1);
     let ctx_len = slot.start; // thc rows = positions 0..start-1
     slot.ctx_len = ctx_len;
+    rctx.win_floors.lock().unwrap().insert(slot.scratch_index, dflash_ctx.win_floor());
 
     // ---- 1+2. Noise block row 0 (anchor = last-committed token) ----
     let anchor_id_host = [slot.output_ids[slot.start] as i32];
-    scratch.accepted_id_dev.copy_from_host(&anchor_id_host)
-        .map_err(|e| anyhow!("round {}: anchor id h2d: {e:?}", slot.rounds))?;
+    if !g_anchor_async(&scratch.accepted_id_dev, anchor_id_host[0]) {
+        scratch.accepted_id_dev.copy_from_host(&anchor_id_host)
+            .map_err(|e| anyhow!("round {}: anchor id h2d: {e:?}", slot.rounds))?;
+    }
     gather_embed_row(
         rctx.embd_dtype, weights.token_embd.as_ptr(), scratch.accepted_id_dev.as_ptr(),
         scratch.noise_f32.as_mut_ptr(), rctx.hidden as i32,
@@ -944,6 +1120,9 @@ pub fn dflash2_draft_step(
     } else {
         None
     };
+    // Muse-Glimmer target only: the drafter's Q4_K projections take the muse-only entry (`run_proj_mg_q4k`); every
+    // other target keeps the shared route.
+    dflash_round.mg_draft_q4k = weights.config.arch_tag() == crate::model::config::ModelArch::MuseGlimmer;
     let draft_hidden_gpu = dflash_forward(
         draft, &scratch.noise_f32, &session_scratch.thc_gpu,
         rctx.width, ctx_len, /*reuse_ctx=*/ true, /*thc_relative_to_valid=*/ slot.windowed_thc,
@@ -1000,7 +1179,37 @@ pub fn dflash2_draft_step(
 
     // ---- 6. logits = target lm_head(sel_hidden) -> [sel, vocab];
     //          hp = hidden_projection(sel_hidden) -> [sel, rank] ----
-    let rc = unsafe {
+    // q4m_dec D: subset-vocabulary draft head (`LAIATH_DF2_DRAFT_VOCAB`, default off), built once per process.
+    let subset_guard = if rctx.host_topk_oracle {
+        None
+    } else {
+        let mut g = DF2_SUBSET_HEAD.lock().unwrap();
+        if g.is_none() {
+            *g = Some(df2_subset_build(weights, rctx.eos_token_id, gpu));
+        }
+        if matches!(&*g, Some(Some(_))) { Some(g) } else { None }
+    };
+    let subset: Option<&Df2SubsetHead> = match subset_guard.as_deref() { Some(Some(Some(h))) => Some(h), _ => None };
+    let head_vocab = subset.map_or(rctx.vocab, |h| h.ids.len());
+    let rc = if let Some(h) = subset {
+        let dp = if df2_head_dpas() && sel <= laiath_kernels::q8_0_dpas_rows::Q8_DPAS_ROWS_M_MAX {
+            unsafe {
+                laiath_kernels::q8_0_dpas_rows::laiath_q8_0_dpas_rows_bf16in(
+                    h.scales.as_ptr(), h.values.as_ptr(), scratch.sel_hidden_bf16.as_ptr(),
+                    scratch.draft_logits_gpu.as_mut_ptr(), head_vocab as i32, rctx.hidden as i32, sel as i32,
+                )
+            }
+        } else { -5 };
+        if dp != -5 { dp } else { unsafe {
+            // Same SOA kernel the full head reaches at sel <= 7 (no DPAS): per-row logits identical to the full head.
+            laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
+                h.scales.as_ptr(), h.values.as_ptr(),
+                scratch.sel_hidden_bf16.as_ptr(),
+                scratch.draft_logits_gpu.as_mut_ptr(),
+                head_vocab as i32, rctx.hidden as i32, sel as i32,
+            )
+        } }
+    } else { unsafe {
         // RT-96: SOA-only entry, so `chosen` does not depend on `sel` (the DPAS switch at m >= 6 is skipped).
         crate::model::utils::quant_matvec_bf16in_kq_m_soa(
             weights.output_dtype,
@@ -1009,13 +1218,49 @@ pub fn dflash2_draft_step(
             scratch.draft_logits_gpu.as_mut_ptr(),
             rctx.vocab as i32, rctx.hidden as i32, sel as i32,
         )
-    };
+    } };
     if rc != 0 {
         bail!(
             "round {}: draft lm_head (quant_matvec_bf16in_kq_m_soa) failed (rc={rc})",
             slot.rounds,
         );
     }
+    // `LAIATH_DF2_DRAFT_VOCAB_CHECK=1`: for the first 3 rounds, compare every subset logit bitwise with the full head's.
+    if let Some(h) = subset {
+        if slot.rounds <= 3 && laiath_diag::diag_env!("LAIATH_DF2_DRAFT_VOCAB_CHECK").is_ok_and(|v| v == "1") {
+            let mut sub = vec![0f32; sel * head_vocab];
+            let mut full = vec![0f32; sel * rctx.vocab];
+            let r1 = scratch.draft_logits_gpu.copy_to_host(&mut full);
+            sub.copy_from_slice(&full[..sel * head_vocab]);
+            let rc2 = unsafe {
+                crate::model::utils::quant_matvec_bf16in_kq_m_soa(
+                    weights.output_dtype, &weights.output_kq_soa, scratch.sel_hidden_bf16.as_ptr(),
+                    scratch.draft_logits_gpu.as_mut_ptr(), rctx.vocab as i32, rctx.hidden as i32, sel as i32,
+                )
+            };
+            let r2 = scratch.draft_logits_gpu.copy_to_host(&mut full);
+            let mut diff = 0usize;
+            for r in 0..sel {
+                for (j, &t) in h.ids.iter().enumerate() {
+                    if sub[r * head_vocab + j].to_bits() != full[r * rctx.vocab + t as usize].to_bits() { diff += 1; }
+                }
+            }
+            eprintln!("[dflash2] subset head check round {}: sel={sel} rows={head_vocab} diff={diff} (rc {rc2}, d2h {} {})",
+                      slot.rounds, r1.is_ok(), r2.is_ok());
+            // Restore the subset logits for the top-k below.
+            let _ = unsafe {
+                laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(
+                    h.scales.as_ptr(), h.values.as_ptr(), scratch.sel_hidden_bf16.as_ptr(),
+                    scratch.draft_logits_gpu.as_mut_ptr(), head_vocab as i32, rctx.hidden as i32, sel as i32,
+                )
+            };
+        }
+    }
+    // The selector unary is the raw lm_head output for every target, muse-glimmer included: the target's
+    // `logit_scale` and final softcap are NOT applied to the draft logits. The selector adds its codebook term to
+    // these values, so a scaled unary over-weights that term (measured on the muse drafter: accept length 2.19 ->
+    // 2.39 and 2.79 -> 2.92 with raw logits). Same rule as the z-lab reference (plain linear head) and llama.cpp
+    // (raw logits; its softcap wraps the summed selector score, which leaves the greedy walk unchanged).
     // R4-3b: on the solo non-oracle path the hp matmul writes into `stage_gpu` at element `2*sel*k` (packed by `sel`,
     // after the top-k ids at 0 and values at `sel*k`), so one D2H below brings all three; the oracle path keeps `hp_gpu`.
     let stage_k = rctx.selector_top_k;
@@ -1053,13 +1298,19 @@ pub fn dflash2_draft_step(
         // `stage_gpu[sel*k..]` (RT-113); the hp matmul above wrote at `2*sel*k`.
         let stage_ids = scratch.stage_gpu.as_mut_ptr() as *mut i32;
         let stage_vals = unsafe { scratch.stage_gpu.as_mut_ptr().add(sel * stage_k) as *mut f32 };
-        let rc = unsafe { draft_topk(scratch, rctx.vocab, stage_k, sel, stage_ids, stage_vals) };
+        let rc = unsafe { draft_topk(scratch, head_vocab, stage_k, sel, stage_ids, stage_vals) };
         if rc != 0 { bail!("round {}: device top-k (draft_topk: laiath_topk_rows_k16 or laiath_logprobs_topk_rows) failed (rc={rc})", slot.rounds); }
         let mut stage_host = vec![0u32; sel * (2 * stage_k + rctx.selector_rank)];
+        g_mark(1);
+        laiath_kernels::trace::g_set_phase(0);
         scratch.stage_gpu.copy_to_host(&mut stage_host)
             .map_err(|e| anyhow!("round {}: stage (topk ids, values, hp) d2h: {e:?}", slot.rounds))?;
+        g_mark(2);
         let (ids_host, val_host, hp_host) = df2_stage_split(&stage_host, sel, stage_k, rctx.selector_rank);
-        let candidates: Vec<u32> = ids_host.iter().map(|&id| id as u32).collect();
+        let candidates: Vec<u32> = match subset {
+            Some(h) => ids_host.iter().map(|&id| h.ids[id as usize]).collect(),
+            None => ids_host.iter().map(|&id| id as u32).collect(),
+        };
         (val_host, candidates, hp_host)
     };
     let anchor_id = slot.output_ids[slot.start];
@@ -1154,6 +1405,7 @@ pub fn dflash2_draft_step(
     slot.chosen = chosen;
     slot.block_ids_final = block_ids_final;
     slot.phase = DFlash2Phase::ReadyToVerify;
+    g_mark(3);
     Ok(())
 }
 
@@ -1244,10 +1496,11 @@ pub fn dflash2_draft_step_batched_widths(
     // ---- Per-session: bump round counter, anchor gather (tiny, stays
     //      per-session — a single-scalar embed gather per session). ----
     let mut ctx_lens: Vec<usize> = Vec::with_capacity(n);
-    for slot in slots.iter_mut() {
+    for (slot, dctx) in slots.iter_mut().zip(dflash_ctxs.iter()) {
         slot.rounds += 1;
         let ctx_len = slot.start;
         slot.ctx_len = ctx_len;
+        rctx.win_floors.lock().unwrap().insert(slot.scratch_index, dctx.win_floor());
         ctx_lens.push(ctx_len);
     }
 
@@ -1513,6 +1766,10 @@ fn dflash2_batched_head_q4m(
 /// Everything from `pos_start` through commit/rollback/stop-scan (ADR-017
 /// 018-3b design). Advances `slot.start`, decides the next phase
 /// (`ReadyToDraft` for another round, or `Done`).
+///
+/// `samp` = a sampled or logprobs request (`None` = greedy without logprobs). A sampled request draws each verify row
+/// as AR does until a draw leaves its draft. Returns one logprob entry per committed id (accepted drafts, then the
+/// bonus) when the request asked for them, else an empty vector; a masked eos-like greedy id has `None`.
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn dflash2_verify_step(
@@ -1524,7 +1781,8 @@ pub fn dflash2_verify_step(
     gpu_cache: &mut GpuSessionCache,
     gdn_pool: &mut GdnPertokPool,
     slot: &mut DFlash2SlotState,
-) -> Result<()> {
+    samp: Option<&mut crate::spec_decode::dspark::DSparkSampling>,
+) -> Result<Vec<Option<laiath_sampling::RowLogprobs>>> {
     // N=1 solo path: GDN pool slot lifetime is intra-call only (write below,
     // read once immediately after by `rollback_gdn_to_committed`, same call,
     // same in-order GPU queue), so a fixed constant is fine here — there is
@@ -1555,15 +1813,42 @@ pub fn dflash2_verify_step(
         );
     }
 
-    // ---- 9. Accept = longest common prefix ----
-    let mut accept_len = 0usize;
-    for i in 0..rctx.drafts {
-        if slot.chosen[i] == posterior[i] {
-            accept_len += 1;
-        } else {
-            break;
+    // ---- 9. Accept ----
+    // The generated ids up to and including this round's anchor: the AR penalty history and stop-mask position.
+    let history = &slot.output_ids[slot.prompt_len..=slot.start];
+    let vocab = weights.vocab_size;
+    let (accept_len, bonus, round_lps) = match samp {
+        // Sampled: the accept length and the bonus come from the run only (`posterior` holds argmaxes). The drafts
+        // include a planted `</think>`; a natural close there lets the run go on past the close cap.
+        Some(s) if s.params.is_some() => crate::spec_decode::verify_rows::sampled_round(
+            gpu,
+            &crate::spec_decode::verify_rows::RowsSrc::Cache(&*gpu_cache),
+            0, vocab, &slot.chosen, s, history,
+        )?,
+        // Greedy: longest common prefix of the drafts and the verify argmaxes.
+        greedy => {
+            let mut accept_len = 0usize;
+            for i in 0..rctx.drafts {
+                if slot.chosen[i] == posterior[i] {
+                    accept_len += 1;
+                } else {
+                    break;
+                }
+            }
+            let lps = match greedy {
+                Some(crate::spec_decode::dspark::DSparkSampling { logprobs: Some(top_k), stop_mask, .. }) => {
+                    let masked: Vec<Vec<u32>> =
+                        (0..=accept_len).map(|i| stop_mask.ids(history.len() + i)).collect();
+                    crate::spec_decode::verify_rows::greedy_rows_logprobs(
+                        gpu, gpu_cache, 0, accept_len + 1, vocab, &posterior[..=accept_len], *top_k,
+                        stop_mask.eos, &masked,
+                    )?
+                }
+                _ => Vec::new(),
+            };
+            (accept_len, posterior[accept_len], lps)
         }
-    }
+    };
 
     // Diagnostic (LAIATH_DFLASH2_SNAP): complete this round's
     // `snap_host_chain` entry with the verify-side hashes — `posterior` is
@@ -1601,7 +1886,7 @@ pub fn dflash2_verify_step(
     for i in 0..accept_len {
         slot.output_ids[slot.start + 1 + i] = slot.block_ids_final[1 + i];
     }
-    slot.output_ids[slot.start + accept_len + 1] = posterior[accept_len];
+    slot.output_ids[slot.start + accept_len + 1] = bonus;
 
     gpu_cache.rollback_gdn_to_committed(gdn_pool, GDN_POOL_SLOT, session, pos_start, accept_len);
 
@@ -1615,13 +1900,15 @@ pub fn dflash2_verify_step(
     // driver-thread-wedge note). Off by default; `LAIATH_DFLASH2_VERBOSE=1`
     // restores the old unconditional per-round print for debugging.
     if laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1") {
-        let win_start = match rctx.sliding_window {
+        let win_floor = rctx.win_floors.lock().unwrap().get(&slot.scratch_index).copied().unwrap_or(0);
+        let win_eff = match rctx.sliding_window {
             Some(w) if w > 0 => slot.ctx_len.saturating_sub(w - 1),
             _ => 0,
-        };
+        }
+        .max(win_floor);
         eprintln!(
             "[dflash2] round {}: accept={accept_len}/{} (block_size={}) \
-             ctx={} win_start={win_start} anchor={} chosen={:?}",
+             ctx={} win_start={win_eff} floor={win_floor} anchor={} chosen={:?}",
             slot.rounds, rctx.drafts, rctx.width, slot.ctx_len, slot.block_ids_final[0], slot.chosen,
         );
     }
@@ -1640,7 +1927,7 @@ pub fn dflash2_verify_step(
     } else {
         DFlash2Phase::ReadyToDraft
     };
-    Ok(())
+    Ok(round_lps)
 }
 
 /// Default solo qwen4moe verify width (`LAIATH_DFLASH2_VERIFY_WIDTH` unset); clamped to the draft block size.
@@ -1654,7 +1941,7 @@ pub fn dflash2_verify_step(
 ///   PERF_WIDTH_SCORE w=7 geomean=89.6926 spread=0.1465 ratio_lo_min=0.5344 pct_min=0.2980 ratio_med_min=0.5800
 ///   PERF_WIDTH_SCORE w=8 geomean=86.6977 spread=0.1169 ratio_lo_min=0.5052 pct_min=0.3059 ratio_med_min=0.5214
 /// A default of the tunable, never a hard cap.
-/// t290 (RT-105): it is also the adaptive controller's start width and the width of `LAIATH_DFLASH2_ADAPTIVE=0`.
+/// It is also the adaptive controller's start width and the width of `LAIATH_DFLASH2_ADAPTIVE=0`.
 /// With the adaptive route on (solo qwen4moe, `LAIATH_DFLASH2_VERIFY_WIDTH` unset) the width of a round is chosen per
 /// request in `2..=block_size` (`dflash2_adapt`), so "default verify width" in V11/V12 means adaptive; the records
 /// above were measured at fixed widths.
@@ -1675,8 +1962,19 @@ pub fn parse_verify_width(raw: Option<&str>, block_size: usize) -> anyhow::Resul
     Ok(w)
 }
 
-/// The verify width of a round: only the solo qwen4moe route honours (and parses) the knob; qwen35 DFlash2 returns
-/// `block_size` without looking at `raw` (RT-60). The batched qwen4moe route (S2, Q-S2-3 a) returns the session's own
+/// Largest drafter `block_size` a DFlash2 target admits: 16 for a muse-glimmer target, 8 (the MTP/DSpark verify-width
+/// ceiling) for every other arch.
+pub fn dflash2_max_block_size(arch: crate::model::config::ModelArch) -> usize {
+    if arch == crate::model::config::ModelArch::MuseGlimmer { 16 } else { 8 }
+}
+
+/// Whether a drafter `block_size` is admitted for the target arch: `2..=dflash2_max_block_size(arch)`.
+pub fn dflash2_width_admitted(arch: crate::model::config::ModelArch, block_size: usize) -> bool {
+    block_size >= 2 && block_size <= dflash2_max_block_size(arch)
+}
+
+/// The verify width of a round: only the solo qwen4moe and muse-glimmer routes honour (and parse) the knob; qwen35
+/// DFlash2 returns `block_size` without looking at `raw`. The batched qwen4moe route (S2, Q-S2-3 a) returns the session's own
 /// width `slot_w` (picked by `WidthCtl::pick_slot`, clamped to `[2, block_size]`), `block_size` when none is given;
 /// it never reads `raw`. The solo route ignores `slot_w`.
 pub fn effective_verify_width(
@@ -1688,7 +1986,10 @@ pub fn effective_verify_width(
 ) -> anyhow::Result<usize> {
     if arch == crate::model::config::ModelArch::Qwen4Moe && batched {
         Ok(slot_w.map_or(block_size, |w| w.clamp(2, block_size.max(2))))
-    } else if !batched && arch == crate::model::config::ModelArch::Qwen4Moe {
+    } else if !batched
+        && (arch == crate::model::config::ModelArch::Qwen4Moe
+            || arch == crate::model::config::ModelArch::MuseGlimmer)
+    {
         parse_verify_width(raw, block_size)
     } else {
         Ok(block_size)
@@ -1774,6 +2075,7 @@ pub fn df2_stage_split(buf: &[u32], sel: usize, k: usize, rank: usize) -> (Vec<i
 /// `DF2-ADAPT` stats line of one request (t290): rounds per verify width m = 2..=8, explore rounds, the final `cur`, and
 /// the engine-wide kept mean ms per m (`-` for an m with no kept sample).
 pub fn df2_adapt_line(
+    prefix: &str,
     m_hist: &[u32; 9],
     explore: u32,
     ctl: &crate::spec_decode::dflash2_adapt::WidthCtl,
@@ -1783,7 +2085,7 @@ pub fn df2_adapt_line(
         .map(|m| if ctl.n_ms[m] > 0 { format!("{:.2}", ctl.ms[m]) } else { "-".to_string() })
         .collect();
     format!(
-        "DF2-ADAPT m_hist={} explore={explore} cur={} ms={}",
+        "{prefix} m_hist={} explore={explore} cur={} ms={}",
         hist.join(","), ctl.cur, ms.join(","),
     )
 }
@@ -1854,9 +2156,15 @@ pub fn q4m_verify_width(pick: usize, remaining: usize, room: usize) -> usize {
     pick.min(remaining.max(1)).min(room.max(1))
 }
 
-/// Qwen4Moe sibling of `dflash2_verify_step` (C-DISPATCH): verify through `verify_qwen4moe_snap` with per-row
+/// Qwen4Moe sibling of `dflash2_verify_step` (C-DISPATCH): verify through `verify_qwen4moe_snap_rows` with per-row
 /// recurrent-state snapshots, rollback by `q4m_rollback_session` (snapshot restore + PLE history + `session.pos`);
 /// no GDN pool. Accept rule, commit and stop scan are the qwen35 arm's.
+///
+/// `samp` makes the request sampled and/or report logprobs: the verify then leaves its `vw` logits rows on the device
+/// (discrete and integrated GPUs alike). A sampled round takes accept length and bonus from the draws of
+/// `verify_rows::sampled_rows_device` over those rows; a greedy one keeps the argmaxes and, for logprobs, copies the
+/// rows to the host. Returns the verified width and one logprob entry or `None` per kept token (empty without
+/// logprobs).
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn dflash2_verify_step_qwen4moe(
@@ -1868,7 +2176,8 @@ pub fn dflash2_verify_step_qwen4moe(
     gpu_cache: &mut GpuSessionCache,
     snaps: &mut crate::model::forward::qwen4moe_verify::Qwen4MoeRowSnaps,
     slot: &mut DFlash2SlotState,
-) -> Result<usize> {
+    samp: Option<&mut crate::spec_decode::dspark::DSparkSampling>,
+) -> Result<(usize, Vec<Option<laiath_sampling::RowLogprobs>>)> {
     let pos_start = session.pos;
     slot.pos_start = pos_start;
     // C-WIDTH: only the first `vw` rows (anchor + vw-1 drafts) are verified. As the batched route's `q4m_df2_width`,
@@ -1878,23 +2187,92 @@ pub fn dflash2_verify_step_qwen4moe(
     let cap_idx = (slot.prompt_len + slot.max_new_tokens).saturating_sub(1);
     let room = session.max_context.saturating_sub(pos_start);
     let vw = q4m_verify_width(rctx.verify_width, cap_idx.saturating_sub(slot.start), room);
+    g_ts_set_m(vw);
+    g_mark(4);
+    laiath_kernels::trace::g_set_phase(2);
     gpu_cache.ensure_paged_block_capacity_self(pos_start + vw - 1)?;
     // A previous lazy verify with every row kept takes its final state now.
     snaps.resolve_open(gpu_cache)?;
     let pre = crate::model::mtp_qwen4moe::q4m_pre_verify(gpu_cache, session);
+    g_mark(5);
+    // Greedy without logprobs asks for no rows; a sampled or logprobs round has the verify leave its `vw` rows on the
+    // device.
+    let vocab = weights.vocab_size;
+    let mut rows_buf = rctx.q4m_rows_dev.lock().unwrap_or_else(|e| e.into_inner());
+    let rows_dev = if samp.is_some() {
+        if rows_buf.as_ref().is_none_or(|b| b.len() < vw * vocab) {
+            gpu.sync();
+            *rows_buf = None;
+            let n = rctx.verify_width.max(vw) * vocab;
+            *rows_buf = Some(gpu.alloc::<f32>(n).map_err(|e| anyhow!("dflash2 verify rows alloc ({n}): {e:?}"))?);
+        }
+        rows_buf.as_ref()
+    } else {
+        None
+    };
     let thc_dst_row_start = if slot.windowed_thc { 0 } else { slot.start };
     set_extract_layers_gpu_bf16(rctx.target_layers, session_scratch.thc_gpu.as_mut_ptr(), thc_dst_row_start);
-    let verify = crate::model::forward::qwen4moe_verify::verify_qwen4moe_snap(
-        weights, &slot.block_ids_final[..vw], session, gpu, gpu_cache, false, false, Some(&*snaps),
+    let verify = crate::model::forward::qwen4moe_verify::verify_qwen4moe_snap_rows(
+        weights, &slot.block_ids_final[..vw], session, gpu, gpu_cache, false, false, Some(&*snaps), rows_dev,
     );
     clear_extract_layers();
-    let posterior = verify?.argmax;
-    if posterior.len() != vw {
+    let verify = verify?;
+    let argmax = verify.argmax;
+    g_mark(13);
+    laiath_kernels::trace::g_set_phase(0);
+    if argmax.len() != vw {
         bail!(
             "round {}: posterior has {} tokens, expected {}",
-            slot.rounds, posterior.len(), vw,
+            slot.rounds, argmax.len(), vw,
         );
     }
+
+    // The generated ids up to and including this round's anchor: the AR penalty history and stop-mask position.
+    let history = &slot.output_ids[slot.prompt_len..=slot.start];
+    let (posterior, round_lps) = match samp.zip(rows_dev) {
+        None => (argmax, Vec::new()),
+        Some((s, rows_dev)) => {
+            match s.params.is_some() {
+                // Sampled: accept length and bonus come from the device draws only. The posterior handed to the
+                // shared accept is the accepted drafts, the bonus, then padding that the accept never reads as a token.
+                true => {
+                    let (accept_len, bonus, lps) = crate::spec_decode::verify_rows::sampled_rows_device(
+                        gpu, rows_dev.as_ptr(), vocab, &slot.chosen[..vw - 1], s, history,
+                    )?;
+                    let mut posterior = vec![u32::MAX; vw];
+                    posterior[..accept_len].copy_from_slice(&slot.chosen[..accept_len]);
+                    posterior[accept_len] = bonus;
+                    debug_assert_eq!(accept_plan(&slot.chosen, &posterior, vw).0, accept_len);
+                    (posterior, lps)
+                }
+                // Greedy + logprobs: the kept rows, each under its position's AR stop mask; a masked (eos-like)
+                // argmax ends the request and carries no entry.
+                false => {
+                    let stop_mask = &s.stop_mask;
+                    let lps = match s.logprobs {
+                        Some(k) => {
+                            // Host copy of the `vw` rows for the logprob entries (the draw-free greedy round).
+                            let mut rows = vec![0.0f32; vw * vocab];
+                            rows_dev.copy_to_host(&mut rows)
+                                .map_err(|e| anyhow!("dflash2 verify rows D2H: {e:?}"))?;
+                            (0..=accept_plan(&slot.chosen, &argmax, vw).0)
+                                .map(|i| {
+                                    let masked = stop_mask.ids(history.len() + i);
+                                    (!masked.contains(&argmax[i])).then(|| {
+                                        let row = &mut rows[i * vocab..(i + 1) * vocab];
+                                        crate::model::eos_mask::apply_stop_mask(row, &masked);
+                                        laiath_sampling::row_logprobs(row, argmax[i], k)
+                                    })
+                                })
+                                .collect()
+                        }
+                        None => Vec::new(),
+                    };
+                    (argmax, lps)
+                }
+            }
+        }
+    };
 
     let Q4mAccept { accept_len, keep } = dflash2_q4m_accept(slot, &posterior, vw);
 
@@ -1907,10 +2285,181 @@ pub fn dflash2_verify_step_qwen4moe(
     }
 
     if laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1") {
+        // Same window fields as `dflash2_verify_step`'s print: this is the Qwen4 solo route, where the
+        // short-prompt radix floor applies.
+        let win_floor = rctx.win_floors.lock().unwrap().get(&slot.scratch_index).copied().unwrap_or(0);
+        let win_eff = match rctx.sliding_window {
+            Some(w) if w > 0 => slot.ctx_len.saturating_sub(w - 1),
+            _ => 0,
+        }
+        .max(win_floor);
         eprintln!(
-            "[dflash2] round {}: accept={accept_len}/{} (block_size={} verify_width={vw}) ctx={} anchor={} chosen={:?}",
+            "[dflash2] round {}: accept={accept_len}/{} (block_size={} verify_width={vw}) \
+             ctx={} win_start={win_eff} floor={win_floor} anchor={} chosen={:?}",
             slot.rounds, rctx.drafts, rctx.width, slot.ctx_len, slot.block_ids_final[0], slot.chosen,
         );
+    }
+    Ok((vw, round_lps))
+}
+
+/// Clears the tap-capture target (`EXTRACT_LAYERS` and the GPU target) on drop, so every exit of a muse-glimmer
+/// round (an error exit included) leaves no stale capture target for the next forward. Create it right after
+/// `set_extract_layers_gpu_bf16`.
+#[cfg(feature = "sycl")]
+pub struct ExtractLayersGuard(());
+
+#[cfg(feature = "sycl")]
+impl ExtractLayersGuard {
+    pub fn armed() -> Self {
+        ExtractLayersGuard(())
+    }
+}
+
+#[cfg(feature = "sycl")]
+impl Drop for ExtractLayersGuard {
+    fn drop(&mut self) {
+        clear_extract_layers();
+    }
+}
+
+/// True while a tap-capture target is installed on this thread (`EXTRACT_LAYERS` is set).
+#[cfg(feature = "sycl")]
+pub fn extract_layers_installed() -> bool {
+    crate::model::forward::qwen::phase_state::EXTRACT_LAYERS.with(|el| el.borrow().is_some())
+}
+
+/// `Some((op, m, rc))` when `e` is (or wraps) a typed muse-glimmer verify decline; the caller continues the request
+/// on the single-token decode. Any other error is not a decline.
+pub fn mg_is_verify_declined(e: &anyhow::Error) -> Option<(&'static str, usize, i32)> {
+    e.downcast_ref::<crate::model::forward::muse_glimmer::MgVerifyDeclined>().map(|d| (d.op, d.m, d.rc))
+}
+
+/// Generated-token index of verify row `r` in a round whose anchor sits at `slot_start`: the first token (index 0)
+/// is `output_ids[prompt_len]`, so row `r` predicts index `(slot_start - prompt_len) + 1 + r`. The AR decode masks
+/// at the same index (`generated_history.len()` before the token is appended).
+pub fn mg_row_generated_index(slot_start: usize, prompt_len: usize, r: usize) -> usize {
+    slot_start.saturating_sub(prompt_len) + 1 + r
+}
+
+/// Session length after a verify of `vw` rows (which advanced `pos` by `vw`) of which `keep` rows are committed.
+pub fn mg_pos_after_verify(pos_start: usize, keep: usize, vw: usize) -> usize {
+    if keep < vw { pos_start + keep } else { pos_start + vw }
+}
+
+/// The stop ids masked in each of the `vw` rows of a round (`masked_stop_ids` at the row's generated index).
+pub fn mg_masked_rows(
+    arch: &crate::model::config::ModelArch,
+    model_name: &str,
+    slot_start: usize,
+    prompt_len: usize,
+    vw: usize,
+    eos: u32,
+    extra: &[u32],
+) -> Vec<Vec<u32>> {
+    (0..vw)
+        .map(|r| {
+            crate::model::eos_mask::masked_stop_ids(
+                arch, model_name, mg_row_generated_index(slot_start, prompt_len, r), eos, extra,
+            )
+        })
+        .collect()
+}
+
+/// Host argmax per row of `logits` (`masked.len()` rows of `vocab`): the stop mask of the row
+/// (`apply_stop_mask`), then the lowest index of the maximum. Used when the device mask cannot express the row's
+/// masked ids (`device_mask_covers` false).
+pub fn mg_host_mask_rows(logits: &[f32], vocab: usize, masked: &[Vec<u32>]) -> Vec<u32> {
+    masked
+        .iter()
+        .enumerate()
+        .map(|(r, ids)| {
+            let mut row = logits[r * vocab..(r + 1) * vocab].to_vec();
+            crate::model::eos_mask::apply_stop_mask(&mut row, ids);
+            let mut best = 0usize;
+            for (i, &v) in row.iter().enumerate() {
+                if v > row[best] {
+                    best = i;
+                }
+            }
+            best as u32
+        })
+        .collect()
+}
+
+/// muse-glimmer sibling of `dflash2_verify_step_qwen4moe`: verify through `verify_muse_glimmer` (taps installed
+/// under `ExtractLayersGuard`, EOS masked per row at its generated index), accept by `dflash2_q4m_accept`, and
+/// roll back by resetting `session.pos` (paged K/V rows past `pos` are rewritten before any read; no recurrent
+/// state). A typed `MgVerifyDeclined` commits nothing (`session.pos` stays, the taps are cleared) and is returned
+/// unchanged so the caller can continue on AR (`mg_is_verify_declined`). Returns the verified width.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub fn dflash2_verify_step_muse_glimmer(
+    weights: &ModelWeights,
+    rctx: &DFlash2RoundCtx,
+    session_scratch: &DFlash2SessionScratch,
+    session: &mut crate::cache::Session,
+    gpu: &GpuDevice,
+    gpu_cache: &mut GpuSessionCache,
+    slot: &mut DFlash2SlotState,
+    opts: crate::model::forward::muse_glimmer::MgVerifyOpts,
+) -> Result<usize> {
+    use crate::model::eos_mask::device_mask_covers;
+    let pos_start = session.pos;
+    slot.pos_start = pos_start;
+    let cap_idx = (slot.prompt_len + slot.max_new_tokens).saturating_sub(1);
+    let room = session.max_context.saturating_sub(pos_start);
+    let vw = q4m_verify_width(rctx.verify_width, cap_idx.saturating_sub(slot.start), room);
+    gpu_cache.ensure_paged_block_capacity_self(pos_start + vw - 1)?;
+    let eos = rctx.eos_token_id;
+    let arch = weights.config.arch_tag();
+    let masked = mg_masked_rows(&arch, &weights.model_name, slot.start, slot.prompt_len, vw, eos, &slot.stop_token_ids);
+    let thc_dst_row_start = if slot.windowed_thc { 0 } else { slot.start };
+    set_extract_layers_gpu_bf16(rctx.target_layers, session_scratch.thc_gpu.as_mut_ptr(), thc_dst_row_start);
+    let taps = ExtractLayersGuard::armed();
+    let ids = &slot.block_ids_final[..vw];
+    let verified = if masked.iter().all(|m| device_mask_covers(m, eos)) {
+        let mask_eos: Vec<bool> = masked.iter().map(|m| !m.is_empty()).collect();
+        crate::model::forward::muse_glimmer::verify_muse_glimmer(
+            weights, ids, &mask_eos, eos, session, gpu, gpu_cache, opts,
+        )
+    } else {
+        // A forced `LAIATH_EOS_MASK_MIN_TOKENS` above 64 masks the extra stop ids too: the device mask carries one
+        // id, so the rows come back and the host masks and takes the argmax.
+        crate::model::forward::muse_glimmer::verify_muse_glimmer_logits(
+            weights, ids, session, gpu, gpu_cache, opts,
+        ).and_then(
+            |rows| {
+                anyhow::ensure!(
+                    rows.len() == vw * weights.vocab_size,
+                    "muse-glimmer verify logits: {} values for {vw} rows x vocab {}", rows.len(), weights.vocab_size,
+                );
+                Ok(mg_host_mask_rows(&rows, weights.vocab_size, &masked))
+            },
+        )
+    };
+    drop(taps);
+    let posterior = match verified {
+        Ok(p) => p,
+        Err(e) => return Err(e),
+    };
+    if posterior.len() != vw {
+        bail!("round {}: posterior has {} tokens, expected {}", slot.rounds, posterior.len(), vw);
+    }
+
+    let old_start = slot.start;
+    let Q4mAccept { accept_len, keep } = dflash2_q4m_accept(slot, &posterior, vw);
+    session.pos = mg_pos_after_verify(pos_start, keep, vw);
+
+    if laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1") {
+        if let Some(idx) = slot.stop_hit {
+            // Row r of the committed run is `output_ids[old_start + 1 + r]`; a stop before the run was reported by an
+            // earlier round.
+            if idx > old_start {
+                let row = idx - old_start - 1;
+                let kind = if row == accept_len { "bonus" } else { "draft" };
+                eprintln!("MG-SPEC-STOP req=- row={row} vw={vw} kind={kind}");
+            }
+        }
     }
     Ok(vw)
 }
@@ -1929,6 +2478,13 @@ pub fn dflash2_verify_step_qwen4moe(
 ///
 /// All slices are index-aligned: session `i`'s scratch/session/cache/gdn
 /// slot/slot-state all share index `i`.
+///
+/// `samps` and `histories` (the generated ids up to each round's anchor) are
+/// index-aligned too, or both empty (every session greedy without logprobs).
+/// Session `i`'s verify rows start at row `i * width` of `gpu_caches[0]`. This
+/// arm applies no think cap: the drafts are the session's `chosen` as is.
+/// Returns, per session, one logprob entry per committed id (empty without
+/// logprobs).
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn dflash2_verify_step_batched(
@@ -1940,12 +2496,15 @@ pub fn dflash2_verify_step_batched(
     gpu_caches: &mut [&mut GpuSessionCache],
     gdn_pool: &mut GdnPertokPool,
     slots: &mut [&mut DFlash2SlotState],
-) -> Result<()> {
+    samps: &mut [Option<&mut crate::spec_decode::dspark::DSparkSampling>],
+    histories: &[&[u32]],
+) -> Result<Vec<Vec<Option<laiath_sampling::RowLogprobs>>>> {
     let n = sessions.len();
     assert!(n >= 1, "dflash2_verify_step_batched requires n >= 1");
     assert_eq!(n, session_scratches.len());
     assert_eq!(n, gpu_caches.len());
     assert_eq!(n, slots.len());
+    assert!(samps.is_empty() || (samps.len() == n && histories.len() == n));
     // Defensive: all co-batched sessions must share the same verify width
     // (should hold globally already — `width` is derived once from the
     // engine's loaded DFlash2 draft config — but assert rather than assume,
@@ -1992,6 +2551,8 @@ pub fn dflash2_verify_step_batched(
     )?;
     clear_extract_layers();
 
+    let vocab = weights.vocab_size;
+    let mut round_lps = Vec::with_capacity(n);
     for i in 0..n {
         let posterior = &results[i].next_tokens;
         if posterior.len() != rctx.width {
@@ -2001,15 +2562,38 @@ pub fn dflash2_verify_step_batched(
             );
         }
 
-        // ---- 9. Accept = longest common prefix ----
-        let mut accept_len = 0usize;
-        for j in 0..rctx.drafts {
-            if slots[i].chosen[j] == posterior[j] {
-                accept_len += 1;
-            } else {
-                break;
+        // ---- 9. Accept ----
+        // All sessions' rows are in cache 0 (the only one the batched verify marks as written).
+        let row0 = i * rctx.width;
+        let (accept_len, bonus, lps) = match samps.get_mut(i).and_then(Option::as_mut) {
+            // Sampled: the accept length and the bonus come from the run only (`posterior` holds argmaxes).
+            Some(samp) if samp.params.is_some() => crate::spec_decode::verify_rows::sampled_round(
+                gpu,
+                &crate::spec_decode::verify_rows::RowsSrc::Cache(&*gpu_caches[0]),
+                row0, vocab, &slots[i].chosen, samp, histories[i],
+            )?,
+            // Greedy: longest common prefix of the drafts and the verify argmaxes.
+            greedy => {
+                let mut accept_len = 0usize;
+                for j in 0..rctx.drafts {
+                    if slots[i].chosen[j] == posterior[j] {
+                        accept_len += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let lps = match greedy {
+                    Some(samp) => crate::spec_decode::verify_rows::greedy_round_logprobs(
+                        gpu,
+                        &crate::spec_decode::verify_rows::RowsSrc::Cache(&*gpu_caches[0]),
+                        row0, vocab, &posterior[..=accept_len], samp, histories[i].len(),
+                    )?,
+                    None => Vec::new(),
+                };
+                (accept_len, posterior[accept_len], lps)
             }
-        }
+        };
+        round_lps.push(lps);
 
         // ---- 10. Commit + rollback ----
         let slot = &mut slots[i];
@@ -2020,7 +2604,7 @@ pub fn dflash2_verify_step_batched(
         for j in 0..accept_len {
             slot.output_ids[slot.start + 1 + j] = slot.block_ids_final[1 + j];
         }
-        slot.output_ids[slot.start + accept_len + 1] = posterior[accept_len];
+        slot.output_ids[slot.start + accept_len + 1] = bonus;
 
         gpu_caches[i].rollback_gdn_to_committed(
             gdn_pool, i, sessions[i], pos_starts[i], accept_len,
@@ -2035,13 +2619,15 @@ pub fn dflash2_verify_step_batched(
         // shared driver thread — a known hazard class (#964 driver-thread-
         // wedge note in `verify.rs`). Off by default.
         if laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1") {
-            let win_start = match rctx.sliding_window {
+            let win_floor = rctx.win_floors.lock().unwrap().get(&slot.scratch_index).copied().unwrap_or(0);
+            let win_eff = match rctx.sliding_window {
                 Some(w) if w > 0 => slot.ctx_len.saturating_sub(w - 1),
                 _ => 0,
-            };
+            }
+            .max(win_floor);
             eprintln!(
                 "[dflash2] (n={n}) round {}: session={i} accept={accept_len}/{} (block_size={}) \
-                 ctx={} win_start={win_start} anchor={} chosen={:?}",
+                 ctx={} win_start={win_eff} floor={win_floor} anchor={} chosen={:?}",
                 slot.rounds, rctx.drafts, rctx.width, slot.ctx_len, slot.block_ids_final[0], slot.chosen,
             );
         }
@@ -2061,7 +2647,7 @@ pub fn dflash2_verify_step_batched(
             DFlash2Phase::ReadyToDraft
         };
     }
-    Ok(())
+    Ok(round_lps)
 }
 
 // ---------------------------------------------------------------------------
@@ -2100,13 +2686,17 @@ pub fn dflash2_generate(
 ) -> Result<DFlash2GenerateResult> {
     dflash2_generate_with_bonus_hook(
         weights, draft, prompt_ids, first_token, thc_gpu, cfg, scratch, session, gpu_cache, gdn_pool,
-        dflash_ctx, dflash_round, gpu, None, None,
+        dflash_ctx, dflash_round, gpu, None, None, None, None,
     )
 }
 
 /// `dflash2_generate` plus an optional bonus hook (issue 387). After each verify step that did not hit a stop, the
 /// hook gets the round's accepted drafts and the bonus and returns the id that replaces the bonus in
 /// `output_ids[start]` (the next round's anchor). `None` = identical to `dflash2_generate`.
+///
+/// `samp` makes the request sampled and/or report logprobs. `on_round` is called once per round,
+/// after the bonus hook, with exactly the ids the round commits to the result (after the stop and length cuts; the
+/// prefill's `first_token` is in no round) and one logprob entry or `None` per id; `false` cancels the generation.
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn dflash2_generate_with_bonus_hook(
@@ -2135,15 +2725,18 @@ pub fn dflash2_generate_with_bonus_hook(
     // Thinking-budget close cap (issue 387, C5): `(cap fn, </think> id)`, read once per round before the verify
     // (`df2_think_cap_steer`). `None` = no cap.
     think_cap: Option<(&dyn Fn() -> usize, u32)>,
+    mut samp: Option<&mut crate::spec_decode::dspark::DSparkSampling>,
+    mut on_round: Option<&mut dyn FnMut(&[u32], &[Option<laiath_sampling::RowLogprobs>]) -> bool>,
 ) -> Result<DFlash2GenerateResult> {
     // ---- §4.7 init-time guards ----
     let width = draft.block_size; // ADR-009 A14: block_size IS the verify width.
-    if width < 2 || width > 8 {
+    if !dflash2_width_admitted(weights.config.arch_tag(), width) {
+        let max_w = dflash2_max_block_size(weights.config.arch_tag());
         bail!(
-            "dflash2 verify width {width} (draft.block_size) must be in [2, 8] — 8 is this \
+            "dflash2 verify width {width} (draft.block_size) must be in [2, {max_w}] — 8 is this \
              codebase's existing MTP/DSpark verify-width ceiling (qwen_mtp_draft_size clamp, \
-             laiath-engine/src/state.rs); ADR-009 §4.7/R2 forbids reusing DSpark's `+1` \
-             convention here"
+             laiath-engine/src/state.rs; a muse-glimmer target admits up to 16); ADR-009 §4.7/R2 \
+             forbids reusing DSpark's `+1` convention here"
         );
     }
     let drafts = width - 1;
@@ -2228,11 +2821,17 @@ pub fn dflash2_generate_with_bonus_hook(
         None,
     )?;
     // C-ADAPT (t290): adaptive width only on the solo qwen4moe route with no explicit width knob and ADAPTIVE != 0.
-    let adaptive = weights.config.arch_tag() == crate::model::config::ModelArch::Qwen4Moe
-        && std::env::var("LAIATH_DFLASH2_VERIFY_WIDTH").is_err()
-        && crate::spec_decode::dflash2_adapt::parse_adaptive(
-            std::env::var("LAIATH_DFLASH2_ADAPTIVE").ok().as_deref(),
-        )?;
+    // The muse-glimmer arm is opt-in (`LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE=1`, off by default).
+    use crate::spec_decode::dflash2_adapt::AdaptArm;
+    let arm = crate::spec_decode::dflash2_adapt::spec_adapt_arm(
+        weights.config.arch_tag(),
+        std::env::var("LAIATH_DFLASH2_VERIFY_WIDTH").is_ok(),
+        std::env::var("LAIATH_DFLASH2_ADAPTIVE").ok().as_deref(),
+        std::env::var("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE").ok().as_deref(),
+    )?;
+    let adaptive = arm != AdaptArm::Off;
+    let mg_adaptive = arm == AdaptArm::MuseGlimmer;
+    let adapt_max_w = arm.max_w(width);
     eprintln!(
         "[dflash2] start: prompt_len={prompt_len} block_size={} width={verify_width} drafts={drafts} \
          ctx={prompt_len} sliding_window={sliding_window:?} target_layers={target_layers:?} \
@@ -2355,12 +2954,27 @@ pub fn dflash2_generate_with_bonus_hook(
         embd_dtype, host_topk_oracle, eos_token_id: cfg.eos_token_id, sliding_window,
         target_layers: &target_layers,
         selector_hidden_proj, pred_cb, succ_cb,
-        conf_on: false, chain_conf: std::sync::Mutex::new(Vec::new()),
+        conf_on: false, chain_conf: std::sync::Mutex::new(Vec::new()), win_floors: Default::default(),
+        q4m_rows_dev: std::sync::Mutex::new(None),
     };
 
     // C-DISPATCH: the target arch picks the verify/rollback functions; round loop, selector and accept rule
     // are shared. A qwen4moe target keeps its per-row recurrent-state snapshots here (no GDN pool).
     let is_q4m = weights.config.arch_tag() == crate::model::config::ModelArch::Qwen4Moe;
+    // muse-glimmer: verify through `verify_muse_glimmer`, rollback by `session.pos` (no recurrent state, no snapshots).
+    let is_mg = weights.config.arch_tag() == crate::model::config::ModelArch::MuseGlimmer;
+    // Matrix-unit verify threshold of this request, resolved once from the adaptive arm (0 on any non-muse arch).
+    let mg_opts = crate::model::forward::muse_glimmer::MgVerifyOpts {
+        dpas_min_m: crate::spec_decode::dflash2_adapt::mg_dpas_min_m(
+            is_mg,
+            std::env::var("LAIATH_MUSE_GLIMMER_VERIFY_DPAS_MIN_M").ok().as_deref(),
+            arm,
+        )?,
+    };
+    // The `MG-SPEC` line of the last verified round, printed once the drafter context has taken that round's rows
+    // (the next draft step) or the request is done: (round, vw, accept).
+    let mut mg_pending: Option<(usize, usize, usize)> = None;
+    let mg_verbose = is_mg && laiath_diag::diag_env!("LAIATH_DFLASH2_VERBOSE").ok().as_deref() == Some("1");
     // S1/perf (setup hotspot): the snapshot set is engine-owned (`dflash_round.q4m_snaps`) and reused across requests
     // instead of 487 allocations after the first token plus as many frees at the end of every request.
     let mut q4m_snaps = std::mem::take(&mut dflash_round.q4m_snaps);
@@ -2379,9 +2993,11 @@ pub fn dflash2_generate_with_bonus_hook(
     let mut adapt_m_hist = [0u32; 9];
     let mut adapt_explore = 0u32;
     let mut adapt_t0 = std::time::Instant::now();
+    // q4m-dec F: per-round width trace (`LAIATH_DFLASH2_ADAPT_TRACE=1`, adaptive route, stderr; diagnostics only).
+    let adapt_trace = laiath_diag::diag_env!("LAIATH_DFLASH2_ADAPT_TRACE").ok().as_deref() == Some("1");
     // t290 lookup (plan 4): n-gram length of the per-request index; 0 = off. Only the adaptive route takes lookup
     // rounds, so a fixed width and `LAIATH_DFLASH2_ADAPTIVE=0` never do.
-    let lookup_n = if adaptive {
+    let lookup_n = if adaptive && !mg_adaptive {
         crate::spec_decode::dflash2_adapt::parse_lookup(std::env::var("LAIATH_DFLASH2_LOOKUP").ok().as_deref())?
     } else {
         0
@@ -2391,7 +3007,18 @@ pub fn dflash2_generate_with_bonus_hook(
     let mut prev_lookup = false;
     #[allow(unused_assignments)]
     let mut round_lookup = false;
-    if adaptive {
+    if mg_adaptive {
+        // Muse-glimmer arm: fixed muse tune (no lookup, no confidence cut), no env tune, no platform tune.
+        dflash_round.ctl.tune = if mg_opts.dpas_min_m != 0 {
+            crate::spec_decode::dflash2_adapt::Tune::muse_glimmer_dpas(mg_opts.dpas_min_m)
+        } else {
+            crate::spec_decode::dflash2_adapt::Tune::muse_glimmer()
+        };
+        dflash_round.ctl.mg.explore_period = crate::spec_decode::dflash2_adapt::parse_mg_explore(
+            std::env::var("LAIATH_MUSE_GLIMMER_SPEC_EXPLORE").ok().as_deref(),
+        )?;
+        dflash_round.ctl.begin_request(&req_acc, adapt_max_w);
+    } else if adaptive {
         // A set env var is parsed and replaces the tune; unset keeps the controller's tune, which is the default
         // unless a caller (the U17 test) set `dflash_round.ctl.tune` in-process.
         // iGPU calibration (plan.md 19.14.9): a qwen4moe target on an integrated GPU starts from the measured cost
@@ -2406,20 +3033,42 @@ pub fn dflash2_generate_with_bonus_hook(
             dflash_round.ctl.tune = t;
             eprintln!("[dflash2] adapt tune platform=igpu c0={}:{} free={}", t.c0_base, t.c0_slope, t.free_max);
         }
-        dflash_round.ctl.begin_request(&req_acc, width);
+        // q4m-dec F: width rule. `LAIATH_DFLASH2_ADAPT_POLICY` (rate|legacy) wins; unset keeps a `policy=` tune key, else
+        // the default `DEF_POLICY_RATE`.
+        let tune_has_policy = std::env::var("LAIATH_DFLASH2_ADAPT_TUNE").map(|t| t.contains("policy=")).unwrap_or(false);
+        match std::env::var("LAIATH_DFLASH2_ADAPT_POLICY") {
+            Ok(raw) => dflash_round.ctl.tune.rate = crate::spec_decode::dflash2_adapt::parse_policy(Some(&raw))?,
+            Err(_) if !tune_has_policy => {
+                dflash_round.ctl.tune.rate = crate::spec_decode::dflash2_adapt::parse_policy(None)?
+            }
+            Err(_) => {}
+        }
+        crate::spec_decode::dflash2_adapt::apply_rate_conf_default(
+            &mut dflash_round.ctl.tune,
+            std::env::var("LAIATH_DFLASH2_ADAPT_TUNE").ok().as_deref(),
+        );
+        dflash_round.ctl.begin_request(&req_acc, adapt_max_w);
     }
     // WP-S1p12: the draft step computes the chain confidence only for the cut (adaptive route, `conf=` set) or the
     // calibration diagnostic; the cut is on by default on the adaptive route (`conf=0.3`, `conf=off` disables it);
     // the calibration diagnostic is off by default.
     let conf_diag = laiath_diag::diag_env!("LAIATH_DFLASH2_CONF_DIAG").ok().as_deref() == Some("1");
     let conf_tau = if adaptive { dflash_round.ctl.tune.conf } else { None };
-    rctx.conf_on = conf_tau.is_some() || conf_diag;
+    // The muse-glimmer per-round width reads the chain confidence of every drafter round.
+    rctx.conf_on = conf_tau.is_some() || conf_diag || mg_adaptive;
+    // Drafter rounds of this request whose chain confidence at draft position 4 sits in a bin with accept rate >= 0.5.
+    let mut mg_past4 = 0u32;
+    // Drafter rounds where the policy itself verified a width of 5 or more.
+    let mut mg_chosen_wide = 0u32;
     let mut conf_cal = crate::spec_decode::dflash2_adapt::ConfCal::default();
     let mut adapt_cut = 0u32;
     #[allow(unused_assignments)]
     let mut round_cut = false;
     #[allow(unused_assignments)]
     let mut round_explore = false;
+    // The width the muse policy picked this round (`None` for a lookup round or a round without chain confidence).
+    #[allow(unused_assignments)]
+    let mut round_mg_decided: Option<(usize, bool)> = None;
     crate::model::forward::qwen4moe_moe::expert_union_reset();
 
     let mut slot = DFlash2SlotState {
@@ -2448,6 +3097,7 @@ pub fn dflash2_generate_with_bonus_hook(
     // interleaved on ONE slot here; a future multi-session scheduler would
     // instead round-robin `dflash2_draft_step`/`dflash2_verify_step` across
     // many `DFlash2SlotState`s on this same driver thread.
+    let mut cancelled = false;
     loop {
         match slot.phase {
             DFlash2Phase::ReadyToDraft => {
@@ -2458,17 +3108,18 @@ pub fn dflash2_generate_with_bonus_hook(
                 round_lookup = false;
                 round_cut = false;
                 round_explore = false;
+                round_mg_decided = None;
                 if lookup_n > 0 {
                     // t290 lookup round (plan 4.2-4.3). Score the proposals the committed tokens now decide, index
                     // the new tokens, propose from the latest earlier match of the last `n` tokens.
                     let toks = &slot.output_ids[..=slot.start];
                     lk.score(toks);
                     lk.index(toks);
-                    let prop = lk.propose(toks, width - 1);
+                    let prop = lk.propose(toks, adapt_max_w - 1);
                     // m* = the width the drafter round would run (current hold); `pick` is not called for a
                     // lookup round so the drafter-round counters stay untouched (RT-104).
-                    let m_star = dflash_round.ctl.cur.clamp(2, width);
-                    if lk.wins(&dflash_round.ctl, &req_acc, prop.len(), width, m_star) {
+                    let m_star = dflash_round.ctl.cur.clamp(2, adapt_max_w);
+                    if lk.wins(&dflash_round.ctl, &req_acc, prop.len(), adapt_max_w, m_star) {
                         adapt_t0 = std::time::Instant::now(); // DA-29: from before the pre-ingest
                         if slot.windowed_thc {
                             // RT-92: this verify writes its rows at local row 0 of the windowed buffer, so the rows
@@ -2508,13 +3159,20 @@ pub fn dflash2_generate_with_bonus_hook(
                     prev_lookup = false;
                 }
                 if adaptive {
-                    // RT-100: the round width is carried by the local round ctx; the draft `sel` and the verify `vw`
-                    // both read it.
-                    rctx.verify_width = dflash_round.ctl.pick(&req_acc, width);
-                    // An explore round is one `pick` sent above `cur` (t312: explores are taken only when they can win).
-                    if rctx.verify_width > dflash_round.ctl.cur {
-                        adapt_explore += 1;
-                        round_explore = true;
+                    if mg_adaptive {
+                        // Muse-glimmer: the draft always runs at the widest width; the verify width is chosen after
+                        // the draft from its chain confidence (below).
+                        rctx.verify_width = adapt_max_w;
+                    } else {
+                        // The round width is carried by the local round ctx; the draft `sel` and the verify
+                        // `vw` both read it.
+                        rctx.verify_width = dflash_round.ctl.pick(&req_acc, adapt_max_w);
+                        // An explore round is one `pick` sent above `cur`; explores are taken only when they can
+                        // win.
+                        if rctx.verify_width > dflash_round.ctl.cur {
+                            adapt_explore += 1;
+                            round_explore = true;
+                        }
                     }
                     // RT-95: round timer, adaptive route only.
                     adapt_t0 = std::time::Instant::now();
@@ -2523,6 +3181,39 @@ pub fn dflash2_generate_with_bonus_hook(
                     draft, weights, &rctx, &session_scratch, &scratch,
                     dflash_ctx, dflash_round, gpu, &mut slot,
                 )?;
+                if let Some((round, vw, accept)) = mg_pending.take() {
+                    // The draft step above ingested the previous round's committed rows into the drafter context.
+                    eprintln!(
+                        "MG-SPEC round={round} vw={vw} accept={accept} pos={} start={} ctx_end={}",
+                        session.pos, slot.start, dflash_ctx.valid_ctx_len(),
+                    );
+                }
+                if mg_adaptive {
+                    // Muse-glimmer per-round width: expected tokens per ms over the chain confidence and the measured
+                    // per-width cost; only the number of verified draft positions changes. The draft is not re-run
+                    // (`chosen` does not depend on the width). The round keeps its cost sample (`round_cut` unset).
+                    let decided = {
+                        let cc = rctx.chain_conf.lock().unwrap();
+                        if cc.len() == slot.chosen.len() {
+                            if dflash_round.ctl.mg.past4(&cc) {
+                                mg_past4 += 1;
+                            }
+                            Some(crate::spec_decode::dflash2_adapt::mg_round_width(&cc, &mut dflash_round.ctl, adapt_max_w))
+                        } else {
+                            None
+                        }
+                    };
+                    round_mg_decided = decided;
+                    if let Some((m, explore)) = decided {
+                        rctx.verify_width = crate::spec_decode::dflash2_adapt::mg_cut(
+                            &mut slot.chosen, &mut slot.block_ids_final, m,
+                        );
+                        if explore {
+                            adapt_explore += 1;
+                            round_explore = true;
+                        }
+                    }
+                }
                 // R4-1 confidence cut (adaptive route, `conf=` set, drafter rounds only; a fixed width and lookup
                 // rounds never cut). The draft pass is not re-run: `chosen` does not depend on `sel` (RT-96 / DA-33), so
                 // its prefix equals a narrower draft's chain. An explore round is never cut, so an explore always
@@ -2533,7 +3224,12 @@ pub fn dflash2_generate_with_bonus_hook(
                         let n = {
                             let cc = rctx.chain_conf.lock().unwrap();
                             if cc.len() == slot.chosen.len() {
-                                crate::spec_decode::dflash2_adapt::conf_cut_len(&cc, Some(tau))
+                                if dflash_round.ctl.tune.rate && dflash_round.ctl.tune.cut_cost {
+                                    // q4m-dec F: cost-aware cut (`cut=cost`): the threshold follows the round cost.
+                                    dflash_round.ctl.cost_cut_len(&req_acc, &cc)
+                                } else {
+                                    crate::spec_decode::dflash2_adapt::conf_cut_len(&cc, Some(tau))
+                                }
                             } else {
                                 slot.chosen.len()
                             }
@@ -2554,8 +3250,8 @@ pub fn dflash2_generate_with_bonus_hook(
                 // session) — always pool slot 0.
                 if let Some((cap_fn, close_id)) = think_cap {
                     let cap = cap_fn();
-                    if is_q4m {
-                        // Only the q4m verify reads `rctx.verify_width`; a cap at or past the verified drafts
+                    if is_q4m || is_mg {
+                        // Only the q4m and muse verifies read `rctx.verify_width`; a cap at or past the verified drafts
                         // (`verify_width - 1`) does not bind and must not widen the verify.
                         // `round_cut` keeps the adaptive cost model from sampling this round (RT-115).
                         if cap < rctx.verify_width.saturating_sub(1)
@@ -2575,15 +3271,29 @@ pub fn dflash2_generate_with_bonus_hook(
                 }
                 // `vw` = the width the round verified: the picked width, or narrower on the max_tokens tail / the
                 // context edge (qwen4moe only; the qwen35 arm verifies the picked width).
+                let round_start = slot.start;
+                let mut round_lps;
                 let vw = if is_q4m {
-                    dflash2_verify_step_qwen4moe(
+                    let (vw, lps) = dflash2_verify_step_qwen4moe(
                         weights, &rctx, &session_scratch, session, gpu, gpu_cache,
-                        &mut q4m_snaps, &mut slot,
-                    )?
+                        &mut q4m_snaps, &mut slot, samp.as_deref_mut(),
+                    )?;
+                    round_lps = lps;
+                    vw
+                } else if is_mg {
+                    let vw = dflash2_verify_step_muse_glimmer(
+                        weights, &rctx, &session_scratch, session, gpu, gpu_cache, &mut slot, mg_opts,
+                    )?;
+                    if mg_verbose {
+                        let accept = slot.acceptance_lengths.last().copied().unwrap_or(1).saturating_sub(1);
+                        mg_pending = Some((slot.rounds, vw, accept));
+                    }
+                    round_lps = Vec::new();
+                    vw
                 } else {
-                    dflash2_verify_step(
+                    round_lps = dflash2_verify_step(
                         weights, &rctx, &session_scratch, session, gpu, gpu_cache, gdn_pool,
-                        &mut slot,
+                        &mut slot, samp.as_deref_mut(),
                     )?;
                     rctx.verify_width
                 };
@@ -2594,7 +3304,25 @@ pub fn dflash2_generate_with_bonus_hook(
                         let n = *slot.acceptance_lengths.last().unwrap();
                         let accepted: Vec<u32> = slot.output_ids[slot.start + 1 - n..slot.start].to_vec();
                         let bonus = slot.output_ids[slot.start];
-                        slot.output_ids[slot.start] = hook(&accepted, bonus);
+                        let replaced = hook(&accepted, bonus);
+                        slot.output_ids[slot.start] = replaced;
+                        if replaced != bonus {
+                            // A forced close was not drawn from a row: it carries no logprob entry.
+                            if let Some(lp) = round_lps.get_mut(n - 1) {
+                                *lp = None;
+                            }
+                        }
+                    }
+                }
+                if let Some(emit) = on_round.as_mut() {
+                    let kept_len = dflash2_kept_len(
+                        slot.output_ids.len(), slot.prompt_len, slot.max_new_tokens, slot.stop_hit,
+                    );
+                    let ids = &slot.output_ids[round_emit_range(round_start, slot.start, kept_len)];
+                    round_lps.resize(ids.len(), None);
+                    if !emit(ids, &round_lps) {
+                        cancelled = true;
+                        slot.phase = DFlash2Phase::Done;
                     }
                 }
                 // RT-115: a round clamped by the tail or the context edge is observed at its verified width with
@@ -2603,7 +3331,14 @@ pub fn dflash2_generate_with_bonus_hook(
                 if adaptive {
                     // One sync after the verify (covers the q4m_rollback_session enqueue): the round is charged
                     // its own rollback (RT-95, DA-29).
-                    gpu.sync();
+                    // q4m_dec G (`LAIATH_G_ADAPT_NOSYNC=1`, default off): no drain here; the verify argmax readback
+                    // already waited for the verify, so the sample covers draft + verify of this round and the
+                    // rollback enqueued at its end is charged to the NEXT round (it runs on the GPU while the host
+                    // launches that round's draft). Cost-sample semantics shift by one rollback; documented in G/STATUS.
+                    if !g_adapt_nosync() {
+                        gpu.sync();
+                    }
+                    g_mark(14);
                     let ms = adapt_t0.elapsed().as_secs_f64() * 1000.0;
                     let m = vw;
                     let accepted = slot.acceptance_lengths.last().copied().unwrap_or(1).saturating_sub(1);
@@ -2613,10 +3348,40 @@ pub fn dflash2_generate_with_bonus_hook(
                     } else {
                         dflash_round.ctl.observe(&mut req_acc, m, accepted, ms, round_cut || narrowed);
                         adapt_m_hist[m] += 1;
+                        if dflash_round.ctl.tune.cut_cost {
+                            let cc = rctx.chain_conf.lock().unwrap();
+                            if cc.len() + 1 >= m {
+                                let v: Vec<f32> = cc.clone();
+                                drop(cc);
+                                dflash_round.ctl.cal_record(&v, m - 1, accepted);
+                            }
+                        }
+                        if adapt_trace {
+                            let c = &dflash_round.ctl;
+                            let r: Vec<String> = (2..=width).map(|w| format!("{:.4}", c.rate_at(&req_acc, w))).collect();
+                            eprintln!(
+                                "DF2-RTRACE r={} m={m} cur={} acc={accepted} ms={ms:.3} cut={} exp={} rate={}",
+                                slot.rounds, c.cur, round_cut as u8, round_explore as u8, r.join(","),
+                            );
+                        }
+                        if mg_adaptive {
+                            if crate::spec_decode::dflash2_adapt::mg_wide_pick(round_mg_decided, m) {
+                                mg_chosen_wide += 1;
+                            }
+                            // The accept rate by confidence bin learns from the positions this round verified.
+                            let cc = rctx.chain_conf.lock().unwrap();
+                            if cc.len() + 1 >= m {
+                                dflash_round.ctl.mg.rate.record(&cc, m - 1, accepted);
+                            }
+                        }
                     }
                 } else {
+                    g_mark(14);
                     // Fixed route: the histogram only feeds `CutStats` (the `DF2-ADAPT` line is adaptive-only).
-                    adapt_m_hist[vw] += 1;
+                    // The histogram holds widths up to 8; a muse verify is up to 16 wide and has no slot above 8.
+                    if let Some(c) = adapt_m_hist.get_mut(vw) {
+                        *c += 1;
+                    }
                 }
                 // `DF2-CONF-CAL`: drafter rounds only (a lookup round adds nothing, RT-114); positions cut off are not
                 // counted because only the `m - 1` verified ones are.
@@ -2626,7 +3391,27 @@ pub fn dflash2_generate_with_bonus_hook(
                     conf_cal.record(&cc, vw - 1, accepted);
                 }
             }
-            DFlash2Phase::Done => break,
+            DFlash2Phase::Done => {
+                if let Some((round, vw, accept)) = mg_pending.take() {
+                    // The request ends here, so no later draft step ingests the last round's rows. The round line is
+                    // defined as printed after the drafter-context ingest of the round, so (verbose only; the drafter
+                    // context is invalidated before the next request) ingest the committed rows the next draft step
+                    // would have ingested, the same windowed ingest as the lookup round's pre-verify ingest. A failed
+                    // ingest is reported and leaves the watermark short, which the round line then shows.
+                    if slot.windowed_thc && dflash_ctx.valid_ctx_len() < slot.start {
+                        if let Err(e) = crate::model::drafts::dflash::dflash_ingest_ctx(
+                            draft, &session_scratch.thc_gpu, slot.start, dflash_ctx, dflash_round,
+                        ) {
+                            eprintln!("MG-SPEC final-round ingest failed: {e:#}");
+                        }
+                    }
+                    eprintln!(
+                        "MG-SPEC round={round} vw={vw} accept={accept} pos={} start={} ctx_end={}",
+                        session.pos, slot.start, dflash_ctx.valid_ctx_len(),
+                    );
+                }
+                break;
+            }
         }
     }
     dflash_round.ctl.lk_stats.yield_final = lk.yield_;
@@ -2651,12 +3436,20 @@ pub fn dflash2_generate_with_bonus_hook(
     // ADR-017 018-3b R11: single implementation of the output-truncation +
     // `mean_accept_len` formula, shared with the (future) scheduler
     // completion path.
-    let result = slot.finalize();
+    let mut result = slot.finalize();
+    result.cancelled = cancelled;
 
     eprintln!(
         "[dflash2] done: rounds={} acceptance_lengths={:?} mean_accept_len={:.3} out_len={}",
         result.rounds, result.acceptance_lengths, result.mean_accept_len, result.output_ids.len(),
     );
+    if mg_adaptive {
+        eprintln!(
+            "{}{}",
+            df2_adapt_line("MG-SPEC-ADAPT", &adapt_m_hist, adapt_explore, &dflash_round.ctl),
+            dflash_round.ctl.mg.line_suffix(mg_past4, result.rounds, mg_chosen_wide),
+        );
+    }
     // R18 verify counters (process-cumulative); iGPU only, so the B70 log is unchanged.
     {
         use crate::model::forward::qwen4moe_verify_rule as rule;
@@ -2668,10 +3461,11 @@ pub fn dflash2_generate_with_bonus_hook(
     if laiath_diag::diag_env!("LAIATH_DFLASH2_STATS").ok().as_deref() == Some("1") {
         eprintln!("{}", df2_accept_hist_line(&result.acceptance_lengths));
         if adaptive {
-            let mut line = df2_adapt_line(&adapt_m_hist, adapt_explore, &dflash_round.ctl);
+            let mut line = df2_adapt_line("DF2-ADAPT", &adapt_m_hist, adapt_explore, &dflash_round.ctl);
             if conf_tau.is_some() {
                 line.push_str(&format!(" cut={adapt_cut}"));
             }
+            line.push_str(if dflash_round.ctl.tune.rate { " policy=rate" } else { " policy=legacy" });
             eprintln!("{line}");
             eprintln!("{}", df2_lookup_line(result.rounds, &dflash_round.ctl.lk_stats));
         }
@@ -3119,6 +3913,7 @@ mod cov_tests {
         // t = 0 yields an empty path.
         assert!(candidate_selector_select(&hp, &[], &[], 0, &pred_cb, &succ_cb, rank, top_k, 0).is_empty());
     }
+
 }
 
 #[cfg(test)]
@@ -3209,11 +4004,313 @@ mod cov_tests_w3 {
     }
 }
 
+/// q4m_dec G (`LAIATH_G_ANCHOR_ASYNC=1`, default off): the draft step's anchor id goes up through a pinned host word
+/// and an in-queue copy instead of the blocking `copy_from_host` (which waits for the whole queue: in the fixed route
+/// the previous round's rollback, so the GPU idles while the host returns and issues the first draft kernel). Reuse:
+/// the word is rewritten one round later, after that round's blocking stage readback, so the earlier copy is done.
+/// Returns false (caller does the blocking copy) when off or the pinned alloc failed.
+#[cfg(feature = "sycl")]
+fn g_anchor_async(dst: &laiath_kernels::gpu::DeviceBuffer<i32>, id: i32) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LAIATH_G_ANCHOR_ASYNC").is_ok_and(|v| v == "1")) {
+        return false;
+    }
+    thread_local! {
+        static PIN: std::cell::RefCell<Option<laiath_kernels::gpu::HostBuffer>> = const { std::cell::RefCell::new(None) };
+    }
+    PIN.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            match laiath_kernels::gpu::HostBuffer::new(64) {
+                Ok(b) => *p = Some(b),
+                Err(_) => return false,
+            }
+        }
+        let b = p.as_ref().unwrap();
+        // SAFETY: 4 bytes into a 64-byte pinned buffer; see the reuse rule above.
+        unsafe { b.write(0, &id.to_ne_bytes()) };
+        b.async_copy_to_device(dst.as_mut_ptr() as *mut u8, 0, 4).is_ok()
+    })
+}
+
+/// q4m_dec G: `LAIATH_G_ADAPT_NOSYNC=1` drops the adaptive route's post-verify `gpu.sync()` (see the round loop).
+fn g_adapt_nosync() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G_ADAPT_NOSYNC").is_ok_and(|v| v == "1"))
+}
+
+/// q4m_dec G host-phase profiler (`LAIATH_G_HOSTPROF=1`, diagnostic only; extends the C2 `c2_mark`): `g_mark(i)` stamps
+/// phase i (1..=G_N) of one DF2 round's host path: 1 draft launches done (before the readback), 2 draft readback done,
+/// 3 draft step end, 4 verify step start, 5 pre-verify done, 6 kv desc, 7 ple_history_sync, 8 scratch ready, 9 PLE ids,
+/// 10 PLE prefetch issued, 11 embedding issued, 12 first verify layer, 13 verify argmax read back, 14 round end.
+/// Phase "0->1" is the previous round end to this round's last draft launch (the draft's host launch time). Per-phase means (us) are printed every 200 complete rounds.
+/// q4m_dec G3 segment timestamps (`LAIATH_G_TS=1`, diagnostic only): `g_ts(id)` enqueues an in-order device
+/// profiling tag (device time when the queue reaches it). Every `g_mark(i)` also tags id `i`; the verify layer loop
+/// tags `100 + layer` on a few layers; the drafter tags 20 (after ingest) and 21 (after the 5 layers). At round end
+/// (`g_mark(14)`) the tags are collected and per-transition device-time medians over 200 rounds are printed
+/// (`[g_ts]` line, us). A tag on an idle queue reads the submission time, so a transition = device busy + idle.
+pub fn g_ts_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G_TS").is_ok_and(|v| v == "1"))
+}
+#[cfg(feature = "sycl")]
+thread_local! {
+    // (ids of the current round in stamp order, per-round id lists of the window, host Instant at mark 14 per round)
+    static G_TS: std::cell::RefCell<(Vec<i32>, Vec<Vec<i32>>, Vec<std::time::Instant>)> =
+        std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()));
+}
+#[cfg(feature = "sycl")]
+const G_TS_PER_ROUND: usize = 64;
+#[cfg(feature = "sycl")]
+const G_TS_WINDOW: usize = 200;
+#[cfg(feature = "sycl")]
+pub fn g_ts(id: i32) {
+    if !g_ts_on() { return; }
+    G_TS.with(|t| {
+        let mut t = t.borrow_mut();
+        let r = t.1.len();
+        let k = t.0.len();
+        if k < G_TS_PER_ROUND && r < G_TS_WINDOW {
+            unsafe { laiath_kernels::gpu::laiath_g_ts_tag((r * G_TS_PER_ROUND + k) as i32) };
+            t.0.push(id);
+        }
+    });
+}
+#[cfg(not(feature = "sycl"))]
+pub fn g_ts(_id: i32) {}
+static G_TS_M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn g_ts_set_m(m: usize) { G_TS_M.store(m, std::sync::atomic::Ordering::Relaxed); }
+#[cfg(feature = "sycl")]
+fn g_ts_round_end() {
+    // Called right after the round's stamp 14 (enqueued after the round-end sync, so it runs at once).
+    let done = G_TS.with(|t| {
+        let mut t = t.borrow_mut();
+        let mut ids = std::mem::take(&mut t.0);
+        ids.push(-(G_TS_M.load(std::sync::atomic::Ordering::Relaxed) as i32) - 1000); // width marker (no stamp)
+        t.1.push(ids);
+        t.2.push(std::time::Instant::now());
+        t.1.len() == G_TS_WINDOW
+    });
+    if !done { return; }
+    let mut ring = vec![0u64; G_TS_WINDOW * G_TS_PER_ROUND];
+    let n = unsafe { laiath_kernels::gpu::laiath_g_ts_collect(ring.as_mut_ptr(), ring.len() as i32) };
+    G_TS.with(|t| {
+        let mut t = t.borrow_mut();
+        let rounds = std::mem::take(&mut t.1);
+        let hosts = std::mem::take(&mut t.2);
+        if n <= 0 { eprintln!("[g_ts] collect failed {n}"); return; }
+        // stamp of id 14 per round (last stamp before the width marker)
+        let st = |r: usize, id: i32| -> Option<u64> {
+            rounds[r].iter().position(|&x| x == id).map(|k| ring[r * G_TS_PER_ROUND + k])
+        };
+        // calibration: ticks per us from (stamp 14, host instant 14) over the window
+        let (mut dt, mut dh) = (0f64, 0f64);
+        for r in 1..rounds.len() {
+            if let (Some(a), Some(b)) = (st(r - 1, 14), st(r, 14)) {
+                if b > a { dt += (b - a) as f64; dh += hosts[r].duration_since(hosts[r - 1]).as_secs_f64() * 1e6; }
+            }
+        }
+        let tpu = if dh > 0.0 { dt / dh } else { f64::NAN };
+        let mut agg: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
+        for r in 1..rounds.len() {
+            let ids = &rounds[r];
+            let m = ids.last().map(|&x| -(x + 1000)).unwrap_or(0);
+            let ns = ids.len() - 1;
+            let p14 = st(r - 1, 14);
+            let mut prev: Option<(i32, u64)> = p14.map(|v| (14, v));
+            for k in 0..ns {
+                let v = ring[r * G_TS_PER_ROUND + k];
+                if let Some((pid, pv)) = prev {
+                    if v >= pv { agg.entry(format!("{pid}->{}", ids[k])).or_default().push((v - pv) as f64 / tpu); }
+                }
+                prev = Some((ids[k], v));
+            }
+            if let (Some(a), Some(b)) = (p14, st(r, 14)) { if b > a { agg.entry(format!("ROUND_m{m}")).or_default().push((b - a) as f64 / tpu); } }
+            if let (Some(a), Some(b)) = (st(r, 12), st(r, 15)) { if b > a { agg.entry(format!("V12-15_m{m}")).or_default().push((b - a) as f64 / tpu); } }
+            if let (Some(a), Some(b)) = (p14, st(r, 1)) { if b > a { agg.entry(format!("D14-1_m{m}")).or_default().push((b - a) as f64 / tpu); } }
+        }
+        let mut parts = Vec::new();
+        for (k, v) in agg.iter_mut() {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            parts.push(format!("{k}={:.1}/{:.1}(n{})", v[v.len() / 2], mean, v.len()));
+        }
+        eprintln!("[g_ts] {} rounds, ticks/us {tpu:.1}, us median/mean: {}", rounds.len(), parts.join(" "));
+    });
+}
+#[cfg(not(feature = "sycl"))]
+fn g_ts_round_end() {}
+
+pub fn g_mark(i: usize) {
+    if g_ts_on() && matches!(i, 1 | 2 | 12 | 13 | 14 | 15) {
+        g_ts(i as i32);
+        if i == 14 { g_ts_round_end(); }
+    }
+    const G_N: usize = 14;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G_HOSTPROF").is_ok_and(|v| v == "1")) {
+        return;
+    }
+    thread_local! {
+        // (stamps of this round, per-phase samples of the current window)
+        static ST: std::cell::RefCell<(Vec<Option<std::time::Instant>>, Vec<Vec<f64>>)> =
+            std::cell::RefCell::new((vec![None; G_N + 2], vec![Vec::new(); G_N + 3]));
+    }
+    ST.with(|st| {
+        let mut st = st.borrow_mut();
+        let now = std::time::Instant::now();
+        if i == 1 {
+            let prev_end = st.0[G_N];
+            for t in st.0.iter_mut() { *t = None; }
+            st.0[0] = prev_end;
+        }
+        st.0[i] = Some(now);
+        if i == G_N {
+            if st.0.iter().take(G_N + 1).skip(1).all(|t| t.is_some()) {
+                // aux stamp 15 = last verify launch issued (before the argmax readback): 12->15 verify host launch
+                // time, 15->13 host wait for the GPU.
+                if let (Some(a), Some(l), Some(b)) = (st.0[12], st.0[G_N + 1], st.0[13]) {
+                    let x = l.duration_since(a).as_secs_f64() * 1e6;
+                    let y = b.duration_since(l).as_secs_f64() * 1e6;
+                    st.1[G_N + 1].push(x);
+                    st.1[G_N + 2].push(y);
+                }
+                for k in 1..=G_N {
+                    let d = match (st.0[k - 1], st.0[k]) {
+                        (Some(a), Some(b)) => b.duration_since(a).as_secs_f64() * 1e6,
+                        _ => f64::NAN,
+                    };
+                    st.1[k].push(d);
+                }
+                if st.1[G_N].len() == 200 {
+                    // Median and mean of each phase over the last 200 complete rounds (median: robust to the first
+                    // verify's allocations and to request boundaries in phase 0->1).
+                    let mut parts = Vec::new();
+                    let (mut med_sum, mut mean_sum) = (0.0, 0.0);
+                    for k in 1..=G_N {
+                        let mut v: Vec<f64> = st.1[k].iter().copied().filter(|x| x.is_finite()).collect();
+                        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        let med = if v.is_empty() { f64::NAN } else { v[v.len() / 2] };
+                        let mean = if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+                        if k > 1 { med_sum += med; mean_sum += mean; }
+                        parts.push(format!("{}->{}={:.1}/{:.1}", k - 1, k, med, mean));
+                        st.1[k].clear();
+                    }
+                    for (k, nm) in [(G_N + 1, "12->L"), (G_N + 2, "L->13")] {
+                        let mut v: Vec<f64> = std::mem::take(&mut st.1[k]);
+                        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                        if !v.is_empty() {
+                            parts.push(format!("{nm}={:.1}/{:.1}", v[v.len() / 2], v.iter().sum::<f64>() / v.len() as f64));
+                        }
+                    }
+                    eprintln!("[g_hostprof] 200 rounds, us median/mean: {} | sum(1..14) med={:.1} mean={:.1}",
+                              parts.join(" "), med_sum, mean_sum);
+                }
+            }
+        }
+    });
+}
+
 /// S2 batched-decode tests (WP-S2q6, plan 9.4).
 #[cfg(test)]
 mod df2b_tests {
     #[cfg(feature = "sycl")]
     use super::*;
+
+    /// Per-round emission (`round_emit_range`) gives the ids of the final result, which `finalize` cuts with
+    /// `dflash2_kept_len`. Each row drives the round loop's bookkeeping over a fixed commit sequence: prompt of 2 ids,
+    /// `first` then the rounds' ids, loop end at `max_length`, the stop scan, an optional cancel after round `cancel`.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_round_emit_equals_finalize() {
+        use super::{dflash2_kept_len, round_emit_range};
+        const STOP: u32 = 99;
+        const PROMPT: usize = 2;
+        type Row = (u32, &'static [&'static [u32]], usize, usize, Option<usize>, &'static [u32]);
+        // (first token, ids each round commits, max_new_tokens, max_length, cancel round, emitted by the rounds)
+        let table: [Row; 7] = [
+            (10, &[&[11, 12, 13], &[14]], 16, 18, None, &[11, 12, 13, 14]),
+            // The last round commits past `max_length`: the loop ends, the cut keeps the ids.
+            (10, &[&[11, 12], &[13, 14, 15], &[16]], 16, 5, None, &[11, 12, 13, 14, 15]),
+            // The last round commits past `max_new_tokens`.
+            (10, &[&[11, 12], &[13, 14, 15]], 4, 6, None, &[11, 12, 13]),
+            // Stop id in the middle of a round.
+            (10, &[&[11], &[12, STOP, 13], &[14]], 16, 18, None, &[11, 12, STOP]),
+            // Stop first token: found after the first round, which then emits nothing.
+            (STOP, &[&[11, 12], &[13]], 16, 18, None, &[]),
+            // Cancelled after the second round.
+            (10, &[&[11], &[12, 13], &[14]], 16, 18, Some(1), &[11, 12, 13]),
+            (10, &[&[11, 12]], 1, 3, None, &[]),
+        ];
+        for (row, (first, rounds, max_new, max_length, cancel, want)) in table.into_iter().enumerate() {
+            let mut output = vec![1u32, 2, first];
+            let mut start = PROMPT;
+            let mut stop_hit = None;
+            let mut emitted: Vec<u32> = Vec::new();
+            for (r, ids) in rounds.iter().enumerate() {
+                if stop_hit.is_some() || start >= max_length {
+                    break;
+                }
+                let round_start = start;
+                output.extend_from_slice(ids);
+                start += ids.len();
+                stop_hit = output[PROMPT..=start].iter().position(|&t| t == STOP).map(|i| PROMPT + i);
+                let kept = dflash2_kept_len(output.len(), PROMPT, max_new, stop_hit);
+                emitted.extend_from_slice(&output[round_emit_range(round_start, start, kept)]);
+                if cancel == Some(r) {
+                    break;
+                }
+            }
+            output.truncate(dflash2_kept_len(output.len(), PROMPT, max_new, stop_hit));
+            // Token 0 is emitted by the caller before the loop.
+            let after_first = output.get(PROMPT + 1..).unwrap_or_default();
+            assert_eq!(emitted, after_first, "row {row}: rounds vs final ids");
+            assert_eq!(emitted, want, "row {row}");
+        }
+    }
+
+    /// Sampled accept over the verify width the think-cap steer leaves: cap 0 keeps the draft `</think>`, so a draw of
+    /// the close id is accepted and row 1 is drawn, any other draw is the bonus.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_round_emit_think_cap_sampled() {
+        use super::df2_think_cap_steer;
+        const VOCAB: usize = 64;
+        const CLOSE: u32 = 42;
+        let params = laiath_sampling::SamplingParams {
+            temperature: 1.0, top_p: 1.0, top_k: 0, presence_penalty: 0.0, frequency_penalty: 0.0,
+        };
+        // (cap, the token each row puts its mass on, accepted, bonus)
+        let table: [(usize, [u32; 2], usize, u32); 4] = [
+            (0, [CLOSE, 7], 1, 7),
+            (0, [8, 7], 0, 8),
+            (1, [20, 7], 1, 7),
+            (1, [9, 7], 0, 9),
+        ];
+        for (cap, mass, accepted, bonus) in table {
+            let mut chosen: Vec<u32> = (20..27).collect();
+            let mut block: Vec<u32> = std::iter::once(5).chain(chosen.iter().copied()).collect();
+            assert!(df2_think_cap_steer(&mut chosen, &mut block, cap, CLOSE));
+            let mut rows = vec![0.0f32; (chosen.len() + 1) * VOCAB];
+            for (row, &tok) in rows.chunks_exact_mut(VOCAB).zip(&mass) {
+                row[tok as usize] = 100.0;
+            }
+            let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+            let run = laiath_sampling::sampled_accept(
+                &mut rows, VOCAB, &chosen, &params, &[], &mut rng, None, &mut |_, _| {},
+            );
+            assert_eq!(run.accepted_bonus(), Some((accepted, bonus)), "cap={cap} mass={mass:?}");
+            assert!(run.accepted <= cap.max(1), "cap={cap} mass={mass:?}");
+        }
+    }
 
     /// FIX5: `q4m_verify_width` rows (mirror of the batched `q4m_df2_width` rows plus zero-room and equal rows).
     #[laiath_test_macros::laiath_test(
@@ -3386,5 +4483,319 @@ mod df2b_tests {
             (((anchor * 7 + blk * 3 + j) % 50 - 20) as i8) as f32
         }).collect();
         assert_eq!(&got[..HIDDEN], &want[..], "row 0 must be the anchor token's dequantised embedding");
+    }
+}
+
+#[cfg(all(test, feature = "sycl"))]
+mod mg_tests {
+    use super::*;
+    use crate::model::config::ModelArch;
+
+    /// The adaptive stats line takes its prefix as a parameter: the muse arm prints `MG-SPEC-ADAPT`, the qwen route
+    /// keeps the `DF2-ADAPT` text.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_adapt_line_prefix() {
+        use crate::spec_decode::dflash2_adapt::{Tune, WidthCtl};
+        let ctl = WidthCtl::new(3, Tune::muse_glimmer());
+        let mut h = [0u32; 9];
+        h[2] = 4;
+        h[3] = 7;
+        h[5] = 2;
+        let mg = df2_adapt_line("MG-SPEC-ADAPT", &h, 1, &ctl);
+        assert!(mg.starts_with("MG-SPEC-ADAPT m_hist=4,7,0,2,0,0,0 explore=1 cur="), "{mg}");
+        let df = df2_adapt_line("DF2-ADAPT", &h, 1, &ctl);
+        assert_eq!(df, mg.replacen("MG-SPEC-ADAPT", "DF2-ADAPT", 1));
+        assert!(df.starts_with("DF2-ADAPT m_hist=4,7,0,2,0,0,0 explore=1 cur="), "{df}");
+    }
+
+    /// A muse-glimmer target admits block_size 2..=16; every other arch keeps [2, 8].
+    /// Positive control: 17 is refused for muse and 9 is refused for the Qwen arms.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash2_width_admission_by_arch() {
+        for w in 2..=16 {
+            assert!(dflash2_width_admitted(ModelArch::MuseGlimmer, w), "muse w={w}");
+        }
+        assert!(!dflash2_width_admitted(ModelArch::MuseGlimmer, 1));
+        assert!(!dflash2_width_admitted(ModelArch::MuseGlimmer, 17));
+        for arch in [ModelArch::Qwen35Dense, ModelArch::Qwen4Moe] {
+            for w in 2..=8 {
+                assert!(dflash2_width_admitted(arch, w), "{arch:?} w={w}");
+            }
+            assert!(!dflash2_width_admitted(arch, 1));
+            assert!(!dflash2_width_admitted(arch, 9));
+        }
+    }
+
+    /// `parse_verify_width` over a muse block of 16: unset -> 3, 2 and 16 accepted, 1 / 17 / text refused.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn parse_verify_width_muse_range() {
+        assert_eq!(parse_verify_width(None, 16).unwrap(), DF2_VERIFY_WIDTH_DEFAULT);
+        assert_eq!(parse_verify_width(Some("2"), 16).unwrap(), 2);
+        assert_eq!(parse_verify_width(Some("16"), 16).unwrap(), 16);
+        assert!(parse_verify_width(Some("1"), 16).is_err());
+        assert!(parse_verify_width(Some("17"), 16).is_err());
+        assert!(parse_verify_width(Some("x"), 16).is_err());
+    }
+
+    /// Solo muse reads the knob (default 3); batched muse and a Qwen35 target return `block_size`.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn effective_verify_width_muse_solo() {
+        let m = ModelArch::MuseGlimmer;
+        assert_eq!(effective_verify_width(m, false, 16, None, None).unwrap(), 3);
+        assert_eq!(effective_verify_width(m, false, 16, Some("9"), None).unwrap(), 9);
+        assert!(effective_verify_width(m, false, 16, Some("17"), None).is_err());
+        assert_eq!(effective_verify_width(m, true, 16, Some("9"), None).unwrap(), 16);
+        assert_eq!(effective_verify_width(ModelArch::Qwen35Dense, false, 8, Some("5"), None).unwrap(), 8);
+    }
+
+    const MG_ENV: &str = "LAIATH_EOS_MASK_MIN_TOKENS";
+    static MG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Runs `f` with `LAIATH_EOS_MASK_MIN_TOKENS` set (or removed) under a module lock, restoring the old value.
+    fn with_mask_min<T>(val: Option<&str>, f: impl FnOnce() -> T) -> T {
+        let _g = MG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var(MG_ENV).ok();
+        match val {
+            Some(v) => unsafe { std::env::set_var(MG_ENV, v) },
+            None => unsafe { std::env::remove_var(MG_ENV) },
+        }
+        let out = f();
+        match prev {
+            Some(v) => unsafe { std::env::set_var(MG_ENV, v) },
+            None => unsafe { std::env::remove_var(MG_ENV) },
+        }
+        out
+    }
+
+    /// Stop ids of the muse target: the primary eos plus two eos-like ids (the real set is
+    /// `tokenizer.eos_like_ids()`; a tokenizer needs a loaded vocabulary, so the ids are synthetic here).
+    const MG_STOPS: [u32; 3] = [201, 202, 203];
+    const MG_PROMPT: usize = 4;
+
+    fn mg_slot(stops: Vec<u32>, chosen: Vec<u32>) -> DFlash2SlotState {
+        let mut block = vec![10u32];
+        block.extend_from_slice(&chosen);
+        DFlash2SlotState {
+            scratch_index: 0,
+            phase: DFlash2Phase::ReadyToVerify,
+            chosen,
+            block_ids_final: block,
+            pos_start: 0,
+            ctx_len: 0,
+            output_ids: vec![1, 2, 3, 4, 10],
+            start: MG_PROMPT,
+            rounds: 0,
+            acceptance_lengths: Vec::new(),
+            stop_hit: None,
+            max_new_tokens: 64,
+            max_length: 1000,
+            prompt_len: MG_PROMPT,
+            stop_token_ids: stops,
+            windowed_thc: false,
+            snap_host_chain: Vec::new(),
+            snap_host_chain_pending: None,
+        }
+    }
+
+    /// For vw 2..=16 and every stop id: a stop id at every accepted draft position, and as the bonus after every
+    /// accept length, makes `stop_hit` that position (phase Done, the run ends there after `finalize`). Positive
+    /// control: the same round with the id removed from the slot's stop set has no stop_hit.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_accept_stop_every_position() {
+        for vw in 2..=16usize {
+            for &stop in &MG_STOPS {
+                let plain: Vec<u32> = (0..vw - 1).map(|i| 1000 + i as u32).collect();
+                // (a) the stop id is accepted draft `j`.
+                for j in 0..vw - 1 {
+                    let mut chosen = plain.clone();
+                    chosen[j] = stop;
+                    let mut posterior = chosen.clone();
+                    posterior.push(999); // bonus, not a stop id
+                    let mut slot = mg_slot(MG_STOPS.to_vec(), chosen.clone());
+                    let acc = dflash2_q4m_accept(&mut slot, &posterior, vw);
+                    assert_eq!(acc.accept_len, vw - 1, "vw={vw} stop={stop} j={j}");
+                    assert_eq!(slot.stop_hit, Some(MG_PROMPT + 1 + j), "vw={vw} stop={stop} draft j={j}");
+                    assert_eq!(slot.phase, DFlash2Phase::Done, "vw={vw} stop={stop} j={j}");
+                    let res = slot.finalize();
+                    assert_eq!(res.output_ids.len(), MG_PROMPT + 2 + j, "nothing after the stop: vw={vw} j={j}");
+                    assert_eq!(*res.output_ids.last().unwrap(), stop);
+                    // Control: no stop ids in the slot, the same round does not stop.
+                    let mut ctl = mg_slot(Vec::new(), chosen);
+                    dflash2_q4m_accept(&mut ctl, &posterior, vw);
+                    assert_eq!(ctl.stop_hit, None, "control vw={vw} stop={stop} j={j}");
+                }
+                // (b) the stop id is the bonus after accepting `a` drafts (a == vw - 1 is the full-accept bonus).
+                for a in 0..vw {
+                    let mut posterior: Vec<u32> = plain.iter().copied().take(a).collect();
+                    posterior.resize(vw, 998);
+                    posterior[a] = stop;
+                    let mut slot = mg_slot(MG_STOPS.to_vec(), plain.clone());
+                    let acc = dflash2_q4m_accept(&mut slot, &posterior, vw);
+                    assert_eq!(acc.accept_len, a, "vw={vw} stop={stop} a={a}");
+                    assert_eq!(slot.stop_hit, Some(MG_PROMPT + 1 + a), "vw={vw} stop={stop} bonus a={a}");
+                    assert_eq!(slot.phase, DFlash2Phase::Done);
+                    let res = slot.finalize();
+                    assert_eq!(res.output_ids.len(), MG_PROMPT + 2 + a);
+                    assert_eq!(*res.output_ids.last().unwrap(), stop);
+                }
+            }
+        }
+    }
+
+    /// `keep < vw` sets the committed length to `pos_start + keep` for every vw and accept length; a full accept
+    /// keeps the verify's own advance. The committed length equals what the accept added to `slot.start`.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_rollback_len() {
+        for vw in 2..=16usize {
+            for a in 0..vw {
+                let plain: Vec<u32> = (0..vw - 1).map(|i| 1000 + i as u32).collect();
+                let mut posterior: Vec<u32> = plain.iter().copied().take(a).collect();
+                posterior.resize(vw, 998);
+                let mut slot = mg_slot(Vec::new(), plain);
+                let (pos_start, old_start) = (500usize, slot.start);
+                let acc = dflash2_q4m_accept(&mut slot, &posterior, vw);
+                let pos = mg_pos_after_verify(pos_start, acc.keep, vw);
+                assert_eq!(pos, pos_start + acc.keep, "vw={vw} a={a}");
+                assert_eq!(pos - pos_start, slot.start - old_start, "committed length follows start, vw={vw} a={a}");
+                if acc.keep < vw {
+                    assert!(pos < pos_start + vw, "a rollback shortens the verify's advance, vw={vw} a={a}");
+                }
+            }
+        }
+    }
+
+    /// C-MASK: row r of a round has generated index `(start - prompt_len) + 1 + r`; round 1 row 0 has g = 1. Each
+    /// row equals `masked_stop_ids` at the AR history length. With the knob at 100 the mask boundary sits at g = 100
+    /// (position 99 masked, 100 not), so an off-by-one in the index shows as a differing row.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_mask_rows_rule() {
+        assert_eq!(mg_row_generated_index(MG_PROMPT, MG_PROMPT, 0), 1, "round 1 row 0 is the second generated token");
+        let (arch, name) = (ModelArch::MuseGlimmer, "muse-glimmer");
+        with_mask_min(Some("100"), || {
+            for gen_before in [0usize, 1, 5, 96, 97, 98, 99, 120] {
+                let start = MG_PROMPT + gen_before;
+                let vw = 5;
+                let rows = mg_masked_rows(&arch, name, start, MG_PROMPT, vw, 201, &MG_STOPS);
+                // AR history: first token + `gen_before` more + the r rows already emitted by this round.
+                for (r, row) in rows.iter().enumerate() {
+                    let history: Vec<u32> = vec![0; 1 + gen_before + r];
+                    let want = crate::model::eos_mask::masked_stop_ids(&arch, name, history.len(), 201, &MG_STOPS);
+                    assert_eq!(row, &want, "gen_before={gen_before} row={r}");
+                    assert_eq!(!row.is_empty(), history.len() < 100, "gen_before={gen_before} row={r}");
+                }
+            }
+        });
+    }
+
+    /// An error exit of a round that took the tap guard leaves no capture target installed.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_verify_error_clears_extract() {
+        clear_extract_layers();
+        assert!(!extract_layers_installed());
+        let round = || -> Result<()> {
+            set_extract_layers_gpu_bf16(&[1, 13, 25, 37, 49], std::ptr::null_mut(), 0);
+            let _taps = ExtractLayersGuard::armed();
+            assert!(extract_layers_installed(), "control: installed while the guard is alive");
+            bail!("verify failed")
+        };
+        assert!(round().is_err());
+        assert!(!extract_layers_installed(), "the guard must clear the capture target on the error exit");
+    }
+
+    /// The host mask fallback (`LAIATH_EOS_MASK_MIN_TOKENS` above 64 masks the extra stop ids too) returns the
+    /// second-best id where the top id is a masked extra stop id, and eos where eos is unmasked; it equals the
+    /// device-rule expectation built from `masked_stop_ids`. `mg_is_verify_declined` classifies a wrapped decline.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mg_host_mask_rows_fallback() {
+        const VOCAB: usize = 8;
+        let (eos, extra) = (7u32, 5u32);
+        #[rustfmt::skip]
+        let logits: Vec<f32> = vec![
+            // row 0: top = extra stop id 5, then id 2, eos lowest of the three
+            0.0, 1.0, 5.0, 0.5, 0.0, 9.0, 0.0, 4.0,
+            // row 1: top = 3
+            0.0, 0.0, 0.0, 8.0, 0.0, 1.0, 0.0, 2.0,
+            // row 2: top = eos
+            0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 9.0,
+        ];
+        let arch = ModelArch::MuseGlimmer;
+        let (masked, got) = with_mask_min(Some("80"), || {
+            // start - prompt_len = 77 -> rows g = 78, 79, 80: rows 0 and 1 masked, row 2 past the mask.
+            let masked = mg_masked_rows(&arch, "muse-glimmer", MG_PROMPT + 77, MG_PROMPT, 3, eos, &[eos, extra]);
+            let got = mg_host_mask_rows(&logits, VOCAB, &masked);
+            (masked, got)
+        });
+        assert_eq!(masked[0], vec![eos, extra]);
+        assert_eq!(masked[1], vec![eos, extra]);
+        assert!(masked[2].is_empty());
+        assert!(!crate::model::eos_mask::device_mask_covers(&masked[0], eos), "the device mask cannot express row 0");
+        assert_eq!(got, vec![2, 3, 7], "row 0 second-best (top is the masked extra id), row 2 eos past the mask");
+        // Device-rule expectation: argmax over the row with the masked ids at -inf, from an independent scan.
+        for (r, row_masked) in masked.iter().enumerate() {
+            let want = (0..VOCAB as u32)
+                .filter(|id| !row_masked.contains(id))
+                .max_by(|&a, &b| {
+                    logits[r * VOCAB + a as usize]
+                        .partial_cmp(&logits[r * VOCAB + b as usize])
+                        .unwrap()
+                        .then(b.cmp(&a))
+                })
+                .unwrap();
+            assert_eq!(got[r], want, "row {r}");
+        }
+        // Control: without the mask row 0 takes the extra stop id.
+        assert_eq!(mg_host_mask_rows(&logits, VOCAB, &[vec![], vec![], vec![]])[0], extra);
+
+        let declined = anyhow::Error::new(crate::model::forward::muse_glimmer::MgVerifyDeclined {
+            op: "attn_out", m: 3, rc: -1,
+        })
+        .context("verify round");
+        assert_eq!(mg_is_verify_declined(&declined), Some(("attn_out", 3, -1)));
+        assert_eq!(mg_is_verify_declined(&anyhow::anyhow!("another error")), None);
     }
 }

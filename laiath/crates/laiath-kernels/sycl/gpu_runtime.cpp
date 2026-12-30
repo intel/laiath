@@ -2924,3 +2924,40 @@ void laiath_exec_ctx_release(void* ctx) {
     delete c;
 }
 // END laiath_exec_ctx C API
+
+// ---------------------------------------------------------------------------
+// q4m_dec G3 segment stamps (`LAIATH_G_TS=1`, diagnostic only). The SYCL profiling tag was tried first and slowed
+// the round ~2x (16 -> 27-30 ms), so it is gone. Instead `laiath_g_ts_tag(slot)` launches a 1-work-group kernel
+// that writes the GPU cycle counter (sycl_ext_oneapi_clock, sub_group scope; device scope is unsupported on Xe2,
+// see hw-profile-and-asm-analysis/resident-kernel-timing-methods.md sec 3) to ring[slot]. A stamp is an ordinary
+// in-order kernel (~1 us device, one launch on the host), so it lands in the stream like any other kernel.
+// `laiath_g_ts_collect(dst, n)` syncs and copies ring[0..n) to the host.
+// ---------------------------------------------------------------------------
+#include <sycl/ext/oneapi/experimental/clock.hpp>
+static uint64_t* g_ts_ring = nullptr;
+static constexpr int kTsRing = 1 << 16;
+extern "C" LAIATH_API int laiath_g_ts_tag(int slot) {
+    try {
+        sycl::queue& q = get_queue();
+        if (!g_ts_ring) {
+            g_ts_ring = sycl::malloc_device<uint64_t>(kTsRing, q);
+            if (!g_ts_ring) return -1;
+            q.memset(g_ts_ring, 0, kTsRing * sizeof(uint64_t)).wait();
+        }
+        if (slot < 0 || slot >= kTsRing) return -3;
+        uint64_t* r = g_ts_ring;
+        q.parallel_for(sycl::nd_range<1>(16, 16), [=](sycl::nd_item<1> it) {
+            uint64_t c = sycl::ext::oneapi::experimental::clock<sycl::ext::oneapi::experimental::clock_scope::sub_group>();
+            if (it.get_local_id(0) == 0) r[slot] = c;
+        });
+        return 0;
+    } catch (...) { return -2; }
+}
+extern "C" LAIATH_API int laiath_g_ts_collect(uint64_t* dst, int n) {
+    try {
+        if (!g_ts_ring || n <= 0 || n > kTsRing) return -1;
+        sycl::queue& q = get_queue();
+        q.memcpy(dst, g_ts_ring, (size_t)n * sizeof(uint64_t)).wait();
+        return n;
+    } catch (...) { return -2; }
+}

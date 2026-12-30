@@ -9,10 +9,14 @@ selects `not heavy`, an autouse guard makes any such start from an unmarked test
 fail: it raises, and it also fails the item at teardown, so a test that swallows
 the error still fails.
 """
+import os
 import socketserver
 import subprocess
 
 import pytest
+
+# launch.py would bind or refuse by the active tasks of the real checkout; tests of other behavior opt out
+os.environ.setdefault('LAIATH_MONITOR_TASK_BIND', 'off')
 
 HEAVY_MODULES = {
     'test_harness_monitor_caps', 'test_harness_monitor_graph', 'test_harness_monitor_origin',

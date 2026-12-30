@@ -164,7 +164,7 @@ class MissedFormsTests(unittest.TestCase):
         with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
             text = f.read()
         want = {c: t for c, _r, t in LIB.ACTION_TOOL_MAP}["validation-run"]
-        self.assertIn("`executor`", want)
+        self.assertNotIn("`executor`", want)
         self.assertIn("`runner`", want)
         self.assertIn("validation-run: announced validation-run step -> " + want, text)  # byte for byte
 

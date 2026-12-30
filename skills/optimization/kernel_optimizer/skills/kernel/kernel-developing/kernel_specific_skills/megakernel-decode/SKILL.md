@@ -71,6 +71,11 @@ code `an internal-only file`.
 Read it for ordered MoE release, partial-cohort counters, HC register reuse, per-row-slot tags,
 sticky failure codes and the integration's dispatch rules.
 
+Case 4 (internal only: the same layer family on one 28-Xe card, whole decode step in one launch, M-row
+form m = batch x verify tokens <= 8, correctness per row against the CPU reference): code, build and run
+commands `an internal-only file`;
+lessons in [references/toolchain-and-integration-traps.md](references/toolchain-and-integration-traps.md) ("M-row form" rounds).
+
 > Path legend: `an internal-only file...` is the repository-root `embargo/` mirror of internal-only
 > kernel_optimizer files: `embargo/` in the standalone repo, `embargo/skills/optimization/kernel_optimizer/`
 > from the LAIATH repository root (workflow agents: the EMBARGO_DIR input). `<ko>/...` is the

@@ -31,7 +31,6 @@ Every dispatch carries: the goal, the input files to load, the output path (one 
 | `debug` | root-cause and fix a failing test or gate | files its fix needs | classify a failure without raw evidence |
 | `check` | review a pinned diff; independent closure sweep | `check-findings.md`, `wp/FIX<n>.md` | commit |
 | `runner` | run named commands, report raw output | none | judge results, edit files |
-| `executor` | run a named command at or above the executor threshold, report raw output | none | judge results, edit files |
 
 Research agents write only `scope/research-*.md`; a dispatch that names another path is refused (seen in the first run, three of four agents). Facts only: an agent that cannot write returns its full report and main saves it.
 
@@ -48,7 +47,7 @@ The team runs a state machine. Main advances it; each state has an entry, an own
 | S4 Ledger | main | `alignment-ledger.md` | every finding has id, kind, owner, status |
 | S5 Plan work | `plan` / main | WP briefs with disjoint `## Files` | each ledger row maps to a WP or a docs edit |
 | S6 Correct | `implement` x n, main for docs | diffs, cluster commits | rows set to fixed with commit evidence |
-| S7 Verify | `runner`/`executor`, `debug`, `check` | test logs, verdicts | exit gate (section 7) holds |
+| S7 Verify | `runner`, `debug`, `check` | test logs, verdicts | exit gate (section 7) holds |
 | S8 Closure sweep | fresh `research` x n | second reports | no new conflict row |
 | S9 Close | main | final report, gaps closed, entries closed | all entries closed or blocked with reason |
 

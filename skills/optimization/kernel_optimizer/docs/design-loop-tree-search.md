@@ -125,6 +125,28 @@ classification, never raw `hw_profile` — its only profile window is
 deterministic, driver-side proportional cap on ledger follow-up budget —
 see the ledger section below.
 
+### Latency floor (5 us per serialized grid-wide sync)
+
+The ROI table alone mislabels tiny kernels: a 0.25 us roofline run at 5 us
+reads 5% and lands in "high ROI" although launch and drain are all that is
+left. `roofline_calc.py` therefore applies a latency floor
+(`LATENCY_FLOOR_US_PER_SYNC = 5`, every platform so far):
+`floor_ms = 5 us x serialized grid-wide syncs` (launches on the critical path
+plus all-work-group barriers). director_agent estimates the syncs of the
+contract (`--sync-stages N`: 1 for a single op, the dependency levels needing a
+grid-wide sync for a module; default `len(kernel.stages)` or 1), and
+`kernel_roofline_roi` keeps the table values (`table_category`,
+`table_low_min_pct`, `table_mid_min_pct`) while `low_min_pct` / `mid_min_pct`
+drop to the floor when the floor is above the table's low-ROI latency
+(equivalently: low iff `optimized_ms <= max(roofline_ms x 100 / table_low,
+floor_ms)`). A roofline under the floor gets `category: "latency_floor"`.
+verify_agent computes each node's tier with `roofline_calc.py --tier ...
+--sync-count S` (S = that node's real syncs) and the floor uses
+`min(estimate, S)`: a math-equivalent restructuring that removes a sync lowers
+its own floor, so the floor never caps design innovation, and extra syncs never
+make the target easier. Everything downstream of `tier` (design's tiered base
+choice, `roi_guard`, the ledger cap) is unchanged; nothing stops on it.
+
 ## Backtrack nudge (`MAX_NO_IMPROVE`, default 6)
 
 Additive to the judgment-based backtracking design above, **not a
@@ -296,6 +318,36 @@ exit. `design_agent` is never told this check ran or its outcome — it may
 read `roofline_pct` for base-selection strategy (see the ROI section above),
 but it never learns whether the ceiling stop itself fired; this is a purely
 driver-side, deterministic signal, the same trust boundary as `envDriftCheck`.
+
+## Caller control: budget change or stop between rounds (`<RUN_DIR>/control.json`)
+
+A softer alternative to killing a run (`workflow/user_discipline.md` Rule 16).
+The upstream caller may write `{"budget": N}` or `{"stop": true}` (plus
+optional `by` / `reason`) to `<RUN_DIR>/control.json` at any time. At the top
+of every Design Loop round the driver calls a small read-only agent
+(`readCallerControl`, label `caller_control`) that cats the file and returns
+its fields; the driver has no file access of its own, so this is the only
+way to see it. Consequences:
+
+- **The round in flight always finishes.** The check runs before the next
+  round's design step, i.e. after design -> impl -> verify -> env-drift /
+  ceiling checks of the previous node, so that node is measured and takes part
+  in the best-node pick.
+- **Budget:** `MAX_ATTEMPTS` (now `let`) takes the new value, `run_mode.max_budget`
+  follows, `MAX_NODE_CREATIONS` is widened if needed. If `budgetUsed >=` the
+  new value the loop ends at once through the normal end (best node per
+  `optimization_strategy`, integration). Raising it works the same way.
+- **Stop:** no new round; the normal winner selection runs on the nodes so
+  far; a qualifying node is integrated (final status = the integration
+  status, `caller_control.stopped_by_caller: true`), otherwise
+  `final_status: "stopped_by_caller"` with `best_partial_attempt`.
+- **Record:** each applied change goes to `RUN_CHECKS.caller_control`
+  (report.html measurement-trust card) and every post-loop result carries
+  `caller_control {applied[], stopped_by_caller, initial_budget, final_budget}`.
+- The read is epoch-tagged (Rule 3), so a resume re-reads the file live; a
+  stale `"stop": true` left in the run dir stops a resumed pass at its first
+  round (the caller removes it first).
+- Cost: one short agent call per round.
 
 ## Configurable stop condition (`optimization_strategy`)
 
@@ -808,3 +860,19 @@ Absent `start_kernel`, every prompt, gate and return value is unchanged.
 - `workflow/roles/design_agent.md` — "Lite mode" section, `run_mode` input.
 - `workflow/roles/director_agent.md` — step 2.6 lite applicability.
 - `workflow/user_discipline.md` — Rule 11; Rule 3 / Rule 8 cross-references.
+
+## Files touched by the caller-control / latency-floor pass
+
+- `workflow/kernel_optimizer.workflow.js` -- `readCallerControl` at the top of
+  every round, `MAX_ATTEMPTS` / `MAX_NODE_CREATIONS` as `let`, `callerStop`,
+  `controlFields()` on every post-loop exit, `stopped_by_caller` status,
+  `RUN_CHECKS.caller_control`; verify schema gains `perf.sync_count`,
+  `perf.sync_count_basis` and the floor fields of `kernel_roofline_roi`.
+- `workflow/tools/roofline_calc.py` -- `LATENCY_FLOOR_US_PER_SYNC`,
+  `apply_latency_floor`, `--sync-stages`, `--tier`.
+- `workflow/tools/generate_report.py` -- caller-control rows, floor text on
+  the roofline card.
+- `workflow/roles/{director,verify,design}_agent.md`,
+  `workflow/contracts/verify_result.schema.json`,
+  `skills/roofline/SKILL.md`, `skills/optimization-strategy/SKILL.md`,
+  `workflow/user_discipline.md` (Rule 16, `stopped_by_caller`, latency floor note).

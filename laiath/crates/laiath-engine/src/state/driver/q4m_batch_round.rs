@@ -12,8 +12,9 @@
 //!   1. newcomers only (a slot seeded after its prefill, no drafts yet): K batched draft steps from the prefill tail
 //!      row (`draft_phase`), at most `K_MAX` calls of `draft_qwen4moe_batch`;
 //!   2. ONE `verify_qwen4moe_batch` over all rows of all sessions (`[pending, drafts..]`, AR rows `[input]`);
-//!   3. per-session accept (`accept_round`, the solo stop rule), emit through `emit_token_text`, the scheduler
-//!      callback, then ONE `commit_many` for every session;
+//!   3. per-session accept (`accept_round`, the solo stop rule; a sampled session first draws its targets on the GPU
+//!      from its logits rows), emit through `emit_token_text`, the scheduler callback, then ONE `commit_many` for
+//!      every session;
 //!   4. the K batched draft steps of every continuing session for the NEXT verify (`draft_phase`), plus the
 //!      decode-end head-row flush of the sessions that just finished (their rows ride step 1 of the same call).
 //!
@@ -34,7 +35,11 @@ use laiath_engine_base::model::forward::qwen4moe_mtp_batch::{draft_qwen4moe_batc
 use laiath_engine_base::model::mtp_qwen4moe::{
     commit_many, Q4mBatch, Q4mCommitEntry, Q4mHcSrc, Q4mSessState, Q4M_BATCH_SESS_MAX,
 };
-use laiath_engine_base::model::mtp_qwen4moe_policy::{accept_round, prefix_hash, settle_keep, Finish, K_MAX};
+use laiath_engine_base::model::mtp_qwen4moe_policy::{
+    accept_round, draw_targets, prefix_hash, settle_keep, Finish, K_MAX,
+};
+use laiath_engine_base::spec_decode::dspark::DSparkSampling;
+use laiath_engine_base::spec_decode::verify_rows::sampled_rows_device;
 
 use super::*;
 
@@ -82,6 +87,11 @@ impl Rt {
     /// Rounds the request has run (`Stats.rounds`), read by the park log.
     pub(super) fn rounds(&self) -> u32 {
         self.stats.rounds
+    }
+
+    /// Draft tokens drafted and accepted so far (`Stats.drafted`, `Stats.accepted`), reported in the request outcome.
+    pub(super) fn counts(&self) -> (u32, u32) {
+        (self.stats.drafted, self.stats.accepted)
     }
 
     /// Draft tokens pending for the next verify (dropped at a park).
@@ -451,6 +461,13 @@ pub(super) fn step(
             return None;
         }
     }
+    // The sampler of each sampled MTP row (an AR row of this engine is greedy only). A round without one writes no
+    // logits rows.
+    let samps: Vec<Option<DSparkSampling>> = rows
+        .iter()
+        .map(|r| if r.ar { None } else { slot_spec_sampling(state, slot_of(r)).filter(|s| s.params.is_some()) })
+        .collect();
+    let want_logits = samps.iter().any(Option::is_some);
     let vout = {
         let mut entries: Vec<Q4mVerifyEntry<'_>> = Vec::with_capacity(rows.len());
         for (i, r) in rows.iter().enumerate() {
@@ -458,7 +475,7 @@ pub(super) fn step(
             let (session, gc, st) = unsafe { parts(r.p) };
             entries.push(Q4mVerifyEntry { session, gc, st, ids: &ids[i] });
         }
-        verify_qwen4moe_batch(weights, &state.gpu, &mut entries, &mut env.batch.shared)
+        verify_qwen4moe_batch(weights, &state.gpu, &mut entries, &mut env.batch.shared, want_logits)
     };
     let vout = match vout {
         Ok(o) => o,
@@ -467,6 +484,31 @@ pub(super) fn step(
             return None;
         }
     };
+
+    // ---- 2b. every sampled session draws from its own logits rows on the device, before anything of the round is
+    // emitted or committed; `targets[i]` then stands for the argmax rows in the accept ----
+    let mut targets: Vec<Option<Vec<u32>>> = Vec::with_capacity(rows.len());
+    let mut draw_row0 = 0usize;
+    for (i, (r, samp)) in rows.iter().zip(samps).enumerate() {
+        let n_ids = ids[i].len();
+        let drafts = &ids[i][1..];
+        let drawn = samp.map(|mut samp| -> anyhow::Result<Vec<u32>> {
+            let vocab = weights.vocab_size;
+            let ptr = env.batch.shared.df2_logits_dev(draw_row0, n_ids, vocab)?;
+            let s = slot_of(r);
+            let (a, bonus, _) = sampled_rows_device(&state.gpu, ptr, vocab, drafts, &mut samp, &s.generated_history)?;
+            slot_spec_sampling_put(s, samp);
+            Ok(draw_targets(drafts, a, bonus))
+        });
+        match drawn.transpose() {
+            Ok(t) => targets.push(t),
+            Err(e) => {
+                fail_all(&rows, round_no, "draw", &e, to_complete);
+                return None;
+            }
+        }
+        draw_row0 += n_ids;
+    }
 
     // ---- 3. per-session accept / emit / scheduler callback ----
     let m = rows.len();
@@ -478,7 +520,7 @@ pub(super) fn step(
         let s = slot_of(r);
         let n_ids = ids[i].len();
         let drafts = &ids[i][1..];
-        let rr = accept_round(drafts, &vout.argmax[i], budgets[i], &is_stop);
+        let rr = accept_round(drafts, targets[i].as_deref().unwrap_or(&vout.argmax[i]), budgets[i], &is_stop);
         let a = rr.n_accepted;
         let mut emit = rr.emit.clone();
         let mut fin = rr.finish;

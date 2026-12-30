@@ -165,7 +165,7 @@ class T(unittest.TestCase):
         self.assertTrue(r.split("\n")[1].startswith("NEXT: REPO-ULT:"), r)
         self.assertIn("`runner`", r)
         # HOOK-CHANGE-TRIAGE 2026-12-23: check-gate-enforcer.py REPO-ULT step names `executor` for jobs expected to take 4 min or more; the NEXT: REPO-ULT: prefix and `runner` token stay; verdict: ADDED; action: assertion added.
-        self.assertIn("`executor`", r)
+        self.assertNotIn("`executor`", r)
         # HOOK-CHANGE-TRIAGE 2026-11-28: check-gate-enforcer.py unchanged (the unified temp root moved self.td inside the checkout);
         # failure was "REPO-ULT: <absolute td> not found in reason"; verdict: TEST-WRONG;
         # evidence: check-gate-enforcer.py:189-193 _task_label renders task_dir relative to PROJECT_DIR when inside it; action: test edited.

@@ -424,6 +424,20 @@ def test_tee_prefixes_cover_s4_lines():
         assert p in me_client.TEE_PREFIXES
 
 
+def test_tee_prefixes_cover_mg_spec_route_and_done():
+    # the shared drivers (me_2a_smoke, me_2c_e2e) print no engine line themselves: the route and done lines reach the
+    # case log only through the live tee
+    assert "MG-SPEC-ROUTE req=r1 route=spec reason=ok active=0".startswith(me_client.TEE_PREFIXES)
+    assert "MG-SPEC-DONE req=r1 rounds=3 mean_accept_len=2.000 tokens=6 finish=stop declined=0".startswith(
+        me_client.TEE_PREFIXES)
+    assert not "MG-SPEC round=1 vw=3 accept=2 pos=10 start=10 ctx_end=10".startswith(me_client.TEE_PREFIXES)
+
+
+def test_tee_prefixes_cover_mg_spec_adapt():
+    assert "MG-SPEC-ADAPT m_hist=1,2,0,3,0,0,0 explore=1 cur=3 ms=-,-,-,-,-,-,-".startswith(me_client.TEE_PREFIXES)
+    assert not "MG-SPEC-INIT block=16 verify_width=3".startswith(me_client.TEE_PREFIXES)
+
+
 # ---------------------------------------------------------------- rows-long (C-ROWSLONG, WP-V2)
 
 def _rows_long(prompt=1150, completion=256, cached=0, top=4, bad=None):

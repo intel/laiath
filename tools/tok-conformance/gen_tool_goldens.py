@@ -76,6 +76,13 @@ def tool_def(name, params, required):
 
 
 def segment(rendered, first_name, parser="qwen_xml", markers=None):
+    if parser == "recipient_header":
+        # Header-addressed calls `<|start|>assistant to=NAME<|message|>{..}</atem:function_calls>`: anchor on the
+        # first real call, cut to the last call's close tag (the model's text lacks its end token).
+        close = "</atem:function_calls>"
+        start = rendered.index("<|start|>assistant to=" + first_name + "<|message|>")
+        end = rendered.rindex(close) + len(close)
+        return rendered[start:end]
     if markers:
         # Row-declared call markers (gemma4 `<|tool_call>call:NAME{...}<tool_call|>`): anchor on the
         # first real call (unique f_* names), cut to the last close marker.

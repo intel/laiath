@@ -11,10 +11,12 @@ The user wants to watch the current LAIATH Claude Code session (phases, agents, 
 
 ## 1. Usage
 
-`python skills/governance/harness-monitor/launch.py [-r] [--host ADDR] [--tls-cert PEM --tls-key PEM] [--port N] [--task DIR] [--state-dir DIR] [--open] [--no-wait] [--keep-old]`
+`python skills/governance/harness-monitor/launch.py [-r] [--host ADDR] [--tls-cert PEM --tls-key PEM | --tls-self-signed] [--port N] [--task DIR] [--state-dir DIR] [--open] [--no-wait] [--keep-old]`
 `python skills/governance/harness-monitor/launch.py -stop [PID]` (alias `--stop`) / `--list`
 
 - The monitor is `scripts/local_monitor.py` next to `launch.py` (no external checkout or env var needed). `--host` defaults to `127.0.0.1` across `launch.py`, `local_monitor.py`, and `server.py` (IPv6 addresses such as `::1` use `AF_INET6` and emit bracketed `http://[::1]:<port>/` URLs; a non-loopback bind is refused unless `--tls-cert` and `--tls-key` are given, then the page is served over `https://`).
+- Non-loopback consent: the monitor serves task state without a login, so `launch.py --host <non-loopback>` with no TLS flags exits **6** before spawning and prints `NONLOOPBACK-NEEDS-CONSENT host=<h>` with three routes: (a) an SSH tunnel to the loopback monitor, (b) `--tls-cert`/`--tls-key` with a certificate you supply, (c) `--tls-self-signed` (a throwaway 24 h untrusted certificate under `.laiath/tmp/monitor-tls/`, never committed; honoured only with env `LAIATH_MONITOR_LAN_APPROVED=<d-id>` naming a `decide.py` record the user answered with Allow, else exit 6 `LAN-NEEDS-APPROVAL`). When the child itself exits 2, the launcher stops at once and prints the child's last `error:` log line instead of retrying ports.
+- Task binding without `--task`: `launch.py` lists the active tasks of the checkout (`task.json` status `in_progress`, updated within 24 h, plus the session pointer's task; a child of an epic collapses to its parent). One task or one epic family is bound without a question. Two or more unrelated tasks make it exit 5 printing `TASK-CHOICE` and `<n>. .laiath/tasks/<name>` lines and start nothing: main tells the user the list and relaunches with `--task <chosen>` (the same notify rule as the non-loopback bind). `--task` always wins; env `LAIATH_MONITOR_TASK_BIND=off` skips the rule (tests).
 - `--repo` passed to the monitor is this LAIATH checkout; `--task` defaults to the session's task (the session task pointer `.laiath/.sessions/<sid>.task`; legacy `.laiath/.current-task` only without a sid).
 - The server is spawned detached (no shell); output goes to `<state-dir or tempdir>/monitor-<port>.log`. The script waits up to
   15 s for the page, then prints `MONITOR_URL http://127.0.0.1:<port>/` plus pid and a stop hint. Give that URL to the user.

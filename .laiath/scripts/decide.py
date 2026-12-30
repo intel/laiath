@@ -23,9 +23,11 @@ Usage:
     python3 .laiath/scripts/decide.py show d-model-vram-fit
     python3 .laiath/scripts/decide.py record-bundle --from <bundle.json>
     python3 .laiath/scripts/decide.py approvals [--task <task>] [--session <id>] [--mark-reviewed]
+    python3 .laiath/scripts/decide.py approvals-list [--session <id>]
 
     (record-bundle: one scout pass over several decisions, one group per decision, written as one pipeline record per group;
      /laiath:option-pipeline Step 1 gives the bundle shape)
+    (approvals-list: prints the user's approved authorization records of the session, at most 20 lines, to copy into a summary)
     (approvals: lists the actions a headless run approved itself and recorded, such as a push, a pull request, a merge or a claim-gate
      switch, that no one has reviewed yet; --mark-reviewed closes the listed rows; the command never fails and blocks nothing)
 """
@@ -926,6 +928,8 @@ def cmd_record(args) -> int:
     # Output representation
     if args.json:
         print(json.dumps(d, indent=2, ensure_ascii=False))
+    elif getattr(args, "quiet", False):
+        print(f"recorded {d['id']}")
     else:
         print(f"✓ Decision recorded successfully: {d['id']} [{d['tier']['level']}] (session: {sid})")
         # `ld-` joins this decision to its ledger row only; the question hook looks a record up by an `lq-` lineage (DR-W16-3)
@@ -962,6 +966,44 @@ def _approval_line(r: Dict[str, Any], mark_taskless: bool = False) -> str:
     if r.get("reason"):
         line += " -- " + str(r["reason"])
     return line.replace("\n", " ")
+
+
+_APPROVE_WORDS = ("approve", "allow", "yes")  # same rule as worktree_finish.py: the answer starts with an approve word
+_DECLINE_WORDS = ("skip", "other", "none", "cancel", "decline", "deny", "no", "refuse", "reject")
+
+
+def cmd_approvals_list(args) -> int:
+    """Print the user's APPROVED authorization records of the session (d- id, subject, date), newest last, at most 20 lines, so the
+    list can be copied into a summary that outlives a context compaction. An answer is approved when it starts with an approve word
+    (allow, approve, yes) and holds no decline word (skip, other, none, cancel, decline, ...). Never fails; exit 0."""
+    lib = load_lib(args.hooks_dir)
+    root = get_root(lib, args.root)
+    sid = args.session
+    if not sid:
+        sid, why = discover_session_id()
+    try:
+        rows = lib.effective_ledger(lib.read_jsonl(lib.ledger_path(root)))
+    except Exception as e:
+        print(f"APPROVED-AUTHORIZATIONS none (the ledger could not be read: {e})")
+        return 0
+    out = []
+    for r in rows:
+        d = r.get("decision") or {}
+        if sid and str(r.get("session_id")) != sid:
+            continue
+        if not (d.get("escalated_to_user") and d.get("user_only_reason") == "authorization" and d.get("resolved_by") == "user"):
+            continue
+        words = re.findall(r"[a-z]+", str(d.get("user_answer") or "").lower())
+        if not words or words[0] not in _APPROVE_WORDS or any(w in _DECLINE_WORDS for w in words):
+            continue
+        out.append("%s | %s | %s" % (d.get("id"), str(d.get("subject") or "").replace("\n", " ")[:120], str(r.get("ts") or "")[:10]))
+    if not out:
+        print("APPROVED-AUTHORIZATIONS none")
+        return 0
+    print("APPROVED-AUTHORIZATIONS %d (check before asking an authorization question again)" % len(out))
+    for line in out[-19:]:
+        print(line)
+    return 0
 
 
 def cmd_approvals(args) -> int:
@@ -1241,6 +1283,7 @@ def main():
                           help="Read receipt: the number on the conduct-version line of the conduct text (v<N>)")
     p_record.add_argument("--session", default=None, help="Session ID (default: the one session id in the environment; an error if there is none or two)")
     p_record.add_argument("--json", action="store_true", help="Output raw JSON instead of text/markdown")
+    p_record.add_argument("--quiet", action="store_true", help="Print only 'recorded <d-id>' plus any WARNING lines (and the headless notes); the exit code is unchanged")
     p_record.set_defaults(func=cmd_record)
 
     # Subcommand: answer
@@ -1268,6 +1311,10 @@ def main():
     p_appr.add_argument("--session", default=None, help="only the rows of this session (default: every session)")
     p_appr.add_argument("--mark-reviewed", action="store_true", help="after listing, append a reviewed marker so the listed rows are not listed again")
     p_appr.set_defaults(func=cmd_approvals)
+
+    p_applist = subparsers.add_parser("approvals-list", help="List the user's approved authorization records of the session (d- id, subject, date; at most 20 lines)")
+    p_applist.add_argument("--session", default=None, help="Session ID (default: the one in the environment)")
+    p_applist.set_defaults(func=cmd_approvals_list)
 
     # Subcommand: show
     p_show = subparsers.add_parser("show", help="Show details of a recorded decision")

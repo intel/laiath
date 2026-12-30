@@ -22,6 +22,7 @@ pub(crate) fn ggml_type_size(dtype: u32) -> usize {
         14 => 210, // Q6_K: 210 bytes per 256 elements
         30 => 2,  // BF16
         16 => 66,  // IQ2_XXS: 66 bytes per 256 elements
+        18 => 98,  // IQ3_XXS: 98 bytes per 256 elements
         20 => 18,  // IQ4_NL: 18 bytes per 32 elements
         21 => 110, // IQ3_S: 110 bytes per 256 elements
         22 => 82,  // IQ2_S: 82 bytes per 256 elements
@@ -38,7 +39,7 @@ pub(crate) fn ggml_block_size(dtype: u32) -> usize {
     match dtype {
         0 | 1 | 30 => 1,
         2 | 7 | 8 | 20 => 32,
-        11 | 12 | 13 | 14 | 16 | 21 | 22 | 23 | 29 => 256,
+        11 | 12 | 13 | 14 | 16 | 18 | 21 | 22 | 23 | 29 => 256,
         42 | 40 => 64,
         143 => 128,
         _ => panic!("unsupported ggml type: {dtype}"),

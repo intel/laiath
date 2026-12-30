@@ -340,3 +340,63 @@ def test_oracle_tojson_honours_sort_keys_and_separators():
     assert '"properties":{"city"' in decl and ", " not in decl
     # positive control: no arguments keeps the Python json.dumps default (spaced, insertion order)
     assert build_environment("{{ x | tojson }}").render(x={"b": 1, "a": [1, 2]}) == '{"b": 1, "a": [1, 2]}'
+# ---- muse-glimmer: parser recipient_header, `to=NAME<|message|><atem:function_calls>..<|eom|>`
+RH_SINGLE = (' to=self<|message|>The user wants f_all.<|eom|><|start|>assistant to=f_all<|message|>'
+             '<atem:function_calls>\n<atem:invoke name="f_all">\n<atem:parameter name="city">Berlin</atem:parameter>\n'
+             '<atem:parameter name="days">3</atem:parameter>\n<atem:parameter name="metric">true</atem:parameter>\n'
+             '<atem:parameter name="unit">celsius</atem:parameter>\n<atem:parameter name="tags">["a", "b"]</atem:parameter>\n'
+             '</atem:invoke>\n</atem:function_calls><|eot|>')
+RH_PARALLEL = ('<|start|>assistant to=functions.f_add<|message|>{"a": 2, "b": 40}<|eom|>'
+               '<|start|>assistant to=f_str<|message|><atem:function_calls>\n<atem:invoke name="f_str">\n'
+               '<atem:parameter name="p">second</atem:parameter>\n</atem:invoke>\n</atem:function_calls><|eot|>')
+
+
+def test_recipient_header_atem_and_json_bodies():
+    for name, text in (("single_typed", RH_SINGLE), ("parallel", RH_PARALLEL)):
+        scn = cap.SCENARIOS[name]
+        assert cap.parse_recipient_header(text, scn["tools"]) == scn["pinned_expected"]
+    # self / commentary / user messages are not calls; a prose body stops the parse
+    assert cap.parse_recipient_header(" to=commentary<|message|>working<|eom|>", cap.SCENARIOS["parallel"]["tools"]) == []
+    assert cap.parse_recipient_header(" to=f_add<|message|>sure, here it is<|eot|>", cap.SCENARIOS["parallel"]["tools"]) == []
+    # negative control: an off-prompt value parses but differs from the pinned call
+    bad = RH_SINGLE.replace(">3<", ">4<")
+    assert cap.parse_recipient_header(bad, cap.SCENARIOS["single_typed"]["tools"]) != cap.SCENARIOS["single_typed"]["pinned_expected"]
+
+
+def test_recipient_header_cut_keeps_end_marker():
+    assert cap.cut_after_last_call(RH_SINGLE + "<|start|>assistant<|message|>done<|eot|>", "recipient_header") == RH_SINGLE
+    assert cap.cut_after_last_call(RH_PARALLEL, "recipient_header") == RH_PARALLEL
+    assert cap.cut_after_last_call("no call", "recipient_header") == "no call"
+
+
+def test_recipient_header_parses_the_real_template_render():
+    # the muse-glimmer template's own assistant tool-call render, parsed back to the calls it was given
+    from gen_render_goldens import build_environment, render_one
+    src = (cap.REPO / "laiath/crates/laiath-model/src/testdata/muse_glimmer_30b_chat_template.jinja").read_text(encoding="utf-8")
+    scn = cap.SCENARIOS["parallel"]
+    tcs = [{"type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in scn["pinned_expected"]]
+    p = render_one(build_environment(src), {"messages": [{"role": "user", "content": scn["user"]},
+                                                         {"role": "assistant", "content": "", "tool_calls": tcs}],
+                                            "tools": scn["tools"], "add_generation_prompt": False})
+    turn = p.rsplit("<|start|>user<|message|>", 1)[1]
+    assert cap.parse_recipient_header(turn, scn["tools"]) == scn["pinned_expected"]
+    st = cap.SCENARIOS["single_typed"]
+    tcs = [{"type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}} for c in st["pinned_expected"]]
+    p = render_one(build_environment(src), {"messages": [{"role": "user", "content": st["user"]},
+                                                         {"role": "assistant", "content": "", "tool_calls": tcs}],
+                                            "tools": st["tools"], "add_generation_prompt": False})
+    assert cap.parse_recipient_header(p.rsplit("<|start|>user<|message|>", 1)[1], st["tools"]) == st["pinned_expected"]
+
+
+def test_recipient_header_main_sends_raw_prompt_low_effort_and_bos(tmp_path, monkeypatch):
+    argv = setup(tmp_path, "recipient_header")
+    (tmp_path / "t.jinja").write_text("{{ bos_token }}E={{ reasoning_effort }}" + TEMPLATE)
+    reg = json.loads((tmp_path / "reg.json").read_text())
+    reg["models"]["k"]["render_bos_token"] = "<|begin_of_text|>"
+    (tmp_path / "reg.json").write_text(json.dumps(reg))
+    post, calls = fake(lambda b: RH_PARALLEL if "f_add" in b["prompt"] else RH_SINGLE)
+    monkeypatch.setattr(cap, "http_post", post)
+    assert cap.main(argv) == 0
+    assert all(c["raw_prompt"] is True and c["prompt"].startswith("<|begin_of_text|>E=low") for c in calls)
+    fx = json.loads((tmp_path / "out" / "captured_k_parallel.json").read_text())
+    assert fx["raw_output"] == RH_PARALLEL and fx["expected_source"].endswith("recipient_header parser")

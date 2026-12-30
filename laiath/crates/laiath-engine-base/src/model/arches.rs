@@ -57,6 +57,7 @@ pub fn default_prefill_chunk_size_for(arch: super::config::ModelArch) -> usize {
             default_prefill_chunk_size("qwen4exp")
         }
         super::config::ModelArch::Inkling2Loop => default_prefill_chunk_size("inkling2_loop"),
+        super::config::ModelArch::MuseGlimmer => default_prefill_chunk_size("muse-glimmer"),
         super::config::ModelArch::Other => default_prefill_chunk_size(""),
     }
 }
@@ -74,6 +75,7 @@ pub fn supports_thinking_for(arch: super::config::ModelArch) -> bool {
             supports_thinking("qwen4exp")
         }
         super::config::ModelArch::Inkling2Loop => supports_thinking("inkling2_loop"),
+        super::config::ModelArch::MuseGlimmer => supports_thinking("muse-glimmer"),
         super::config::ModelArch::Other => false,
     }
 }
@@ -91,6 +93,7 @@ pub fn supports_tools_for(arch: super::config::ModelArch) -> bool {
             supports_tools("qwen4exp")
         }
         super::config::ModelArch::Inkling2Loop => supports_tools("inkling2_loop"),
+        super::config::ModelArch::MuseGlimmer => supports_tools("muse-glimmer"),
         super::config::ModelArch::Other => false,
     }
 }

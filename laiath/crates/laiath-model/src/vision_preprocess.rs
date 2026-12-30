@@ -376,6 +376,9 @@ fn preprocess_rgb8(rgb_src: &image::RgbImage, cfg: &VisionPreprocessConfig) -> R
     let factor = cfg.patch_size * cfg.merge_size;
     let (resized_height, resized_width) =
         smart_resize(height, width, factor, cfg.min_pixels, cfg.max_pixels);
+    if u64::from(resized_height) * u64::from(resized_width) < u64::from(height) * u64::from(width) {
+        eprintln!("[vision] image downscaled {width}x{height} -> {resized_width}x{resized_height}");
+    }
 
     // PIL-exact BICUBIC resize (see `pil_bicubic_resize` doc comment).
     let rgb = pil_bicubic_resize(rgb_src, resized_width, resized_height);

@@ -45,6 +45,8 @@
 > **0.36.0:** `RContentPartVariant` appends `VideoFrames { frames, fps, frames_indices, total_num_frames }`; NonExhaustive append, no layout or vtable change.
 >
 > **0.37.0:** `REngineRequest` appends `priority: u8`; `REngineConfig` appends `priority_scheduling: bool`; `RSchedulerSnapshot` appends preemption, resume and per-priority queue-wait metric fields. Layout change: rebuild API exe and engine DLL together.
+>
+> **0.38.0:** `RFeatureTrace` appends `route` and `route_reason` (qwen4moe speculation route and reason); layout change: rebuild API exe and engine DLL together.
 
 Generated: 2026-06-01 (ABI v0.10 refresh — `RFeatureTrace` appends GPU frequency telemetry sourced from the new `laiath_kernels::sysman` Level Zero Sysman wrapper; hand-curated, cargo-public-api machine dump deferred until tooling available).
 
@@ -57,11 +59,12 @@ This document captures the **public binary interface** between `laiath-api.exe` 
 ## ABI version
 
 ```rust
-pub const ENGINE_ABI_VERSION: &str = "0.37.0";
+pub const ENGINE_ABI_VERSION: &str = "0.38.0";
 ```
 
 | Version | When | What changed |
 |---|---|---|
+| 0.38.0 | 2026-12-29 | **Minor (layout change):** `RFeatureTrace` appends `route: [u8; 16]` and `route_reason: [u8; 24]` (NUL-padded UTF-8 speculation route and reason of a qwen4moe request, zero = not reported); `RPollOutcomeVariant` storage grows 64 -> 72 words. Rebuild API exe and engine DLL together. |
 | 0.37.0 | 2026-12-18 | **Minor (layout change):** `REngineRequest` appends `priority: u8`, `REngineConfig` appends `priority_scheduling: bool`, `RSchedulerSnapshot` appends preemption/resume/per-priority queue-wait metric fields before `_reserved`. Rebuild API exe and engine DLL together. |
 | 0.36.0 | 2026-12-17 | **Minor (append-only):** `RContentPartVariant` appends `VideoFrames { frames, fps, frames_indices, total_num_frames }`; NonExhaustive append, no layout or vtable change. |
 | 0.1.0 | δ-3 commit 1 (Phase γ initial release) | Initial 5-verb vtable: `engine_id`, `engine_open`, `engine_poll_event`, `engine_cancel`, `engine_close`. Initial `ROutcome` shape (no histograms / feature_trace / cache_events). |
@@ -319,6 +322,9 @@ pub struct RFeatureTrace {
     // v0.32.0 (appended last):
     pub prefill_forwards: u32,                // prefill forward passes that served this request
     pub prefill_group_fwd_id: u64,            // batched-prefill group forward id; 0 = not in a group
+    // v0.38.0 (appended last):
+    pub route: [u8; 16],                      // qwen4moe speculation route (NUL-padded UTF-8); zero = not reported
+    pub route_reason: [u8; 24],               // qwen4moe route reason (NUL-padded UTF-8); zero = not reported
 }
 pub struct RCacheEvent        { pub tier: u8, pub hit: u8, pub _pad: u16 }   // tier=4 only
 pub struct EngineError        { pub kind: EngineErrorKind, pub message: RString, pub source: ROption<RString> }

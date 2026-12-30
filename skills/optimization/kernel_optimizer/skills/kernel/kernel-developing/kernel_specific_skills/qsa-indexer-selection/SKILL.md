@@ -167,6 +167,7 @@ Page sizes: compressed page Pc x 4 must equal the main attention page (64 <-> 25
 | [`qsa-sparse-paged-decode`](../qsa-sparse-paged-decode/SKILL.md) | consumes `out` as `logical_indices` |
 | [`dsa-qsa-sparse-attention`](../dsa-qsa-sparse-attention/SKILL.md) | strategy; indexer semantics and producer notes in its references |
 | [`intel-esimd-topk`](../intel-esimd-topk/SKILL.md) | ESIMD top-k building blocks, epilogue fusion |
+| [`dsa-qsa-sparse-attention/references/prefill-long-context-sparse-b70.md`](../dsa-qsa-sparse-attention/references/prefill-long-context-sparse-b70.md) §3 | an ESIMD prefill score on DPAS (exact bf16 split of the f32 q), B70 timings and tie behaviour |
 | [`intel-esimd-topk-runtime`](../intel-esimd-topk-runtime/SKILL.md) | dynamic-K selection |
 
 > Path legend: `an internal-only file...` is the repository-root `embargo/` mirror of internal-only

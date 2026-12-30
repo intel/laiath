@@ -27,7 +27,7 @@ def test_dispatch_inputs_research_path():
 
 
 def test_worktree_base_lag_sentence():
-    text = _read(".claude/rules/environment-and-shell.md")
+    text = _read("docs/architecture/task-isolation-worktree.md")
     assert "git rev-list --count <base>..main" in text
     assert "run from the primary checkout" in text
 

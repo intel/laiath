@@ -1482,6 +1482,210 @@ int laiath_esimd_rms_norm_mt(
 }
 
 // ============================================================================
+// Muse-Glimmer decode RMSNorm, one row of width 6656 (f32 in/out). Muse-only
+// entry; serves exactly nrows == 1, ncols == 6656 and returns -1 with no launch
+// for any other shape or for a pointer that is not 16-byte aligned, so the
+// caller falls back to laiath_esimd_rms_norm_mt.
+//
+// One work-group of MGRN_T = 16 threads. Thread t owns the contiguous slice
+// [t*416, t*416 + 416) (6 blocks of 64 floats + 1 of 32). It loads its x and
+// weight slices once into registers (both before the barrier, so the weight
+// latency overlaps the reduction), writes its sum of squares to SLM slot t,
+// one barrier, then every thread loads the 16 partials and reduces them in the
+// same fixed order, so all threads hold the bit-identical rms_inv with no
+// second barrier. Output = x * rms_inv * w from the registers (x read once).
+//
+// Determinism: fixed slice ownership, fixed in-register sum order, fixed
+// 16-way SLM reduce order; no atomics. Bit-exact run to run.
+// Numerics: same per-element ops as rms_norm_mt (f32, 1/sqrt(sum/ncols + eps),
+// x * rms_inv * w); only the summation order of the sum of squares differs.
+// Race surface: SLM slot t is written by thread t only, read by all after the
+// barrier. dst may alias x: each thread reads its whole x slice before the
+// barrier and writes only that slice after it. dst must not overlap weight.
+// OOB surface: the slices tile [0, 6656) exactly (16 * 416 == 6656, asserted).
+// ============================================================================
+namespace mg_rmsn {
+static constexpr int N = 6656;
+
+template <int T>
+inline void launch(sycl::queue& queue, const float* x, const float* weight,
+                   float* dst, float eps) {
+    static_assert(N % T == 0, "mg_rmsn: T must divide 6656");
+    constexpr int PER = N / T;         // floats per thread
+    constexpr int K64 = PER / 64;      // whole 64-float blocks per thread
+    constexpr int TL = PER % 64;       // tail block (power of two below)
+    static_assert(PER * T == N, "mg_rmsn: slices must tile the row");
+    static_assert(TL == 0 || TL == 8 || TL == 16 || TL == 32,
+                  "mg_rmsn: tail block must be 8, 16 or 32 floats");
+    static_assert(T <= 64, "mg_rmsn: ESIMD work-group with barrier is at most 64");
+    queue.submit([&](sycl::handler& h) {
+        h.parallel_for(
+            sycl::nd_range<1>(sycl::range<1>(T), sycl::range<1>(T)),
+            [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                using namespace sycl::ext::intel::esimd;
+                slm_init(T * (int)sizeof(float));
+                const int tid = (int)it.get_local_id(0);
+                const int o = tid * PER;
+                simd<float, PER> v;
+                simd<float, PER> w;
+#pragma unroll
+                for (int k = 0; k < K64; k++) {
+                    v.template select<64, 1>(k * 64) = block_load<float, 64>(x + o + k * 64);
+                    w.template select<64, 1>(k * 64) = block_load<float, 64>(weight + o + k * 64);
+                }
+                if constexpr (TL > 0) {
+                    v.template select<TL, 1>(K64 * 64) = block_load<float, TL>(x + o + K64 * 64);
+                    w.template select<TL, 1>(K64 * 64) = block_load<float, TL>(weight + o + K64 * 64);
+                }
+                const float ps = detail::sum<float, float, PER>(v * v);
+                {
+                    simd<float, 1> pv = ps;
+                    slm_block_store<float, 1>((uint32_t)(tid * sizeof(float)), pv);
+                }
+                barrier();
+                simd<float, T> parts = slm_block_load<float, T>(0);
+                const float total = reduce<float>(parts, std::plus<>());
+                const float rms_inv = 1.0f / sycl::sqrt(total / (float)N + eps);
+                v = v * rms_inv * w;
+#pragma unroll
+                for (int k = 0; k < K64; k++)
+                    block_store<float, 64>(dst + o + k * 64, v.template select<64, 1>(k * 64));
+                if constexpr (TL > 0)
+                    block_store<float, TL>(dst + o + K64 * 64, v.template select<TL, 1>(K64 * 64));
+            });
+    });
+}
+} // namespace mg_rmsn
+
+static constexpr int MGRN_T = 16; // threads of the one work-group
+
+extern "C" LAIATH_API
+int laiath_muse_glimmer_rms_norm_f32_6656(
+    const float* x, const float* weight, float* dst,
+    int nrows, int ncols, float eps)
+{
+    if (nrows != 1 || ncols != mg_rmsn::N || x == nullptr || weight == nullptr || dst == nullptr)
+        return -1;
+    if (((uintptr_t)x & 15u) != 0 || ((uintptr_t)weight & 15u) != 0 || ((uintptr_t)dst & 15u) != 0)
+        return -1;
+    try {
+        mg_rmsn::launch<MGRN_T>(get_queue(), x, weight, dst, eps);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_rms_norm_f32_6656 error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_rms_norm_f32_6656 error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_rms_norm_f32_6656 unknown foreign exception\n");
+        return -3;
+    }
+}
+
+// ============================================================================
+// Muse-Glimmer verify RMSNorm, nrows rows of width 6656 (f32 in/out). Muse-only
+// entry for the speculative verify forward; serves nrows >= 1, ncols == 6656
+// and returns -1 with no launch for any other shape or for a pointer that is
+// not 16-byte aligned.
+//
+// Row r of the output is bit-identical to laiath_muse_glimmer_rms_norm_f32_6656
+// on row r alone: work-group r runs the mg_rmsn::launch body unchanged (same
+// MGRN_T = 16 threads, same 416-float slice per thread, same in-register sum,
+// same 16-way SLM reduce, same rms_inv and v * rms_inv * w expressions); only
+// the row base x + r*6656 / dst + r*6656 differs. It is a separate copy so the
+// one-row decode kernel is not recompiled. The bit equality is checked per row
+// and per row position by gpu_muse_glimmer_verify_rows_test (rms_norm tests).
+//
+// Determinism: as mg_rmsn (fixed slices, fixed orders, no atomics); a row's
+// result does not depend on nrows or on the other rows.
+// Race surface: SLM slot t of work-group r is written by thread t of that group
+// only; work-groups do not share SLM. dst may alias x (each thread reads its
+// whole slice before the barrier and writes only that slice after it); dst
+// must not overlap weight.
+// OOB surface: work-group r touches only [r*6656, (r+1)*6656) of x and dst.
+// ============================================================================
+namespace mg_rmsn_rows {
+static constexpr int N = mg_rmsn::N;
+
+template <int T>
+inline void launch(sycl::queue& queue, const float* x, const float* weight,
+                   float* dst, int nrows, float eps) {
+    static_assert(N % T == 0, "mg_rmsn_rows: T must divide 6656");
+    constexpr int PER = N / T;
+    constexpr int K64 = PER / 64;
+    constexpr int TL = PER % 64;
+    static_assert(PER * T == N, "mg_rmsn_rows: slices must tile the row");
+    static_assert(TL == 0 || TL == 8 || TL == 16 || TL == 32,
+                  "mg_rmsn_rows: tail block must be 8, 16 or 32 floats");
+    static_assert(T <= 64, "mg_rmsn_rows: ESIMD work-group with barrier is at most 64");
+    queue.submit([&](sycl::handler& h) {
+        h.parallel_for(
+            sycl::nd_range<1>(sycl::range<1>((size_t)T * (size_t)nrows), sycl::range<1>(T)),
+            [=](sycl::nd_item<1> it) SYCL_ESIMD_KERNEL {
+                using namespace sycl::ext::intel::esimd;
+                slm_init(T * (int)sizeof(float));
+                const int tid = (int)it.get_local_id(0);
+                const size_t rb = (size_t)it.get_group(0) * (size_t)N;
+                const float* xr = x + rb;
+                float* dr = dst + rb;
+                const int o = tid * PER;
+                simd<float, PER> v;
+                simd<float, PER> w;
+#pragma unroll
+                for (int k = 0; k < K64; k++) {
+                    v.template select<64, 1>(k * 64) = block_load<float, 64>(xr + o + k * 64);
+                    w.template select<64, 1>(k * 64) = block_load<float, 64>(weight + o + k * 64);
+                }
+                if constexpr (TL > 0) {
+                    v.template select<TL, 1>(K64 * 64) = block_load<float, TL>(xr + o + K64 * 64);
+                    w.template select<TL, 1>(K64 * 64) = block_load<float, TL>(weight + o + K64 * 64);
+                }
+                const float ps = detail::sum<float, float, PER>(v * v);
+                {
+                    simd<float, 1> pv = ps;
+                    slm_block_store<float, 1>((uint32_t)(tid * sizeof(float)), pv);
+                }
+                barrier();
+                simd<float, T> parts = slm_block_load<float, T>(0);
+                const float total = reduce<float>(parts, std::plus<>());
+                const float rms_inv = 1.0f / sycl::sqrt(total / (float)N + eps);
+                v = v * rms_inv * w;
+#pragma unroll
+                for (int k = 0; k < K64; k++)
+                    block_store<float, 64>(dr + o + k * 64, v.template select<64, 1>(k * 64));
+                if constexpr (TL > 0)
+                    block_store<float, TL>(dr + o + K64 * 64, v.template select<TL, 1>(K64 * 64));
+            });
+    });
+}
+} // namespace mg_rmsn_rows
+
+extern "C" LAIATH_API
+int laiath_muse_glimmer_verify_rms_norm_f32_6656(
+    const float* x, const float* weight, float* dst,
+    int nrows, int ncols, float eps)
+{
+    if (nrows < 1 || ncols != mg_rmsn_rows::N || x == nullptr || weight == nullptr || dst == nullptr)
+        return -1;
+    if (((uintptr_t)x & 15u) != 0 || ((uintptr_t)weight & 15u) != 0 || ((uintptr_t)dst & 15u) != 0)
+        return -1;
+    try {
+        mg_rmsn_rows::launch<MGRN_T>(get_queue(), x, weight, dst, nrows, eps);
+        return 0;
+    } catch (const sycl::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_rms_norm_f32_6656 error: %s\n", e.what());
+        return -2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_rms_norm_f32_6656 error: %s\n", e.what());
+        return -2;
+    } catch (...) {
+        std::fprintf(stderr, "[LAIATH] muse_glimmer_verify_rms_norm_f32_6656 unknown foreign exception\n");
+        return -3;
+    }
+}
+
+// ============================================================================
 // S4 perf r4 (F2): two RMSNorms written side by side into a strided row.
 //   group r <  m: dst[r*dst_ld + c]                = rms_norm_mt row r   of x0
 //   group r >= m: dst[(r-m)*dst_ld + ncols + c]    = rms_norm_mt row r-m of x1

@@ -262,7 +262,7 @@ const IQ_ARM_DEFAULT_MIN_M: i32 = 64;
 pub(crate) fn iq_arm_route(dtype: u32, m: i32) -> bool {
     match dtype {
         23 => m >= IQ4_XS_ARM_MIN_M,
-        20 | 21 => m >= IQ_ARM_DEFAULT_MIN_M,
+        18 | 20 | 21 => m >= IQ_ARM_DEFAULT_MIN_M,
         _ => false,
     }
 }
@@ -302,7 +302,7 @@ pub(crate) fn bf16_grain_arm(dtype: u32, m: i32, grain: i32) -> bool {
 #[allow(dead_code)]
 #[inline]
 pub(crate) fn iq_arm_take(dtype: u32, m: i32, grain: i32) -> bool {
-    if grain > 0 { matches!(dtype, 20 | 21 | 23) && m > 1 } else { iq_arm_route(dtype, m) }
+    if grain > 0 { matches!(dtype, 18 | 20 | 21 | 23) && m > 1 } else { iq_arm_route(dtype, m) }
 }
 
 /// Tier of an IQ per-token loop that ran at `m` (plan §8.8, DA-29): `None` when the arm was not
@@ -346,10 +346,11 @@ fn iq_loop_echo(dtype: u32, m: i32, rc: i32, nrows: i32, ncols: i32, grain: i32)
     if m <= 1 { return; }
     let Some(t) = iq_loop_tier(dtype, m, rc, nrows, ncols, grain) else { return };
     use std::sync::atomic::{AtomicBool, Ordering};
-    static T: [AtomicBool; 6] = [
-        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
-        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
-    let slot = match dtype { 20 => 0, 21 => 1, _ => 2 } + if t == "capped" { 3 } else { 0 };
+    // slots 0..4 fallback, 4..8 capped; IQ3_XXS (18) has its own slot 3
+    static T: [AtomicBool; 8] = [
+        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
+        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
+    let slot = match dtype { 20 => 0, 21 => 1, 18 => 3, _ => 2 } + if t == "capped" { 4 } else { 0 };
     if !T[slot].swap(true, Ordering::Relaxed) {
         eprintln!("[laiath] KERNEL-TIER op=gemm dtype={} tier={} reason=rc{} m={} shape={}x{}",
             super::kernels::lookup_quant(dtype).name, t, rc, m, nrows, ncols);
@@ -768,11 +769,11 @@ pub(crate) unsafe fn quant_matvec_batched_g(
             #[cfg(test)]
             arm_tag("fast:iq_onednn");
             use std::sync::atomic::AtomicBool;
-            // once per (dtype, grain class): slots 0..3 grain 0, 3..6 grain > 0
-            static T: [AtomicBool; 6] = [
-                AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
-                AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
-            let slot = match dtype { 20 => 0, 21 => 1, _ => 2 } + if grain > 0 { 3 } else { 0 };
+            // once per (dtype, grain class): slots 0..4 grain 0, 4..8 grain > 0; IQ3_XXS (18) has its own slot 3
+            static T: [AtomicBool; 8] = [
+                AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
+                AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
+            let slot = match dtype { 20 => 0, 21 => 1, 18 => 3, _ => 2 } + if grain > 0 { 4 } else { 0 };
             if !T[slot].swap(true, std::sync::atomic::Ordering::Relaxed) {
                 eprintln!("[laiath] KERNEL-TIER op=gemm dtype={} tier=fast grain={}",
                     super::kernels::lookup_quant(dtype).name, grain);
@@ -1257,6 +1258,259 @@ fn dpas_ggemv_m32_enabled() -> bool {
 }
 
 thread_local! {
+    static IN_G4_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Per-row dense matvec refusals inside a [`G4BatchScope`], process-wide.
+static G4_BATCH_ROWLOOP_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// RAII scope of the Gemma 4 batched verify / draft entries. While live on a
+/// thread, a dense matvec takes the m-grid launch or fails (never a per-row
+/// loop) and the Gemma 4 MoE takes the grouped arm. `Drop` restores the
+/// previous value.
+pub struct G4BatchScope {
+    prev: bool,
+}
+
+impl G4BatchScope {
+    pub fn enter(active: bool) -> Self {
+        let prev = IN_G4_BATCH.with(|c| c.replace(active));
+        G4BatchScope { prev }
+    }
+}
+
+impl Drop for G4BatchScope {
+    fn drop(&mut self) {
+        let prev = self.prev;
+        IN_G4_BATCH.with(|c| c.set(prev));
+    }
+}
+
+/// `true` while a [`G4BatchScope`] is live on this thread.
+pub fn in_g4_batch_scope() -> bool {
+    IN_G4_BATCH.with(|c| c.get())
+}
+
+thread_local! {
+    static IN_G4_DENSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// RAII scope of the unbatched Gemma 4 decode step and solo verify. While live
+/// on a thread (and outside a [`G4BatchScope`]), a Q8_0 dense matvec runs the
+/// m-row verify GEMV (`laiath_q8_0_soa_f32in_m_verify_gemv`), the same kernel
+/// the batched verify uses, so an AR decode row and a verify row are bit-equal.
+/// Other dtypes and models are unaffected. `Drop` restores the previous value.
+pub struct G4DenseScope {
+    prev: bool,
+}
+
+impl G4DenseScope {
+    pub fn enter() -> Self {
+        let prev = IN_G4_DENSE.with(|c| c.replace(true));
+        G4DenseScope { prev }
+    }
+}
+
+impl Drop for G4DenseScope {
+    fn drop(&mut self) {
+        let prev = self.prev;
+        IN_G4_DENSE.with(|c| c.set(prev));
+    }
+}
+
+/// `true` while a [`G4DenseScope`] is live on this thread.
+pub fn in_g4_dense_scope() -> bool {
+    IN_G4_DENSE.with(|c| c.get())
+}
+
+/// The Gemma 4 dense Q8_0 routes take `laiath_q8_0_soa_f32in_m_verify_gemv`
+/// (default). `LAIATH_G4_Q8_VERIFY_GEMV=0` is the rollback switch: the batched
+/// routes go back to `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m` and the
+/// unbatched ones to the per-token aosparity loop (bit-equal to each other).
+#[cfg(feature = "sycl")]
+fn g4_q8_verify_gemv_enabled() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| std::env::var("LAIATH_G4_Q8_VERIFY_GEMV").ok().as_deref() != Some("0"))
+}
+
+/// Number of dense matvec calls a [`G4BatchScope`] could not serve in one launch.
+pub fn g4_batch_rowloop_hits() -> u64 {
+    G4_BATCH_ROWLOOP_HITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where a dense matvec goes: `Mgrid(dtype)` = one m-grid launch, `Legacy` = the
+/// unscoped body, `Refuse` = error inside a [`G4BatchScope`].
+#[cfg(any(feature = "sycl", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route { Mgrid(u32), Legacy, Refuse }
+
+/// Inside the scope only Q8_0 (dtype 8) is served, from the `KQuantSoa::Q8_0`
+/// views or, with no K-quant views, the 2-view SOA tuple, for every m >= 1.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn mgrid_scope_route(
+    dtype: u32,
+    kq_variant: Option<KqKind>,
+    has_soa_tuple: bool,
+    m: i32,
+    in_scope: bool,
+) -> Route {
+    if !in_scope { return Route::Legacy; }
+    let has_views = match kq_variant {
+        Some(k) => k == KqKind::Q8_0,
+        None => has_soa_tuple,
+    };
+    if dtype == 8 && m >= 1 && has_views { Route::Mgrid(dtype) } else { Route::Refuse }
+}
+
+/// Why the batched Gemma 4 verify / draft cannot gather embedding rows from this target (`None` = it can): the rows
+/// come from the device SOA view of a tied Q8_0 LM head.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn g4_embed_refusal(dtype: u32, has_output_weight: bool, has_soa: bool) -> Option<&'static str> {
+    if dtype != 8 || has_output_weight {
+        Some("the token embedding is not a tied Q8_0 tensor")
+    } else if !has_soa {
+        Some("the tied LM head has no SOA form (output_soa)")
+    } else {
+        None
+    }
+}
+
+/// True when a layer's MoE experts can be served inside a [`G4BatchScope`]: the grouped kernels read resident
+/// experts only, not the SSD slot pool.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn g4_batch_moe_served(is_resident: bool) -> bool {
+    is_resident
+}
+
+/// One dense matvec of the batched Gemma 4 path, as `mgrid_scope_route` sees it.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) struct G4Matvec {
+    pub layer: usize,
+    pub name: &'static str,
+    pub dtype: u32,
+    pub kq: Option<KqKind>,
+    pub has_soa: bool,
+}
+
+/// The facts of a target that decide whether the batched Gemma 4 MTP path serves it.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) struct G4TargetShape {
+    pub output_dtype: u32,
+    pub has_output_weight: bool,
+    pub has_output_soa: bool,
+    pub output_kq: Option<KqKind>,
+    pub n_layers: usize,
+    pub matvecs: Vec<G4Matvec>,
+    /// One entry per resident layer: its MoE experts are resident.
+    pub moe_resident: Vec<bool>,
+}
+
+/// Why the batched Gemma 4 MTP path cannot serve a target (`None` = it can), naming the first failed condition.
+/// Built from the predicates the forward itself applies, so the pool gate and the runtime checks cannot drift.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn g4_mtp_target_refusal(t: &G4TargetShape) -> Option<String> {
+    if let Some(why) = g4_embed_refusal(t.output_dtype, t.has_output_weight, t.has_output_soa) {
+        return Some(why.to_string());
+    }
+    // The LM head call passes no 2-view tuple, only its K-quant view.
+    if !matches!(mgrid_scope_route(t.output_dtype, t.output_kq, false, 1, true), Route::Mgrid(_)) {
+        return Some(format!("the LM head has no Q8_0 m-grid view (dtype {})", t.output_dtype));
+    }
+    if t.moe_resident.len() < t.n_layers {
+        return Some(format!("only {} of {} layers are resident", t.moe_resident.len(), t.n_layers));
+    }
+    if let Some(v) = t.matvecs.iter()
+        .find(|v| !matches!(mgrid_scope_route(v.dtype, v.kq, v.has_soa, 1, true), Route::Mgrid(_)))
+    {
+        return Some(format!("layer {} {} is not a Q8_0 m-grid matvec (dtype {})", v.layer, v.name, v.dtype));
+    }
+    t.moe_resident.iter().position(|&r| !g4_batch_moe_served(r))
+        .map(|il| format!("layer {il} MoE experts are not resident"))
+}
+
+/// [`g4_mtp_target_refusal`] of loaded weights (call after the SOA conversion).
+#[cfg(feature = "sycl")]
+pub(crate) fn g4_mtp_weights_refusal(weights: &super::weights::ModelWeights) -> Option<String> {
+    let mut matvecs = Vec::new();
+    for (layer, l) in weights.layers.iter().enumerate() {
+        let mut push = |name, dtype, kq: &Option<super::weights::KQuantSoa>, has_soa| {
+            matvecs.push(G4Matvec { layer, name, dtype, kq: kq_kind(kq), has_soa });
+        };
+        if let Some(fa) = l.fa.as_ref() {
+            push("attn_q", fa.attn_q_dtype, &fa.attn_q_kq_soa, fa.attn_q_soa.is_some());
+            push("attn_k", fa.attn_k_dtype, &fa.attn_k_kq_soa, fa.attn_k_soa.is_some());
+            push("attn_v", fa.attn_v_dtype, &fa.attn_v_kq_soa, fa.attn_v_soa.is_some());
+            push("attn_output", fa.attn_output_dtype, &fa.attn_output_kq_soa, fa.attn_output_soa.is_some());
+        }
+        if let Some(mlp) = l.dense_mlp.as_ref() {
+            push("ffn_gate", mlp.gate_dtype, &mlp.gate_kq_soa, mlp.gate_soa.is_some());
+            push("ffn_up", mlp.up_dtype, &mlp.up_kq_soa, mlp.up_soa.is_some());
+            push("ffn_down", mlp.down_dtype, &mlp.down_kq_soa, mlp.down_soa.is_some());
+        }
+    }
+    g4_mtp_target_refusal(&G4TargetShape {
+        output_dtype: weights.output_dtype,
+        has_output_weight: weights.gguf.tensor_map.contains_key("output.weight"),
+        has_output_soa: weights.output_soa.is_some(),
+        output_kq: kq_kind(&weights.output_kq_soa),
+        n_layers: weights.n_layers,
+        matvecs,
+        moe_resident: weights.layers.iter().map(|l| l.moe.gate_up_exps_q4k_soa.is_some()).collect(),
+    })
+}
+
+#[cfg(test)]
+mod g4_mtp_pool_gate_tests {
+    use super::{g4_mtp_target_refusal, G4Matvec, G4TargetShape, KqKind};
+
+    /// The Q4_K_M target: tied Q8_0 embedding, Q8_0 dense weights, resident MoE.
+    fn q4_k_m() -> G4TargetShape {
+        let names = ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down"];
+        G4TargetShape {
+            output_dtype: 8,
+            has_output_weight: false,
+            has_output_soa: true,
+            output_kq: Some(KqKind::Q8_0),
+            n_layers: 30,
+            matvecs: (0..30)
+                .flat_map(|layer| {
+                    names.map(|name| G4Matvec { layer, name, dtype: 8, kq: None, has_soa: true })
+                })
+                .collect(),
+            moe_resident: vec![true; 30],
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn g4_mtp_pool_gate_table() {
+        assert_eq!(g4_mtp_target_refusal(&q4_k_m()), None);
+        let rows: [(&str, fn(&mut G4TargetShape), &str); 7] = [
+            ("bf16 embedding", |t| t.output_dtype = 30, "tied Q8_0"),
+            ("untied", |t| t.has_output_weight = true, "tied Q8_0"),
+            ("no SOA", |t| t.has_output_soa = false, "output_soa"),
+            ("no LM head view", |t| t.output_kq = None, "LM head"),
+            ("Q4_K dense", |t| {
+                t.matvecs[11].dtype = 12;
+                t.matvecs[11].kq = Some(KqKind::Q4K);
+            }, "layer 1 ffn_gate is not a Q8_0 m-grid matvec (dtype 12)"),
+            ("streamed layers", |t| t.moe_resident.truncate(3), "3 of 30 layers"),
+            ("SSD experts", |t| t.moe_resident[7] = false, "layer 7 MoE experts are not resident"),
+        ];
+        for (case, mutate, named) in rows {
+            let mut t = q4_k_m();
+            mutate(&mut t);
+            let why = g4_mtp_target_refusal(&t).unwrap_or_else(|| panic!("{case}: a pool was allowed"));
+            assert!(why.contains(named), "{case}: {why}");
+        }
+    }
+}
+
+thread_local! {
     static ROW_INVARIANT_MULTI_M: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1304,6 +1558,72 @@ impl Drop for RowInvariantMultiM {
     fn drop(&mut self) {
         let prev = self.0;
         ROW_INVARIANT_MULTI_M.with(|c| c.set(prev));
+    }
+}
+
+thread_local! {
+    static QWEN4_SMALLM_PREFILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Default lower row bound of the Qwen4 small-m prefill oneDNN route (see [`Qwen4SmallmPrefill`]).
+/// Measured on B70 (Qwen4-35B-A3B Q4_K_M): the per-row loop costs ~5.4 ms/row per chunk, the oneDNN
+/// arms ~65-75 ms per chunk at m 91..260, so the crossover is near m = 9..10.
+pub(crate) const QWEN4_SMALLM_ONEDNN_DEFAULT_MIN_M: usize = 10;
+
+/// Parse `LAIATH_QWEN4_SMALLM_ONEDNN`: unset or empty -> the default min m; `0` -> off (`None`); `N` -> min m N
+/// (values above 64 change nothing, the plain m > 64 gate already covers them); anything else -> the default.
+pub(crate) fn qwen4_smallm_onednn_parse(v: Option<&str>) -> Option<usize> {
+    match v.map(str::trim) {
+        None | Some("") => Some(QWEN4_SMALLM_ONEDNN_DEFAULT_MIN_M),
+        Some("0") => None,
+        Some(s) => Some(s.parse::<usize>().ok().filter(|&n| n > 0).unwrap_or(QWEN4_SMALLM_ONEDNN_DEFAULT_MIN_M)),
+    }
+}
+
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn qwen4_smallm_onednn_min_m() -> Option<usize> {
+    static CACHE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| qwen4_smallm_onednn_parse(std::env::var("LAIATH_QWEN4_SMALLM_ONEDNN").ok().as_deref()))
+}
+
+/// Pure gate: the m > 64 prefill GEMM arms also serve `m >= min_m` while a Qwen4 chunk-major prefill scope is
+/// live (never inside a row-invariant scope).
+pub(crate) fn prefill_onednn_rows_with(m: usize, scope: bool, row_invariant: bool, min_m: Option<usize>) -> bool {
+    m > 64 || (scope && !row_invariant && min_m.is_some_and(|n| m >= n))
+}
+
+/// Row gate of the prefill oneDNN / bf16-staged GEMM arms (was `m > 64` at every site). Outside a
+/// [`Qwen4SmallmPrefill`] scope this is exactly `m > 64`.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+#[inline]
+pub(crate) fn prefill_onednn_rows(m: usize) -> bool {
+    m > 64 || prefill_onednn_rows_with(m, QWEN4_SMALLM_PREFILL.with(|c| c.get()), row_invariant_multi_m(), qwen4_smallm_onednn_min_m())
+}
+
+/// `i32` form of [`prefill_onednn_rows`] (negative m -> false).
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+#[inline]
+pub(crate) fn prefill_onednn_rows_i32(m: i32) -> bool {
+    m > 0 && prefill_onednn_rows(m as usize)
+}
+
+/// Scope guard for one Qwen4 chunk-major prefill chunk (`prefill_qwen4moe_impl`): inside it the dense linears,
+/// the shared expert and the FA glue take their m > 64 oneDNN arms from `LAIATH_QWEN4_SMALLM_ONEDNN` rows
+/// (default 10) instead of the per-row matvec loop. The arms' result depends on m (bf16-staged GEMM, not
+/// row-invariant), the same class every m > 64 prefill chunk already has; verify and decode never enter it.
+/// `LAIATH_QWEN4_SMALLM_ONEDNN=0` turns it off. Restores the previous value on drop.
+pub struct Qwen4SmallmPrefill(bool);
+
+impl Qwen4SmallmPrefill {
+    pub fn enter() -> Self {
+        Self(QWEN4_SMALLM_PREFILL.with(|c| c.replace(true)))
+    }
+}
+
+impl Drop for Qwen4SmallmPrefill {
+    fn drop(&mut self) {
+        let prev = self.0;
+        QWEN4_SMALLM_PREFILL.with(|c| c.set(prev));
     }
 }
 
@@ -1642,6 +1962,24 @@ unsafe fn decode_order_bf16io_kq_m(
             None
         }
     }
+}
+
+/// True when `quant_matvec_bf16in_kq_m` sends a Q4_K SOA weight `[nrows, ncols]` at `m` rows to the wide fp16-DPAS
+/// entry `laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf` (the m > 15 arm of `quant_matvec_bf16in_kq_m_impl` with
+/// `allow_dpas`; outside a RowInvariantMultiM scope by `dpas_ggemv_m32_enabled`, and outside a DecodeOrderM scope so
+/// that scope's decline record stays where it was). The muse-glimmer drafter replaces exactly these calls with its own
+/// entry (drafts/dflash.rs `run_proj_mg_q4k`); every other caller is unchanged.
+#[cfg(feature = "sycl")]
+#[inline]
+pub(crate) fn q4k_wide_dpas_route(nrows: i32, ncols: i32, m: i32) -> bool {
+    !decode_order_m_active()
+        && m > 15
+        && m <= 32
+        && dpas_ggemv_m32_enabled()
+        && dpas_gemv_m_enabled()
+        && nrows >= 1024
+        && nrows % 8 == 0
+        && ncols % 256 == 0
 }
 
 #[cfg(feature = "sycl")]
@@ -2342,6 +2680,25 @@ unsafe fn quant_matvec_batched_soa_kq_g_role(
     grain: i32,
     role: laiath_kernels::dequant::Q6kM1Role,
 ) -> i32 {
+    // Gemma 4 batched scope: no oneDNN, grain or per-row arm below may run.
+    if in_g4_batch_scope() {
+        return quant_matvec_batched_soa_kq_no_onednn_role(
+            dtype, packed, soa, kq_soa, input, output, m, nrows, ncols, _gpu, role);
+    }
+    // Gemma 4 unbatched decode / solo verify: the Q8_0 dense matvec runs the same
+    // m-row kernel as the batched verify (row r bit-equal for every m). A refused
+    // shape falls through to the legacy body.
+    if dtype == 8 && m >= 1 && in_g4_dense_scope() && g4_q8_verify_gemv_enabled() {
+        if let Some((scales, values)) = g4_q8_views(soa, kq_soa) {
+            let rc = laiath_kernels::dequant::laiath_q8_0_soa_f32in_m_verify_gemv(
+                scales.as_ptr(), values.as_ptr(), input, output, nrows, ncols, m);
+            if rc == 0 {
+                #[cfg(test)]
+                arm_tag("fast:g4_q8_verify_gemv");
+                return 0;
+            }
+        }
+    }
     // PTQ1_0 (143): K2 GEMM at m > 64, else per-token K1 (no soa / kq_soa).
     if dtype == 143 {
         #[cfg(test)]
@@ -2350,6 +2707,7 @@ unsafe fn quant_matvec_batched_soa_kq_g_role(
     }
     if kq_grain_arm(dtype, m, grain) {
         use super::weights::KQuantSoa;
+        let stats_t0 = if dtype == 8 { q8_shape_stats_begin(m, _gpu) } else { None };
         let rc = match (dtype, kq_soa, soa) {
             (14, Some(KQuantSoa::Q6K { ql, qh, scales, d }), _) => {
                 laiath_kernels::onednn::laiath_onednn_prefill_dense_q6_k_f32in(
@@ -2376,6 +2734,7 @@ unsafe fn quant_matvec_batched_soa_kq_g_role(
                 return 2;
             }
         };
+        q8_shape_stats_end(stats_t0, nrows, ncols, m, "grain_onednn", _gpu);
         if rc == 0 { kq_echo_once(dtype, grain); }
         #[cfg(test)]
         if rc == 0 {
@@ -2396,7 +2755,7 @@ unsafe fn quant_matvec_batched_soa_kq_g_role(
     // FIX16-K Goal 5 (C-RILIFT): never inside a RowInvariantMultiM scope. The
     // oneDNN GEMM's per-row result depends on m (not row-invariant), so no RI
     // caller (fused N x M verify, m_total > 64) may reach it; prefill unchanged.
-    if m > 64
+    if prefill_onednn_rows_i32(m)
         && !row_invariant_multi_m()
         && std::env::var("LAIATH_PREFILL_M64_ONEDNN").ok().as_deref() != Some("0")
     {
@@ -2545,6 +2904,11 @@ unsafe fn quant_matvec_batched_soa_kq_no_onednn_role(
     _gpu: &laiath_kernels::gpu::GpuDevice,
     role: laiath_kernels::dequant::Q6kM1Role,
 ) -> i32 {
+    let route = mgrid_scope_route(dtype, kq_kind(kq_soa), soa.is_some(), m, in_g4_batch_scope());
+    if route != Route::Legacy {
+        return g4_batch_matvec(route, dtype, soa, kq_soa, input, output, m, nrows, ncols);
+    }
+
     // Q4_0 SOA DPAS GEMM fast path — unchanged.
     if dtype == 2 && m >= QUANT_MATVEC_BATCHED_THRESHOLD
         && (nrows % 32) == 0 && (ncols % 32) == 0
@@ -2653,6 +3017,21 @@ unsafe fn quant_matvec_batched_soa_kq_no_onednn_role(
                 }
                 KQuantSoa::Q8_0 { scales, values } if dtype == 8 && gate_q8_0 => {
                     used_soa = true;
+                    let stats_t0 = q8_shape_stats_begin(m, _gpu);
+                    // Qwen4 small-m: one m-row launch, bit-equal to the row loop below (per-shape tile table).
+                    let one_launch = match q8_mgrid_small_m_tm(nrows, ncols, m) {
+                        Some(tm) if qwen4moe_active() && q8_smallm_mgrid_on() => {
+                            let rc = laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd_m_sweep(
+                                scales.as_ptr(), values.as_ptr(), input, output, nrows, ncols, m, tm);
+                            if rc == 0 {
+                                mgrid_print_once(format!("q8 {nrows}x{ncols}"),
+                                    &format!("[prefill-q8-mgrid] used shape={nrows}x{ncols} tm={tm} m={m}"));
+                            }
+                            rc == 0
+                        }
+                        _ => false,
+                    };
+                    if !one_launch {
                     crate::model::forward::qwen4moe_verify_rule::note_scoped_rowloop("utils_soa_kq_q8_0", m as usize);
                     for t in 0..m {
                         let ip = input.offset((t as isize) * (ncols as isize));
@@ -2669,6 +3048,8 @@ unsafe fn quant_matvec_batched_soa_kq_no_onednn_role(
                             ip, op, nrows, ncols);
                         if rc != 0 { rc_total = rc; break; }
                     }
+                    }
+                    q8_shape_stats_end(stats_t0, nrows, ncols, m, if one_launch { "routed" } else { "rowloop" }, _gpu);
                 }
                 _ => {}
             }
@@ -2723,6 +3104,7 @@ unsafe fn quant_matvec_batched_soa_kq_no_onednn_role(
     // Fallback: per-token f32 path (bit-identical to pre-batching code).
     iq_loop_echo(dtype, m, 0, nrows, ncols, 0);
     crate::model::forward::qwen4moe_verify_rule::note_scoped_rowloop("utils_soa_kq_fallback_f32", m as usize);
+    let stats_t0 = if dtype == 8 { q8_shape_stats_begin(m, _gpu) } else { None };
     for t in 0..m {
         let ip = input.offset((t as isize) * (ncols as isize));
         let op = output.offset((t as isize) * (nrows as isize));
@@ -2730,7 +3112,123 @@ unsafe fn quant_matvec_batched_soa_kq_no_onednn_role(
             packed, soa, ip, op, nrows, ncols);
         if rc != 0 { return rc; }
     }
+    q8_shape_stats_end(stats_t0, nrows, ncols, m, "fallback_f32", _gpu);
     0
+}
+
+/// The Q8_0 SOA (scales, values) views of a dense tensor: the `KQuantSoa::Q8_0`
+/// views or, with no K-quant views, the 2-view SOA tuple.
+#[cfg(feature = "sycl")]
+fn g4_q8_views<'a>(
+    soa: &'a Option<(DeviceView<u8>, DeviceView<u8>)>,
+    kq_soa: &'a Option<super::weights::KQuantSoa>,
+) -> Option<(&'a DeviceView<u8>, &'a DeviceView<u8>)> {
+    use super::weights::KQuantSoa;
+    match kq_soa {
+        Some(KQuantSoa::Q8_0 { scales, values }) => Some((scales, values)),
+        Some(_) => None,
+        None => soa.as_ref().map(|(scales, values)| (scales, values)),
+    }
+}
+
+/// The dense matvec of a [`G4BatchScope`]: one m-grid launch, or one printed line,
+/// a counter bump and a non-zero rc. The m-grid gate env knobs do not apply.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn g4_batch_matvec(
+    route: Route,
+    dtype: u32,
+    soa: &Option<(DeviceView<u8>, DeviceView<u8>)>,
+    kq_soa: &Option<super::weights::KQuantSoa>,
+    input: *const f32, output: *mut f32,
+    m: i32, nrows: i32, ncols: i32,
+) -> i32 {
+    let views = g4_q8_views(soa, kq_soa);
+    let miss = match (route, views) {
+        (Route::Mgrid(_), Some((scales, values))) => {
+            if g4_q8_verify_gemv_enabled() {
+                let rc = laiath_kernels::dequant::laiath_q8_0_soa_f32in_m_verify_gemv(
+                    scales.as_ptr(), values.as_ptr(), input, output, nrows, ncols, m);
+                if rc == 0 { return 0; }
+            }
+            let rc = laiath_kernels::dequant::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(
+                scales.as_ptr(), values.as_ptr(), input, output, nrows, ncols, m);
+            if rc == 0 { return 0; }
+            MgridMiss::Rc(rc)
+        }
+        _ if m < 1 => MgridMiss::M,
+        _ if dtype != 8 => MgridMiss::Dtype,
+        _ => MgridMiss::KqSoa,
+    };
+    G4_BATCH_ROWLOOP_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    eprintln!("[g4_batch] mgrid miss dtype={dtype} nrows={nrows} ncols={ncols} m={m} reason={}",
+        mgrid_reason(&miss));
+    match miss { MgridMiss::Rc(rc) => rc, _ => -4 }
+}
+
+/// `LAIATH_QWEN4_SMALLM_SHAPE_STATS=1` (diagnostic, off by default; needs a `diagnostics` build): for a
+/// Qwen4 process, the Q8_0 GEMV calls at m in 2..=64 reaching the dense dispatch are counted per
+/// (nrows, ncols, arm, m bin) with a `gpu.sync()`-bracketed wall time; a background thread prints the
+/// cumulative table (`[q8-shape-stats]` lines) every 3 s while it changed. The syncs perturb latency, so
+/// a run with the variable set is not a latency measurement.
+#[cfg(feature = "sycl")]
+fn q8_shape_stats_on() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| laiath_diag::diag_env!("LAIATH_QWEN4_SMALLM_SHAPE_STATS").ok().as_deref() == Some("1"))
+}
+
+/// Key: (nrows, ncols, arm, m-bin upper edge); value: (calls, wall ms, sum of m).
+#[cfg(feature = "sycl")]
+type Q8ShapeStatsMap = std::collections::HashMap<(i32, i32, &'static str, i32), (u64, f64, u64)>;
+
+#[cfg(feature = "sycl")]
+fn q8_shape_stats_map() -> &'static std::sync::Mutex<(Q8ShapeStatsMap, u64)> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<(Q8ShapeStatsMap, u64)>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        std::thread::spawn(|| {
+            let mut last = 0u64;
+            let mut snap = 0u64;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let Ok(g) = q8_shape_stats_map().lock() else { return };
+                if g.1 == last { continue; }
+                last = g.1;
+                snap += 1;
+                let mut rows: Vec<_> = g.0.iter().collect();
+                rows.sort_by(|a, b| b.1 .1.partial_cmp(&a.1 .1).unwrap_or(std::cmp::Ordering::Equal));
+                let tot_ms: f64 = rows.iter().map(|r| r.1 .1).sum();
+                eprintln!("[q8-shape-stats] snap={snap} calls={} ms={tot_ms:.3}", g.1);
+                for ((r, c, arm, mb), (n, ms, msum)) in rows {
+                    eprintln!("[q8-shape-stats] snap={snap} shape={r}x{c} arm={arm} mbin_le={mb} calls={n} ms={ms:.3} mean_m={:.2}",
+                        *msum as f64 / (*n).max(1) as f64);
+                }
+            }
+        });
+        std::sync::Mutex::new((Q8ShapeStatsMap::new(), 0))
+    })
+}
+
+#[cfg(feature = "sycl")]
+fn q8_shape_stats_begin(m: i32, gpu: &laiath_kernels::gpu::GpuDevice) -> Option<std::time::Instant> {
+    if !(2..=64).contains(&m) || !qwen4moe_active() || !q8_shape_stats_on() { return None; }
+    gpu.sync();
+    Some(std::time::Instant::now())
+}
+
+#[cfg(feature = "sycl")]
+fn q8_shape_stats_end(t0: Option<std::time::Instant>, nrows: i32, ncols: i32, m: i32, arm: &'static str,
+    gpu: &laiath_kernels::gpu::GpuDevice) {
+    let Some(t0) = t0 else { return };
+    gpu.sync();
+    let ms = t0.elapsed().as_secs_f64() * 1e3;
+    let mb = match m { 2..=4 => 4, 5..=8 => 8, 9..=16 => 16, 17..=32 => 32, _ => 64 };
+    if let Ok(mut g) = q8_shape_stats_map().lock() {
+        let e = g.0.entry((nrows, ncols, arm, mb)).or_insert((0, 0.0, 0));
+        e.0 += 1;
+        e.1 += ms;
+        e.2 += m as u64;
+        g.1 += 1;
+    }
 }
 
 /// WP-PF4: the MiniCPM5 prefill sites that route through one m-grid GEMV launch.
@@ -2812,6 +3310,60 @@ fn pf4_route_on() -> bool {
     })
 }
 
+static QWEN4MOE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks this process as serving a Qwen4-35B-A3B (`ModelArch::Qwen4Moe`) model; set once at model load.
+#[allow(dead_code)]
+pub(crate) fn set_qwen4moe_active() {
+    QWEN4MOE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(any(feature = "sycl", test))]
+#[allow(dead_code)]
+fn qwen4moe_active() -> bool {
+    QWEN4MOE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Smallest m served by the Q8_0 m-row kernel route (`q8_mgrid_small_m_tm`). Below m = 16 (verify
+/// widths m = 2..8) the listed TMs run 0.70-0.84x of the row loop on several shapes, so those m keep the
+/// row loop.
+#[cfg(any(feature = "sycl", test))]
+#[allow(dead_code)]
+pub(crate) const Q8_MGRID_MIN_M: i32 = 16;
+
+/// Tile size TM of the one-launch Q8_0 m-row kernel (`..._esimd_m_sweep`) for a Qwen4 dense linear
+/// `nrows x ncols` at `m` in `Q8_MGRID_MIN_M..=64`; `None` keeps the per-row loop. The kernel is
+/// bit-identical to the row loop at every m in 2..=64 and every TM on each listed shape (bench
+/// `qwen4_q8_mgrid_bench`); a shape is listed when the chosen TM is at least 1.1x faster than the row loop
+/// at m = 27 and m = 46. Inside a `Qwen4SmallmPrefill` scope at m >= `LAIATH_QWEN4_SMALLM_ONEDNN`
+/// (default 10) the oneDNN arm runs first, so this route serves Qwen4 m 16..64 outside that scope
+/// (verify, MTP/DFlash2) and inside it only with the knob `0` or above m. 2048x4096 (1.00x / 1.03x at its
+/// best TM 16) and unmeasured shapes are not listed. 12288x2048, 64x2048, 8192x256 and 260x8192 were not
+/// seen in the DFlash2 profile run but are kept (other Qwen4 profiles were not measured).
+#[cfg(any(feature = "sycl", test))]
+#[allow(dead_code)]
+pub(crate) fn q8_mgrid_small_m_tm(nrows: i32, ncols: i32, m: i32) -> Option<i32> {
+    if !(Q8_MGRID_MIN_M..=64).contains(&m) { return None; }
+    match (nrows, ncols) {
+        (2048, 512) | (8192, 256) => Some(16),
+        (8192, 2048) | (4096, 2048) | (12288, 2048) => Some(8),
+        (512, 2048) => Some(4),
+        (32, 2048) | (64, 2048) | (260, 8192) => Some(1),
+        _ => None,
+    }
+}
+
+/// `LAIATH_QWEN4_SMALLM_MGRID=0` turns the Qwen4 small-m Q8_0 m-row route off (default on).
+#[cfg(any(feature = "sycl", test))]
+#[allow(dead_code)]
+pub(crate) fn q8_smallm_mgrid_parse(s: Option<&str>) -> bool { s != Some("0") }
+
+#[cfg(feature = "sycl")]
+fn q8_smallm_mgrid_on() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| q8_smallm_mgrid_parse(std::env::var("LAIATH_QWEN4_SMALLM_MGRID").ok().as_deref()))
+}
+
 /// Print `line` once per `key` for the process.
 #[cfg(feature = "sycl")]
 fn mgrid_print_once(key: String, line: &str) {
@@ -2881,6 +3433,129 @@ pub(crate) unsafe fn quant_matvec_mgrid_f32(
             }
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod g4_batch_scope_tests {
+    use super::*;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="M5-spec-decode", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn mgrid_scope_route_table() {
+        for m in 1..=64 {
+            // Both Q8_0 views: the KQuantSoa::Q8_0 variant and the bare SOA tuple.
+            assert_eq!(mgrid_scope_route(8, Some(KqKind::Q8_0), false, m, true), Route::Mgrid(8), "m={m}");
+            assert_eq!(mgrid_scope_route(8, None, true, m, true), Route::Mgrid(8), "m={m}");
+        }
+        assert_eq!(mgrid_scope_route(12, Some(KqKind::Q4K), false, 4, true), Route::Refuse);
+        assert_eq!(mgrid_scope_route(14, Some(KqKind::Q6K), true, 1, true), Route::Refuse);
+        assert_eq!(mgrid_scope_route(2, None, true, 8, true), Route::Refuse);
+        assert_eq!(mgrid_scope_route(8, Some(KqKind::Q4K), true, 4, true), Route::Refuse);
+        assert_eq!(mgrid_scope_route(8, None, false, 4, true), Route::Refuse);
+        assert_eq!(mgrid_scope_route(8, None, true, 0, true), Route::Refuse);
+        for dtype in [2, 8, 12, 14] {
+            assert_eq!(mgrid_scope_route(dtype, None, true, 4, false), Route::Legacy);
+        }
+        assert_eq!(mgrid_scope_route(8, Some(KqKind::Q8_0), false, 1, false), Route::Legacy);
+    }
+}
+
+#[cfg(test)]
+mod q8_mgrid_tests {
+    use super::*;
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn q8_mgrid_tm_table() {
+        for (nr, nc, tm) in [
+            (2048, 512, 16), (8192, 256, 16), (8192, 2048, 8), (4096, 2048, 8), (12288, 2048, 8),
+            (512, 2048, 4), (32, 2048, 1), (64, 2048, 1), (260, 8192, 1),
+        ] {
+            for m in [16, 27, 46, 64] {
+                assert_eq!(q8_mgrid_small_m_tm(nr, nc, m), Some(tm), "{nr}x{nc} m={m}");
+            }
+            for m in 2..Q8_MGRID_MIN_M {
+                assert_eq!(q8_mgrid_small_m_tm(nr, nc, m), None, "{nr}x{nc} m={m}");
+            }
+        }
+        for (nr, nc) in [(2048, 4096), (4096, 4096), (1, 1)] {
+            assert_eq!(q8_mgrid_small_m_tm(nr, nc, 32), None, "{nr}x{nc}");
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn q8_mgrid_m_range_and_env() {
+        for m in [i32::MIN, -1, 0, 1, 65, 128, i32::MAX] {
+            assert_eq!(q8_mgrid_small_m_tm(512, 2048, m), None, "m={m}");
+        }
+        assert_eq!(Q8_MGRID_MIN_M, 16);
+        assert_eq!(q8_mgrid_small_m_tm(512, 2048, 15), None);
+        assert_eq!(q8_mgrid_small_m_tm(512, 2048, 16), Some(4));
+        assert_eq!(q8_mgrid_small_m_tm(512, 2048, 64), Some(4));
+        assert!(q8_smallm_mgrid_parse(None));
+        assert!(q8_smallm_mgrid_parse(Some("1")));
+        assert!(!q8_smallm_mgrid_parse(Some("0")));
+    }
+
+    /// Qwen4 small-m prefill oneDNN route: env parse and the row gate truth table. Outside the scope (and inside
+    /// a row-invariant scope) the gate is exactly the old `m > 64`.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn qwen4_smallm_onednn_gate() {
+        let d = QWEN4_SMALLM_ONEDNN_DEFAULT_MIN_M;
+        assert_eq!(d, 10);
+        assert_eq!(qwen4_smallm_onednn_parse(None), Some(d));
+        assert_eq!(qwen4_smallm_onednn_parse(Some("")), Some(d));
+        assert_eq!(qwen4_smallm_onednn_parse(Some("0")), None);
+        assert_eq!(qwen4_smallm_onednn_parse(Some("16")), Some(16));
+        assert_eq!(qwen4_smallm_onednn_parse(Some(" 2 ")), Some(2));
+        assert_eq!(qwen4_smallm_onednn_parse(Some("x")), Some(d));
+        assert_eq!(qwen4_smallm_onednn_parse(Some("-3")), Some(d));
+        for m in [0usize, 1, 9, 10, 32, 64, 65, 4096] {
+            let old = m > 64;
+            // No scope, or a row-invariant scope, or the knob off: the old gate.
+            assert_eq!(prefill_onednn_rows_with(m, false, false, Some(d)), old, "m={m} no scope");
+            assert_eq!(prefill_onednn_rows_with(m, true, true, Some(d)), old, "m={m} RI");
+            assert_eq!(prefill_onednn_rows_with(m, true, false, None), old, "m={m} off");
+            // Scope live: m >= min m also takes the arms.
+            assert_eq!(prefill_onednn_rows_with(m, true, false, Some(d)), m >= d, "m={m} scope");
+        }
+        assert!(prefill_onednn_rows_with(2, true, false, Some(2)));
+        assert!(!prefill_onednn_rows_with(1, true, false, Some(2)));
+        // The thread-local scope nests and restores; this test thread starts outside it.
+        assert!(!prefill_onednn_rows(32));
+        {
+            let _g = Qwen4SmallmPrefill::enter();
+            {
+                let _ri = RowInvariantMultiM::enter();
+                assert!(!prefill_onednn_rows(32), "RI wins inside the scope");
+            }
+            if qwen4_smallm_onednn_min_m().is_some_and(|n| n <= 32) {
+                assert!(prefill_onednn_rows(32));
+                assert!(prefill_onednn_rows_i32(32));
+            }
+            assert!(!prefill_onednn_rows_i32(-5));
+        }
+        assert!(!prefill_onednn_rows(32), "scope restored on drop");
+        assert!(prefill_onednn_rows_i32(65));
     }
 }
 
@@ -3037,7 +3712,7 @@ pub(crate) fn bf16in_gate_open(
     getenv: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
     let on = |k: &str| getenv(k).as_deref() != Some("0");
-    if !(m > 64 && on("LAIATH_PREFILL_M64_ONEDNN") && on("LAIATH_PREFILL_M64_BF16IN")) {
+    if !(prefill_onednn_rows_i32(m) && on("LAIATH_PREFILL_M64_ONEDNN") && on("LAIATH_PREFILL_M64_BF16IN")) {
         return false;
     }
     if dtype == 2 && soa_present && on("LAIATH_PREFILL_M64_ONEDNN_Q4_0") {
@@ -3084,7 +3759,7 @@ pub(crate) unsafe fn prefill_bf16in_try(
     m: i32, nrows: i32, ncols: i32,
 ) -> bool {
     {
-        if m > 64
+        if prefill_onednn_rows_i32(m)
             && std::env::var("LAIATH_PREFILL_M64_ONEDNN").ok().as_deref() != Some("0")
             && std::env::var("LAIATH_PREFILL_M64_BF16IN").ok().as_deref() != Some("0")
         {
@@ -3155,7 +3830,7 @@ pub(crate) unsafe fn quant_matvec_batched_soa_kq_bf16out(
     input_bf16: *const u16, output_bf16: *mut u16,
     m: i32, nrows: i32, ncols: i32,
 ) -> i32 {
-    if m <= 64
+    if !prefill_onednn_rows_i32(m)
         || std::env::var("LAIATH_PREFILL_M64_ONEDNN").ok().as_deref() == Some("0")
     {
         return -1;
@@ -3545,10 +4220,39 @@ mod embed_lookup_tests {
     }
 }
 
+/// The GPU tests of this file share one process-global GPU queue: `GpuDevice::drop`
+/// shuts it down with no refcount, so under the parallel test runner the first test
+/// to finish tears the queue down under the others (SIGSEGV). Each GPU test holds
+/// this lock for the life of its device; the device drops before the lock.
+#[cfg(all(test, feature = "sycl"))]
+mod gpu_test_lock {
+    use laiath_kernels::gpu::GpuDevice;
+
+    static UTILS_GPU_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(super) struct LockedGpu {
+        gpu: GpuDevice, // declared first: dropped (queue shut down) before `_lock`
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl std::ops::Deref for LockedGpu {
+        type Target = GpuDevice;
+        fn deref(&self) -> &GpuDevice {
+            &self.gpu
+        }
+    }
+
+    pub(super) fn locked_gpu() -> LockedGpu {
+        let lock = UTILS_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let gpu = GpuDevice::init().unwrap_or_else(|e| panic!("GpuDevice::init() failed: test requires a real GPU: {e:?}"));
+        LockedGpu { gpu, _lock: lock }
+    }
+}
+
 #[cfg(all(test, feature = "sycl"))]
 mod cov_tests {
     use super::{quant_matvec, quant_matvec_batched, QUANT_MATVEC_BATCHED_THRESHOLD};
-    use laiath_kernels::gpu::{DeviceArena, GpuDevice};
+    use laiath_kernels::gpu::DeviceArena;
 
     const NROWS: usize = 32;
     // The Q4_0 SOA GEMV (`laiath_esimd_dequant_matvec_q4_0_soa`) supports ncols % 256 == 0 only.
@@ -3582,7 +4286,7 @@ mod cov_tests {
     )]
     #[test]
     fn quant_matvec_dispatch_types() {
-        let gpu = GpuDevice::init().expect("GpuDevice::init() failed: test requires a real GPU");
+        let gpu = super::gpu_test_lock::locked_gpu();
         let mut arena = DeviceArena::new(&gpu, 1 << 20).expect("arena");
 
         // f32 weights [NROWS, NCOLS].
@@ -3688,7 +4392,7 @@ mod cov_tests_w2 {
     use super::*;
     use crate::model::kernels::bytes_per_256;
     use crate::model::weights::KQuantSoa;
-    use laiath_kernels::gpu::{DeviceArena, DeviceView, GpuDevice};
+    use laiath_kernels::gpu::{DeviceArena, DeviceView};
 
     const NROWS: usize = 32;
     const NCOLS: usize = 256;
@@ -3728,8 +4432,8 @@ mod cov_tests_w2 {
         }
     }
 
-    fn init_gpu() -> GpuDevice {
-        GpuDevice::init().unwrap_or_else(|e| panic!("GpuDevice::init() failed: test requires a real GPU: {e:?}"))
+    fn init_gpu() -> super::gpu_test_lock::LockedGpu {
+        super::gpu_test_lock::locked_gpu()
     }
 
     fn upload(arena: &mut DeviceArena, bytes: &[u8]) -> DeviceView<u8> {
@@ -4274,8 +4978,8 @@ mod cov_tests_w3 {
         assert!(got.iter().all(|v| *v == 7.0), "{what} output was written");
     }
 
-    fn init_gpu() -> GpuDevice {
-        GpuDevice::init().unwrap_or_else(|e| panic!("GpuDevice::init() failed: test requires a real GPU: {e:?}"))
+    fn init_gpu() -> super::gpu_test_lock::LockedGpu {
+        super::gpu_test_lock::locked_gpu()
     }
 
     fn upload(arena: &mut DeviceArena, bytes: &[u8]) -> DeviceView<u8> {

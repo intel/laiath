@@ -1,0 +1,23 @@
+---
+id: S-615
+name: "laiath-optimization-mandatory-items"
+description: "Mandatory optimization items for prefill (PF-1..8), decode (DC-1..7) and speculative decode incl. its prefill part (SD-1..7): symptom, gap check, remedy ladder G0-G7 / non-kernel, pick by gap, measured Qwen4-35B-A3B B70 evidence, code refs, traps; order rule (mandatory first, then with the profile), first-epic full scan, monotonic G per item; used by kernel-perf-optimization Step 0b"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-kernels/sycl/*.cpp"
+    - "laiath/crates/laiath-engine-base/src/model/forward/*.rs"
+    - "laiath/crates/laiath-engine-base/src/spec_decode/*.rs"
+  write: []
+prerequisites:
+  knowledge:
+    - "skills/pipeline/laiath-kernel-reuse-levels.md"
+  tools: []
+tags:
+  - performance
+  - prefill
+  - decode
+  - speculative-decode
+  - kernel-optimizer
+status: active
+source: "skills/pipeline/laiath-optimization-mandatory-items.md"

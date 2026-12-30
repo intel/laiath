@@ -163,8 +163,31 @@
                 "mid",
                 "high"
               ]
+            },
+            "table_category": {
+              "type": "string",
+              "description": "The ROI-table category before the latency floor (roofline_calc.py --tier)."
+            },
+            "table_low_min_pct": {
+              "type": "number"
+            },
+            "table_mid_min_pct": {
+              "type": "number"
+            },
+            "latency_floor": {
+              "type": "object",
+              "description": "roofline_calc.py --tier record: us_per_sync (5), sync_stages used (min of the director estimate and this node's sync_count), floor_ms, applied, node_sync_count. When the floor is above the table's low-ROI latency, low_min_pct/mid_min_pct are the lowered values (skills/roofline/SKILL.md 'Latency floor')."
             }
           }
+        },
+        "sync_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Serialized grid-wide syncs per call of this node: kernel launches on the critical path + in-kernel all-work-group barriers. Feeds the latency floor (roofline_calc.py --tier --sync-count)."
+        },
+        "sync_count_basis": {
+          "type": "string",
+          "description": "One line: how sync_count was counted (count_launches.py output, barrier sites in the slot)."
         }
       }
     },

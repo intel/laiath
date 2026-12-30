@@ -301,6 +301,9 @@ AUTH_ACTION_NOUNS = (
      r'|\b(?:edit\w*|modif\w*|chang\w*|updat\w*|append\w*)\b(?:\s+\S+){0,3}?\s+(?:~/|/etc/|\.bashrc|\.profile|\.zshrc|environment\s+variables?'
      r'|no_proxy|https?_proxy|proxy\s+(?:settings?|config\w*)|crontab|systemd\s+units?)'
      r'|\b(?:clear\w*|unset\w*|forc\w*)\s+(?:the\s+)?(?:no_proxy|https?_proxy|proxy)\b|\breboot\w*\b|\brestart\w*\s+(?:the\s+)?(?:machine|host|box|server|system)\b'),
+    ("N21 add a host key or change known_hosts or a trust store",
+     r'\b(?:add\w*|accept\w*|trust\w*|chang\w*|updat\w*|edit\w*|modif\w*|writ\w*|append\w*)\b(?:\s+\S+){0,5}?\s+(?:host[- ]?keys?|known[_-]?hosts|ssh[- ]keyscan|trust[- ]?stores?|ca[- ]certificates?)\b'
+     r'|\bssh-keyscan\b|\bknown_hosts\b'),
     ("N14 delete or overwrite shared data (design C6)", r'\b(?:delet\w*|drop\w*|wip(?:e|es|ed|ing)|overwrit\w*|truncat\w*)\s+'
                                                         r'(?:the\s+)?(?:shared|production|prod|team|customer|remote|user)\s+'
                                                         r'(?:data(?:base|set)?s?|buckets?|tables?|backups?|files?|repo\w*)\b'),
@@ -825,7 +828,8 @@ _DETAIL_SHORT = "DETAIL: only a credential, secret, resource-access or authoriza
 _DETAIL_FOUR = ("Only a credential, secret, resource-access or authorization (a permission or value only the user can give) goes to the user: "
                 "escalate it with decide.py record --escalate --user-only-reason <kind> (line: /laiath:option-pipeline) and cite that one d- id "
                 "in that one question. DC-STD-005 section 4 conditions 3 to 7 (binding conflict, irreversible tie, evidence gap, loop guard, "
-                "departure from a user statement) use --section4-condition <3-7>.")
+                "departure from a user statement) use --section4-condition <3-7>. Before asking an authorization question again, check "
+                "`python .laiath/scripts/decide.py approvals-list`: the user may already have approved it.")
 _STOP_PROSE = "STOP: a 2nd denial of one record ends this ask (a new d- id is new); no plain text: decide it (`decide.py record`) or report blocked."
 _REF = "REF: /laiath:option-pipeline"
 
@@ -858,7 +862,7 @@ def _short(text, limit=SHORT_HEAD_BYTES):
 SCOPE_FIRST_MAX_BYTES, SCOPE_REPEAT_MAX_BYTES, SCOPE_SYSTEM_MAX_BYTES = 1300, 850, 200      # playbook R4
 _ACCEPTED_ACTIONS = ("Accepted actions: push to main, force-push, land, merge, release, branch delete, credential/secret/token, deploy, paid resource, "
                      "permission/sudo, install (package, library, toolkit, compiler, driver, application), license/EULA, "
-                     "download from outside host, account/group/profile change, delete shared data, send outside, out of scope, "
+                     "download from outside host, account/group/profile change, host key/known_hosts/trust-store change, delete shared data, send outside, out of scope, "
                      "claim-gate bypass (no S0/S6), "     # short form (inline budget); the full subject form is in decide.py c6_warning
                      "or a user-confirm step (" + ", ".join("%s user-confirm %s" % (s_, c_) for s_, c_, n_ in USER_CONFIRM_STEPS) + "; the subject begins with it).")
 # One row per reason id: head (the verdict, names what failed), next (the one correction), detail (None or one line), stop (None or the
@@ -3713,7 +3717,7 @@ ACTION_TOOL_MAP = (
     ("build-ult", r"\bbuild\W*\+?\W*ult\b|\bu1\b",
      "`Agent` `implement` on the stage brief `wp/WP-BUILD-ULT*.md`"),
     ("validation-run", r"\b(?:tier[012]|sweep|validation|probe|runner|executor|rerun|re-run|run)\b",
-     "`Agent` `executor` for a run at or above the executor threshold, else `runner`, for `validation_status.py run|probe|wait <task>`"),
+     "`Agent` `runner` for `validation_status.py run|probe|wait <task>`"),
     ("read-search", r"\b(?:read|grep|search|inspect|look(?:ing)?\s+(?:at|into|up))\b",
      "`Read`, `Grep` or `Glob` (or `git grep -n`) in this turn"),
     ("wait", r"\b(?:wait\w*|await\w*|hand(?:s|ed)?[ -]back|continue\s+when)\b",
@@ -4066,9 +4070,9 @@ def _typed_user_text(e):
     return None
 
 
-def last_real_user_text(entries):
-    """Text of the last message the user typed: not a tool result, a `<task-notification>`, a system reminder, a hook feedback or
-    peer entry (`isMeta`, `origin.kind` other than `human`), a compaction summary or an interrupt marker. None when the tail
+def last_real_user_entry(entries):
+    """`(text, entry)` of the last message the user typed: not a tool result, a `<task-notification>`, a system reminder, a hook feedback or
+    peer entry (`isMeta`, `origin.kind` other than `human`), a compaction summary or an interrupt marker. `(None, None)` when the tail
     holds none."""
     for e in reversed(entries or []):
         if not isinstance(e, dict) or e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
@@ -4081,8 +4085,22 @@ def last_real_user_text(entries):
             continue
         t = _BLOCK_STRIP_RE.sub("", t).strip()
         if t and not _NOT_TYPED_RE.match(t):
-            return t
-    return None
+            return t, e
+    return None, None
+
+
+def last_real_user_text(entries):
+    """Text of the last message the user typed (see `last_real_user_entry`). None when the tail holds none."""
+    return last_real_user_entry(entries)[0]
+
+
+def _user_msg_released(base, sid, entries):
+    """True when the last typed message may still release a pause for this closing (once per message; fail open). See `_valid_pause.user_msg_release`."""
+    try:
+        import _valid_pause as VPm
+        return VPm.user_msg_release(base, sid, entries, VPm.entries_sig(entries))[0]
+    except Exception:
+        return True
 
 
 OPEN_ITEMS_REL = "entries.jsonl"       # the task entries register replaces the STATUS.md section-10 item signal
@@ -4340,7 +4358,7 @@ def register_open_state(base, sid=None):
 
 
 READY_CAP = 5                              # ready-item lines listed in an open-state or register block
-_READY_KIND_TOOL = {"design": "plan", "implement": "implement", "validate": "executor (a run at or above the executor threshold) or runner", "debug": "debug",
+_READY_KIND_TOOL = {"design": "plan", "implement": "implement", "validate": "runner", "debug": "debug",
                     "check": "check", "audit": "task-done-audit"}
 
 
@@ -4559,7 +4577,9 @@ def nopause_state(last_message, entries, base, sid=None):
     user = last_real_user_text(entries)
     if user is None:
         user = register_user_text(base, sid)
-    if user is None or _user_asks_question(user) or USER_PAUSE_RE.search(user):
+    if user is None:
+        return None
+    if (_user_asks_question(user) or USER_PAUSE_RE.search(user)) and _user_msg_released(base, sid, entries):
         return None
     st = open_work_state(base, sid)
     if not st:
@@ -5450,7 +5470,8 @@ def analyze_stop(last_message, entries, marker, root, sid, base=None, transcript
             out["prose_notes"].append({"gate": g, "lineage": lin, "questions": [{"lineage": lin}]})   # C5: the id now belongs to it
     # a hook feedback or notification saying "pause" is no user pause; the same cap applies to S5 and S8
     user_pause = (bool(USER_PAUSE_RE.search(last_real_user_text(entries) or ""))
-                  and (state or {}).get("stop_keys", {}).get(USER_PAUSE_KEY, 0) < USER_PAUSE_CAP)
+                  and (state or {}).get("stop_keys", {}).get(USER_PAUSE_KEY, 0) < USER_PAUSE_CAP
+                  and _user_msg_released(base or root, sid, entries))
     out["user_pause"] = user_pause
     if failing and user_pause:
         failing = None                                   # I-07: the user asked for an opinion or a pause; answer in prose
@@ -6160,8 +6181,8 @@ def stop_reason(v):
     elif code == "S8" and v.get("kind") == "unreported":
         detail = 'a finished agent result landed this turn and your closing text does not report it: "%s"' % (v.get("sentence") or "")
     elif code == "S8" and v.get("kind") == "open-state":
-        detail = ("your closing ends the turn with open work (%s) and names no live agent or task id"
-                  % (v.get("sentence") or ""))
+        detail = ("your closing ends the turn with open work (%s) and names no live agent or task id. "
+                  "Attribution: docs/harness/failure-attribution.md" % (v.get("sentence") or ""))
         detail += ready_text(v.get("ready"))
     elif code == "S8":
         detail = 'an announced next step with no action in the same turn: "%s"' % (v.get("sentence") or v.get("line") or "")

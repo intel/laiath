@@ -26,6 +26,8 @@ writes the row is owned by .laiath/workflow.md (Harness gaps and pausing).
   gap_record.py status [--unplanned] [--json] --task DIR | --file PATH
   gap_record.py hook ... | --retract KEY --reason R   (retract a test-artefact hook-error row or jsonl key)
   gap_record.py add ... [--entry E<n>]   (the plan entry that will fix the row)
+  gap_record.py add --area runtime-failure:<topic> ... --generic-fix <kind>:<ref> --reach <point>:<ref>
+  gap_record.py add ... --not-runtime <reason>   (row text names a runtime failure but the row is not one)
 
 add creates the file on first use (row table and hook-error table headers),
 gives the row the next HG id, inserts it after the last row of the row table and
@@ -73,6 +75,14 @@ CLAIM_AUDIT_NOTE = (
     'a doc defect is recorded with --cause "doc-defect: <section>" and corrected in the same change.'
 )
 
+RUNBOOK = "docs/harness/failure-attribution.md"
+CAUSE_CODES = ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "H1", "E1", "M1", "U")
+SELF_BLAME_RE = re.compile(
+    r"my fault|fault was mine|my mistake|\bI (?:failed|forgot|should have|did not|didn't|was careless)\b"
+    r"|agent error|model error", re.I)
+M1_NEEDS = ("F1", "F4", "F6", "F8")
+_TAG_RE = re.compile(r"\b(OBSERVED|INFERRED|UNKNOWN):")
+
 FIELDS = ("Id", "Stage", "Area", "Severity", "Instruction", "Observed", "Evidence",
           "Cause", "Workaround", "Proposal", "Status")
 HOOK_FIELDS = ("Seq", "Time", "Hook", "Tool and target", "Message (verbatim)", "Decision",
@@ -113,6 +123,51 @@ SEEN_REQUIRED = ("Id", "Stage", "Instruction", "Evidence", "Status")
 
 class GapError(Exception):
     pass
+
+
+def compliance_cause(values: dict) -> str:
+    """Build the Cause cell of a compliance row, or raise GapError (refusal text names the runbook)."""
+    code = (values.get("code") or "").strip().upper()
+    cause = (values.get("cause") or "").strip()
+    if not code:
+        if cause and SELF_BLAME_RE.search(cause):
+            raise GapError(f'cause "{cause[:60]}" is a self-report, not a finding. Fix: name the cause code '
+                           f"(F1-F8, H1, E1, M1, U) and OBSERVED evidence; elimination order and examples: {RUNBOOK}")
+        raise GapError(f"--compliance needs --code (one of {', '.join(CAUSE_CODES)}). "
+                       f"Fix: name the cause code and OBSERVED evidence; see {RUNBOOK}")
+    if code not in CAUSE_CODES:
+        raise GapError(f"--code {code!r} is not one of {', '.join(CAUSE_CODES)}. Fix: pick a code; see {RUNBOOK}")
+    also = [c.strip().upper() for c in (values.get("also") or "").split(",") if c.strip()]
+    bad = [c for c in also if c not in CAUSE_CODES]
+    if bad:
+        raise GapError(f"--also {','.join(bad)} is not a cause code. Fix: use {', '.join(CAUSE_CODES)}; see {RUNBOOK}")
+    tags = (values.get("evidence_tags") or "").strip()
+    parts = _TAG_RE.split(tags)  # [pre, TAG, text, TAG, text, ...]
+    found: dict[str, list[str]] = {}
+    for i in range(1, len(parts) - 1, 2):
+        txt = parts[i + 1].strip().strip(";").strip()
+        if txt:
+            found.setdefault(parts[i], []).append(txt)
+    if code == "U":
+        if "UNKNOWN" not in found:
+            raise GapError(f"code U needs an `UNKNOWN: <what is missing>` part in --evidence-tags. See {RUNBOOK}")
+    elif "OBSERVED" not in found:
+        raise GapError(f"code {code} needs a non-empty `OBSERVED: <locator>` part in --evidence-tags "
+                       f"(INFERRED or UNKNOWN alone is not evidence). See {RUNBOOK}")
+    if code == "M1":
+        elim = {c.strip().upper() for c in (values.get("eliminated") or "").split(",") if c.strip()}
+        lack = [c for c in M1_NEEDS if c not in elim]
+        if lack:
+            raise GapError(f"code M1 needs --eliminated covering {','.join(M1_NEEDS)} (missing {','.join(lack)}); "
+                           f"M1 stays provisional. See {RUNBOOK}")
+    head = "compliance: " + code + ("+" + "+".join(also) if also else "")
+    out = [head]
+    if code == "M1":
+        out.append("no input defect found")
+    for tag in ("OBSERVED", "INFERRED", "UNKNOWN"):
+        for txt in found.get(tag, []):
+            out.append(f"{tag}: {txt}")
+    return " | ".join(out)
 
 
 def skeleton(task_name: str) -> str:
@@ -180,6 +235,145 @@ def _is_claim_audit_area(area: str | None) -> bool:
     )
 
 
+RUNTIME_AREA_PREFIX = "runtime-failure:"
+GENERIC_FIX_KINDS = ("code", "lint", "helper", "pitfall")
+REACH_POINTS = ("hook", "dispatch", "card")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PITFALLS_FILE = "docs/harness/pitfalls.yaml"
+NOT_RUNTIME_MIN = 15
+# A generic fix that only says "retry with a correction" is refused (guidance B10).
+RETRY_RE = re.compile(
+    r"retry|re-?run|reword|rephrase|try again|use the (right|correct)|fix the (command|call)"
+    r"|correct(ed)? (the )?(command|call|argument|request)", re.I)
+# Runtime-failure signals tested on the row text whatever its area (guidance B10).
+RUNTIME_SIGNAL_RES = tuple(re.compile(x, re.I) for x in (
+    r"error while loading shared libraries", r"cannot open shared object",
+    r"\bldd\b[^\n]{0,120}not found", r"model_not_found",
+    r"\b(403|404)\b[^\n]{0,60}(/v1/|endpoint|model_not_found)",
+    r"(/v1/\S*|endpoint)[^\n]{0,60}\b(403|404)\b",
+    r"exit code 127", r"out of memory", r"device lost", r"\bquota\b", r"no space left", r"permission denied"))
+TOKENS_RE = re.compile(r"generic-fix=(?P<fk>[a-z]+):(?P<fr>[^;\s]+); reach=(?P<rp>[a-z]+):(?P<rr>[^;\s]+)")
+NOT_RUNTIME_RE = re.compile(r"not-runtime=(?P<why>[^;]+);")
+CLOSE_FIX_RE = re.compile(r"\bfix:\s*(\S+)")
+CLOSE_REACH_RE = re.compile(r"\breach:\s*(\S+)")
+
+
+def _is_runtime_area(area: str | None) -> bool:
+    return str(area or "").strip().startswith(RUNTIME_AREA_PREFIX)
+
+
+def _runtime_signal(*texts: str) -> str | None:
+    """The first runtime-failure signal pattern found in the given texts, else None."""
+    blob = "\n".join(t for t in texts if t)
+    for rx in RUNTIME_SIGNAL_RES:
+        m = rx.search(blob)
+        if m:
+            return m.group(0)[:60]
+    return None
+
+
+def _ref_path(ref: str) -> str:
+    """Path part of a reference: drops a `#anchor`, `::symbol` or trailing `:<line>`."""
+    return re.sub(r":\d+$", "", ref.split("#", 1)[0].split("::", 1)[0])
+
+
+def _tracked(rel: str) -> bool:
+    import subprocess
+    try:
+        return subprocess.run(["git", "ls-files", "--error-unmatch", "--", rel], cwd=str(REPO_ROOT),
+                              capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _check_ref_path(label: str, ref: str) -> list[str]:
+    rel = _ref_path(ref)
+    if not (REPO_ROOT / rel).is_file():
+        return [f"{label} path {rel!r} does not exist in the repository"]
+    if not _tracked(rel):
+        return [f"{label} path {rel!r} is not tracked by git (git ls-files --error-unmatch failed)"]
+    return []
+
+
+def _pitfall_ids() -> set[str]:
+    f = REPO_ROOT / PITFALLS_FILE
+    try:
+        txt = f.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    try:
+        import json
+        data = json.loads(txt)
+    except ValueError:
+        try:
+            import yaml
+            data = yaml.safe_load(txt)
+        except Exception:
+            return set()
+    rows = data.get("pitfalls", []) if isinstance(data, dict) else []
+    return {r.get("id") for r in rows if isinstance(r, dict) and r.get("id")}
+
+
+def _verify_runtime_refs(kind: str, fix_ref: str, point: str, reach_ref: str) -> list[str]:
+    """Problems of one runtime-failure row's generic-fix and reach references (empty when sound)."""
+    out: list[str] = []
+    if kind not in GENERIC_FIX_KINDS:
+        return [f"generic-fix kind {kind!r} is not one of {', '.join(GENERIC_FIX_KINDS)}"]
+    if point not in REACH_POINTS:
+        return [f"reach point {point!r} is not one of {', '.join(REACH_POINTS)}"]
+    out += _check_ref_path("reach", reach_ref)
+    if kind == "pitfall":
+        if fix_ref not in _pitfall_ids():
+            out.append(f"pitfall id {fix_ref!r} is not in {PITFALLS_FILE}")
+        fix_path = PITFALLS_FILE
+    else:
+        out += _check_ref_path("generic-fix", fix_ref)
+        fix_path = _ref_path(fix_ref)
+    if fix_path == _ref_path(reach_ref):
+        out.append("generic-fix path and reach path are the same file; the fix and the place an agent meets it differ")
+    return out
+
+
+def _runtime_values_problems(values: dict) -> list[str]:
+    """Refusals of `add` for a runtime-failure row: missing token, retry text, unsound refs."""
+    gf, rc = (values.get("generic_fix") or "").strip(), (values.get("reach") or "").strip()
+    kinds, points = "|".join(GENERIC_FIX_KINDS), "|".join(REACH_POINTS)
+    out: list[str] = []
+    m1 = re.fullmatch(r"([a-z]+):(\S+)", gf)
+    m2 = re.fullmatch(r"([a-z]+):(\S+)", rc)
+    if not m1:
+        out.append(f"missing or malformed --generic-fix <kind>:<ref> (kind one of {kinds}) for area {RUNTIME_AREA_PREFIX}<topic>")
+    if not m2:
+        out.append(f"missing or malformed --reach <point>:<ref> (point one of {points}) for area {RUNTIME_AREA_PREFIX}<topic>")
+    text = (values.get("proposal") or "")
+    if RETRY_RE.search(gf) or RETRY_RE.search(re.sub(r"^proposal:\s*", "", text)):
+        out.append("the generic fix is only a retry or a reworded correction (retry/re-run/reword/try again/use the right ...); "
+                   f"name a code, lint, helper or pitfall fix ({kinds})")
+    if m1 and m2 and not out:
+        out += _verify_runtime_refs(m1.group(1), m1.group(2), m2.group(1), m2.group(2))
+    return out
+
+
+def _row_runtime_problems(row: dict) -> list[str]:
+    """`check` problems of one full row (dict by FIELDS): token and ref soundness, or the no-bypass rule."""
+    prop = row["Proposal"]
+    if _is_runtime_area(row["Area"]):
+        m = TOKENS_RE.search(prop)
+        if not m:
+            return ["runtime-failure row has no `generic-fix=<kind>:<ref>; reach=<point>:<ref>` tokens in Proposal"]
+        probs = _verify_runtime_refs(m.group("fk"), m.group("fr"), m.group("rp"), m.group("rr"))
+        if RETRY_RE.search(m.group("fr")):
+            probs.append("generic-fix is only a retry or a reworded correction")
+        return probs
+    sig = _runtime_signal(*(row[f] for f in ("Instruction", "Observed", "Evidence", "Cause", "Workaround", "Proposal")))
+    if sig:
+        nr = NOT_RUNTIME_RE.search(prop)
+        if not (nr and len(nr.group("why").strip()) >= NOT_RUNTIME_MIN):
+            return [f"row text matches a runtime-failure signal ({sig!r}) but area is {row['Area']!r}, not "
+                    f"{RUNTIME_AREA_PREFIX}<topic>, and Proposal has no `not-runtime=<reason>`"]
+    return []
+
+
 def add(path: Path, values: dict) -> str:
     fields = []
     if not values.get("seen_again"):  # a seen-again row carries no observed or instruction text of its own
@@ -189,6 +383,21 @@ def add(path: Path, values: dict) -> str:
         if not t or re.match(r"\$\d", t):
             raise GapError(f"--{name} is empty or an unfilled placeholder ({t[:20]!r}). "
                            f"Fix: pass the real text of the {name}.")
+    nr = (values.get("not_runtime") or "").strip()
+    if not values.get("seen_again"):
+        if _is_runtime_area(values.get("area")):
+            probs = _runtime_values_problems(values)
+            if probs:
+                raise GapError("runtime-failure row refused: " + "; ".join(probs) + f". Fix: see {GUIDE} B10.")
+        else:
+            sig = _runtime_signal(*(values.get(k) or "" for k in (
+                "instruction", "observed", "evidence", "cause", "workaround", "proposal")))
+            if nr and len(nr) < NOT_RUNTIME_MIN:
+                raise GapError(f"--not-runtime needs a reason of at least {NOT_RUNTIME_MIN} characters.")
+            if sig and not nr:
+                raise GapError(f"the row text matches a runtime-failure signal ({sig!r}) but area is "
+                               f"{values.get('area')!r}. Fix: use area {RUNTIME_AREA_PREFIX}<topic> with --generic-fix "
+                               f"<kind>:<ref> and --reach <point>:<ref>, or pass --not-runtime <reason> ({GUIDE} B10).")
     if path.exists():
         text = path.read_text(encoding="utf-8")
     else:
@@ -217,6 +426,13 @@ def add(path: Path, values: dict) -> str:
     proposal = values.get("proposal") or ""
     if proposal and not proposal.startswith("proposal:"):
         proposal = f"proposal: {proposal}"
+    if not values.get("seen_again"):
+        body = re.sub(r"^proposal:\s*", "", proposal)
+        if _is_runtime_area(values.get("area")):
+            proposal = (f"proposal: generic-fix={values['generic_fix'].strip()}; "
+                        f"reach={values['reach'].strip()}; {body}")
+        elif nr:
+            proposal = f"proposal: not-runtime={nr}; {body}"
     if values.get("seen_again"):
         instruction = f"Seen again: {values['seen_again']} at {values['stage']}"
     else:
@@ -473,6 +689,20 @@ def close_row(path: Path, hid: str, evidence: str, by: str = "", stage: str = "c
     full = " ".join(str(evidence).split())
     if not full:
         raise GapError("close: --evidence must not be empty")
+    cells = split_row(lines[idx])
+    if len(cells) == len(FIELDS) and _is_runtime_area(cells[2]):
+        fx, rc = CLOSE_FIX_RE.search(full), CLOSE_REACH_RE.search(full)
+        if not (fx and rc):
+            raise GapError(f"close {hid}: a runtime-failure row needs evidence with `fix: <path>` and `reach: <path>` "
+                           f"(tracked files; {GUIDE} B10).")
+        probs = _check_ref_path("fix", fx.group(1)) + _check_ref_path("reach", rc.group(1))
+        if _ref_path(fx.group(1)) == _ref_path(rc.group(1)):
+            probs.append("fix path and reach path are the same file")
+        m = TOKENS_RE.search(cells[9])
+        if m and m.group("fk") == "pitfall" and m.group("fr") not in _pitfall_ids():
+            probs.append(f"pitfall id {m.group('fr')!r} is not in {PITFALLS_FILE}")
+        if probs:
+            raise GapError(f"close {hid}: " + "; ".join(probs))
     status = (f"closed by {by}: " if by else "closed: ") + _cut(full) + _suffix(_cell_entry(lines, idx))
     _set_status(path, lines, idx, status)
     _log_status(path, hid, "CLOSED" + (f" by {by}" if by else ""), full, stage)
@@ -820,7 +1050,7 @@ def scan_denies(events: Path, gap: Path, session: str = "", minimum: int = DENY_
                 observed=f"{len(reasons)} hook.deny events of {hook} kind {kind}; first reason: {reasons[0]}",
                 evidence=tag, cause="unreviewed: auto-filled from telemetry, review whether the denial was correct",
                 workaround="none recorded", proposal="review the denials; close this row as a correct denial or fix the hook",
-                status="open"))
+                status="open", not_runtime="auto-filled hook denial row, not a failure of an agent run"))
             written.append(gid)
             text = gap.read_text(encoding="utf-8")
     return proposals, written
@@ -901,6 +1131,15 @@ def _check_file(path: Path) -> tuple[list[str], list[str]]:
         missing = [f for f in required if row[f] in ("", EMPTY)]
         if missing:
             rp.append(f"line {ln}: {gid} missing required field(s): {', '.join(missing)}")
+        if row["Cause"].startswith("compliance:"):
+            cm = re.match(r"^compliance: ([A-Z0-9]+)(?:\+[A-Z0-9+]+)? \| (.*)$", row["Cause"])
+            if not cm or cm.group(1) not in CAUSE_CODES:
+                rp.append(f"line {ln}: {gid} compliance cause has no valid code ({RUNBOOK})")
+            elif cm.group(1) == "U":
+                if "UNKNOWN:" not in cm.group(2):
+                    rp.append(f"line {ln}: {gid} compliance cause U has no UNKNOWN: part ({RUNBOOK})")
+            elif not re.search(r"OBSERVED: \S", cm.group(2)):
+                rp.append(f"line {ln}: {gid} compliance cause {cm.group(1)} has no OBSERVED: evidence ({RUNBOOK})")
         if row["Severity"] not in ("", EMPTY) and row["Severity"] not in SEVERITIES:
             rp.append(f"line {ln}: {gid} severity {row['Severity']!r} is not one of {', '.join(SEVERITIES)}")
         st = STATUS_RE.match(row["Status"])
@@ -912,6 +1151,8 @@ def _check_file(path: Path) -> tuple[list[str], list[str]]:
                 refs.append((ln, "Status", ref))
         if not m and row["Proposal"] not in ("", EMPTY) and not row["Proposal"].startswith("proposal:"):
             rp.append(f"line {ln}: {gid} proposal does not start with `proposal:`")
+        if kind == "full" and not m:
+            rp.extend(f"line {ln}: {gid} {p}" for p in _row_runtime_problems(row))
         c = CORRECTS_RE.match(row["Observed"])
         if c:
             refs.append((ln, "Corrects", c.group(1)))
@@ -1017,7 +1258,8 @@ def _status(path: Path, unplanned: bool, as_json: bool) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
-                                 epilog=f"Field meanings: {GUIDE} Part B.")
+                                 epilog=f"Field meanings: {GUIDE} Part B. "
+                                        f"Compliance failures (`add --compliance --code ...`): {RUNBOOK}.")
     top_where = ap.add_mutually_exclusive_group()
     top_where.add_argument("--task", dest="top_task", help=f"task dir; the file is <task>/{FILENAME}")
     top_where.add_argument("--file", dest="top_file", help="gap file path")
@@ -1038,7 +1280,20 @@ def main(argv=None) -> int:
     pa.add_argument("--workaround")
     pa.add_argument("--proposal")
     pa.add_argument("--status", default="open")
+    pa.add_argument("--compliance", action="store_true",
+                    help=f"an agent broke a rule it was given; Cause is built from --code and --evidence-tags ({RUNBOOK})")
+    pa.add_argument("--code", help="with --compliance: cause code F1-F8, H1, E1, M1 or U")
+    pa.add_argument("--also", help="with --compliance: further codes, comma separated")
+    pa.add_argument("--evidence-tags", dest="evidence_tags",
+                    help='with --compliance: "OBSERVED: <locator>; INFERRED: <x>; UNKNOWN: <y>"')
+    pa.add_argument("--eliminated", help="with --compliance --code M1: codes ruled out, comma separated")
     pa.add_argument("--entry", metavar="E<n>", help="the plan entry that will fix this row (stored in Observed)")
+    pa.add_argument("--generic-fix", dest="generic_fix", metavar="KIND:REF",
+                    help="runtime-failure rows: code|lint|helper:<tracked path> or pitfall:<id> (stored in Proposal)")
+    pa.add_argument("--reach", metavar="POINT:REF",
+                    help="runtime-failure rows: hook|dispatch|card:<tracked path> where an agent meets the fix")
+    pa.add_argument("--not-runtime", dest="not_runtime", metavar="REASON",
+                    help="row text matches a runtime-failure signal but is not one: reason, 15+ characters")
     ph = sub.add_parser("hook", help="append one hook-error table row; prints its Seq")
     hw = ph.add_mutually_exclusive_group()
     hw.add_argument("--task", help=f"task dir; the file is <task>/{FILENAME}")
@@ -1203,7 +1458,15 @@ def main(argv=None) -> int:
 
     values = {k: getattr(a, k) for k in ("seen_again", "corrects", "stage", "area", "severity",
                                          "instruction", "observed", "evidence", "cause",
-                                         "workaround", "proposal", "status", "entry")}
+                                         "workaround", "proposal", "status", "entry",
+                                         "code", "also", "evidence_tags", "eliminated",
+                                         "generic_fix", "reach", "not_runtime")}
+    if a.compliance and not a.seen_again:
+        try:
+            values["cause"] = compliance_cause(values)
+        except GapError as e:
+            print(f"gap_record.py add: {e}", file=sys.stderr)
+            return 2
     if a.seen_again:
         required = ("stage", "evidence")
     else:
@@ -1224,6 +1487,8 @@ def main(argv=None) -> int:
         print(f"gap_record.py add: {e}", file=sys.stderr)
         return 2
     print(gid)
+    if a.compliance:
+        print(f"NOTE: compliance row: elimination order and remedies: {RUNBOOK}", file=sys.stderr)
     if _is_claim_audit_area(values.get("area")):
         print(CLAIM_AUDIT_NOTE, file=sys.stderr)
     return 0

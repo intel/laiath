@@ -293,7 +293,9 @@ into lite mode (see step 2.6); absent otherwise.
    different, independently-measured platform from Xe3-PTL 12XE, NOT an
    alias for it, despite sharing the Xe2 DPAS convention); a device without a public HW skill ->
    `an internal-only file<device>/SKILL.md` (internal only; absent in
-   an open-source tree -> refuse as an unknown platform).
+   an open-source tree -> refuse as an unknown platform). Such a skill covers every SKU
+   of its device (device IDs listed there); any of them resolves to it, whatever its core count,
+   compute cap or probe readings.
 
    Shared boxes: if the resolved HW skill names a card-in-use guard (internal HW
    skills name it), run it before the probes; if it
@@ -310,7 +312,8 @@ into lite mode (see step 2.6); absent otherwise.
    PCI device ID straight from sysfs: `cat
    /sys/class/drm/card<N>/device/device` (run this on the execution host —
    via the exec helper's `run` action when a REMOTE EXECUTION TARGET note is
-   present, else directly) — e.g. `0xe223` is a B70. Match by PCI
+   present, else directly) — e.g. `0xe223` is a B70 (internal device IDs: their
+   HW skill). Match by PCI
    device ID / declared `platform.device` string, never by SKU-number
    pattern-matching alone: **"Intel(R) Arc(TM) B390 GPU" is a Xe3-PTL-H
    (Panther Lake-H) 12XE part (PCI `VEN_8086&DEV_B080`), not a Xe2/Battlemage
@@ -432,7 +435,9 @@ into lite mode (see step 2.6); absent otherwise.
    **Platform overrides:** if the resolved HW skill has a "Workflow probes"
    section, use its probe commands, expected values, XVE/XMX ratio and
    `xmx_scale` in steps 2-5 instead of the defaults written there (internal HW
-   skills may list such overrides).
+   skills may list such overrides, including expected values per device ID and
+   measured `xmx_scale` / `xve_tflops`; a listed device ID without a measured row is never
+   refused for that reason).
    2. (Probe binaries are not tracked in git. If
       `tools/bw_probe/bw_probe.exe` or `tools/xmx_probe/xmx_probe.exe` is
       absent or older than its .cpp, build it first — Windows:
@@ -489,8 +494,19 @@ into lite mode (see step 2.6); absent otherwise.
       view itself (`roofline_measured`, compute scaled, bandwidth not; see
       `skills/roofline/SKILL.md` "Locked vs measured clock") — then run
       `workflow/tools/roofline_calc.py <path to this INPUT_CONTRACT's meta
-      as JSON> <hw_numbers.json>`. Write its stdout verbatim to
-      `<TRACE_DIR>/roofline.json`. This is the only place in the whole
+      as JSON> <hw_numbers.json> --sync-stages <N>`. Write its stdout verbatim to
+      `<TRACE_DIR>/roofline.json`. **`<N>` = your estimate of the serialized
+      grid-wide synchronizations one call needs** (the latency floor, 5 us
+      each -- `skills/roofline/SKILL.md` "Latency floor"): 1 for a single op;
+      for a module (`kernel.stages`, several ops in `combination`), count the
+      dependency levels whose next stage needs every work-group of the
+      previous one to finish (a reduction over the whole grid, an all-reduce,
+      a full-tensor dependency) -- stages that only depend row-by-row or that
+      can run side by side share one level. Write the stage-by-stage reasoning
+      into your description in one line (e.g. "sync_stages=2: rmsnorm needs
+      the full-row sum before the GEMV; the GEMV epilogue fuses"). This is an
+      upper bound the design may beat: verify counts each node's real syncs
+      and a node with fewer gets a lower floor. This is the only place in the whole
       pipeline that computes a roofline — see `skills/roofline/SKILL.md`'s
       "who computes it, who reads it" rule; `benchmark_agent` and
       anything else that needs it reads this file, never recomputes it.

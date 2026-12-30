@@ -2,19 +2,19 @@
  "schema": "harness-monitor-flow/v1",
  "version": 1,
  "sources": {
-  "CLAUDE.md": "d68f37b5d87f8c76919fe2fb3ead23dc6a43421e62d3801ad31bacc6b868ab36",
-  "AGENTS.md": "d4b13ad8aa1707670797799c301ce51db6ab766d6cd2b5bf61e60eb9129ad815",
-  ".laiath/workflow.md": "cd955758925526efb1da85cd8c4c4389570fa5d7e826ec47d3998148bd6bacaa",
-  ".claude/agents/scope.md": "405ecb4ea1d5576fa5064cbea01677571197ab2aba6ad8b2d5ed75e935d53a9f",
-  ".claude/agents/plan.md": "57b20d25fc4dfce12e53870042229c106f18362966bf3811830c2654863824b4",
-  ".claude/agents/implement.md": "1cc6358672816c290922fa2f48ab7122242923bf07ee652a1f799698d28c1598",
-  ".claude/agents/check.md": "67b4b3090ec18be6f5a11c66405a6785d35d12dacc1602543c05778561b7af87",
-  ".claude/agents/debug.md": "22799c3480386d4df3579fff86e461bc9c9651162993dff019b25259c179a07f",
-  ".claude/agents/red-team.md": "dce767c56172b6fd72c4540dcacb491ae3ec5e6b7dd013702feb1ad1f9ffd5c5",
-  ".claude/agents/research.md": "30273dfce2d4ba3d4060dac5f846cb25dd3a34288f94e086a59321ea4afb8666",
-  ".claude/agents/runner.md": "c459d8737696b7e69743c8238b0ecbe8a7823001e01b88d37394ec859a2b9b1d",
-  ".claude/agents/kernel-perf-optimization.md": "63297ceca9973dab4174fda277cf6e682623bfcc3e2e53d6d754f90c736b6c37",
-  ".laiath/scripts/check_verdict.py": "f9002c0b0bece29ddf2c1844ca91d4b3f003d29dfcedcf28fa7a9e863b4fb87a"
+  "CLAUDE.md": "88c135d2e12ecee04fe18a2ec55cfeacf869f98e5f442d082153171b28e15c8d",
+  "AGENTS.md": "a77602957b06afdc7a80ad0b27affd5f3766be08749e2d40d2cacca04bf14ec1",
+  ".laiath/workflow.md": "b7730b0c3938f95445e4668de049db8c235eaee2760889bf5d73565cbdda8d86",
+  ".claude/agents/scope.md": "260aa5bd81053019fe075742b587571ca8cc25e1d4c8a316553fc98c04cd782b",
+  ".claude/agents/plan.md": "2ee5bab6c03b405f924d634ecc4af7a907fd693b958b23b4ebb1468e410b3825",
+  ".claude/agents/implement.md": "272c2e719cca49c89eccebae5128d37004a4120cd0f767d044fcb084f2730197",
+  ".claude/agents/check.md": "0802f77c206e42b4ec45c8c4fa89d8ea37e6502b81d4fc7afe9ebc524532a8d6",
+  ".claude/agents/debug.md": "47ab166bf79d92ca6825bcf816390dea9062eea66bb447fb97fa27e9f47865e8",
+  ".claude/agents/red-team.md": "16deb83e05014355cf9f7712049a03df060e40f31b0a898eb0a7069554cfe32d",
+  ".claude/agents/research.md": "86c8abe036a1183e26e4fd1d71266b7d74cf5db866a16e1ecac58ec207e2cb35",
+  ".claude/agents/runner.md": "d7fdbd4156872eb58c38f6cc7a2c599211c9eca2a526f9d29c2f2a80926c7ca5",
+  ".claude/agents/kernel-perf-optimization.md": "0cc679a4f36e2478553acb73588dc723cdb23c445a04ada92da7f84f7157fd9a",
+  ".laiath/scripts/check_verdict.py": "b6f40ee27623d259e1a10c25d8bc6f1c1b00c36662007b864659f4187c11c5ab"
  },
  "nodes": [
   {
@@ -362,7 +362,7 @@
    "anchors": [
     {
      "file": "CLAUDE.md",
-     "quote": "VALIDATE: `runner` runs tier0"
+     "quote": "VALIDATE: the exec agent runs tier0"
     }
    ]
   },
@@ -1322,7 +1322,7 @@
    "anchors": [
     {
      "file": "CLAUDE.md",
-     "quote": "VALIDATE: `runner` runs tier0"
+     "quote": "VALIDATE: the exec agent runs tier0"
     }
    ]
   },
@@ -1628,7 +1628,7 @@
    "anchors": [
     {
      "file": "CLAUDE.md",
-     "quote": "when every id is UNSTARTED main dispatches no FIX-VERIFY `runner`"
+     "quote": "when every id is UNSTARTED main dispatches no FIX-VERIFY exec agent"
     }
    ],
    "no_bypass": true
@@ -2321,18 +2321,18 @@
   }
  },
  "source_blobs": {
-  "CLAUDE.md": "2f7523d6358451538198dbab74d06c06c358b04c",
-  "AGENTS.md": "e51dcf2d9c7bae9da2e6044f82a6f49556c5b90f",
-  ".laiath/workflow.md": "ba98e781f2bb384653184b8b896b425031467c71",
-  ".claude/agents/scope.md": "5845c2e7d2c641751d63f2f5f9d6276092dfbfe3",
-  ".claude/agents/plan.md": "20108f40b83956a3cb731e41b1a4c5a9c4ce1dbd",
-  ".claude/agents/implement.md": "f5eb4af2704ff6e5b4c1003e0f6477945e86ab75",
-  ".claude/agents/check.md": "5db37e0db0e101441f645f89ee248e96c68c2c39",
-  ".claude/agents/debug.md": "5dd752adefa284e5c9a5a8050d3f98d13e00d67c",
-  ".claude/agents/red-team.md": "2fa2b1771f6e55e7a6b828d7f674bf426bce138e",
-  ".claude/agents/research.md": "7ce65ee1e0fdf9faa03f5006d8615889ae951bd7",
-  ".claude/agents/runner.md": "b5e1dc31c0771a53687c39ad1608c260c384952d",
-  ".claude/agents/kernel-perf-optimization.md": "11e51b7bc820f5967b0e8deaa26ed29b92929002",
-  ".laiath/scripts/check_verdict.py": "a6b056880f0baa32cb1d29d064af0cf5c4aafed6"
+  "CLAUDE.md": "a3acc28bece08bb2cdc4e5608d369b2874e1601e",
+  "AGENTS.md": "45d4a83874f34058c4823721a5ed266e92fdab27",
+  ".laiath/workflow.md": "30686f9580867d4659f3156318b89703c6edd671",
+  ".claude/agents/scope.md": "e68166a4bd2716cb4675740374cce54dbe1e4714",
+  ".claude/agents/plan.md": "7779dc3553bd4476f330bcc9f2c8e825a327535b",
+  ".claude/agents/implement.md": "b8a27520f8497f73fbc2ef678261a61b773ffac2",
+  ".claude/agents/check.md": "5f3ef347e10a452041c2a62082a0dec736ab5b87",
+  ".claude/agents/debug.md": "1c50f94149c3e281a67ffbce306e7b206eba90dd",
+  ".claude/agents/red-team.md": "8574fb9b4de221badd9b7c5767a51bd4ce439087",
+  ".claude/agents/research.md": "9d589f64febd8b5c20a6dfc4fc6afc79ac2e301e",
+  ".claude/agents/runner.md": "d9766e17c2d17bea458ce109cfc781699d2f9938",
+  ".claude/agents/kernel-perf-optimization.md": "2349fabe5fee89d79591097847bceff3e770c480",
+  ".laiath/scripts/check_verdict.py": "cf3f3465df49cb7c47584da17b58436b2353ba10"
  }
 }

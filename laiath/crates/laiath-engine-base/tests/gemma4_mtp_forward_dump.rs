@@ -30,7 +30,7 @@
 use std::path::{Path, PathBuf};
 
 fn mtp_gguf() -> String {
-    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-MTP.gguf")
+    laiath_test_meta::model_path_str("gemma-4-26B-A4B-it-GGUF/mtp-gemma-4-26B-A4B-it.gguf")
 }
 const REF_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.laiath/tmp/mtp_g4_ref");
 const OUT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.laiath/tmp/mtp_g4_laiath");

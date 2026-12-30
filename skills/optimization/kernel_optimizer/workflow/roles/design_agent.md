@@ -59,6 +59,22 @@ extend, shorten, or bypass the cap. `impl_agent` is never told the ROI tier
 (it gets only the roofline `bound`/`roofline_ms`); tier-based strategy is
 yours and the driver's.
 
+
+**Latency floor (`kernel_roofline_roi.category == "latency_floor"`, or
+`latency_floor.applied`).** The kernel's roofline is under ~5 us per
+serialized grid-wide sync, so launch and drain dominate and a low
+`roofline_pct` is expected; a node at or under the floor is already `"low"`
+ROI. For a single op that is the end of the single-kernel road: spend the
+remaining attempts on what still moves latency (fewer launches, less host or
+setup work, a shorter first wave) rather than on bandwidth or compute levers.
+When the contract carries several ops (a module, `kernel.stages`, more than
+one entry in `combination`), the floor is 5 us x the serialized syncs, and
+the main lever is to cut syncs: fuse dependent stages, run independent ones
+side by side, or restructure the math so a stage no longer needs the whole
+grid (a math-equivalent rewrite that drops a grid-wide reduction counts --
+verify measures each node's real sync count and lowers its floor). Respect
+`fusion_scope` (`keep_stages` forbids crossing stages).
+
 ## Reuse-first for large-M quantized GEMM, and no persistent weight copies
 
 When the kernel is a quantized-weight GEMM with a large M (prefill: many
@@ -365,7 +381,10 @@ the SAME kernel source, and not more than 1.5x slower than its baseline where on
   `an internal-only file<device>/SKILL.md`, `an internal-only file<device>.md` and
   `an internal-only file<device>.md`
   (under your EMBARGO_DIR input); read them before interpreting such an
-  `hw_profile`. Resolve the platform from `INPUT_CONTRACT.meta.platform.device`
+  `hw_profile`. Such an internal skill set covers every SKU of that device (fewer cores, a lower clock
+  or a capped compute ceiling); its kernel index
+  `an internal-only file<device>.md` and the HW skill's reuse rules
+  apply to all of them. Resolve the platform from `INPUT_CONTRACT.meta.platform.device`
   (mirrored in `director_agent`'s `hw_benchmark.device_detected`) and use
   the matching measured canonical skill's locked-clock figures for any
   roofline-adjacent reasoning, resolved from the contract-declared platform

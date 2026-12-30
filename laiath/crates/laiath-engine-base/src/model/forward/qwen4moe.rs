@@ -387,9 +387,23 @@ pub unsafe fn hc_mix(
 /// result is exactly `pos` there. `LAIATH_Q4V_TEST_DELTA_ZERO` (diagnostics only) forces the delta to 0.
 fn decode_positions3(pos: usize, delta: i64) -> [i32; 3] {
     static FORCE_ZERO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let force_zero = *FORCE_ZERO.get_or_init(|| laiath_diag::diag_env!("LAIATH_Q4V_TEST_DELTA_ZERO").is_ok());
+    let force_zero = *FORCE_ZERO.get_or_init(|| {
+        let on = laiath_diag::diag_env!("LAIATH_Q4V_TEST_DELTA_ZERO").is_ok();
+        if on {
+            eprintln!("[q4v] test knob LAIATH_Q4V_TEST_DELTA_ZERO active: decode M-RoPE position delta forced to 0");
+        }
+        on
+    });
     let delta = if force_zero { 0 } else { delta };
     [(pos as i64 + delta) as i32; 3]
+}
+
+/// M-RoPE positions of an m-row verify chunk at KV slot `pos0`: `[axis][t] = pos0 + t + delta` (3 x m, axis-major).
+/// Each row is [`decode_positions3`] of its own slot, so the delta handling (and its diagnostic override) is shared.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn q4m_verify_positions3(pos0: usize, m: usize, delta: i64) -> Vec<i32> {
+    let rows: Vec<[i32; 3]> = (0..m).map(|t| decode_positions3(pos0 + t, delta)).collect();
+    (0..3).flat_map(|a| rows.iter().map(move |r| r[a])).collect()
 }
 
 /// A text-only prefill resets the decode position delta of a session an image request used before.
@@ -839,6 +853,16 @@ pub fn ple_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Verify-chunk positions are `pos0 + t + delta` on all 3 axes; delta 0 is the old flat table.
+    #[test]
+    fn q4m_verify_positions_use_delta() {
+        let flat: Vec<i32> = (50..54).collect();
+        assert_eq!(q4m_verify_positions3(50, 4, 0), [flat.clone(), flat.clone(), flat].concat());
+        let sh: Vec<i32> = (13..17).collect();
+        assert_eq!(q4m_verify_positions3(50, 4, -37), [sh.clone(), sh.clone(), sh].concat());
+        assert_eq!(q4m_verify_positions3(50, 4, 12).len(), 12);
+    }
 
     /// C-B: decode positions are `pos + delta` on all 3 axes (the fill of the device position buffer).
     #[laiath_test_macros::laiath_test(

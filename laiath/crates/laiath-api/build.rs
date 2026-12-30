@@ -61,4 +61,10 @@ fn main() {
         std::fs::write(&dst, out)
             .unwrap_or_else(|e| panic!("write {}: {e}", dst.display()));
     }
+    // Resolve `liblaiath_kernels.so` beside the exe without LD_LIBRARY_PATH
+    // (same pattern as laiath-multicard-kernels/build.rs:276). Windows has no
+    // rpath; it finds DLLs next to the exe already.
+    if target_os != "windows" {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");
+    }
 }

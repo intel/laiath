@@ -417,8 +417,13 @@ def _path_session_start(c, a):
     tag = f"{e.get('stage')}/{e.get('session')}"
     if not _nonempty(head):
         return False, f"path-handoff entry {tag} has no start.head"
+    # HEAD is the task's code worktree (task.json meta.worktree.path, written by worktree_create.py) when it exists:
+    # through the worktree's tasks symlink c.root is the primary checkout, whose HEAD is another branch.
+    wt = (c.td.get("meta") or {}).get("worktree") if isinstance(c.td.get("meta"), dict) else None
+    wt_path = wt.get("path") if isinstance(wt, dict) else None
+    git_dir = Path(wt_path) if isinstance(wt_path, str) and wt_path.strip() and Path(wt_path).is_dir() else c.root
     try:
-        cp = subprocess.run(["git", "-C", str(c.root), "merge-base", "--is-ancestor", head, "HEAD"],
+        cp = subprocess.run(["git", "-C", str(git_dir), "merge-base", "--is-ancestor", head, "HEAD"],
                             capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as ex:
         return False, f"git merge-base failed: {ex}"

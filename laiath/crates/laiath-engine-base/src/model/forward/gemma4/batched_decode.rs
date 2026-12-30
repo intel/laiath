@@ -3,6 +3,9 @@
 
 //! Gemma 4 weight-amortized N-session batched decode (Phase 2 of #668).
 //!
+//! `batched_verify_n_m_gemma4` is the N-session x M-row speculative verify; its
+//! attention is the N-session `gemma4_attn_nsess` (no per-session launch).
+//!
 //! `batched_decode_n_sessions_gemma4` runs **N sessions × 1 token** through
 //! all decoder layers in ONE forward pass so the weight-bound stages (norms,
 //! Q/K/V/O projections, dense MLP, MoE, LM head) load their weights ONCE
@@ -41,8 +44,11 @@ use laiath_kernels::gpu::GpuDevice;
 
 use crate::model::weights::{LayerWeights, ModelWeights};
 use crate::model::forward_result::BatchedVerifyResult;
+use super::verify::{VerifyRowsOut, VerifyRowsWant};
 use crate::model::scratch::ScratchBuffers;
-use crate::model::utils::{embed_lookup, quant_matvec_batched_soa_kq};
+use crate::model::utils::{embed_lookup, quant_matvec_batched_soa_kq, G4BatchScope, RowInvariantMultiM};
+use crate::model::layers::attention_gemma4_decode::{gemma4_attn_nsess, g4_sess_row, SessArrays};
+use super::rows::{g4_call_tag, g4_verify_guards, RaggedRows};
 
 /// **Full N-session batched decode** for Gemma 4: N sessions × 1 token through
 /// all layers in one forward. The weight-bound stages run at M=N rows; only the
@@ -73,6 +79,28 @@ pub fn batched_decode_n_sessions_gemma4(
     mask_eos_flags: &[bool],
     want_hidden: bool,
 ) -> Result<Vec<BatchedVerifyResult>, anyhow::Error> {
+    let want = vec![VerifyRowsWant::None; tokens.len()];
+    batched_decode_n_sessions_gemma4_rows(
+        weights, tokens, sessions, gpu_caches, gpu, eos_id, mask_eos_flags, want_hidden, &want,
+    )
+    .map(|(results, _)| results)
+}
+
+/// [`batched_decode_n_sessions_gemma4`] that also copies the post-softcap row of each session whose `want` asks
+/// for it.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn batched_decode_n_sessions_gemma4_rows(
+    weights: &ModelWeights,
+    tokens: &[u32],
+    sessions: &mut [&mut crate::cache::Session],
+    gpu_caches: &mut [&mut crate::model::forward::int4::GpuSessionCache],
+    gpu: &GpuDevice,
+    eos_id: u32,
+    mask_eos_flags: &[bool],
+    want_hidden: bool,
+    want: &[VerifyRowsWant],
+) -> Result<(Vec<BatchedVerifyResult>, Vec<VerifyRowsOut>), anyhow::Error> {
     use laiath_kernels::elementwise_q4_0 as elementwise;
     use crate::model::weights::{LayerType, tensor_dtype};
 
@@ -85,6 +113,7 @@ pub fn batched_decode_n_sessions_gemma4(
     assert_eq!(n, sessions.len());
     assert_eq!(n, gpu_caches.len());
     assert_eq!(n, mask_eos_flags.len());
+    assert_eq!(n, want.len());
 
     let hidden_size = weights.hidden_size;
     let vocab_size = weights.vocab_size;
@@ -256,6 +285,7 @@ pub fn batched_decode_n_sessions_gemma4(
 
     let mut argmax_host = vec![0i32; n];
     argmax_dev.copy_to_host(&mut argmax_host)?;
+    let rows = session_rows_to_host(&logits_batch, want, 1, &vec![1; n], vocab_size)?;
 
     // Advance each session's pos by 1.
     for s in sessions.iter_mut() {
@@ -272,7 +302,49 @@ pub fn batched_decode_n_sessions_gemma4(
         hidden_states: hidden_states.as_ref().map(|h| vec![h[i].clone()]),
     }).collect();
 
-    Ok(results)
+    Ok((results, rows))
+}
+
+/// Host copy of each session's `m[i]` logits rows (session-major, session `i` starting at row `i * stride`) for the
+/// sessions whose `want` asks for them. One device-to-host copy, over the span from the first to the last wanted
+/// session, whatever the number of sessions; the split is host memory only. No copy when no session wants rows.
+/// Every entry carries its session's first row (`i * stride`), wanted or not.
+#[cfg(feature = "sycl")]
+pub(super) fn session_rows_to_host(
+    logits: &laiath_kernels::gpu::DeviceBuffer<f32>,
+    want: &[VerifyRowsWant],
+    stride: usize,
+    m: &[usize],
+    vocab: usize,
+) -> Result<Vec<VerifyRowsOut>, anyhow::Error> {
+    let wanted = |w: &VerifyRowsWant| *w != VerifyRowsWant::None;
+    let (Some(first), Some(last)) = (want.iter().position(wanted), want.iter().rposition(wanted)) else {
+        return Ok((0..want.len()).map(|i| VerifyRowsOut { rows: None, row0: i * stride }).collect());
+    };
+    let base = first * stride * vocab;
+    let end = (last * stride + m[last]) * vocab;
+    if logits.len() < end {
+        anyhow::bail!("logits hold {} values, the verify rows need {end}", logits.len());
+    }
+    let mut span = vec![0.0f32; end - base];
+    // SAFETY: the length check above covers the source range; `span` has exactly its size.
+    let rc = unsafe {
+        laiath_kernels::gpu::laiath_gpu_memcpy_d2h(
+            span.as_mut_ptr() as *mut u8,
+            logits.as_ptr().add(base) as *const u8,
+            std::mem::size_of_val(span.as_slice()) as i64,
+        )
+    };
+    if rc != 0 {
+        anyhow::bail!("verify rows D2H failed (rc={rc})");
+    }
+    Ok(want.iter()
+        .enumerate()
+        .map(|(i, w)| VerifyRowsOut {
+            rows: wanted(w).then(|| span[i * stride * vocab - base..][..m[i] * vocab].to_vec()),
+            row0: i * stride,
+        })
+        .collect())
 }
 
 /// Batched-N variant of `gemma4_layer_paged`. Mirrors that function's per-layer
@@ -697,40 +769,24 @@ fn gemma4_attn_paged_batched_n(
     Ok(())
 }
 
-/// **Full N-session × M-token batched verify** for Gemma 4 (#668 N×M flatten).
+/// **Full N-session x M-row batched verify** for Gemma 4.
 ///
-/// Generalizes `batched_decode_n_sessions_gemma4` from `seq_q = 1` per session
-/// to `seq_q = M` per session: session `i` contributes its M verify tokens
-/// `tokens_per_session[i] = [last_confirmed, draft_0, .., draft_{k-1}]` at
-/// absolute positions `[sessions[i].pos .. sessions[i].pos + M)`. Total rows
-/// `M_total = N*M`, laid out SESSION-MAJOR `[s0_t0 .. s0_t{M-1}, s1_t0 ..]`.
+/// Session `i` contributes its `m_i` verify tokens
+/// `tokens_per_session[i] = [last_confirmed, draft_0, ..]` at absolute positions
+/// `[sessions[i].pos .. pos + m_i)`. `m_i` may differ between sessions (and may
+/// be 1); the rows are laid out session-major and padded to `mx = max m_i`
+/// ([`RaggedRows`]). Every stage is one launch over all `n * mx` rows or all `n`
+/// sessions: embed, norms, Q/K/V/O projections, RoPE, KV write, the two SDP
+/// phases, dense MLP, MoE, LM head and argmax. Padding rows are never written
+/// to KV and their results are dropped here.
 ///
-/// Weight-bound stages (embed, norms, dense MLP, MoE, output_norm, LM head)
-/// run at `M_total` rows — ONE weight load across all N*M rows. Attention is a
-/// PER-SESSION loop: each session calls the EXISTING `gemma4_attn_paged` (via
-/// `gemma4_attn_paged_io`) at `seq_q = M`, `pos_start = sessions[i].pos`, on
-/// its M-row window of the shared buffers. That per-session attention is the
-/// SAME path `verify_seq_gemma4` uses (AC1-proven at M=2/3/4) — including its
-/// internal Q/K/V/O projection — so each session's result is byte-identical to
-/// running it SOLO through `verify_seq_gemma4`. The double-QKV-projection
-/// caveat is avoided by NOT batching QKV at `M_total`: the layer wrapper only
-/// batches the NON-attention stages, and `gemma4_attn_paged` owns the whole
-/// attention block (QKV proj + norms + RoPE + KV write + SDP + O proj) for its
-/// session slice.
+/// On return each `session.pos` is advanced by `m_i` and its paged KV holds the
+/// verify tokens' (speculative) K/V; the caller owns any accept-prefix
+/// rollback. `results[i]` has `m_i` next tokens and, when `want_hidden`, `m_i`
+/// hidden rows.
 ///
-/// On return each `session.pos` is advanced by M and its paged KV holds the M
-/// verify tokens' (speculative) K/V at `[pos .. pos + M)`. The caller (verify
-/// driver) owns any accept-prefix rollback — this writes all M tokens' KV up
-/// front, identical to `verify_seq_gemma4`'s single-session contract.
-///
-/// `results[i].next_tokens` is the M per-position argmax;
-/// `results[i].hidden_states` is `Some([M rows])` when `want_hidden`.
-///
-/// Pre-conditions (mirror `batched_decode_n_sessions_gemma4`):
-///   * `n >= 2`, `m >= 1`, all sessions share the same M.
-///   * `n == tokens_per_session.len() == sessions.len() == gpu_caches.len()
-///         == mask_eos_flags.len()`.
-///   * Every session prefilled (`session.pos > 0`) and paged.
+/// Errors: `n` outside `1..=64`, a session with no token, `skip_seed_kv_write`
+/// set for a session with `m_i == 1`, or rows past a session's block table.
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 pub fn batched_verify_n_m_gemma4(
@@ -743,91 +799,151 @@ pub fn batched_verify_n_m_gemma4(
     mask_eos_flags: &[bool],
     want_hidden: bool,
     // #668 ROOT-CAUSE FIX: per-session row-0 (seed) K/V write suppression —
-    // `true` preserves the prefill K/V for the first verify round. Threaded
-    // into each session's `gemma4_attn_paged_io` call.
+    // `true` preserves the prefill K/V for the first verify round.
     skip_seed_kv_write: &[bool],
 ) -> Result<Vec<BatchedVerifyResult>, anyhow::Error> {
+    let want = vec![VerifyRowsWant::None; tokens_per_session.len()];
+    batched_verify_n_m_gemma4_rows(
+        weights, tokens_per_session, sessions, gpu_caches, gpu, eos_id, mask_eos_flags, want_hidden,
+        skip_seed_kv_write, &want,
+    )
+    .map(|(results, _)| results)
+}
+
+/// [`batched_verify_n_m_gemma4`] that also copies the post-softcap rows of each session whose `want` asks for them.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn batched_verify_n_m_gemma4_rows(
+    weights: &ModelWeights,
+    tokens_per_session: &[Vec<u32>],
+    sessions: &mut [&mut crate::cache::Session],
+    gpu_caches: &mut [&mut crate::model::forward::int4::GpuSessionCache],
+    gpu: &GpuDevice,
+    eos_id: u32,
+    mask_eos_flags: &[bool],
+    want_hidden: bool,
+    skip_seed_kv_write: &[bool],
+    want: &[VerifyRowsWant],
+) -> Result<(Vec<BatchedVerifyResult>, Vec<VerifyRowsOut>), anyhow::Error> {
     use laiath_kernels::elementwise_q4_0 as elementwise;
-    use crate::model::weights::{LayerType, LayerWeights, tensor_dtype};
+    use crate::model::weights::{LayerType, LayerWeights};
 
     let n = tokens_per_session.len();
-    assert!(n >= 2, "batched_verify_n_m_gemma4 requires n >= 2");
+    let m: Vec<usize> = tokens_per_session.iter().map(Vec::len).collect();
+    g4_verify_guards(&m, skip_seed_kv_write)?;
     assert_eq!(n, sessions.len());
     assert_eq!(n, gpu_caches.len());
     assert_eq!(n, mask_eos_flags.len());
-    assert_eq!(n, skip_seed_kv_write.len());
-    let m = tokens_per_session[0].len();
-    assert!(m >= 1, "M must be >= 1");
-    for tps in tokens_per_session.iter() {
-        assert_eq!(tps.len(), m, "all sessions must have same M");
-    }
+    assert_eq!(n, want.len());
 
+    let rows = RaggedRows::new(&m);
+    let t = rows.t;
     let hidden_size = weights.hidden_size;
     let vocab_size = weights.vocab_size;
-    let m_total = n * m;
-    let total_act = m_total * hidden_size;
+    let total_act = t * hidden_size;
     let eps = weights.config.rms_eps;
 
     // Per-session pre-checks (mirror verify_seq_gemma4).
-    for s in sessions.iter() {
+    for (s, &rows_s) in sessions.iter().zip(&m) {
         assert!(s.pos > 0,
             "batched_verify_n_m_gemma4 requires prefilled sessions (pos > 0)");
-        assert!(s.pos + m <= s.max_context,
-            "context overflow: {} + {} > {}", s.pos, m, s.max_context);
+        assert!(s.pos + rows_s <= s.max_context,
+            "context overflow: {} + {} > {}", s.pos, rows_s, s.max_context);
+    }
+    let page_size = gpu_caches[0].page_size;
+    if gpu_caches.iter().any(|gc| gc.page_size != page_size) {
+        return Err(anyhow::anyhow!("batched_verify_n_m_gemma4: mixed page sizes in one batch"));
     }
 
-    // Scratch: dedicated [M_total, hidden] buffer on the primary cache (reuses
-    // the `multi_scratch` slot — sized for M_total here vs N for the M=1 decode
-    // path; the != cap gate below re-allocs on transition, which is rare).
+    // The embedding rows are gathered from the tied LM head's device SOA view.
+    if let Some(why) = crate::model::utils::g4_embed_refusal(
+        weights.output_dtype,
+        weights.gguf.tensor_map.contains_key("output.weight"),
+        weights.output_soa.is_some(),
+    ) {
+        return Err(anyhow::anyhow!("batched_verify_n_m_gemma4: {why}"));
+    }
+    let (embd_scales, embd_values) = weights.output_soa.as_ref().ok_or_else(|| {
+        anyhow::anyhow!("batched_verify_n_m_gemma4: no output_soa")
+    })?;
+
+    // Scratch: dedicated [t, hidden] buffer on the primary cache (the
+    // `multi_scratch` slot; the != cap gate re-allocs on transition).
+    // Allocated and primed BEFORE the verify call tag: a fresh ScratchBuffers
+    // uploads one-time constants (mrope_section, the all-1.0 V-norm weight,
+    // the grouped-MoE row ids 0..t), which must not land inside the tagged
+    // call, so every verify call issues the same events for any N and M.
     {
         let primary = &mut *gpu_caches[0];
-        if primary.multi_seq_len != m_total || primary.multi_scratch.is_none() {
-            primary.multi_scratch = Some(ScratchBuffers::alloc_soa(gpu, m_total, n, weights)?);
+        if primary.multi_seq_len != t || primary.multi_scratch.is_none() {
+            primary.multi_scratch = Some(ScratchBuffers::alloc_soa(gpu, t, n, weights)?);
         }
     }
     // Invalidate the cap BEFORE taking the buffer (Qwen discipline): on any `?`
     // Err below `buf` drops and the cap stays 0 so the next call re-allocates.
     gpu_caches[0].multi_seq_len = 0;
+    // No rows of `verify_logits_batch` are readable until this verify wrote them.
+    gpu_caches[0].verify_rows_m = None;
+    // The LM head writes the primary cache's persistent `verify_logits_batch`
+    // (grown here, before the call tag, like the scratch; no per-round alloc).
+    let logits_ptr = super::verify::verify_logits_ptr(&mut *gpu_caches[0], gpu, t * vocab_size)?;
     let mut buf = gpu_caches[0].multi_scratch.take()
         .expect("multi_scratch populated above");
+    buf.ensure_fa_bf16(gpu, 1, weights)?;
+    buf.ensure_gemma4_moe_grouped_bufs(
+        gpu, t, hidden_size, weights.config.moe().n_experts as usize,
+    )?;
 
-    // Position IDs: session-major [s.pos .. s.pos + M) per session.
-    let mut positions: Vec<i32> = Vec::with_capacity(m_total);
-    for s in sessions.iter() {
-        let p = s.pos;
-        positions.extend((p..p + m).map(|x| x as i32));
+    // Inside these scopes a dense matvec is one m-grid launch or an error, the
+    // MoE takes the grouped arm, and no row depends on the row count.
+    let _g4 = G4BatchScope::enter(true);
+    let _row_invariant = RowInvariantMultiM::enter();
+    let _fwd = laiath_kernels::trace::FwdScope::new(&g4_call_tag("verify", &[("b", n), ("m", rows.mx)]));
+
+    // Per-session: grow the paged block-table to cover the last verify position.
+    for i in 0..n {
+        let last_pos = sessions[i].pos + m[i] - 1;
+        gpu_caches[i].ensure_paged_block_capacity_self(last_pos)?;
     }
-    buf.positions.copy_from_host(&positions)?;
 
-    // Embed all M_total tokens session-major into [M_total, hidden] + the
-    // sqrt(hidden) scale (Gemma 4 quirk). Token order MUST match the row layout.
-    let flat_tokens: Vec<u32> = tokens_per_session.iter().flatten().copied().collect();
-    debug_assert_eq!(flat_tokens.len(), m_total);
-    let mut hidden_host = {
-        let embd_dtype = tensor_dtype(&weights.gguf, "token_embd.weight");
-        embed_lookup(&weights.token_embd_cpu, embd_dtype, &flat_tokens, hidden_size)?
+    // One upload of the per-session device arrays, reused by every layer. The
+    // capacity check runs here, before any launch.
+    let pos0: Vec<usize> = sessions.iter().map(|s| s.pos).collect();
+    let mut sess_rows = Vec::with_capacity(n);
+    for i in 0..n {
+        sess_rows.push(g4_sess_row(&*gpu_caches[i], pos0[i], pos0[i] + 1, m[i], skip_seed_kv_write[i])?);
+    }
+    let sess = SessArrays::upload(gpu, &sess_rows, page_size)?;
+
+    buf.positions.copy_from_host(&rows.positions(&pos0))?;
+
+    // Embed every row on device, with the sqrt(hidden) scale (Gemma 4 quirk).
+    let ids: Vec<i32> = rows.flat_tokens(tokens_per_session).iter().map(|&x| x as i32).collect();
+    let ids_dev = gpu.alloc::<i32>(t)?;
+    ids_dev.copy_from_host(&ids)?;
+    let rc = unsafe {
+        laiath_kernels::dequant_q4_0::laiath_gather_rows_q8_0_soa_scaled_f32(
+            embd_scales.as_ptr(), embd_values.as_ptr(), ids_dev.as_ptr(),
+            t as i32, hidden_size as i32, weights.config.vocab_size as i32,
+            (hidden_size as f32).sqrt(), buf.hidden.as_mut_ptr(), hidden_size as i32, 0,
+        )
     };
-    debug_assert_eq!(hidden_host.len(), total_act);
-    let embed_scale = (hidden_size as f32).sqrt();
-    for x in hidden_host.iter_mut() { *x *= embed_scale; }
-    buf.hidden.copy_from_host(&hidden_host)?;
+    if rc != 0 {
+        return Err(anyhow::anyhow!("batched_verify_n_m_gemma4 embed gather failed (rc={rc})"));
+    }
+
+    // The SDP merge leaves padding rows of fa_out untouched; zero them once so
+    // the O projection and the MoE router only ever see finite values.
+    let rc = unsafe { elementwise::laiath_zero(buf.fa_out.as_mut_ptr(), buf.fa_out.len() as i32) };
+    if rc != 0 {
+        return Err(anyhow::anyhow!("batched_verify_n_m_gemma4 attention output zero failed (rc={rc})"));
+    }
 
     let g4 = weights.config.gemma4();
     let sliding_window = g4.sliding_window as i32;
 
-    // Per-session: grow the paged block-table to cover the LAST verify position
-    // `pos + M - 1` (the M tokens span pos..pos+M, may cross a page boundary —
-    // #665 / #668). Self-sufficient no-op when the driver already pre-grew.
-    for i in 0..n {
-        let last_pos = sessions[i].pos + m - 1;
-        gpu_caches[i].ensure_paged_block_capacity_self(last_pos)?;
-    }
-
-    // Per-layer batched forward. Mirrors `verify_seq_gemma4`'s layer loop, but
-    // the NON-attention stages run at M_total rows (one weight load) and the
-    // attention is a per-session `gemma4_attn_paged_io(seq_q=M)` loop sliced
-    // into each session's M-row window. On any `?`-error `buf` drops (USM freed)
-    // and `multi_seq_len` is already 0 → re-allocate-fresh state.
+    // Per-layer batched forward. On any `?`-error `buf` drops (USM freed) and
+    // `multi_seq_len` is already 0 -> re-allocate-fresh state.
     for il in 0..weights.n_layers {
         let owned_layer;
         let layer: &LayerWeights = if il < weights.layers.len() {
@@ -842,18 +958,18 @@ pub fn batched_verify_n_m_gemma4(
             LayerType::SlidingWindow => sliding_window,
             _ => 0,
         };
+        let (_, rank) = gpu_caches[0].layer_map[il];
 
         gemma4_layer_paged_batched_n_m(
-            layer, weights, &mut buf, n, m, sessions, gpu_caches, gpu, window_len, il,
-            skip_seed_kv_write,
+            layer, weights, &mut buf, &rows, &sess, gpu, window_len, rank, il,
         )?;
     }
 
-    // Final output_norm over all M_total rows.
+    // Final output_norm over all rows.
     let rc = unsafe {
         elementwise::laiath_esimd_rms_norm(
             buf.hidden.as_ptr(), weights.output_norm.as_ptr(), buf.scratch.as_mut_ptr(),
-            m_total as i32, hidden_size as i32, eps,
+            t as i32, hidden_size as i32, eps,
         )
     };
     if rc != 0 {
@@ -869,30 +985,28 @@ pub fn batched_verify_n_m_gemma4(
         None
     };
 
-    // Batched LM head [M_total, hidden] → [M_total, vocab]. Same kernel as
-    // verify_seq_gemma4 (quant_matvec_batched_soa_kq); only the row count differs.
-    let logits_batch = gpu.alloc::<f32>(m_total * vocab_size)?;
+    // Batched LM head [t, hidden] -> [t, vocab].
     let no_soa: Option<(laiath_kernels::gpu::DeviceView<u8>, laiath_kernels::gpu::DeviceView<u8>)> = None;
     let rc = unsafe {
         quant_matvec_batched_soa_kq(
             weights.output_dtype,
             weights.output.as_ptr(), &no_soa, &weights.output_kq_soa,
             buf.scratch.as_ptr(),
-            logits_batch.as_mut_ptr(),
-            m_total as i32, vocab_size as i32, hidden_size as i32, gpu,
+            logits_ptr,
+            t as i32, vocab_size as i32, hidden_size as i32, gpu,
         )
     };
     if rc != 0 {
         return Err(anyhow::anyhow!("batched_verify_n_m_gemma4 LM head matvec failed (rc={rc})"));
     }
 
-    // Final logit softcap over all M_total*vocab elements (elementwise over n).
+    // Final logit softcap over all t*vocab elements (elementwise over n).
     if g4.final_logit_softcap > 0.0 {
         let rc = unsafe {
             laiath_kernels::elementwise::laiath_esimd_logit_softcap(
-                logits_batch.as_mut_ptr(),
+                logits_ptr,
                 g4.final_logit_softcap,
-                (m_total * vocab_size) as i32,
+                (t * vocab_size) as i32,
             )
         };
         if rc != 0 {
@@ -900,101 +1014,67 @@ pub fn batched_verify_n_m_gemma4(
         }
     }
 
-    // Per-position argmax over M_total rows. The verify path uses mask_eos=false
-    // uniformly; honor a non-uniform per-session mask with per-row launches.
-    let all_same_mask = mask_eos_flags.iter().all(|&f| f == mask_eos_flags[0]);
-    let argmax_dev = gpu.alloc::<i32>(m_total)?;
-    if all_same_mask {
-        let rc = unsafe {
-            elementwise::laiath_argmax_f32_m(
-                logits_batch.as_ptr(),
-                vocab_size as i32,
-                eos_id as i32,
-                if mask_eos_flags[0] { 1 } else { 0 },
-                argmax_dev.as_mut_ptr(),
-                m_total as i32,
-            )
-        };
-        if rc != 0 {
-            return Err(anyhow::anyhow!("batched_verify_n_m_gemma4 argmax_f32_m failed (rc={rc})"));
-        }
-    } else {
-        // Per-session mask applied to all M rows of that session.
-        for i in 0..n {
-            for j in 0..m {
-                let row = i * m + j;
-                let row_ptr = unsafe { logits_batch.as_ptr().add(row * vocab_size) };
-                let out_ptr = unsafe { argmax_dev.as_mut_ptr().add(row) };
-                let rc = unsafe {
-                    elementwise::laiath_argmax_f32(
-                        row_ptr, vocab_size as i32, eos_id as i32,
-                        if mask_eos_flags[i] { 1 } else { 0 },
-                        out_ptr,
-                    )
-                };
-                if rc != 0 {
-                    return Err(anyhow::anyhow!(
-                        "batched_verify_n_m_gemma4 argmax row {row} failed (rc={rc})"));
-                }
-            }
-        }
+    // One argmax over all rows: bit s of the mask applies to session s's rows.
+    let mask_bits = mask_eos_flags.iter().enumerate()
+        .fold(0u64, |bits, (s, &mask)| bits | (u64::from(mask) << s));
+    let argmax_dev = gpu.alloc::<i32>(t)?;
+    let rc = unsafe {
+        elementwise::laiath_argmax_f32_m_sessmask(
+            logits_ptr, vocab_size as i32, eos_id as i32, mask_bits,
+            rows.mx as i32, argmax_dev.as_mut_ptr(), t as i32,
+        )
+    };
+    if rc != 0 {
+        return Err(anyhow::anyhow!("batched_verify_n_m_gemma4 argmax failed (rc={rc})"));
     }
 
-    let mut argmax_host = vec![0i32; m_total];
+    let mut argmax_host = vec![0i32; t];
     argmax_dev.copy_to_host(&mut argmax_host)?;
+    let logits_batch = gpu_caches[0].verify_logits_batch.as_ref().expect("grown above");
+    let host_rows = session_rows_to_host(logits_batch, want, rows.mx, &m, vocab_size)?;
+    gpu_caches[0].verify_rows_m = Some(t);
 
-    // Advance each session's pos by M (matches verify_seq_gemma4's
-    // session.pos = start_pos + m). The driver owns accept-prefix rollback.
-    for s in sessions.iter_mut() {
-        s.pos += m;
+    // Advance each session's pos by its own M.
+    for (s, &rows_s) in sessions.iter_mut().zip(&m) {
+        s.pos += rows_s;
     }
 
     // Restore scratch to the primary cache for reuse.
     gpu_caches[0].multi_scratch = Some(buf);
-    gpu_caches[0].multi_seq_len = m_total;
+    gpu_caches[0].multi_seq_len = t;
 
-    // Build per-session results from the session-major rows.
+    // Per-session results; padding rows are dropped.
     let results = (0..n).map(|i| {
-        let next_tokens: Vec<u32> = (0..m)
-            .map(|j| argmax_host[i * m + j] as u32)
-            .collect();
+        let valid = rows.row(i, 0)..rows.row(i, rows.m[i]);
+        let next_tokens: Vec<u32> = argmax_host[valid.clone()].iter().map(|&x| x as u32).collect();
         let hidden_states = hidden_states_flat.as_ref().map(|h| {
-            (0..m).map(|j| {
-                let row = i * m + j;
-                h[row * hidden_size..(row + 1) * hidden_size].to_vec()
-            }).collect()
+            valid.map(|row| h[row * hidden_size..(row + 1) * hidden_size].to_vec()).collect()
         });
         BatchedVerifyResult { next_tokens, hidden_states }
     }).collect();
 
-    Ok(results)
+    Ok((results, host_rows))
 }
 
-/// Per-layer batched forward for the N×M flatten. Mirrors `gemma4_layer_paged`
-/// (the single-session seq_q=M layer) EXACTLY, but the NON-attention stages run
-/// at `M_total = N*M` rows and attention is a per-session loop. The
-/// `attn_fn` is `gemma4_attn_paged_io`, called once per session on its M-row
-/// window of `buf.scratch` (input) / `buf.attn_out` (output) / `buf.positions`.
+/// Per-layer batched forward of the N x M verify. Mirrors `gemma4_layer_paged`,
+/// every stage over all `rows.t` rows; attention is one Q/K/V/O projection, one
+/// ragged KV write and one N-session SDP.
 #[allow(clippy::too_many_arguments)]
 fn gemma4_layer_paged_batched_n_m(
     layer: &LayerWeights,
     weights: &ModelWeights,
     buf: &mut ScratchBuffers,
-    n: usize,
-    m: usize,
-    sessions: &mut [&mut crate::cache::Session],
-    gpu_caches: &mut [&mut crate::model::forward::int4::GpuSessionCache],
+    rows: &RaggedRows,
+    sess: &SessArrays,
     gpu: &GpuDevice,
     window_len: i32,
+    rank: usize,
     il: usize,
-    // #668 ROOT-CAUSE FIX: per-session row-0 (seed) K/V write suppression.
-    skip_seed_kv_write: &[bool],
 ) -> Result<()> {
     use laiath_kernels::elementwise_q4_0 as elementwise;
-    use crate::model::layers::attention_gemma4_decode::gemma4_attn_paged_io;
 
     let hidden_size = weights.hidden_size;
-    let m_total = n * m;
+    let m_total = rows.t;
     let total_act = m_total * hidden_size;
     let eps = weights.config.rms_eps;
 
@@ -1007,51 +1087,107 @@ fn gemma4_layer_paged_batched_n_m(
     };
     if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 attn_norm failed (rc={rc})")); }
 
-    // 2. Per-session attention at seq_q=M. Each session's M rows live at the
-    //    contiguous window [i*M .. (i+1)*M) of buf.scratch / buf.attn_out /
-    //    buf.positions. The per-session attention is the SAME path
-    //    verify_seq_gemma4 uses (gemma4_attn_paged at seq_q=M); reading the
-    //    block-table / pool / pos from session i's own cache. Sequential on the
-    //    in-order queue, so the internal fa_* scratch (used at row 0) is safe to
-    //    reuse across sessions.
-    for i in 0..n {
-        let pos_i = sessions[i].pos;
-        let gc = &mut *gpu_caches[i];
-        let page_size_i32 = gc.page_size as i32;
-        let blocks_per_session = sessions[i].max_context.div_ceil(gc.page_size) as i32;
-        let (_, fa_rank) = gc.layer_map[il];
-        let bt_dev = gc.fa_block_tables_dev.as_ref()
-            .ok_or_else(|| anyhow::anyhow!(
-                "batched_n_m gemma4 requires fa_block_tables_dev populated"
-            ))?[fa_rank].as_ptr();
-        let backing = gc.fa_backing.as_ref()
-            .ok_or_else(|| anyhow::anyhow!(
-                "batched_n_m gemma4 requires bf16 paged KV backing"
-            ))?;
-        let k_pool = backing.k_mut_ptr(fa_rank);
-        let v_pool = backing.v_mut_ptr(fa_rank);
+    // 2. Attention at M_total rows: buf.scratch -> buf.attn_out.
+    let fa = layer.fa.as_ref().expect("Gemma attn layer must have FaWeights");
+    let n_heads = weights.n_heads;
+    let head_dim = layer.head_dim;
+    let n_kv = layer.n_kv_heads;
+    let q_dim = n_heads * head_dim;
+    let kv_dim = n_kv * head_dim;
+    let t_i32 = m_total as i32;
 
-        // Per-session I/O windows into the M_total buffers.
-        let row0 = i * m * hidden_size;
-        let in_ptr = unsafe { buf.scratch.as_ptr().add(row0) };
-        let out_ptr = unsafe { buf.attn_out.as_mut_ptr().add(row0) };
-        let pos_ptr = unsafe { buf.positions.as_ptr().add(i * m) };
+    let normed_ptr = buf.scratch.as_ptr();
+    let rc = unsafe {
+        quant_matvec_batched_soa_kq(
+            fa.attn_q_dtype, fa.attn_q.as_ptr(), &fa.attn_q_soa, &fa.attn_q_kq_soa,
+            normed_ptr, buf.fa_q.as_mut_ptr(), t_i32, q_dim as i32, hidden_size as i32, gpu)
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 Q proj failed (rc={rc})")); }
+    let rc = unsafe {
+        quant_matvec_batched_soa_kq(
+            fa.attn_k_dtype, fa.attn_k.as_ptr(), &fa.attn_k_soa, &fa.attn_k_kq_soa,
+            normed_ptr, buf.fa_k.as_mut_ptr(), t_i32, kv_dim as i32, hidden_size as i32, gpu)
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 K proj failed (rc={rc})")); }
+    let rc = unsafe {
+        quant_matvec_batched_soa_kq(
+            fa.attn_v_dtype, fa.attn_v.as_ptr(), &fa.attn_v_soa, &fa.attn_v_kq_soa,
+            normed_ptr, buf.fa_v.as_mut_ptr(), t_i32, kv_dim as i32, hidden_size as i32, gpu)
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 V proj failed (rc={rc})")); }
 
-        // True PHYSICAL pool block count (2026-07 OOB-read fix) — distinct
-        // from `blocks_per_session` (the per-session LOGICAL block-table
-        // bound). See `attention_gemma4_decode::gemma4_attn_paged_io` doc.
-        let total_pool_blocks = backing.blocks_for(fa_rank) as i32;
-        gemma4_attn_paged_io(
-            layer, weights, buf, /*seq_q=*/ m, /*pos_start=*/ pos_i,
-            gpu, window_len,
-            k_pool, v_pool, bt_dev,
-            page_size_i32, fa_rank as i32, blocks_per_session,
-            total_pool_blocks,
-            /*layer_idx=*/ None,
-            in_ptr, pos_ptr, out_ptr,
-            /*skip_first_row_kv_write=*/ skip_seed_kv_write[i],
-        )?;
+    let rc = unsafe {
+        elementwise::laiath_esimd_rms_norm(
+            buf.fa_q.as_ptr(), fa.attn_q_norm.as_ptr(), buf.fa_q.as_mut_ptr(),
+            (m_total * n_heads) as i32, head_dim as i32, eps,
+        )
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 Q norm failed (rc={rc})")); }
+    let rc = unsafe {
+        elementwise::laiath_esimd_rms_norm(
+            buf.fa_k.as_ptr(), fa.attn_k_norm.as_ptr(), buf.fa_k.as_mut_ptr(),
+            (m_total * n_kv) as i32, head_dim as i32, eps,
+        )
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 K norm failed (rc={rc})")); }
+
+    // V-norm: RMSNorm with the all-1.0 weight primed by ensure_fa_bf16.
+    buf.ensure_fa_bf16(gpu, 1, weights)?;
+    let v_norm_ones_ptr = buf.fa_alpha_ones.as_ref()
+        .expect("ensure_fa_bf16 must populate fa_alpha_ones")
+        .as_ptr();
+    let rc = unsafe {
+        elementwise::laiath_esimd_rms_norm(
+            buf.fa_v.as_ptr(), v_norm_ones_ptr, buf.fa_v.as_mut_ptr(),
+            (m_total * n_kv) as i32, head_dim as i32, eps,
+        )
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 V norm failed (rc={rc})")); }
+
+    // RoPE reads buf.positions[row], so each session keeps its own positions.
+    let rope = weights.config.rope.for_layer(layer.layer_type);
+    let n_rot = rope.dim_count as i32;
+    let theta_base = rope.theta_base;
+    let use_proportional = (n_rot as usize) < head_dim;
+    for (data, out, heads) in [
+        (buf.fa_q.as_ptr(), buf.fa_q.as_mut_ptr(), n_heads),
+        (buf.fa_k.as_ptr(), buf.fa_k.as_mut_ptr(), n_kv),
+    ] {
+        let rc = if use_proportional {
+            unsafe {
+                elementwise::laiath_rope_neox_proportional(
+                    data, out, buf.positions.as_ptr(),
+                    t_i32, heads as i32, head_dim as i32, n_rot, theta_base,
+                )
+            }
+        } else {
+            unsafe {
+                elementwise::laiath_rope_neox(
+                    data, out, buf.positions.as_ptr(),
+                    t_i32, heads as i32, head_dim as i32, n_rot, theta_base,
+                )
+            }
+        };
+        if rc != 0 { return Err(anyhow::anyhow!(
+            "batched_n_m gemma4 RoPE failed (rc={rc}, proportional={use_proportional})"
+        )); }
     }
+
+    let (q_ptr, k_ptr, v_ptr, o_ptr) =
+        (buf.fa_q.as_ptr(), buf.fa_k.as_ptr(), buf.fa_v.as_ptr(), buf.fa_out.as_mut_ptr());
+    gemma4_attn_nsess(
+        layer, weights, buf, gpu, rows, sess, rank, window_len, /*write_kv=*/ true,
+        q_ptr, k_ptr, v_ptr, o_ptr,
+    ).map_err(|e| e.context(format!("batched_n_m gemma4 layer {il} attention")))?;
+
+    let rc = unsafe {
+        quant_matvec_batched_soa_kq(
+            fa.attn_output_dtype, fa.attn_output.as_ptr(),
+            &fa.attn_output_soa, &fa.attn_output_kq_soa,
+            buf.fa_out.as_ptr(), buf.attn_out.as_mut_ptr(),
+            t_i32, hidden_size as i32, q_dim as i32, gpu)
+    };
+    if rc != 0 { return Err(anyhow::anyhow!("batched_n_m gemma4 O proj failed (rc={rc})")); }
 
     // 3. post_attention_norm(attn_out) — in-place into buf.attn_out (M_total rows).
     let rc = unsafe {

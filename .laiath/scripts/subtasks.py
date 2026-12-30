@@ -207,14 +207,22 @@ def normalize_brief(p: str, repo_root: Path | None = None) -> str:
     return rel
 
 
-def find_item_by_brief(data: dict, brief: str) -> dict | None:
-    """First non-cancelled item whose brief equals `brief`."""
+def find_item_by_brief(data: dict, brief: str, owner: str | None = None) -> dict | None:
+    """Non-cancelled item whose brief equals `brief` (only items of `owner` when given).
+
+    A brief may sit on one item per owner (e.g. a research facts card and the implement
+    item of the same WP brief). With several matches an open (pending / in_progress) item
+    wins, else the first one, so a single match behaves as before.
+    """
     if brief.startswith("./"):
         brief = brief[2:]
-    for item in data.get("items", {}).values():
-        if item.get("status") != "cancelled" and item.get("brief") == brief:
+    matches = [item for item in data.get("items", {}).values()
+               if item.get("status") != "cancelled" and item.get("brief") == brief
+               and (owner is None or item.get("owner") == owner)]
+    for item in matches:
+        if item.get("status") in ("pending", "in_progress"):
             return item
-    return None
+    return matches[0] if matches else None
 
 
 def _set_agent_calls(item: dict, agent_id: str, n: int) -> str:
@@ -254,10 +262,14 @@ def _check_est_calls(n) -> None:
         raise SubtasksError("--est-calls must be >= 1")
 
 
-def _check_brief_unique(data: dict, brief: str, self_id: str | None = None) -> None:
-    other = find_item_by_brief(data, brief)
-    if other is not None and other["id"] != self_id:
-        raise SubtasksError(f"brief already registered on {other['id']}: {brief}")
+def _check_brief_unique(data: dict, brief: str, owner: str | None,
+                        self_id: str | None = None) -> None:
+    """A brief is unique per owner: refuse a second non-cancelled item of the same owner."""
+    for item in data.get("items", {}).values():
+        if (item.get("status") != "cancelled" and item.get("brief") == brief
+                and item.get("owner") == owner and item["id"] != self_id):
+            raise SubtasksError(
+                f"brief already registered on {item['id']} (owner {owner}): {brief}")
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +336,7 @@ def cmd_add(path: Path, args: argparse.Namespace) -> None:
                 raise SubtasksError(f"unknown depends-on id: {dep}")
         brief = normalize_brief(args.brief) if args.brief else None
         if brief:
-            _check_brief_unique(data, brief)
+            _check_brief_unique(data, brief, owner)
         if args.split_from and args.split_from not in data["items"]:
             raise SubtasksError(f"unknown split-from id: {args.split_from}")
         _check_est_calls(args.est_calls)
@@ -465,7 +477,7 @@ def cmd_edit(path: Path, args: argparse.Namespace) -> None:
 
         if args.brief:
             brief = normalize_brief(args.brief)
-            _check_brief_unique(data, brief, args.id)
+            _check_brief_unique(data, brief, item.get("owner"), args.id)
             item["brief"] = brief
 
         if args.est_calls is not None:
@@ -655,7 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--output", action="append", default=[])
     p_add.add_argument("--criteria", action="append", default=[])
     p_add.add_argument("--owner", default=None)
-    p_add.add_argument("--brief")
+    p_add.add_argument("--brief", help="WP brief path; unique per owner among non-cancelled items")
     p_add.add_argument("--box", default=None)
     p_add.add_argument("--est-calls", type=int)
     p_add.add_argument("--split-from")
@@ -675,7 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--add-input", action="append", default=[])
     p_edit.add_argument("--title")
     p_edit.add_argument("--parent")
-    p_edit.add_argument("--brief")
+    p_edit.add_argument("--brief", help="WP brief path; unique per owner among non-cancelled items")
     p_edit.add_argument("--est-calls", type=int)
     p_edit.add_argument("--kind", choices=KINDS)
 

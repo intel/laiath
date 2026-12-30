@@ -1,7 +1,7 @@
 ---
 id: S-613
 name: "laiath-kernel-reuse-levels"
-description: "Kernel reuse levels G0-G7 for a perf point (route, small update, port KO asset, write with KO skills, KO lite / budget 6 / 10 / >10), scan of LAIATH kernels and all KO skills/assets, perf-reuse-ledger and per-round escalation; used by kernel-perf-optimization Step 0b"
+description: "Kernel reuse levels G0-G7 for a perf point (route, small update, port KO asset, write with KO skills, KO lite / budget 6 / 10 / >10), scan of LAIATH kernels and all KO skills/assets, perf-reuse-ledger per item (monotonic G, combined items take the highest G) and per-round escalation, per-round optimization batch cost budget 1.0 (G0-1 0.1, G2-3 0.2, G4 0.5, G5-7 1.0, non-kernel 0.5) with plan table, mini-tests and bisect-revert; used by kernel-perf-optimization Step 0b"
 domain: model_inference
 scope:
   read:

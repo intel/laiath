@@ -146,7 +146,7 @@ Cold and from-pos prefill return last-row logits plus all post-final-norm hidden
 - Quant matvec thresholds: Q4_0 DPAS GEMM when `m >= 16` and `nrows,ncols % 32 == 0` (`M/utils.rs`); multi-M bf16-in matvec for 2 <= m <= 15; verify LM head chunks of at most 32 rows (`qwen/verify.rs`).
 - Cascade/batched-tail SDP: `n <= 8` shared-prefix, `m <= 4` (`CASCADE_VERIFY_M = 4`, `M/utils.rs`), `MAX_CASCADE_N = 16`, `MAX_CHUNK_TOTAL = 256`. Outside these the per-session SDP loop runs (correct, slower).
 - `embed_lookup` supports only Q4_0, Q8_0 and Q4_K token embeddings (`M/utils.rs`).
-- Spec widths: Qwen MTP draft depth `k` 1..=8 and verify list truncated to 16 sessions (`mtp-speculative-decoding.md`, `continuous-batching.md` section 4); Gemma 4 `k` in {1,2} (`LAIATH_GEMMA4_MTP_K`, `state.rs`); DSpark verify width <= 16 (`config.rs`); DFlash2 verify width = `LAIATH_DFLASH2_VERIFY_WIDTH` (default 3 for solo qwen4moe, clamped to the draft `block_size` of 8; m-row verify kernels cover 2..8 rows).
+- Spec widths: Qwen MTP draft depth `k` 1..=8 and verify list truncated to 16 sessions (`mtp-speculative-decoding.md`, `continuous-batching.md` section 4); Gemma 4 `k` in {1,2} (`LAIATH_GEMMA4_MTP_K`, `state.rs`); DSpark verify width <= 16 (`config.rs`); DFlash2 verify width = `LAIATH_DFLASH2_VERIFY_WIDTH` (default 3 for solo qwen4moe, clamped to the draft `block_size` of 8; m-row verify kernels cover 2..8 rows). For muse-glimmer the drafter `block_size` may be 2..16 and the width is 2..`block_size` (default 3), served by the muse-only m-row verify entries for m 1..16 (`dflash-speculative-decoding.md` section 14).
 
 ### 5.6 Determinism and equivalence (what must not flip, what must be bit-equal)
 Equivalence between paths (batched vs solo, chunked vs one-shot, verify vs AR, an optimized kernel vs the base build) is judged on the greedy token: at every compared position whose top-1 / top-2 logit margin is above the near-tie margin, the argmax must be the same. That is what the tests below assert (argmax-token equality with a near-tie margin, not logit bit-identity). Bitwise equality is required only by a determinism contract, where timing picks the path and anything less makes the same request non-repeatable: batched multi-session AR decode under `DecodeOrderM` (row r equal to the seq=1 kernel, `docs/architecture/authoritative-architecture.md`), and inside a speculative-verify launch row r independent of the verify width, of its position and of the other rows, plus run-to-run determinism. A verify row kernel is not required to be bit-equal to the m=1 kernel (`.claude/agents/kernel-perf-optimization.md` Step 1).
@@ -157,6 +157,34 @@ Equivalence between paths (batched vs solo, chunked vs one-shot, verify vs AR, a
 - Gemma 4: fused M-row verify == chained decode (`gemma4_verify_parity`), batched verify (`gemma4_batched_verify_equiv`), batched decode (`gemma4_batched_decode_equiv`), N x M flatten (`gemma4_nxm_flatten_equiv`) in `laiath-engine-base/tests/gemma4_verify_parity.rs`.
 - Kernel-level GDN: `laiath-kernels/tests/gpu_gdn_batch_n_m_test.rs`, `gpu_gdn_split_expand_nx_test.rs`, `gpu_gdn_verify_f32state_test.rs`.
 Most of these tests are GPU/GGUF gated (`--ignored`, env GGUF paths); none runs on a model without weights.
+
+Near-tie logit flip check (the per-round accuracy gate of a perf session for non-bitwise kernel or policy changes,
+`.claude/agents/references/plan-epic-and-stage-modes.md` anchor `perf-round-accuracy`; also step 2 of a cross-kernel
+check). It compares the optimized build with the base build on the same box, with prefill made deterministic
+(`LAIATH_PREFILL_ONEDNN_DETERMINISTIC=1`):
+- Prompts: 50-100 contexts cut from base-build transcripts of a task set (e.g. BFCL multi-turn cases cut at
+  several turns, with tool definitions, tool results and history; some cuts inside an assistant reply, not only at
+  turn starts, whose first tokens are fixed structure), preferring positions where the base margin is small, plus a
+  few long contexts. The full task set is not run.
+- Positions per prompt: the last prefill position and 32 decode steps, teacher-forced (both builds are fed the base
+  tokens, so a flip at one step does not change what later steps compare); with DFlash2 width 8 that is 4 verify
+  rounds. Long tail: 8-16 of the prompts run 256 decode steps, recorded only (no threshold). Measured on BFCL
+  (DFlash2, 2026-12-25), the flip rate per position is flat over the first 128 steps for a kernel with direct error
+  (first divergence median ~35 tokens, 46% within 32), while a very small error that builds up in the KV cache / GDN
+  state flips nothing in the first 16 steps and mostly after 128; the tail is there to see that build-up.
+- Path coverage: the decode steps go through the changed path. For a speculative verify change force the verify width
+  to the draft block and run several sessions at once so every row-count class the change touches is reached (e.g.
+  DFlash2 width 8 x 4 sessions = 32 rows); a solo m = 1 run does not exercise a verify row kernel.
+- Pass: no flip at a position whose base top-1 / top-2 margin is at or above 2.0 (the low end of the near-tie
+  margins the tests above use; numeric-noise flips in published studies sit at margins of 0.375 or less); flips
+  below it are allowed. Report the number of flips, the base margin of each and their median, plus the flip count
+  and max |delta logit| per step index, 32-step part and long tail (recorded, no threshold; a rise with the step
+  index points to build-up in the state). The 2.0 is to be re-calibrated from measured flip margins (#498).
+- Runs once per round, at the round's full test, and only for a batch with a non-bitwise kernel or a policy change.
+  The base logits are recorded once at the round's start build and reused by every bisect step, so a bisect step
+  runs only the optimized side.
+- It does not see a small bias that never flips a token, or a draft acceptance change: acceptance is in the perf
+  points, and BFCL (optional tier2) stays the guard at release level.
 
 ## 6. What a model must provide
 

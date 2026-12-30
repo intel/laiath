@@ -189,6 +189,7 @@ fn engine_open(req: REngineRequest) -> RResult<REngineHandle, EngineError> {
                     flushed_sessions: 0,
                 },
                 worker: None,
+                req_id,
             };
             return Ok(registry().insert(session));
         }
@@ -222,6 +223,8 @@ fn engine_cancel(handle: REngineHandle) -> RResult<(), EngineError> {
 fn engine_close(handle: REngineHandle) -> RResult<EngineCloseStats, EngineError> {
     flatten(catch_engine_panic(|| -> Result<EngineCloseStats, EngineError> {
         let mut session = registry().take(handle)?;
+        // A request closed before its terminal poll leaves no route record behind.
+        let _ = handle::take_route(session.req_id);
         session
             .cancel_flag
             .store(true, std::sync::atomic::Ordering::Relaxed);

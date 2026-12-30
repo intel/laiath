@@ -34,7 +34,7 @@ Further user instruction worth keeping, each verified raw: a user message "go th
 | 1 | Violating the option-pipeline and ask-user policy | Record every own choice with `decide.py record`; T1/T2 through the option pipeline; ask only the four kinds. | quotes in section 1 |
 | 2 | Plain-text "held for your approval" lists | A held item is a decision: record it or route it through the pipeline; never a prose list. | unverified-summary |
 | 3 | Announcing a step and not starting it | Make the tool call first, then write the report. | unverified-summary |
-| 4 | Naming a non-live id as a wait ("Waiting on runner or executor a0123456789abcdef") | Check the process or agent list before writing a wait line. | user message (unverified-summary) |
+| 4 | Naming a non-live id as a wait ("Waiting on runner a0123456789abcdef") | Check the process or agent list before writing a wait line. | user message (unverified-summary) |
 | 5 | "I'm starting the hook-gate fix next" slipped past the detector | Same as 3; a closing naming a next step starts it. | user message (verified-raw) |
 | 6 | Stating a mistake without locating its root cause | Locate `file:line`, show the failing input, then fix. | user message (verified-raw) |
 | 7 | Reporting without proceeding while open items exist | Start the next open item with a tool call in the same turn. | user message (verified-raw) |

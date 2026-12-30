@@ -686,14 +686,14 @@ impl Qwen4MoeSnapshot {
 
 use crate::model::arch::qwen4moe_mtp::Qwen4MoeMtpHead;
 use crate::model::arch::qwen4moe_ple::PLE_N_HEADS;
-use crate::model::forward::qwen4moe_mtp::{mtp_forward_qwen4moe, mtp_forward_qwen4moe_parts, HcIn, MtpNeed, B2};
+use crate::model::forward::qwen4moe_mtp::{mtp_forward_qwen4moe_at, mtp_forward_qwen4moe_parts, HcIn, HeadPos, MtpNeed, B2};
 use crate::model::forward::qwen4moe_prefill::{prefill_qwen4moe_with, ChunkRows};
-use crate::model::forward::qwen4moe_verify::{verify_qwen4moe_snap, Qwen4MoeRowSnaps};
+use crate::model::forward::qwen4moe_verify::{verify_qwen4moe_snap_rows, Qwen4MoeRowSnaps, VERIFY_M_MAX};
 use crate::model::logits_dump::{LogitsDump, Phase};
 pub use crate::model::mtp_qwen4moe_policy::{MtpRunStats, Q4mCarry};
 use crate::model::mtp_qwen4moe_policy::prefix_hash;
 use crate::model::mtp_qwen4moe_policy::{
-    emit_one, host_chain_drafts, run_rounds, Emit, Finish, HostDraftChain, Q4mSpecModel, K_MAX,
+    emit_one, host_chain_drafts, run_rounds, Emit, Finish, HostDraftChain, Q4mSpecModel, SampledPicker, K_MAX,
 };
 
 const WIDE_F32: usize = std::mem::size_of::<f32>();
@@ -781,6 +781,11 @@ struct GpuSpec<'a> {
     last_ids: Vec<u32>,
     kept: usize,
     err: Option<anyhow::Error>,
+    /// Sampled request: draws the verify targets on the device; `None` = greedy (the device argmax).
+    picker: Option<SampledPicker>,
+    /// Sampled request without host logits: the device logits rows of the last verify (`VERIFY_M_MAX` rows of
+    /// `vocab`, allocated at the first sampled verify), which the picker draws from in place.
+    rows_dev: Option<laiath_kernels::gpu::DeviceBuffer<f32>>,
     /// `LAIATH_Q4M_MTP_BATCHED2` parts (`dev`, `ple` used here).
     b2: B2,
     /// b2.dev: device `h` rows of the last verify / replay (the verify scratch's stream, valid until the next
@@ -841,7 +846,8 @@ impl GpuSpec<'_> {
         if self.sc.kv.shared.is_some() && last < self.max_ctx {
             self.gc.ensure_paged_block_capacity_self(last)?;
         }
-        let out = mtp_forward_qwen4moe(self.weights, self.head, self.sc, h, ids, pos0, MtpNeed::Draft { logits: false }, self.gpu)?;
+        let head_pos = HeadPos::Flat { delta: self.session.mrope_position_delta };
+        let out = mtp_forward_qwen4moe_at(self.weights, self.head, self.sc, h, ids, pos0, head_pos, MtpNeed::Draft { logits: false }, self.gpu)?;
         let m = ids.len();
         let last = unsafe { out.hc_out.add((m - 1) * self.wide) };
         if self.b2.dev {
@@ -874,7 +880,8 @@ impl GpuSpec<'_> {
         if self.sc.kv.shared.is_some() && last < self.max_ctx {
             self.gc.ensure_paged_block_capacity_self(last)?;
         }
-        mtp_forward_qwen4moe(self.weights, self.head, self.sc, h, ids, pos0, MtpNeed::KvOnly, self.gpu)?;
+        let head_pos = HeadPos::Flat { delta: self.session.mrope_position_delta };
+        mtp_forward_qwen4moe_at(self.weights, self.head, self.sc, h, ids, pos0, head_pos, MtpNeed::KvOnly, self.gpu)?;
         Ok(())
     }
 
@@ -933,7 +940,12 @@ impl GpuSpec<'_> {
         self.gc.ensure_paged_block_capacity_self(end - 1)?;
         let sn = if snaps { Some(&self.sc.row_snaps) } else { None };
         let dev = self.b2.dev;
-        let out = verify_qwen4moe_snap(self.weights, ids, self.session, self.gpu, self.gc, want_logits, !dev, sn)?;
+        // A sampled verify without host logits leaves its logits rows on the device for the picker.
+        if self.picker.is_some() && !want_logits && self.rows_dev.is_none() {
+            self.rows_dev = Some(self.gpu.alloc::<f32>(VERIFY_M_MAX * self.vocab)?);
+        }
+        let rows = if self.picker.is_some() && !want_logits { self.rows_dev.as_ref() } else { None };
+        let out = verify_qwen4moe_snap_rows(self.weights, ids, self.session, self.gpu, self.gc, want_logits, !dev, sn, rows)?;
         if dev {
             // The verify's stream rows stay in its scratch (`gc.chunked_scratch`) until the next verify.
             let p = self.gc.chunked_scratch.as_ref().and_then(|b| b.qwen4moe_pf.as_ref()).map(|s| s.res.as_ptr());
@@ -981,17 +993,42 @@ impl GpuSpec<'_> {
         if ids.len() == 1 && self.no_replay {
             MTP_SNAP1_ROUNDS.fetch_add(1, Ordering::Relaxed);
         }
-        // The accept is known from the argmax rows (leading draft matches); warm the bonus token's rows now so the
+        // Sampled request: the targets are device draws from the verify rows, not the argmax.
+        let targets = self.sampled_targets(ids)?.unwrap_or(argmax);
+        // The accept is known from the target rows (leading draft matches); warm the bonus token's rows now so the
         // next round's verify (and a replay) find them cached. Advisory: stop / length truncation is ignored.
         if let Some(keep) = keep {
-            let a = (0..ids.len() - 1).take_while(|&j| ids[j + 1] == argmax[j]).count();
+            let a = (0..ids.len() - 1).take_while(|&j| ids[j + 1] == targets[j]).count();
             let mut hist = pre_hist;
             for &t in &ids[..=a] {
                 warm_push_keep(&mut hist, t, keep);
             }
-            self.warm_tok(&hist, argmax[a]);
+            self.warm_tok(&hist, targets[a]);
         }
-        Ok(argmax)
+        Ok(targets)
+    }
+
+    /// The verify targets of a sampled request: the picker draws them on the device from the `ids.len()` logits rows
+    /// of the verify just run, in place in `rows_dev`, or from a device copy of the host rows when the verify also
+    /// returned them (logits dump). `None` for a greedy request.
+    fn sampled_targets(&mut self, ids: &[u32]) -> Result<Option<Vec<u32>>> {
+        let Some(picker) = self.picker.as_mut() else { return Ok(None) };
+        let (m, vocab) = (ids.len(), self.vocab);
+        // `committed` = tokens emitted so far, the pending one included: the generated index of row 0.
+        let emitted = self.committed;
+        if let Some(rows) = self.verify_logits.as_deref() {
+            let rows = rows
+                .get(..m * vocab)
+                .ok_or_else(|| anyhow::anyhow!("qwen4moe sampled verify: the verify returned no {m} rows of {vocab}"))?;
+            let dev = crate::spec_decode::verify_rows::upload_rows(self.gpu, rows)?;
+            return picker.pick_device(self.gpu, dev.as_ptr(), vocab, &ids[1..], emitted).map(Some);
+        }
+        let rows = self
+            .rows_dev
+            .as_ref()
+            .filter(|r| r.len() >= m * vocab)
+            .ok_or_else(|| anyhow::anyhow!("qwen4moe sampled verify: the verify left no {m} device rows of {vocab}"))?;
+        picker.pick_device(self.gpu, rows.as_ptr(), vocab, &ids[1..], emitted).map(Some)
     }
 
     fn do_replay(&mut self, accepted: &[u32]) -> Result<()> {
@@ -1120,6 +1157,9 @@ impl Q4mSpecModel for GpuSpec<'_> {
             };
             d.write_row(Phase::Decode, 0, pos, r, tok);
         }
+        if let Some(p) = self.picker.as_mut() {
+            p.push(tok);
+        }
         self.committed += 1;
     }
 
@@ -1226,15 +1266,22 @@ pub(crate) fn q4m_prefill_tap_active() -> bool {
     Q4M_PREFILL_TAP.with(|t| t.borrow().is_some())
 }
 
+/// A tap slice must start where the head KV ends: a resumed (radix) or skipped chunk is an error. A visual prompt
+/// therefore prefills cold (`start_pos` 0, tap `next_pos` 0).
+pub(crate) fn tap_chunk_start_ok(c_pos0: usize, next_pos: usize) -> Result<()> {
+    anyhow::ensure!(
+        c_pos0 == next_pos,
+        "qwen4moe MTP prefill tap: slice at {} but the MTP KV is filled to {} (a skipped chunk)", c_pos0, next_pos
+    );
+    Ok(())
+}
+
 /// The tap's hook body for one prefill slice.
 pub(crate) fn q4m_prefill_tap_run(weights: &ModelWeights, gpu: &GpuDevice, c: &ChunkRows<'_>) -> Result<()> {
     Q4M_PREFILL_TAP.with(|t| {
         let mut g = t.borrow_mut();
         let Some(tap) = g.as_mut() else { return Ok(()) };
-        anyhow::ensure!(
-            c.pos0 == tap.next_pos,
-            "qwen4moe MTP prefill tap: slice at {} but the MTP KV is filled to {} (a skipped chunk)", c.pos0, tap.next_pos
-        );
+        tap_chunk_start_ok(c.pos0, tap.next_pos)?;
         let head = weights
             .qwen4moe
             .as_ref()
@@ -1250,7 +1297,8 @@ pub(crate) fn q4m_prefill_tap_run(weights: &ModelWeights, gpu: &GpuDevice, c: &C
         h.extend_from_slice(&rows[..(c.m - 1) * wide]);
         // SAFETY: `q4m_prefill_tap_install` contract (driver thread, one set per slot).
         let sc = unsafe { &mut *tap.sc };
-        mtp_forward_qwen4moe(weights, head, sc, HcIn::Host(&h), c.ids, c.pos0, MtpNeed::KvOnly, gpu)?;
+        let head_pos = c.pos_rows.map_or(HeadPos::Flat { delta: 0 }, HeadPos::Rows);
+        mtp_forward_qwen4moe_at(weights, head, sc, HcIn::Host(&h), c.ids, c.pos0, head_pos, MtpNeed::KvOnly, gpu)?;
         tap.h_prev.copy_from_slice(&rows[(c.m - 1) * wide..]);
         tap.next_pos += c.m;
         Ok(())
@@ -1273,9 +1321,13 @@ pub struct Q4mResume<'a> {
     pub on_decode_end: Option<&'a mut dyn FnMut(&mut GpuSessionCache, usize, usize)>,
     /// Filled with the generated tokens of the publish key (length `F - P`).
     pub committed: Option<&'a mut Vec<u32>>,
+    /// Sampled request: draws the first token and every verify row; `None` = greedy.
+    pub sampler: Option<SampledPicker>,
+    /// The prompt-end rung r(P): the solo prefill cuts once there so the chunk-end hooks capture it (`None`: no extra cut).
+    pub prompt_end_rung: Option<usize>,
 }
 
-/// Greedy MTP-speculative generation (C-LOOP): MTP-hooked prefill (the MTP KV is filled per hook slice of at most
+/// MTP-speculative generation (C-LOOP), greedy or with `resume.sampler`: MTP-hooked prefill (the MTP KV is filled per hook slice of at most
 /// `Q4M_MTP_PREFILL_SLICE` = 64 rows), the first token, then rounds of MTP batch + chain -> verify -> accept ->
 /// rollback / replay -> emit. Every emitted token (first token, accepted drafts, bonus) goes `is_stop` -> `on_token`;
 /// a stop id is emitted and ends the request, `on_token` false cancels. `session` must be fresh (`pos == 0`: the MTP
@@ -1298,6 +1350,44 @@ pub fn generate_mtp_qwen4moe(
     bonus_hook: &mut dyn FnMut(u32) -> u32,
     draft_cap: &mut dyn FnMut() -> usize,
     dump: Option<&LogitsDump>,
+) -> Result<MtpRunStats> {
+    generate_mtp_qwen4moe_vit(
+        weights, gpu, gc, session, prompt, chunk, max_new, k, scratch, resume, is_stop, on_token, bonus_hook, draft_cap, dump, None,
+    )
+}
+
+/// The vision inputs of a visual MTP request: the splices of the whole (placeholder-expanded) prompt and the sink of
+/// the ViT outputs computed by the prefill (the caller writes them back to its caches).
+pub struct Q4mVisionPrefill<'a, 'b> {
+    pub pending_vits: &'a [crate::model::forward::qwen::mrope::PendingVitSplice<'b>],
+    pub computed_embeddings: &'a mut Vec<(usize, std::sync::Arc<Vec<f32>>)>,
+    /// Forced prefill chunk ends (the image / video block ends the AR scheduler cuts at), ascending.
+    pub cuts: &'a [usize],
+}
+
+/// [`generate_mtp_qwen4moe`] with an optional vision prefill. With `vision = Some`, the prompt is prefilled as one
+/// cold call of `prefill_qwen4moe_vit` (`start == 0`, no radix resume) with the head-KV tap installed at `next_pos`
+/// 0, so the head rows of the image span come from the placeholder-token embeddings; `session.mrope_positions` (set
+/// by the caller) drives the trunk positions and `session.mrope_position_delta` is set by that prefill for the
+/// decode/verify/draft rows. Output stays exact: the verify is the trunk.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_mtp_qwen4moe_vit(
+    weights: &ModelWeights,
+    gpu: &GpuDevice,
+    gc: &mut GpuSessionCache,
+    session: &mut Session,
+    prompt: &[u32],
+    chunk: usize,
+    max_new: usize,
+    k: usize,
+    scratch: &mut Qwen4MoeMtpScratch,
+    resume: Q4mResume<'_>,
+    is_stop: &dyn Fn(u32) -> bool,
+    on_token: &mut dyn FnMut(u32) -> bool,
+    bonus_hook: &mut dyn FnMut(u32) -> u32,
+    draft_cap: &mut dyn FnMut() -> usize,
+    dump: Option<&LogitsDump>,
+    vision: Option<Q4mVisionPrefill<'_, '_>>,
 ) -> Result<MtpRunStats> {
     anyhow::ensure!(!prompt.is_empty(), "qwen4moe MTP generate: empty prompt");
     anyhow::ensure!((1..=K_MAX).contains(&k), "qwen4moe MTP generate: k={k} not in 1..={K_MAX}");
@@ -1337,7 +1427,7 @@ pub fn generate_mtp_qwen4moe(
             ));
         }
     }
-    let r = generate_mtp_qwen4moe_body(weights, gpu, gc, session, prompt, chunk, max_new, k, scratch, resume, is_stop, on_token, bonus_hook, draft_cap, dump);
+    let r = generate_mtp_qwen4moe_body(weights, gpu, gc, session, prompt, chunk, max_new, k, scratch, resume, is_stop, on_token, bonus_hook, draft_cap, dump, vision);
     // The shared slot is borrowed from the cache of this call only.
     scratch.kv.shared = None;
     r
@@ -1354,7 +1444,8 @@ pub(crate) fn q4m_prefill_hook(
     let mut h = Vec::with_capacity(c.m * wide);
     h.extend_from_slice(h_prev);
     h.extend_from_slice(&rows[..(c.m - 1) * wide]);
-    mtp_forward_qwen4moe_parts(weights, head, parts, HcIn::Host(&h), c.ids, c.pos0, MtpNeed::KvOnly, gpu)?;
+    let head_pos = c.pos_rows.map_or(HeadPos::Flat { delta: 0 }, HeadPos::Rows);
+    mtp_forward_qwen4moe_parts(weights, head, parts, HcIn::Host(&h), c.ids, c.pos0, head_pos, MtpNeed::KvOnly, gpu)?;
     h_prev.copy_from_slice(&rows[(c.m - 1) * wide..]);
     Ok(())
 }
@@ -1831,6 +1922,15 @@ impl Q4mShared {
         Ok(d2h_rows(unsafe { l.as_ptr().add(r0 * vocab) }, n * vocab))
     }
 
+    /// Device pointer of row `r0` of the ragged verify's logits buffer, which holds at least `n` rows of `vocab` from
+    /// there (valid until the next verify that asks for logits). Errs when no verify has asked for logits.
+    pub fn df2_logits_dev(&self, r0: usize, n: usize, vocab: usize) -> Result<*const f32> {
+        let l = self.df2_logits.as_ref().ok_or_else(|| anyhow::anyhow!("qwen4moe ragged logits: no verify asked for logits"))?;
+        anyhow::ensure!((r0 + n) * vocab <= l.len(), "qwen4moe ragged logits: rows [{r0}, {}) x {vocab} > buffer {}", r0 + n, l.len());
+        // SAFETY: checked above: the offset is within the buffer.
+        Ok(unsafe { l.as_ptr().add(r0 * vocab) })
+    }
+
     /// The prefill-hook / draft borrow of the shared scratch with one session's head KV.
     pub(crate) fn parts<'a>(&'a mut self, kv: &'a mut Qwen4MoeMtpKv) -> MtpParts<'a> {
         MtpParts {
@@ -2008,6 +2108,7 @@ fn generate_mtp_qwen4moe_body(
     bonus_hook: &mut dyn FnMut(u32) -> u32,
     draft_cap: &mut dyn FnMut() -> usize,
     dump: Option<&LogitsDump>,
+    vision: Option<Q4mVisionPrefill<'_, '_>>,
 ) -> Result<MtpRunStats> {
     let resume_at = resume.start;
     let hidden = weights.hidden_size;
@@ -2036,8 +2137,32 @@ fn generate_mtp_qwen4moe_body(
     let step = chunk.max(1);
     let mut logits: Vec<f32> = Vec::new();
     let mut start = resume_at;
+    if let Some(v) = vision {
+        // Visual prompt: one cold call, the tap writes the head rows of every slice (placeholder embeddings on the
+        // image span). The tap starts at `next_pos` 0 and refuses a resumed slice, so a visual prompt never resumes.
+        anyhow::ensure!(resume_at == 0, "qwen4moe MTP generate: a visual prompt prefills cold (resume start {resume_at})");
+        gc.ensure_paged_block_capacity_self(prompt.len() - 1)?;
+        // SAFETY: `scratch` outlives the call and is cleared below; the driver thread is its only user.
+        unsafe { q4m_prefill_tap_install(&mut *scratch as *mut Qwen4MoeMtpScratch, 0, Vec::new()) };
+        let r = crate::model::forward::qwen4moe_prefill::prefill_qwen4moe_vit_cut(
+            weights, prompt, session, gpu, Some(&mut *gc), 0, v.pending_vits, v.computed_embeddings, v.cuts,
+        );
+        let tapped = q4m_prefill_tap_state();
+        q4m_prefill_tap_clear();
+        let r = r?;
+        let (next_pos, row) = tapped.ok_or_else(|| anyhow::anyhow!("qwen4moe MTP generate: the prefill tap was lost"))?;
+        anyhow::ensure!(
+            next_pos == prompt.len(),
+            "qwen4moe MTP generate: the head KV is filled to {next_pos} of {} prompt rows", prompt.len()
+        );
+        if row.len() == wide {
+            h_prev.copy_from_slice(&row);
+        }
+        logits = r.logits;
+        start = prompt.len();
+    }
     while start < prompt.len() {
-        let end = (start + step).min(prompt.len());
+        let end = crate::model::mtp_qwen4moe_policy::q4m_prefill_chunk_end(start, step, prompt.len(), resume.prompt_end_rung);
         let ids = &prompt[start..end];
         gc.ensure_paged_block_capacity_self(start + ids.len() - 1)?;
         let mut hook = |c: &ChunkRows<'_>| -> Result<()> {
@@ -2058,7 +2183,11 @@ fn generate_mtp_qwen4moe_body(
 
     // First token: greedy argmax of the last prefill row (the AR path's first-token rule), through the stop path.
     // Lowest index of the maximum, NaN never chosen (strict `>`, as the GPU argmax and `laiath-sampling`).
-    let first = {
+    // Sampled request: the picker draws it from that row (one draw, as AR).
+    let mut picker = resume.sampler.take();
+    let first = if let Some(p) = picker.as_mut() {
+        p.first(&mut logits)
+    } else {
         let (mut best, mut best_v) = (0u32, f32::NEG_INFINITY);
         for (i, &v) in logits.iter().enumerate() {
             if v > best_v {
@@ -2091,6 +2220,9 @@ fn generate_mtp_qwen4moe_body(
             return Ok(stats);
         }
     }
+    if let Some(p) = picker.as_mut() {
+        p.push(first);
+    }
 
     let b2 = B2::get();
     // b2.ple: the PLE table rows (host mmap) of each next-verify token are faulted in by a helper thread while the
@@ -2112,7 +2244,7 @@ fn generate_mtp_qwen4moe_body(
             hc_rows: h_prev, chain_stream: Vec::new(), chain_pos: 0, pre_pos: 0,
             no_replay: false, pre_gc_ple: Vec::new(), pre_sess_ple: Vec::new(),
             want_logits: dump.map_or(false, |d| d.writes_rows()), verify_logits: None, dump,
-            prompt_len: prompt.len(), committed: 1, last_ids: Vec::new(), kept: 0, err: None,
+            prompt_len: prompt.len(), committed: 1, last_ids: Vec::new(), kept: 0, err: None, picker, rows_dev: None,
             b2, hc_dev: None, chain_dev: None, warm, warm_hist: Vec::new(),
         };
         MTP_REPLAY_ROWS.store(0, Ordering::Relaxed);
@@ -2215,6 +2347,17 @@ mod tests {
     use crate::model::forward::qwen4moe_verify::verify_qwen4moe;
     use crate::model::forward_result::DecodeOpts;
     use crate::model::gguf::GgufFile;
+
+    /// The tap refuses a slice that does not start at its `next_pos` (a radix resume or a skipped chunk), so a visual
+    /// prompt prefills cold; the equal case is accepted (positive control).
+    #[test]
+    fn q4m_tap_rejects_resumed_chunk() {
+        assert!(tap_chunk_start_ok(0, 0).is_ok());
+        assert!(tap_chunk_start_ok(512, 512).is_ok());
+        let e = tap_chunk_start_ok(256, 0).unwrap_err().to_string();
+        assert!(e.contains("slice at 256") && e.contains("filled to 0"), "{e}");
+        assert!(tap_chunk_start_ok(0, 256).is_err());
+    }
 
     /// U1 (D19): acquire / release hand out the lowest free index, an index is stable until released.
     #[test]
@@ -2665,6 +2808,59 @@ mod tests {
         digits.parse().unwrap_or_else(|_| panic!("bad {key} in {line}"))
     }
 
+    /// A sampled loop with `top_k = 1` draws the argmax of every row, so it emits the greedy loop's tokens while
+    /// running the device draw, the first-token draw and the picker history.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+        model="model-agnostic", feature="qwen4moe-mtp-snapshot", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    #[ignore]
+    fn q4m_mtp_sampled_top1_equals_greedy() {
+        let _g = QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let fx = fixture();
+        let w = &fx.weights;
+        let ids = prompt(32);
+        const N: usize = 48;
+
+        let run = |sampler: Option<SampledPicker>| -> (Vec<u32>, MtpRunStats) {
+            let (mut s, mut gc) = fresh(&fx);
+            let mut sc = Qwen4MoeMtpScratch::new(&fx.gpu, w, CTX).expect("mtp scratch");
+            let mut got: Vec<u32> = Vec::new();
+            let resume = Q4mResume {
+                start: 0, carry: None, shared: None, on_chunk_end: None, carry_puts: true, on_decode_end: None,
+                committed: None, sampler, prompt_end_rung: None,
+            };
+            let st = generate_mtp_qwen4moe(
+                w, &fx.gpu, &mut gc, &mut s, &ids, 2048, N, 3, &mut sc, resume, &|_| false,
+                &mut |t| {
+                    got.push(t);
+                    true
+                },
+                &mut |t| t,
+                &mut || usize::MAX,
+                None,
+            )
+            .expect("generate_mtp_qwen4moe");
+            (got, st)
+        };
+        let params = laiath_sampling::SamplingParams {
+            temperature: 1.0, top_p: 1.0, top_k: 1, presence_penalty: 0.0, frequency_penalty: 0.0,
+        };
+        let stop = crate::model::mtp_qwen4moe_policy::StopMask {
+            arch: crate::model::config::ModelArch::Qwen4Moe,
+            model_name: String::new(),
+            eos: u32::MAX,
+            extra: Vec::new(),
+        };
+        let (greedy, _) = run(None);
+        let (sampled, st) = run(Some(SampledPicker::new(params, Vec::new(), 7, stop)));
+        assert_eq!(greedy.len(), N);
+        assert_eq!(sampled, greedy, "top_k 1 draws must be the greedy tokens");
+        assert!(st.drafted > 0 && st.accepted > 0, "no speculative round ran: drafted={} accepted={}", st.drafted, st.accepted);
+    }
+
     /// WP6 U2 (R1), reference rule plan.md 11b-r6: `generate_mtp_qwen4moe` (32-token prompt, 48 new tokens,
     /// K = 1 and 3) dumps its logits rows; (1) every emitted id is the argmax of the row it was emitted from (exact),
     /// (2) the teacher-forced AR decode row p_i (fresh session, S1 prefill, then `decode_step_qwen4moe` of
@@ -2702,7 +2898,7 @@ mod tests {
             let mut got: Vec<u32> = Vec::new();
             let dump = LogitsDump::open(std::path::Path::new(&dir), false).expect("open dump");
             let st = generate_mtp_qwen4moe(
-                w, &fx.gpu, &mut gc, &mut s, &ids, 2048, N, k, &mut sc, Q4mResume { start: 0, carry: None, shared: None, on_chunk_end: None, carry_puts: true, on_decode_end: None, committed: None }, &|_| false,
+                w, &fx.gpu, &mut gc, &mut s, &ids, 2048, N, k, &mut sc, Q4mResume { start: 0, carry: None, shared: None, on_chunk_end: None, carry_puts: true, on_decode_end: None, committed: None, sampler: None, prompt_end_rung: None }, &|_| false,
                 &mut |t| {
                     got.push(t);
                     true
@@ -3121,7 +3317,7 @@ mod tests {
                 wide: crate::model::forward::qwen4moe_prefill::HC * w.hidden_size, vocab: w.vocab_size,
                 max_ctx: VDEV_CTX, hc_rows: $h, chain_stream: Vec::new(), chain_pos: 0, pre_pos: 0,
                 no_replay: false, pre_gc_ple: Vec::new(), pre_sess_ple: Vec::new(),
-                want_logits: true, verify_logits: None, dump: None, prompt_len: $plen, committed: 1, last_ids: Vec::new(), kept: 0, err: None,
+                want_logits: true, verify_logits: None, dump: None, prompt_len: $plen, committed: 1, last_ids: Vec::new(), kept: 0, err: None, picker: None, rows_dev: None,
                 b2: B2::get(), hc_dev: None, chain_dev: None, warm: None, warm_hist: Vec::new(),
             }
         }};
@@ -3334,7 +3530,7 @@ mod tests {
             w, &fx.gpu, &mut ga, &mut sa, &ids, 2048, 2, 2, &mut sca,
             Q4mResume {
                 start: 0, carry: None, shared: Some(rig.mtp.as_ref()), on_chunk_end: chunk_opt, carry_puts: true,
-                on_decode_end: decode_opt, committed: Some(&mut committed),
+                on_decode_end: decode_opt, committed: Some(&mut committed), sampler: None, prompt_end_rung: None,
             },
             &|_| false,
             &mut |t| {

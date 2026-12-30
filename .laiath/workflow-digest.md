@@ -9,7 +9,8 @@ Digest of .laiath/workflow.md (full text there). Any section: `python .laiath/sc
 - Research-only tasks follow the research flow, with no scope, plan or implement. -> context_load.py more "Research Flow"
 - PR review tasks follow R0..R6 and report only. -> context_load.py more "PR Review Tasks"
 - General tasks follow their own short flow; prd needs a Definition of done. -> context_load.py more "General Tasks"
-- Main splits long runs out of every subagent brief and dispatches `executor` for them, else `runner` (docs/harness/executor-vs-runner.md). Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. -> context_load.py more "Rule 4"
+- Main splits long runs out of every subagent brief and dispatches `runner` for them; every execution run uses `runner` (docs/harness/executor-vs-runner.md). Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. -> context_load.py more "Rule 4"
 - Heavy tasks follow the development flow stages in order. -> context_load.py more "Task Development Flow"
 - Before ending run the pre-end checklist and the post-step audit. -> context_load.py more "Session End"
 - Check environment, host and weights access preconditions before the work. -> context_load.py more "Dependencies and access"
+- Commit subjects and PR titles read `type(scope): description` (feat, fix, docs, refactor, test, chore); a PR stays draft while commits are planned and is marked ready after the last push. -> docs/harness/pr-creation-playbook.md

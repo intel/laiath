@@ -26,19 +26,25 @@ args are typed JSON (no coercion), the output is cut after the first `<|end_mess
 carries `raw_prompt: true`, and the render context sets `reasoning_effort: "none"` (the template ignores `thinking: False`).
 
 Usage:
-    python capture_tool_fixtures.py --key K --gguf PATH --url URL --engine-commit SHA
+    python capture_tool_fixtures.py --key K --gguf PATH (--url URL | --serve-exe EXE [--serve-args ARGS]) --engine-commit SHA
         [--update-registry] [--registry models.json] [--out-dir tool_fixtures] [--scenario NAME]
+Parser recipient_header (muse-glimmer): a call is `to=NAME<|message|>BODY<|eom|>` with BODY the template's
+<atem:function_calls> block (values coerced by schema) or a JSON object; raw_prompt is set and the render uses
+reasoning_effort "low" (the template has no thinking-off switch).
 The call form follows the registry row's template: a template that writes `<function name="N">` blocks (MiniCPM5)
 is parsed as <function name="N"><param name="K">V</param></function> (CDATA unwrapped), any other as the Qwen form.
 The completions request carries `raw_prompt: true` (the render is the exact model input) for parser minicpm5_xml and for
 a row whose `tools.capture_raw_prompt` is true.
-Exit: 0 ok, 3 capture rejected after 3 attempts, 4 gguf sha mismatch vs registry.
+Exit: 0 ok, 3 capture rejected after 3 attempts, 4 gguf sha mismatch vs registry, 5 --serve-exe server not ready.
 """
 import argparse
 import ast
 import hashlib
+import html
 import json
+import os
 import re
+import shlex
 import sys
 import urllib.request
 from datetime import datetime, timezone
@@ -268,7 +274,70 @@ def parse_invoke_tool_json(text, tools=None):
         pos = end
 
 
+RH_MESSAGE = "<|message|>"
+RH_ENDS = ("<|eom|>", "<|eot|>", "<|end|>", "<|start|>")
+RH_NOT_FUNCTION = ("self", "commentary", "user")
+RH_HEADER_RE = re.compile(r"to=([^\s<]+)" + re.escape(RH_MESSAGE))
+ATEM_INVOKE_RE = re.compile(r'<atem:invoke name="([^"]*)">(.*?)</atem:invoke>', re.S)
+ATEM_PARAM_RE = re.compile(r'<atem:parameter name="([^"]*)">(.*?)</atem:parameter>', re.S)
+
+
+def _rh_body_end(text, start):
+    ends = [k for k in (text.find(m, start) for m in RH_ENDS) if k >= 0]
+    return min(ends) if ends else len(text)
+
+
+def _rh_name(header):
+    return html.unescape(header)[len("functions."):] if header.startswith("functions.") else html.unescape(header)
+
+
+def parse_recipient_header(text, tools):
+    """muse-glimmer: a function call is a message `to=NAME<|message|>BODY` ended by <|eom|>/<|eot|>/<|end|> (or the
+    next <|start|>). BODY is the form the chat template renders and its system prompt teaches
+    (`<atem:function_calls><atem:invoke name="N"><atem:parameter name="K">V</atem:parameter>..`, values coerced by
+    the tool schema) or a JSON object of arguments. Recipients self/commentary/user are not calls. Stops at the first
+    body that is neither form."""
+    schemas = {t["function"]["name"]: t["function"]["parameters"].get("properties", {}) for t in tools}
+    calls, dec = [], json.JSONDecoder()
+    for m in RH_HEADER_RE.finditer(text):
+        header = _rh_name(m.group(1))
+        if header in RH_NOT_FUNCTION:
+            continue
+        body = text[m.end():_rh_body_end(text, m.end())].strip()
+        if body.startswith("{"):
+            try:
+                args, used = dec.raw_decode(body)
+            except ValueError:
+                return calls
+            if not isinstance(args, dict) or body[used:].strip():
+                return calls
+            calls.append({"name": header, "arguments": args})
+            continue
+        invokes = ATEM_INVOKE_RE.findall(body)
+        if not invokes:
+            return calls
+        for name, inner in invokes:
+            name = _rh_name(name)
+            props = schemas.get(name, {})
+            args = {html.unescape(k): coerce(html.unescape(v), props.get(html.unescape(k)))
+                    for k, v in ATEM_PARAM_RE.findall(inner)}
+            calls.append({"name": name, "arguments": args})
+    return calls
+
+
 def cut_after_last_call(text, parser="qwen_xml"):
+    if parser == "recipient_header":
+        last = None
+        for m in RH_HEADER_RE.finditer(text):
+            if _rh_name(m.group(1)) not in RH_NOT_FUNCTION:
+                last = m
+        if last is None:
+            return text
+        k = _rh_body_end(text, last.end())
+        if k == len(text):
+            return text
+        end = next(e for e in RH_ENDS if text.startswith(e, k))
+        return text[: k + (len(end) if end != "<|start|>" else 0)]
     if parser == "invoke_tool_json":
         i = text.rfind(IT_MARK)
         if i < 0:
@@ -298,6 +367,9 @@ def capture_one(key, scn_name, scn, template, url, model_id, parser="qwen_xml", 
     if parser == "invoke_tool_json":
         # the template ignores `thinking`; its default effort 0.9 would spend the token budget on thinking
         ctx["reasoning_effort"] = "none"
+    if parser == "recipient_header":
+        # muse-glimmer: no thinking-off switch; the lowest effort the template accepts keeps the budget for the call
+        ctx["reasoning_effort"] = "low"
     prompt = render_one(template, ctx, bos_token=bos_token)
     gemma4 = arch == "gemma4"
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -317,6 +389,7 @@ def capture_one(key, scn_name, scn, template, url, model_id, parser="qwen_xml", 
             full = http_post(url.rstrip("/") + "/v1/completions", body)["choices"][0]["text"]
             raw = cut_after_last_call(full, parser)
             got = (parse_invoke_tool_json(raw, scn["tools"]) if parser == "invoke_tool_json"
+                   else parse_recipient_header(raw, scn["tools"]) if parser == "recipient_header"
                    else parse_native(raw, scn["tools"], parser))
         if got and got == scn["pinned_expected"]:
             return {"prompt": prompt, "raw_output": raw, "raw_full": full, "attempts": attempt}
@@ -329,14 +402,22 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--key", required=True)
     ap.add_argument("--gguf", required=True)
-    ap.add_argument("--url", required=True)
+    ap.add_argument("--url", default=None)
     ap.add_argument("--engine-commit", required=True)
     ap.add_argument("--update-registry", action="store_true")
     ap.add_argument("--registry", default=str(HERE / "models.json"))
     ap.add_argument("--out-dir", default=str(HERE / "tool_fixtures"))
     ap.add_argument("--scenario", default=None, choices=sorted(SCENARIOS), help="capture only this scenario")
     ap.add_argument("--model-id", default=None, help="model id sent to the server (default: gguf file stem)")
+    ap.add_argument("--serve-exe", default=None,
+                    help="start this laiath-api on --gguf (me_client.Server), capture against it, stop it; "
+                         "--url is then ignored and the model id defaults to the served one")
+    ap.add_argument("--serve-args", default="--max-concurrent 1 --max-ctx 8192 --pool-blocks 160")
+    ap.add_argument("--serve-out", default=str(REPO / ".laiath" / "tmp" / "run" / "capture_tool_fixtures"),
+                    help="dir for the started server's server.log")
     args = ap.parse_args(argv)
+    if not args.serve_exe and not args.url:
+        ap.error("--url or --serve-exe is required")
 
     reg = json.loads(Path(args.registry).read_text(encoding="utf-8"))
     row = reg["models"][args.key]
@@ -355,9 +436,37 @@ def main(argv=None):
     gemma4 = row.get("arch") == "gemma4"
     # raw_prompt: MiniCPM5 always; another row opts in with tools.capture_raw_prompt (Qwen4-35B-A3B: the
     # re-templated wrapper prompt makes it answer in markdown JSON instead of <tool_call>, WP6d)
-    raw_prompt = parser in ("minicpm5_xml", "invoke_tool_json") or bool(row.get("tools", {}).get("capture_raw_prompt"))
+    raw_prompt = (parser in ("minicpm5_xml", "invoke_tool_json", "recipient_header")
+                  or bool(row.get("tools", {}).get("capture_raw_prompt")))
     prompt_note = "raw_prompt: the prompt field is the exact model input" if raw_prompt else PROMPT_NOTE
-    bos_token = gguf_bos_text(args.gguf) if row.get("arch") == "llama" else None
+    # the template's bos_token: the registry's render_bos_token (the value the engine render passes), else for arch
+    # llama the GGUF BOS text
+    bos_token = row.get("render_bos_token") or (gguf_bos_text(args.gguf) if row.get("arch") == "llama" else None)
+    srv = None
+    if args.serve_exe:
+        sys.path.insert(0, str(REPO / "workloads" / "modelenable"))
+        import me_client  # noqa: E402 -- same server helper as the modelenable drivers
+        srv = me_client.Server(args.serve_exe, args.gguf, shlex.split(args.serve_args),
+                               me_client.strip_env(os.environ), args.serve_out)
+        srv.start()
+        if not srv.wait_ready():
+            print(f"CAPTURE-SERVER-NOT-READY exit={srv.exit_code()} log={srv.log_path}", file=sys.stderr)
+            srv.stop()
+            return 5
+        args.url = srv.base
+        if args.model_id is None:
+            model_id = me_client.MODEL
+        print(f"[capture_tool_fixtures] server ready {srv.base} model={model_id} log={srv.log_path}")
+    try:
+        return _capture_all(args, row, reg, names, template, model_id, out_dir, parser, gemma4, raw_prompt,
+                            prompt_note, bos_token, sha)
+    finally:
+        if srv is not None:
+            srv.stop()
+
+
+def _capture_all(args, row, reg, names, template, model_id, out_dir, parser, gemma4, raw_prompt, prompt_note,
+                 bos_token, sha):
     for name in names:
         scn = SCENARIOS[name]
         res = capture_one(args.key, name, scn, template, args.url, model_id, parser, bos_token,
@@ -372,7 +481,8 @@ def main(argv=None):
               "raw_output": res["raw_output"], "raw_full": res["raw_full"],
               "expected_calls": scn["pinned_expected"],
               "expected_source": "pinned in prompt + python " + (
-                  "gemma4" if gemma4 else "invoke_tool_json" if parser == "invoke_tool_json" else "native-format")
+                  "gemma4" if gemma4 else parser if parser in ("invoke_tool_json", "recipient_header")
+                  else "native-format")
               + " parser", "attempts": res["attempts"]}
         p = out_dir / f"captured_{args.key}_{name}.json"
         p.write_text(json.dumps(fx, ensure_ascii=False, indent=2), encoding="utf-8")

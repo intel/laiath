@@ -267,6 +267,7 @@ halted run; see Rule 7 for why):**
 | `halted_environment_drift` | a node regressed <0.8x vs its base AND `envDriftCheck` confirmed GPU clock/thermal drift rather than a real design regression (3 rechecks: original baseline, base node, HW state) | `env_drift_diagnostics` | Let the GPU recover (clock/thermal), re-trigger fresh |
 | `no_gain_over_start` | start-kernel run (Rule 13 item 9): no correct node is faster than the start kernel (or the start kernel is already at the roofline ceiling) | `start_reference` (start / chain latency, port node) + `best_partial_attempt` | Nothing to integrate: keep the start kernel; try other `hints`, a bigger budget, or stop |
 | `start_kernel_port_failed` | start-kernel run whose start kernel needed a port: the port node failed correctness twice, or the budget ran out before a port was verified | `start_kernel_port_failure` + `start_reference` | Port the start kernel to the contract yourself (or fix `port_notes` / the contract), re-trigger fresh |
+| `stopped_by_caller` | the caller wrote `{"stop": true}` to `<RUN_DIR>/control.json` (Rule 16) and no node qualified by then; nothing integrated | `caller_control` (what was applied, when, by whom) + `best_partial_attempt` | Nothing to do unless you want more: a fresh run, or resume the same `run_id` after removing the stop (Rule 16) |
 | `design_loop_exhausted` | budget fully spent with NO qualifying node | `best_partial_attempt` (best non-qualifying node, if any); in a lite-mode pass also `lite_mode_escalation` | Decide: raise `budget.attempts`, improve `hints`, or accept the partial result. After a lite run: resume the same `run_id` (same contract, new `resume_epoch`) to continue in full mode on the same tree — see Rule 11 |
 | `stopped_profiler_unavailable` | the caller set `optimization_strategy.require_profiler: true` and director_agent's profiler probe (step 2.8: preflight + real collections on a probe exe) found `profiler_level` below `full` (no per-kernel counters) -- stopped before the baseline, no attempt budget spent | `profiler_tools`, `profiler_level`, `profiler_warnings` (missing item + exact fix + who: sudo / docker / agent) + `reason` + `caller_action` | Apply the `profiler_warnings` fixes on the execution host (`dev.xe.observation_paranoid=0`; intel-metrics-discovery + libdrm2 in the image; `-knob target-gpu` on a multi-adapter host; `docker exec --privileged`), or drop `require_profiler`; re-trigger fresh. Without `require_profiler` the run continues at the available level -- report it per Rule 15 |
 | `halted_infra` | an agent call in the Design Loop returned no result after the harness's retries (gateway 5xx, quota 429, aborted stream) — not a kernel or contract problem | `infra_failure` (`role`, `step`) | **Exception to "re-trigger fresh"**: once the gateway/quota recovers, resume the SAME `run_id` (same contract, new `resume_epoch`); the tree on disk is intact |
@@ -474,6 +475,18 @@ opted in.
 (`lite`, `lite_requested`, `disabled_reason`, `max_budget`,
 `impl_internal_budget`, `macro_cost`), and `report.html`'s summary line
 starts with `mode: lite (...)` or `mode: full (...)`.
+
+### Latency floor: under ~5 us, roofline % stops mattering
+
+`roofline_calc.py` adds a latency floor to the ROI model: 5 us per serialized
+grid-wide sync (a launch on the critical path or an all-work-group barrier).
+A single op whose node runs at or under 5 us is "low" ROI whatever its
+roofline % -- the remaining gain is in fusing it with its neighbours, so if
+you want that gain, give KO the neighbouring ops in one contract
+(`kernel.stages`, Rule 13); for several ops the floor is 5 us x the
+serialized syncs director estimates, and each node's real sync count lowers
+its own floor (`skills/roofline/SKILL.md` "Latency floor"). What a low tier
+does is unchanged (design strategy, ledger cap; never effort, never a stop).
 
 ## Rule 12 (OPT-IN, recommended for power-capped GPUs) — pass the clock the real workload runs at
 
@@ -768,6 +781,41 @@ inside a result field:
    Also report `noise_bound_nodes`, `in_tree_ab` verdicts and `cache_warnings`
    when present: they say which speedups did not survive a stricter
    measurement.
+
+## Rule 16 (OPT-IN) — change the budget or stop a running run: control.json, softer than a kill
+
+An upstream caller has three ways to cut a run short. Pick the softest one
+that is fast enough:
+
+| # | How | What the run does | Use when |
+|---|---|---|---|
+| 1 | write `{"budget": N}` to `<RUN_DIR>/control.json` | the round in flight finishes; from the next round on the budget is N. When `budget_used >= N` the loop ends as if the budget had run out: best node per `optimization_strategy`, integration, report | the plan changed (e.g. a perf batch needs the budget elsewhere) |
+| 2 | write `{"stop": true}` | the round in flight finishes (its node takes part in the best-node pick); no new round; best qualifying node → integration wrap-up only → report | you need the run to end now but want its result |
+| 3 | kill the run (`TaskStop` / stop the workflow) | ends at once: no best-node pick, no integration, no report, a locked clock is not restored | real urgency only; **you** clean up (restore the clock with `tools/lock_freq.sh restore --from <TRACE_DIR>/freq_lock_state.json`, delete half-built files, decide what to keep from `memory/nodes/`) |
+
+- `<RUN_DIR>` is `<workflow_dir>/.runs/<run_id>/` (on the execution host in
+  `exec_target` mode). Write the whole file at once (write a temp file, then
+  `mv`), e.g. `{"budget": 4, "by": "perf-session", "reason": "batch replanned"}`
+  or `{"stop": true, "by": "perf-session", "reason": "target met elsewhere"}`;
+  `by` / `reason` are optional and land in the log and the report.
+- The driver reads the file at the top of every round (a small agent call,
+  the driver itself has no file access), so "now" means "after the round in
+  flight": design + impl + verify of one node, minutes to an hour. A budget
+  may go up as well as down; lowering it below `budget_used` ends the loop at
+  the next check. Lite mode keeps its macro cost.
+- Result: every exit after the loop carries `caller_control {applied[],
+  stopped_by_caller, initial_budget, final_budget}`; `max_budget` and
+  `run_mode.max_budget` are the final budget; report.html's measurement-trust
+  card lists each change. A stop with a qualifying node returns the
+  integration status as usual (`integrated`, ...) plus
+  `caller_control.stopped_by_caller: true`; without one it is
+  `stopped_by_caller` (Rule 8).
+- Re-cost on your side: a run planned at budget 10 that you end at 2 has
+  spent 2 (`budget_used`), not 10. A pipeline that charges its own budget by
+  the planned KO size should re-charge by the actual spend (LAIATH:
+  `skills/pipeline/laiath-kernel-reuse-levels.md` §6).
+- The file stays in `<RUN_DIR>`: before you resume a stopped run, delete it
+  or set `"stop": false`, or the resumed pass stops again at its first round.
 
 ## Shared GPU (RECOMMENDED when anything else can use the run's GPU)
 

@@ -166,6 +166,102 @@ def _notice(agent, no_loaded, missed, gaps):
     return f"{NAME}: {agent}: " + "; ".join(parts)[:NOTICE_MAX]
 
 
+def _tail_events(root, max_bytes=2_000_000):
+    """Per telemetry dir, the JSON-object lines of the last `max_bytes` of `events.ndjson` (first partial line dropped)."""
+    out = []
+    for d in (os.path.join(root, ".laiath", "telemetry"), os.path.join(root, "telemetry_local")):
+        evs = []
+        try:
+            with open(os.path.join(d, "events.ndjson"), "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                start = max(0, size - max_bytes)
+                f.seek(start)
+                data = f.read(max_bytes)
+            lines = data.split(b"\n")
+            if start > 0:
+                lines = lines[1:]
+            for ln in lines:
+                if b'"pitfall.match"' not in ln:
+                    continue
+                try:
+                    ev = json.loads(ln.decode("utf-8", errors="replace"))
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    evs.append(ev)
+        except OSError:
+            continue
+        out.append(evs)
+    return out
+
+
+def _repeat_notices(p, root):
+    """Notice texts for registry rows matched >= 2 times in this session; each row once per session (O_EXCL marker)."""
+    try:
+        sid = p.get("session_id")
+        if not isinstance(sid, str) or not sid or _has_live_work(p):
+            return []
+        counts = {}
+        for evs in _tail_events(root):  # both dirs get the same lines: take the larger count, never the sum
+            c = {}
+            for ev in evs:
+                if ev.get("event_name") == "pitfall.match" and ev.get("session_id") == sid and isinstance(ev.get("row"), str):
+                    c[ev["row"]] = c.get(ev["row"], 0) + 1
+            for r, n in c.items():
+                counts[r] = max(counts.get(r, 0), n)
+        msgs = []
+        for row, n in sorted(counts.items()):
+            if n < 2 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", row):
+                continue
+            mdir = os.path.join(root, ".laiath", "tmp", "s", re.sub(r"[^A-Za-z0-9_-]", "_", sid)[:8], "pitfall-repeat")
+            os.makedirs(mdir, exist_ok=True)
+            try:
+                os.close(os.open(os.path.join(mdir, row), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+            except FileExistsError:
+                continue
+            import datetime
+            now = datetime.datetime.now(datetime.timezone.utc)
+            append_event(os.environ.get("CLAUDE_PROJECT_DIR"), {
+                "event_name": "doc.load", "timestamp": now.timestamp(), "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "session_id": sid, "event": "audit", "level": "INFO", "key": "pitfall.repeat", "row": row, "count": n})
+            msgs.append(f"pitfall {row} matched {n} times in this session; fix the generic cause (registry fix line), "
+                        "do not retry the same call")
+        return msgs
+    except Exception:
+        return []
+
+
+def _audit_notice(p, root):
+    """(message, blocking) of the existing `Loaded:` audit, or (None, False)."""
+    tpath = p.get("agent_transcript_path")
+    if not tpath or not os.path.isfile(tpath):
+        return None, False
+    agent = p.get("agent_type") or "agent"
+    report = _handback.report_text(p)
+    prompt = _first_user_prompt(tpath)
+    required = [m.group(1).strip("`") for m in ROW_RE.finditer(prompt or "")]
+    evidence = _read_evidence(tpath, required) if required else None
+    no_loaded, missed, gaps, claimed = audit(prompt, report, _normative_paths(root), evidence)
+    if not (no_loaded or missed or gaps or claimed):
+        return None, False
+    if _has_live_work(p):
+        return None, False  # interim stop: not a return
+    msg = _notice(agent, no_loaded, missed, gaps)
+    if no_loaded or missed or claimed:
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc)
+        append_event(os.environ.get("CLAUDE_PROJECT_DIR"), {
+            "event_name": "doc.load", "timestamp": now.timestamp(), "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "session_id": p.get("session_id") if isinstance(p.get("session_id"), str) else "",
+            # WARN only when a listed normative doc was not named; a report with no `Loaded:` line is one INFO row (no load evidence recorded)
+            "event": "audit", "level": "WARN" if missed else "INFO", "agent": agent, "missing_loaded": no_loaded,
+            "missed_normative": missed, "claimed_only": claimed, "action": NORMATIVE_MISS_ACTION})
+    if not (no_loaded or missed or gaps):
+        return None, False  # claimed_only alone is an INFO row without a notice
+    return msg, bool(NORMATIVE_MISS_ACTION == "block" and (no_loaded or missed))
+
+
 def main():
     global _PAYLOAD
     try:
@@ -179,35 +275,15 @@ def main():
     fault_point(NAME)
     if not isinstance(p, dict):
         return
-    tpath = p.get("agent_transcript_path")
-    if not tpath or not os.path.isfile(tpath):
-        return
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(HERE))
-    agent = p.get("agent_type") or "agent"
-    report = _handback.report_text(p)
-    prompt = _first_user_prompt(tpath)
-    required = [m.group(1).strip("`") for m in ROW_RE.finditer(prompt or "")]
-    evidence = _read_evidence(tpath, required) if required else None
-    no_loaded, missed, gaps, claimed = audit(prompt, report, _normative_paths(root), evidence)
-    if not (no_loaded or missed or gaps or claimed):
+    repeats = _repeat_notices(p, root)  # runs before the early returns of the audit
+    msg, blocking = _audit_notice(p, root)
+    if not (msg or repeats):
         return
-    if _has_live_work(p):
-        return  # interim stop: not a return
-    msg = _notice(agent, no_loaded, missed, gaps)
-    if no_loaded or missed or claimed:
-        import datetime
-        now = datetime.datetime.now(datetime.timezone.utc)
-        append_event(os.environ.get("CLAUDE_PROJECT_DIR"), {
-            "event_name": "doc.load", "timestamp": now.timestamp(), "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "session_id": p.get("session_id") if isinstance(p.get("session_id"), str) else "",
-            # WARN only when a listed normative doc was not named; a report with no `Loaded:` line is one INFO row (no load evidence recorded)
-            "event": "audit", "level": "WARN" if missed else "INFO", "agent": agent, "missing_loaded": no_loaded,
-            "missed_normative": missed, "claimed_only": claimed, "action": NORMATIVE_MISS_ACTION})
-    if not (no_loaded or missed or gaps):
-        return  # claimed_only alone is an INFO row without a notice
-    out = {"systemMessage": msg}
-    if NORMATIVE_MISS_ACTION == "block" and (no_loaded or missed):
-        out = {"decision": "block", "reason": msg, "systemMessage": msg}
+    text = " | ".join(([msg] if msg else []) + repeats)
+    out = {"systemMessage": text}
+    if blocking:  # block applies only to the missing-`Loaded:` findings, never to a repeat notice
+        out = {"decision": "block", "reason": msg, "systemMessage": text}
     print(json.dumps(out))
 
 

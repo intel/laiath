@@ -66,6 +66,9 @@
 #[cfg(feature = "sycl")]
 use anyhow::{anyhow, bail, Context, Result};
 
+#[cfg(not(feature = "sycl"))]
+use anyhow::{bail, Result};
+
 #[cfg(feature = "sycl")]
 use super::super::weights_dflash::{DFlashProjWeight, DFlashWeights};
 
@@ -110,6 +113,13 @@ pub struct DFlashCtxCache {
     /// 0 when `cfg.sliding_window` is `None` (rebase never triggers).
     /// Reset to 0 by `invalidate_ctx_cache()`.
     pub(super) cache_base: usize,
+    /// Replay base of a short-prompt radix hit: the lowest absolute row the
+    /// drafter window may reference. Set only by `seed_radix_replay_floor`,
+    /// reset to 0 together with `cache_base` by every other seed and by
+    /// `invalidate_ctx_cache`. Invariant `win_floor <= cache_base`. A forward
+    /// that finds `valid_ctx_len == 0` with a floor set errors instead of
+    /// resetting (the seeded cache was forwarded before ingest).
+    pub(super) win_floor: usize,
     /// Watermark: rows `[0, valid_ctx_len)` of every `k_ctx_cache`/
     /// `v_ctx_cache` entry are current for the `target_hidden_cat` buffer
     /// identified by `cached_thc_ptr`.
@@ -364,6 +374,13 @@ pub struct DFlashRoundScratch {
     /// t290: the solo qwen4moe adaptive verify-width controller; its cost table persists across requests (engine-wide,
     /// plan 3.2), the per-request accept state lives in `dflash2_generate`.
     pub ctl: crate::spec_decode::dflash2_adapt::WidthCtl,
+    /// Muse-Glimmer drafter route: `true` sends the per-layer Q4_K projections of `dflash_forward` that would take the
+    /// shared wide DPAS entry to the muse-only entry (`run_proj_mg_q4k`). Set per round by `dflash2_draft_step` from
+    /// the target arch (true only for a muse-glimmer target); `false` for every other target and caller, which keep the
+    /// shared route.
+    pub(crate) mg_draft_q4k: bool,
+    /// fp16 packed copy of the current projection input for that route (`16 * max K` u16), allocated on first use.
+    pub(crate) mg_draft_pk: Option<DeviceBuffer<u16>>,
 }
 
 /// Diagnostic only (LAIATH_DFLASH2_SNAP): max rounds the per-layer snapshot
@@ -462,6 +479,11 @@ impl DFlashCtxCache {
         self.valid_ctx_len
     }
 
+    /// Replay floor of a short-prompt radix hit (0 unless seeded by `seed_radix_replay_floor`); verbose logs only.
+    pub fn win_floor(&self) -> usize {
+        self.win_floor
+    }
+
     /// Test accessor (U17): the ctx K rows `[lo, hi)` of draft layer 0 as host bf16 bits, row-major
     /// `[row][head][hd]`. Rows are addressed `abs - cache_base`; an out-of-cache range is an error.
     #[doc(hidden)]
@@ -516,6 +538,7 @@ impl DFlashCtxCache {
         // makes, corrupting data (same silent-wrong-state failure class as
         // the radix snapshot-inherit bug).
         self.cache_base = 0;
+        self.win_floor = 0;
     }
 
     /// 018-3b radix activation: seed a fresh ctx cache as if it had already
@@ -526,7 +549,17 @@ impl DFlashCtxCache {
     pub fn seed_radix_replay_base(&mut self, base: usize) {
         self.valid_ctx_len = base;
         self.cache_base = base;
+        self.win_floor = 0;
         self.cached_thc_ptr = std::ptr::null();
+    }
+
+    /// Floored variant of `seed_radix_replay_base`: also pins `win_floor = base`
+    /// so the drafter window never reads rows below the replay base. Only
+    /// callers that hold `dflash2_short_prompt_floor(..)` (state.rs) call
+    /// this; DSpine and non-Qwen4 DFlash2 use the plain seed.
+    pub fn seed_radix_replay_floor(&mut self, base: usize) {
+        self.seed_radix_replay_base(base);
+        self.win_floor = base;
     }
 
     /// DSpark radix (C-DR-SEED): treat rows `[0, valid)` as already ingested for the
@@ -536,6 +569,7 @@ impl DFlashCtxCache {
     pub fn seed_prefix_rows(&mut self, valid: usize, thc_identity: *const u8) {
         self.valid_ctx_len = valid;
         self.cache_base = 0;
+        self.win_floor = 0;
         self.cached_thc_ptr = thc_identity;
     }
 
@@ -767,6 +801,7 @@ impl DFlashCtxCache {
             v_ctx_cache,
             kv_head_stride,
             cache_base: 0,
+            win_floor: 0,
             valid_ctx_len: 0,
             cached_thc_ptr: std::ptr::null(),
             last_ingest_from: 0,
@@ -1075,6 +1110,8 @@ impl DFlashRoundScratch {
                 crate::spec_decode::dflash2::DF2_VERIFY_WIDTH_DEFAULT,
                 crate::spec_decode::dflash2_adapt::Tune::default(),
             ),
+            mg_draft_q4k: false,
+            mg_draft_pk: None,
         };
 
         // ADR-018 §7 (018-2) / 018-3b Change C'-1: split the true persistent
@@ -1444,6 +1481,53 @@ fn conv_prepare(
     let groups = hidden_size / conv.group_size;
     let dyn_width = 2 * conv.kernel_size * groups;
 
+    // q4m_dec G3 (`LAIATH_G3_CONV_DYN=1`): projection + phase-0 conv in one launch (draft-only numerics).
+    if !host_oracle && g3_conv_dyn() {
+        let rc = unsafe {
+            elementwise::df2_fuse::conv_dyn_prepare(
+                hidden_bf16.as_ptr(), conv_proj.as_ptr(), conv.dyn_f32.as_mut_ptr(), base.as_ptr(),
+                out_bf16.as_mut_ptr(), q_len as i32, hidden_size as i32, conv.group_size as i32, conv.kernel_size as i32,
+            )
+        };
+        if rc == 0 {
+            // `LAIATH_G3_CHECK=1` (diagnostic): first 20 calls also run the two-launch path into scratch copies and
+            // print the max |diff| of dyn and of the bf16 conv output.
+            static NCHK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if laiath_diag::diag_env!("LAIATH_G3_CHECK").is_ok_and(|v| v == "1") && NCHK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+                let n_dyn = q_len * dyn_width;
+                let n_out = q_len * hidden_size;
+                let mut dyn_a = vec![0f32; conv.dyn_f32.len()];
+                let mut out_a = vec![0u16; out_bf16.len()];
+                conv.dyn_f32.copy_to_host(&mut dyn_a).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                out_bf16.copy_to_host(&mut out_a).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                let dyn_b = gpu.alloc::<f32>(conv.dyn_f32.len()).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                let out_b = gpu.alloc::<u16>(out_bf16.len()).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                unsafe {
+                    onednn::laiath_onednn_matmul_bf16_batched_bt_det(
+                        hidden_bf16.as_ptr(), conv_proj.as_ptr(), dyn_b.as_mut_ptr(),
+                        1, q_len as i32, hidden_size as i32, dyn_width as i32,
+                    );
+                    elementwise::laiath_dflash2_grouped_dyn_conv_bf16(
+                        hidden_bf16.as_ptr() as *const core::ffi::c_void, dyn_b.as_ptr(), base.as_ptr(),
+                        out_b.as_mut_ptr() as *mut core::ffi::c_void,
+                        q_len as i32, hidden_size as i32, conv.group_size as i32, conv.kernel_size as i32, 0,
+                    );
+                }
+                let mut dyn_bh = vec![0f32; conv.dyn_f32.len()];
+                let mut out_bh = vec![0u16; out_bf16.len()];
+                dyn_b.copy_to_host(&mut dyn_bh).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                out_b.copy_to_host(&mut out_bh).map_err(|e| anyhow!("g3 chk: {e:?}"))?;
+                let bf = |x: u16| f32::from_bits((x as u32) << 16);
+                let (mut md, mut mo, mut mref) = (0f32, 0f32, 0f32);
+                for i in 0..n_dyn { md = md.max((dyn_a[i] - dyn_bh[i]).abs()); mref = mref.max(dyn_bh[i].abs()); }
+                let mut neq = 0usize;
+                for i in 0..n_out { let d = (bf(out_a[i]) - bf(out_bh[i])).abs(); mo = mo.max(d); if out_a[i] != out_bh[i] { neq += 1; } }
+                eprintln!("[g3_check] conv_dyn q_len={q_len} dyn max|diff|={md:.3e} (max|ref| {mref:.3e}) out max|diff|={mo:.3e} out_bits_differ={neq}/{n_out}");
+            }
+            return Ok(());
+        }
+    }
+
     // dynamic = hidden_bf16 @ conv_proj^T  ->  [q_len, dyn_width] F32.
     // Shared by both paths below, and read again (phase 1) by conv_finish.
     let rc = unsafe {
@@ -1750,6 +1834,111 @@ const PROJ_SOA_MAX_M_PER_DISPATCH: usize = 32;
 ///   `fc`) viable without a new kernel: `new_rows = ctx_len - valid` is the
 ///   full prompt on a cold request and only the accepted-token count
 ///   thereafter, so M here is bimodal and each mode gets its right kernel.
+/// df2-drafter: `LAIATH_DF2_GEMV_DP=1` routes the drafter's m <= 8 Q4_K / Q6_K projections (and the gate/up pair +
+/// SwiGLU) to the XMX exact-operand kernels in `dgpu_esimd_df2_draft_gemv_dp.cpp` (bf16 rows as the DPAS A
+/// operand, the raw quant code as an exact bf16 B operand, f32 accumulate, fixed-order K reduce: R2R bit-exact and
+/// row r independent of the other rows). Default off. Any rc != 0 falls back to the FMA kernels.
+/// Serving A/B (card 1, PROF0): w5/w3 -0.2..-0.5 ms/round with accept held; df2ad prose -4% tok/s in the one
+/// completed pair and one unexplained mid-request stall with the flag on, so it stays opt-in (`=1`).
+#[cfg(feature = "sycl")]
+pub(super) fn df2_gemv_dp_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_DF2_GEMV_DP").ok().as_deref() == Some("1"))
+}
+
+/// One SOA Q4_K / Q6_K projection on the dp kernel; `None` when not applicable (caller runs the FMA path).
+#[cfg(feature = "sycl")]
+fn run_proj_dp(a: *const u16, w: &DFlashProjWeight, c: *mut f32, m: usize, k: usize, n_out: usize) -> Option<i32> {
+    use crate::model::weights::KQuantSoa;
+    if !df2_gemv_dp_enabled() || m == 0 || m > 8 { return None; }
+    let (dtype, soa) = match w { DFlashProjWeight::Quant { dtype, soa: Some(soa), .. } => (*dtype, soa), _ => return None };
+    let (n, kk, mm) = (n_out as i32, k as i32, m as i32);
+    let rc = match soa {
+        KQuantSoa::Q4K { d, dmin, scales, qs } if dtype == 12 => unsafe {
+            laiath_kernels::dequant::df2_dp::q4k(d.as_ptr(), dmin.as_ptr(), scales.as_ptr(), qs.as_ptr(), a, c, n, kk, mm)
+        },
+        KQuantSoa::Q6K { ql, qh, scales, d } if dtype == 14 => unsafe {
+            laiath_kernels::dequant::df2_dp::q6k(ql.as_ptr(), qh.as_ptr(), scales.as_ptr() as *const u8, d.as_ptr(), a, c, n, kk, mm)
+        },
+        _ => return None,
+    };
+    if rc == 0 { Some(0) } else { None }
+}
+
+/// q4m_dec G4 (`LAIATH_G4_QKV_JT=1`, default off): the per-layer q projection and the k/v pair run as ONE job-table
+/// DP launch (same input), bit-identical to the two launches.
+pub(crate) fn g4_qkv_jt() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G4_QKV_JT").is_ok_and(|v| v == "1"))
+}
+/// q4m_dec G4 (`LAIATH_G4_INGEST_BATCH=1`, default off): the ctx ingest's per-layer k/v projection, k_norm and
+/// rope/cache stores run for all draft layers in one launch each (3 launches instead of 3 x n_layers), bit-identical.
+pub(crate) fn g4_ingest_batch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G4_INGEST_BATCH").is_ok_and(|v| v == "1"))
+}
+
+/// DP job-table operand of one SOA projection `[n_out, k]`: (is_q6k, pointers). `None` when not SOA Q4_K / Q6_K.
+#[cfg(feature = "sycl")]
+fn g4_jt_mat(w: &DFlashProjWeight, n_out: usize, k: usize) -> Option<(i32, [*const u8; 4])> {
+    use crate::model::weights::KQuantSoa;
+    match w {
+        DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d, dmin, scales, qs }), nrows, ncols, .. }
+            if *nrows == n_out && *ncols == k =>
+            Some((0, [d.as_ptr() as *const u8, dmin.as_ptr() as *const u8, scales.as_ptr() as *const u8, qs.as_ptr() as *const u8])),
+        DFlashProjWeight::Quant { dtype: 14, soa: Some(KQuantSoa::Q6K { ql, qh, scales, d }), nrows, ncols, .. }
+            if *nrows == n_out && *ncols == k =>
+            Some((1, [ql.as_ptr() as *const u8, qh.as_ptr() as *const u8, scales.as_ptr() as *const u8, d.as_ptr() as *const u8])),
+        _ => None,
+    }
+}
+
+/// Job of a k/v-style pair that `run_proj_pair_quant` would run on the DP pair kernel (a Q4_K, b Q4_K or Q6_K).
+#[cfg(feature = "sycl")]
+fn g4_jt_pair(wa: &DFlashProjWeight, wb: &DFlashProjWeight, ca: *mut f32, cb: *mut f32, n_out: usize, k: usize)
+    -> Option<laiath_kernels::dequant::df2_dp::JtJob> {
+    let (a6, a) = g4_jt_mat(wa, n_out, k)?;
+    let (b6, b) = g4_jt_mat(wb, n_out, k)?;
+    if a6 != 0 { return None; }
+    Some(laiath_kernels::dequant::df2_dp::JtJob { kind: 0, a_is6: 0, b_is6: b6, n: n_out as i32, a, b, oa: ca, ob: cb })
+}
+
+/// Job of a single projection that `run_proj_quant` would run on the DP kernel (Q4_K or Q6_K).
+#[cfg(feature = "sycl")]
+fn g4_jt_single(w: &DFlashProjWeight, c: *mut f32, n_out: usize, k: usize) -> Option<laiath_kernels::dequant::df2_dp::JtJob> {
+    let (a6, a) = g4_jt_mat(w, n_out, k)?;
+    Some(laiath_kernels::dequant::df2_dp::JtJob { kind: 1, a_is6: a6, b_is6: 0, n: n_out as i32, a, b: [std::ptr::null(); 4], oa: c, ob: std::ptr::null_mut() })
+}
+
+/// Runs the jobs (all sharing `a` [m x k] bf16) in one launch; false when not applicable (caller runs the old path).
+#[cfg(feature = "sycl")]
+fn g4_jt_run(jobs: &[laiath_kernels::dequant::df2_dp::JtJob], a: *const u16, m: usize, k: usize) -> bool {
+    if !df2_gemv_dp_enabled() || m == 0 || m > 8 || m > PROJ_ONEDNN_M_THRESHOLD || jobs.is_empty()
+        || jobs.len() > laiath_kernels::dequant::df2_dp::JT_MAX { return false; }
+    unsafe { laiath_kernels::dequant::df2_dp::jt(jobs, a, k as i32, m as i32) == 0 }
+}
+
+/// gate / up SOA Q4_K pair + SwiGLU -> bf16 on the dp kernel; false when not applicable.
+#[cfg(feature = "sycl")]
+pub(super) fn run_gate_up_swiglu_dp(
+    a: *const u16, wg: &DFlashProjWeight, wu: &DFlashProjWeight, out_bf16: *mut u16, m: usize, k: usize, n_out: usize,
+) -> bool {
+    use crate::model::weights::KQuantSoa;
+    if !df2_gemv_dp_enabled() || m == 0 || m > 8 { return false; }
+    match (wg, wu) {
+        (
+            DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d: gd, dmin: gm, scales: gs, qs: gq }), nrows: ng, ncols: kg, .. },
+            DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d: ud, dmin: um, scales: us, qs: uq }), nrows: nu, ncols: ku, .. },
+        ) if *ng == n_out && *nu == n_out && *kg == k && *ku == k => unsafe {
+            laiath_kernels::dequant::df2_dp::q4k_swiglu(
+                gd.as_ptr(), gm.as_ptr(), gs.as_ptr(), gq.as_ptr(), ud.as_ptr(), um.as_ptr(), us.as_ptr(), uq.as_ptr(),
+                a, out_bf16, n_out as i32, k as i32, m as i32,
+            ) == 0
+        },
+        _ => false,
+    }
+}
+
 #[cfg(feature = "sycl")]
 pub(super) fn run_proj_quant(
     a: *const u16,
@@ -1794,6 +1983,9 @@ pub(super) fn run_proj_quant(
             crate::model::kernels::kernel_tier_once(
                 "df2_draft_gemm", if *dtype == 12 { "q4_k" } else { "q6_k" }, "fast",
             );
+        }
+        DFlashProjWeight::Quant { .. } if run_proj_dp(a, w, c, m, k, n_out).is_some() => {
+            crate::model::kernels::kernel_tier_once("df2_draft_gemm", "kq_dp", "fast");
         }
         DFlashProjWeight::Quant { dtype, soa, .. } => {
             // Tier site: SOA GEMV arm (fast) when SOA-resident, else the generic
@@ -1852,6 +2044,32 @@ pub(super) fn run_proj_pair_quant(
             ) if *nra == n_out && *nca == k && *nrb == n_out && *ncb == k
         );
 
+    if fusable && df2_gemv_dp_enabled() && m <= 8 {
+        use crate::model::weights::KQuantSoa;
+        let (n, kk, mm) = (n_out as i32, k as i32, m as i32);
+        let rc = match (wa, wb) {
+            (
+                DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d: ad, dmin: am, scales: asc, qs: aq }), .. },
+                DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d: bd, dmin: bm, scales: bsc, qs: bq }), .. },
+            ) => unsafe {
+                laiath_kernels::dequant::df2_dp::q4k_pair(
+                    ad.as_ptr(), am.as_ptr(), asc.as_ptr(), aq.as_ptr(), bd.as_ptr(), bm.as_ptr(), bsc.as_ptr(), bq.as_ptr(),
+                    a, ca, cb, n, kk, mm,
+                )
+            },
+            (
+                DFlashProjWeight::Quant { dtype: 12, soa: Some(KQuantSoa::Q4K { d: ad, dmin: am, scales: asc, qs: aq }), .. },
+                DFlashProjWeight::Quant { dtype: 14, soa: Some(KQuantSoa::Q6K { ql, qh, scales: bsc, d: bd }), .. },
+            ) => unsafe {
+                laiath_kernels::dequant::df2_dp::q4k_q6k_pair(
+                    ad.as_ptr(), am.as_ptr(), asc.as_ptr(), aq.as_ptr(), ql.as_ptr(), qh.as_ptr(), bsc.as_ptr() as *const u8, bd.as_ptr(),
+                    a, ca, cb, n, kk, mm,
+                )
+            },
+            _ => -1,
+        };
+        if rc == 0 { return Ok(()); }
+    }
     if fusable {
         if let (
             DFlashProjWeight::Quant { dtype: da, soa: soa_a, .. },
@@ -1891,6 +2109,63 @@ pub(super) fn run_proj_pair_quant(
 
     run_proj_quant(a, wa, ca, m, k, n_out, name_a)?;
     run_proj_quant(a, wb, cb, m, k, n_out, name_b)?;
+    Ok(())
+}
+
+/// Muse-Glimmer drafter route (`DFlashRoundScratch::mg_draft_q4k`) for the projections `c_i[m, n_i] = a[m, k] @
+/// w_i[n_i, k]^T` of one input `a`, in the order given. A weight whose shared route is the wide fp16-DPAS Q4_K entry
+/// (`utils::q4k_wide_dpas_route`: Q4_K SOA, m in (15, 32]) runs the muse-only entry
+/// `laiath_muse_glimmer_draft_q4k_m16_lgrf` instead (m <= 16, the five drafter shapes), reading one packed copy of `a`
+/// made once for all such weights. A weight the entry declines (rc != 0, nothing launched) and every other weight run
+/// `run_proj_quant`, which is also what `run_proj_pair_quant` runs for these weights (its fused K/V kernel declines
+/// wherever the reference takes the DPAS entry). The muse entry's rows are within f32 rounding of the shared entry and
+/// byte-identical across runs; with the flag off nothing here runs.
+#[cfg(feature = "sycl")]
+fn run_proj_mg_q4k(
+    pk: Option<&DeviceBuffer<u16>>,
+    a: *const u16,
+    outs: &[(&DFlashProjWeight, *mut f32, usize, &str)],
+    m: usize, k: usize,
+) -> Result<()> {
+    use crate::model::weights::KQuantSoa;
+    let fast = |w: &DFlashProjWeight, n_out: usize| -> bool {
+        matches!(
+            w,
+            DFlashProjWeight::Quant { dtype: 12, nrows, ncols, soa: Some(KQuantSoa::Q4K { .. }), .. }
+                if *nrows == n_out && *ncols == k
+        ) && m <= 16
+            && crate::model::utils::q4k_wide_dpas_route(n_out as i32, k as i32, m as i32)
+    };
+    let mut packed: *const u16 = std::ptr::null();
+    if let Some(buf) = pk {
+        if buf.len() >= 16 * k && outs.iter().any(|&(w, _, n, _)| fast(w, n)) {
+            let rc = unsafe {
+                laiath_kernels::dequant::laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(
+                    a, buf.as_mut_ptr(), k as i32, m as i32,
+                )
+            };
+            if rc == 0 {
+                packed = buf.as_ptr();
+            }
+        }
+    }
+    for &(w, c, n_out, name) in outs {
+        if fast(w, n_out) {
+            if let DFlashProjWeight::Quant { soa: Some(KQuantSoa::Q4K { d, dmin, scales, qs }), .. } = w {
+                let rc = unsafe {
+                    laiath_kernels::dequant::laiath_muse_glimmer_draft_q4k_m16_lgrf(
+                        d.as_ptr(), dmin.as_ptr(), scales.as_ptr(), qs.as_ptr(),
+                        a, packed, c, n_out as i32, k as i32, m as i32,
+                    )
+                };
+                if rc == 0 {
+                    crate::model::kernels::kernel_tier_once("df2_draft_gemm", "q4_k_mg_m16", "fast");
+                    continue;
+                }
+            }
+        }
+        run_proj_quant(a, w, c, m, k, n_out, name)?;
+    }
     Ok(())
 }
 
@@ -2245,6 +2520,85 @@ impl DFlashWeights {
 /// vs `chunk_t` configuration; it is no longer hard-blocked (the `bail!`
 /// that used to fire on `ctx_len - valid > chunk_t` was removed — this is
 /// now a fully supported path, not a defense-in-depth invariant violation).
+/// q4m_dec D: `LAIATH_DF2_FUSE` (read once; `1` enables, default off until the A/B): the drafter's q/k norm, rope and
+/// bf16 thd->htd stores run as 2 launches per layer (noise path) and the ctx-ingest k rope + k/v cache stores as 1
+/// (`laiath_kernels::elementwise::df2_fuse`), bit-identical to the unfused chains.
+#[cfg(feature = "sycl")]
+fn df2_trace_level_ingest() -> u32 { crate::spec_decode::dflash2::df2_trace_level() }
+
+/// q4m_dec G3 (`LAIATH_G3_ATTN_THD=1`, default off): the draft split-KV attention merge stores bf16 [T, H*D]
+/// directly (one-shot output pointer), removing the per-layer htd->thd transpose launch; bitwise identical.
+/// q4m_dec G3 (`LAIATH_G3_NORM_MT=1`, default off): the drafter's two single-thread-per-row norms (ingest
+/// hidden_norm + cast, layer-0 input_norm) run as one 8-thread-per-row launch each; draft-only, deterministic.
+/// q4m_dec G3 (`LAIATH_G3_CONV_DYN=1`, default off): conv dyn projection + conv prepare in one launch (draft-only).
+pub(crate) fn g3_conv_dyn() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G3_CONV_DYN").is_ok_and(|v| v == "1"))
+}
+
+pub(crate) fn g3_norm_mt() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G3_NORM_MT").is_ok_and(|v| v == "1"))
+}
+
+pub(crate) fn g3_attn_thd() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G3_ATTN_THD").is_ok_and(|v| v == "1"))
+}
+
+pub(crate) fn df2_fuse_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_DF2_FUSE").is_ok_and(|v| v == "1"))
+}
+
+/// Kernel scalars for one causal DFlash2 draft-attention call, translated by the short-prompt
+/// floor `win_floor` (`f`). `win_eff` is the floor-clamped absolute window start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WinScalars {
+    pub ctx_len_t: usize,
+    pub win_start_t: usize,
+    pub cache_base_t: usize,
+    pub win_start_nat: usize,
+    pub win_eff: usize,
+}
+
+/// Turns `(ctx_len, cache_base, win_floor)` into the kernel scalars translated by the floor.
+///
+/// The kernel uses `ctx_len`, `win_start` and `cache_base` only as differences
+/// (`sdp_gqa_noncausal_nsess_lgrf.cpp:617, 651, 1010, 1042, 1104`) and RoPE is applied on the
+/// host, so subtracting the same `f` from all three keeps the output. Revisit when the kernel
+/// gains in-kernel RoPE or an absolute-position mask. A non-causal drafter that needs the floor
+/// must also translate the non-causal arms (guard only today: check 1).
+/// With `win_floor == 0` the scalars equal the untranslated triple.
+pub(crate) fn dflash_win_scalars(
+    is_causal: Option<bool>,
+    sliding_window: Option<usize>,
+    ctx_len: usize,
+    cache_base: usize,
+    win_floor: usize,
+) -> Result<WinScalars> {
+    if win_floor > 0 && is_causal != Some(true) {
+        bail!("dflash ctx: win_floor={win_floor} on a non-causal drafter; the short-prompt floor is causal-only");
+    }
+    let win_start_nat = match sliding_window {
+        Some(w) if w > 0 => ctx_len.saturating_sub(w - 1),
+        _ => 0,
+    };
+    let win_eff = win_start_nat.max(win_floor);
+    if win_eff < cache_base || win_eff > ctx_len || cache_base < win_floor {
+        bail!(
+            "dflash ctx: window out of range: ctx_len={ctx_len} cache_base={cache_base} win_floor={win_floor} win_eff={win_eff}"
+        );
+    }
+    Ok(WinScalars {
+        ctx_len_t: ctx_len - win_floor,
+        win_start_t: win_eff - win_floor,
+        cache_base_t: cache_base - win_floor,
+        win_start_nat,
+        win_eff,
+    })
+}
+
 #[cfg(feature = "sycl")]
 #[allow(clippy::too_many_arguments)]
 fn ingest_ctx_rows(
@@ -2359,6 +2713,16 @@ fn ingest_ctx_rows(
             fc_input_ptr, weights.fc, unsafe { round.tfused_f32.as_mut_ptr().offset(tfused_off) },
             slab_len, n_extract * hidden, hidden, "fc matmul",
         )?;
+        // q4m_dec G3 (`LAIATH_G3_NORM_MT=1`): hidden_norm with 8 threads per row writing f32 + bf16 in one launch
+        // (was a 1-thread-per-row norm, ~19 us, + a cast launch). Draft-only numerics change, deterministic.
+        let mt_done = g3_norm_mt() && unsafe {
+            elementwise::df2_fuse::rms_norm_mt(
+                round.tfused_f32.as_ptr().offset(tfused_off), weights.hidden_norm.as_ptr(),
+                round.tfused_f32.as_mut_ptr().offset(tfused_off), round.tfused_bf16.as_mut_ptr().offset(tfused_off),
+                slab_len as i32, hidden as i32, eps,
+            )
+        } == 0;
+        if !mt_done {
         let rc = unsafe {
             elementwise::laiath_esimd_rms_norm(
                 round.tfused_f32.as_ptr().offset(tfused_off), weights.hidden_norm.as_ptr(),
@@ -2374,6 +2738,60 @@ fn ingest_ctx_rows(
             )
         };
         if rc != 0 { bail!("tfused f32_to_bf16 failed"); }
+        }
+
+        // q4m_dec G4 (`LAIATH_G4_INGEST_BATCH=1`): all layers' k/v projections (one job-table launch, layer li's
+        // rows at slab-local region li of k_full_f32/v_full_f32), k_norms (one launch) and rope + cache stores (one
+        // launch); per element bit-identical to the per-layer chain below. Decode-size slabs only (m <= 8).
+        let nl = weights.layers.len();
+        let write_lo_b = slab_start.max(cache_write_start);
+        if g4_ingest_batch() && df2_fuse_on() && round.yarn.is_none() && rope_dim == hd
+            && df2_trace_level_ingest() == 0 && slab_len <= 8 && nl >= 1
+            && nl <= laiath_kernels::elementwise::df2_fuse::MULTI_MAX && nl * slab_len <= chunk_t
+        {
+            let reg = |li: usize| kv_off + (li * slab_len * n_kv * hd) as isize;
+            let mut jobs = Vec::with_capacity(nl);
+            for (li, layer) in weights.layers.iter().enumerate() {
+                let kp = unsafe { round.k_full_f32.as_mut_ptr().offset(reg(li)) };
+                let vp = unsafe { round.v_full_f32.as_mut_ptr().offset(reg(li)) };
+                match g4_jt_pair(layer.k_proj, layer.v_proj, kp, vp, n_kv * hd, hidden) {
+                    Some(j) => jobs.push(j),
+                    None => break,
+                }
+            }
+            if jobs.len() == nl
+                && g4_jt_run(&jobs, unsafe { round.tfused_bf16.as_ptr().offset(tfused_off) }, slab_len, hidden)
+            {
+                use laiath_kernels::elementwise::df2_fuse::{NormRegions, RopeLayers, MULTI_MAX};
+                let mut nr = NormRegions { x: [std::ptr::null_mut(); MULTI_MAX], w: [std::ptr::null(); MULTI_MAX], rows: [0; MULTI_MAX], n: nl as i32 };
+                for (li, layer) in weights.layers.iter().enumerate() {
+                    nr.x[li] = unsafe { round.k_full_f32.as_mut_ptr().offset(reg(li)) };
+                    nr.w[li] = layer.k_norm.as_ptr();
+                    nr.rows[li] = (slab_len * n_kv) as i32;
+                }
+                let rc = unsafe { elementwise::df2_fuse::rms_norm_multi(&nr, hd as i32, eps) };
+                if rc != 0 { bail!("g4 ingest batched k_norm failed (rc={rc})"); }
+                if slab_end > write_lo_b {
+                    let rows = slab_end - write_lo_b;
+                    let src_skip = ((write_lo_b - slab_start) * n_kv * hd) as isize;
+                    let cache_dst_off = ((write_lo_b - ctx.cache_base) * hd) as isize;
+                    let mut rl = RopeLayers { k: [std::ptr::null(); MULTI_MAX], v: [std::ptr::null(); MULTI_MAX],
+                        kd: [std::ptr::null_mut(); MULTI_MAX], vd: [std::ptr::null_mut(); MULTI_MAX], n: nl as i32 };
+                    for li in 0..nl {
+                        rl.k[li] = unsafe { round.k_full_f32.as_ptr().offset(reg(li) + src_skip) };
+                        rl.v[li] = unsafe { round.v_full_f32.as_ptr().offset(reg(li) + src_skip) };
+                        rl.kd[li] = unsafe { ctx.k_ctx_cache[li].as_mut_ptr().offset(cache_dst_off) };
+                        rl.vd[li] = unsafe { ctx.v_ctx_cache[li].as_mut_ptr().offset(cache_dst_off) };
+                    }
+                    let rc = unsafe {
+                        elementwise::df2_fuse::rope_tr_multi(&rl, n_kv as i32, rows as i32, hd as i32, rope_dim as i32,
+                            ctx.kv_head_stride as i32, rope_theta, write_lo_b as i32)
+                    };
+                    if rc != 0 { bail!("g4 ingest batched rope/cache store failed (rc={rc})"); }
+                }
+                continue;
+            }
+        }
 
         // --- per layer: k_proj/v_proj -> local slab buffer, norm, rope,
         //     cache-append (clamped to the still-window-relevant range) ---
@@ -2430,6 +2848,31 @@ fn ingest_ctx_rows(
             };
             if rc != 0 { bail!("layer {li} ctx k_norm failed"); }
 
+            // q4m_dec D (`LAIATH_DF2_FUSE`): rope of the cache-appended rows + both bf16 cache stores in ONE launch
+            // (bit-identical; the rotated f32 rows have no other reader).
+            if df2_fuse_on() && round.yarn.is_none() && rope_dim == hd
+                && df2_trace_level_ingest() < 3
+            {
+                let write_lo = slab_start.max(cache_write_start);
+                if slab_end > write_lo {
+                    let rows = slab_end - write_lo;
+                    let local_src_row_off = kv_off + ((write_lo - slab_start) * n_kv * hd) as isize;
+                    let cache_dst_off = ((write_lo - ctx.cache_base) * hd) as isize;
+                    let rc = unsafe {
+                        elementwise::df2_fuse::rope_tr(
+                            std::ptr::null(), std::ptr::null_mut(), 0, 0,
+                            round.k_full_f32.as_ptr().offset(local_src_row_off),
+                            ctx.k_ctx_cache[li].as_mut_ptr().offset(cache_dst_off), std::ptr::null_mut(),
+                            round.v_full_f32.as_ptr().offset(local_src_row_off),
+                            ctx.v_ctx_cache[li].as_mut_ptr().offset(cache_dst_off), std::ptr::null_mut(),
+                            n_kv as i32, rows as i32, hd as i32, rope_dim as i32,
+                            ctx.kv_head_stride as i32, 0, rope_theta, write_lo as i32,
+                        )
+                    };
+                    if rc != 0 { bail!("layer {li} df2 fused ctx rope/cache store failed (rc={rc})"); }
+                }
+                continue;
+            }
             unsafe {
                 rope_asymmetric_maybe_yarn(
                     round.yarn.as_ref(), round.k_full_f32.as_mut_ptr().offset(kv_off),
@@ -2529,7 +2972,14 @@ pub fn dflash_ingest_ctx<'t>(
     ctx: &mut DFlashCtxCache,
     round: &mut DFlashRoundScratch,
 ) -> Result<()> {
-    ingest_ctx_view(&weights.ctx_view(), target_hidden_cat.into(), ctx_len, ctx, round)
+    ingest_ctx_view_causal(
+        &weights.ctx_view(),
+        weights.config.is_causal,
+        target_hidden_cat.into(),
+        ctx_len,
+        ctx,
+        round,
+    )
 }
 
 /// Body of `dflash_ingest_ctx` over a `DraftCtxView` (shared with
@@ -2537,6 +2987,22 @@ pub fn dflash_ingest_ctx<'t>(
 #[cfg(feature = "sycl")]
 pub(super) fn ingest_ctx_view<'t>(
     weights: &DraftCtxView<'_>,
+    target_hidden_cat: ThcRef<'t>,
+    ctx_len: usize,
+    ctx: &mut DFlashCtxCache,
+    round: &mut DFlashRoundScratch,
+) -> Result<()> {
+    // DSpine caller: `DraftCtxView` carries no `is_causal`, and a DSpine cache never has a
+    // floor (`win_floor == 0`); a floored cache reaching here errors in the window helper.
+    ingest_ctx_view_causal(weights, None, target_hidden_cat, ctx_len, ctx, round)
+}
+
+/// `ingest_ctx_view` with the drafter's `is_causal`, needed by the floor check of
+/// `dflash_win_scalars` (a floor is causal-only).
+#[cfg(feature = "sycl")]
+pub(super) fn ingest_ctx_view_causal<'t>(
+    weights: &DraftCtxView<'_>,
+    is_causal: Option<bool>,
     target_hidden_cat: ThcRef<'t>,
     ctx_len: usize,
     ctx: &mut DFlashCtxCache,
@@ -2571,6 +3037,12 @@ pub(super) fn ingest_ctx_view<'t>(
     ctx.valid_ctx_len = 0;
     ctx.cached_thc_ptr = std::ptr::null();
     if valid == 0 {
+        if ctx.win_floor > 0 {
+            bail!(
+                "dflash ctx: valid_ctx_len collapsed to 0 with win_floor={} (seeded cache forwarded before ingest)",
+                ctx.win_floor
+            );
+        }
         // Same hardening as `dflash_forward`'s `valid == 0` arm: nothing in
         // the persistent cache is trusted, so a `cache_base` left over from
         // an earlier (possibly failed) request would make `abs - cache_base`
@@ -2619,9 +3091,13 @@ pub(super) fn ingest_ctx_view<'t>(
                 }
             }
             ctx.cache_base = win_start;
+            debug_assert!(ctx.win_floor <= ctx.cache_base);
         }
     }
-    let cache_write_start = valid.max(win_start);
+    let cache_write_start = valid
+        .max(dflash_win_scalars(is_causal, weights.sliding_window, ctx_len, ctx.cache_base, ctx.win_floor)
+            .context("dflash_ingest_ctx")?
+            .win_eff);
 
     let thc_identity = target_hidden_cat.identity_ptr();
     ingest_ctx_rows(weights, &target_hidden_cat, /*thc_row_base=*/ valid, valid, ctx_len, cache_write_start, ctx, round, /*slot=*/ 0)?;
@@ -2787,6 +3263,12 @@ pub fn dflash_forward<'s, 't>(
     };
     ctx.last_ingest_from = valid;
     if valid == 0 {
+        if ctx.win_floor > 0 {
+            bail!(
+                "dflash ctx: valid_ctx_len collapsed to 0 with win_floor={} (seeded cache forwarded before ingest)",
+                ctx.win_floor
+            );
+        }
         // ADR-016 Change 4 hardening: `valid == 0` means NOTHING in the
         // persistent cache is trusted this call (fresh buffer, pointer
         // mismatch, `reuse_ctx=false`, or a non-monotone/shrinking
@@ -2897,6 +3379,7 @@ pub fn dflash_forward<'s, 't>(
                 }
             }
             ctx.cache_base = win_start;
+            debug_assert!(ctx.win_floor <= ctx.cache_base);
             eprintln!(
                 "[dflash2] ctx cache rebase: cache_base {old_base} -> {win_start} \
                  (ctx_len={ctx_len} valid={valid} live_rows={live_rows})"
@@ -2912,7 +3395,10 @@ pub fn dflash_forward<'s, 't>(
     // per-call `k_full_f32`/`v_full_f32` scratch (unaffected — still holds
     // the FULL `[valid, kv_len)` range for k_norm/RoPE above) is what
     // supplies these rows regardless of which sub-range gets cached.
-    let cache_write_start = valid.max(win_start);
+    // Checked after the rebase above so `cache_base` is the value the kernel will see.
+    let sc = dflash_win_scalars(cfg.is_causal, cfg.sliding_window, ctx_len, ctx.cache_base, ctx.win_floor)
+        .context("dflash_forward")?;
+    let cache_write_start = valid.max(sc.win_eff);
 
     // Diagnostic trace point 1 (LAIATH_DFLASH2_TRACE_HASH — see
     // `spec_decode/dflash2.rs`'s module doc): context-cache control-flow
@@ -2946,6 +3432,7 @@ pub fn dflash_forward<'s, 't>(
         &weights.ctx_view(), &target_hidden_cat, thc_row_base, valid, ctx_len, cache_write_start, ctx, round,
         /*slot=*/ 0,
     )?;
+    crate::spec_decode::dflash2::g_ts(20);
 
     // Diagnostic (LAIATH_DFLASH2_SNAP): snapshot the K/V ctx-cache rows this
     // call just wrote (`[cache_write_start, ctx_len)`), zero synchronization
@@ -3006,8 +3493,8 @@ pub fn dflash_forward<'s, 't>(
         let r = round.snap_round;
         if r >= 1 && r <= DF2_SNAP_MAX_ROUNDS {
             let n_draft_layers = ctx.k_ctx_cache.len();
-            let row_lo = win_start.saturating_sub(ctx.cache_base);
-            let win_rows = ctx_len.saturating_sub(win_start);
+            let row_lo = sc.win_eff.saturating_sub(ctx.cache_base);
+            let win_rows = ctx_len.saturating_sub(sc.win_eff);
             if win_rows > 0 && round.snap_kvhash.is_some() {
                 let snap_kvhash_ptr = round.snap_kvhash.as_mut().unwrap().as_mut_ptr();
                 for li in 0..n_draft_layers {
@@ -3040,8 +3527,8 @@ pub fn dflash_forward<'s, 't>(
     if crate::spec_decode::dflash2::df2_snap_level() >= 4 && round.snap_round == 2 {
         if let Some(pbuf) = round.snap_prenorm.as_ref() {
             let n_draft_layers = ctx.k_ctx_cache.len();
-            let row_lo = win_start.saturating_sub(ctx.cache_base);
-            let win_rows = ctx_len.saturating_sub(win_start);
+            let row_lo = sc.win_eff.saturating_sub(ctx.cache_base);
+            let win_rows = ctx_len.saturating_sub(sc.win_eff);
             let base = ((round.snap_round - 1) * 6) as i32; // = 6 for round 2
             if win_rows > 0 {
                 let pptr = pbuf.as_mut_ptr();
@@ -3174,7 +3661,14 @@ pub fn dflash_forward<'s, 't>(
         );
     }
 
-    {
+    // q4m_dec G3 (`LAIATH_G3_NORM_MT=1`): 8-thread-per-row norm (was ~19 us at 1 thread per row); draft-only.
+    let mt_done = g3_norm_mt() && unsafe {
+        elementwise::df2_fuse::rms_norm_mt(
+            round.hidden_f32.as_ptr(), weights.layers[0].input_norm.as_ptr(), std::ptr::null_mut(),
+            round.norm1_bf16.as_mut_ptr(), q_len as i32, hidden as i32, eps,
+        )
+    } == 0;
+    if !mt_done {
         let rc = unsafe {
             elementwise::laiath_esimd_rms_norm_bf16_out(
                 round.hidden_f32.as_ptr(), weights.layers[0].input_norm.as_ptr(),
@@ -3197,6 +3691,14 @@ pub fn dflash_forward<'s, 't>(
                 pbuf.as_mut_ptr(), base + 3,
             );
         }
+    }
+
+    // Muse-Glimmer drafter route (`run_proj_mg_q4k`): the packed-input scratch, allocated on first use.
+    if round.mg_draft_q4k && round.mg_draft_pk.is_none() {
+        let elems = 16 * hidden.max(intermediate).max(n_h * hd);
+        round.mg_draft_pk = Some(
+            _gpu.alloc::<u16>(elems).map_err(|e| anyhow!("dflash mg_draft_pk alloc ({elems} elems): {e:?}"))?,
+        );
     }
 
     for (li, layer) in weights.layers.iter().enumerate() {
@@ -3308,6 +3810,29 @@ pub fn dflash_forward<'s, 't>(
                 .with_context(|| format!("layer {li}"))
         };
 
+        // q4m_dec G4 (`LAIATH_G4_QKV_JT=1`): q + k/v noise projections in one job-table launch (bit-identical).
+        let qkv_done = !round.mg_draft_q4k && g4_qkv_jt() && {
+            let kp = unsafe { round.k_full_f32.as_mut_ptr().offset(noise_local_off) };
+            let vp = unsafe { round.v_full_f32.as_mut_ptr().offset(noise_local_off) };
+            match (g4_jt_single(&layer.q_proj, round.q_f32.as_mut_ptr(), n_h * hd, hidden),
+                   g4_jt_pair(&layer.k_proj, &layer.v_proj, kp, vp, n_kv * hd, hidden)) {
+                (Some(jq), Some(jkv)) => g4_jt_run(&[jq, jkv], noise_src_ptr, q_len, hidden),
+                _ => false,
+            }
+        };
+        if round.mg_draft_q4k {
+            // Muse-Glimmer drafter: Q, K_noise, V_noise from one packed copy of the noise input (same outputs and
+            // offsets as the shared route below).
+            run_proj_mg_q4k(
+                round.mg_draft_pk.as_ref(), noise_src_ptr,
+                &[
+                    (&layer.q_proj, round.q_f32.as_mut_ptr(), n_h * hd, "q_proj"),
+                    (&layer.k_proj, unsafe { round.k_full_f32.as_mut_ptr().offset(noise_local_off) }, n_kv * hd, "k_proj noise"),
+                    (&layer.v_proj, unsafe { round.v_full_f32.as_mut_ptr().offset(noise_local_off) }, n_kv * hd, "v_proj noise"),
+                ],
+                q_len, hidden,
+            ).with_context(|| format!("layer {li}"))?;
+        } else if !qkv_done {
         // Q — just the noise path.
         run_proj_kq(
             noise_src_ptr,
@@ -3328,92 +3853,124 @@ pub fn dflash_forward<'s, 't>(
             unsafe { round.v_full_f32.as_mut_ptr().offset(noise_local_off) },
             q_len, hidden, n_kv * hd, "k_proj noise", "v_proj noise",
         ).with_context(|| format!("layer {li}"))?;
+        }
 
-        // --- 3. Per-head q_norm and k_norm (RMSNorm on head_dim) ---
-        // Q: [q_len, n_h, hd] treated as [q_len*n_h, hd] for RMSNorm.
-        let rc = unsafe {
-            elementwise::laiath_esimd_rms_norm(
-                round.q_f32.as_ptr(), layer.q_norm.as_ptr(),
-                round.q_f32.as_mut_ptr(),
-                (q_len * n_h) as i32, hd as i32, eps,
-            )
-        };
-        if rc != 0 { bail!("layer {li} q_norm failed"); }
-
-        // K: restricted to this call's noise segment (`q_len` rows at
-        // `noise_local_off`) — ctx rows were already normed inside
-        // `ingest_ctx_rows` above. ADR-016 Change 3: this is a SEPARATE
-        // launch from the ctx k_norm (was one combined launch over
-        // `[valid, kv_len)` pre-Change-3); RMSNorm is a per-row-independent
-        // op (the reduction is over `hd` within a row, not across rows), so
-        // splitting the combined range into two disjoint-range launches is
-        // expected to produce bit-identical results per row.
-        let rc = unsafe {
-            elementwise::laiath_esimd_rms_norm(
-                round.k_full_f32.as_ptr().offset(noise_local_off), layer.k_norm.as_ptr(),
-                round.k_full_f32.as_mut_ptr().offset(noise_local_off),
-                (q_len * n_kv) as i32, hd as i32, eps,
-            )
-        };
-        if rc != 0 { bail!("layer {li} k_norm failed"); }
-
-        // --- 4. Asymmetric RoPE on Q (pos_offset = ctx_len) and K
-        //         (pos_offset = ctx_len, this call's noise rows only). ---
-        // Takes the YaRN inv-freq-table kernel when `round.yarn` is Some
-        // (DSpark draft: rope_type=yarn, factor=32, orig_max_pos=8192), else
-        // the plain scalar-theta kernel. ADR-008 §5.7-1 / risk R2.
-        unsafe {
-            rope_asymmetric_maybe_yarn(
-                round.yarn.as_ref(), round.q_f32.as_mut_ptr(),
-                q_len, n_h, hd, rope_dim, rope_theta, ctx_len,
-            )
-        }.map_err(|e| anyhow!("layer {li} q rope failed: {e}"))?;
-        unsafe {
-            rope_asymmetric_maybe_yarn(
-                round.yarn.as_ref(), round.k_full_f32.as_mut_ptr().offset(noise_local_off),
-                q_len, n_kv, hd, rope_dim, rope_theta, ctx_len,
-            )
-        }.map_err(|e| anyhow!("layer {li} k rope failed: {e}"))?;
-
-        // --- 5. Transpose + cast F32 [T, H, D] → BF16 [H, T, D] ---
-        // Q → round.q_bf16 [n_h, q_len, hd]
-        let rc = unsafe {
-            elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
-                round.q_f32.as_ptr(), round.q_bf16.as_mut_ptr(),
-                q_len as i32, n_h as i32, hd as i32, (q_len * hd) as i32,
-            )
-        };
-        if rc != 0 { bail!("layer {li} q transpose failed"); }
-
-        // K/V (noise rows only — ctx rows were already appended by
-        // `ingest_ctx_rows` above, clamped to `[cache_write_start,
-        // ctx_len)`) → persistent per-layer cache [n_kv, cache_rows (FIXED
-        // stride), hd], at absolute rows `[ctx_len, kv_len)` = this call's
-        // `q_len` noise rows. `dst` is offset by `(ctx_len -
-        // cache_base)*hd`; `src` reads `k_full_f32`/`v_full_f32` at the
-        // FIXED local `noise_local_off` (ADR-016 Change 3-into-Change-4
-        // coupling fix: was `cache_src_row_off = cache_write_start * n_kv *
-        // hd`, an ABSOLUTE offset into what was then a `max_ctx_len`-sized
-        // buffer — now local, since the noise segment always lives at
-        // `noise_local_off` regardless of `ctx_len`).
+        // q4m_dec D (`LAIATH_DF2_FUSE`): q/k norm in ONE launch + rope and every bf16 store (q, k/v -> ctx cache, and
+        // k/v -> block scratch on the block-causal path) in ONE launch; bit-identical to the 9-launch chain below.
         let cache_dst_off = ((ctx_len - ctx.cache_base) * hd) as isize;
-        let rc = unsafe {
-            elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
-                round.k_full_f32.as_ptr().offset(noise_local_off),
-                ctx.k_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
-                q_len as i32, n_kv as i32, hd as i32, ctx.kv_head_stride as i32,
-            )
+        let fused_noise = df2_fuse_on() && round.yarn.is_none() && rope_dim == hd && {
+            let causal = cfg.is_causal == Some(true);
+            let blk_stride = (q_len * hd) as i32;
+            let rc = unsafe {
+                elementwise::df2_fuse::rms_norm2(
+                    round.q_f32.as_mut_ptr(), layer.q_norm.as_ptr(), (q_len * n_h) as i32,
+                    round.k_full_f32.as_mut_ptr().offset(noise_local_off), layer.k_norm.as_ptr(), (q_len * n_kv) as i32,
+                    hd as i32, eps,
+                )
+            };
+            if rc != 0 { bail!("layer {li} df2 fused q/k norm failed (rc={rc})"); }
+            let rc = unsafe {
+                elementwise::df2_fuse::rope_tr(
+                    round.q_f32.as_ptr(), round.q_bf16.as_mut_ptr(), n_h as i32, (q_len * hd) as i32,
+                    round.k_full_f32.as_ptr().offset(noise_local_off),
+                    ctx.k_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
+                    if causal { round.k_exp.as_mut_ptr() } else { std::ptr::null_mut() },
+                    round.v_full_f32.as_ptr().offset(noise_local_off),
+                    ctx.v_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
+                    if causal { round.v_exp.as_mut_ptr() } else { std::ptr::null_mut() },
+                    n_kv as i32, q_len as i32, hd as i32, rope_dim as i32,
+                    ctx.kv_head_stride as i32, blk_stride, rope_theta, ctx_len as i32,
+                )
+            };
+            if rc != 0 { bail!("layer {li} df2 fused rope/transpose failed (rc={rc})"); }
+            true
         };
-        if rc != 0 { bail!("layer {li} k transpose failed"); }
+        if !fused_noise {
+            // --- 3. Per-head q_norm and k_norm (RMSNorm on head_dim) ---
+            // Q: [q_len, n_h, hd] treated as [q_len*n_h, hd] for RMSNorm.
+            let rc = unsafe {
+                elementwise::laiath_esimd_rms_norm(
+                    round.q_f32.as_ptr(), layer.q_norm.as_ptr(),
+                    round.q_f32.as_mut_ptr(),
+                    (q_len * n_h) as i32, hd as i32, eps,
+                )
+            };
+            if rc != 0 { bail!("layer {li} q_norm failed"); }
 
-        let rc = unsafe {
-            elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
-                round.v_full_f32.as_ptr().offset(noise_local_off),
-                ctx.v_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
-                q_len as i32, n_kv as i32, hd as i32, ctx.kv_head_stride as i32,
-            )
-        };
-        if rc != 0 { bail!("layer {li} v transpose failed"); }
+            // K: restricted to this call's noise segment (`q_len` rows at
+            // `noise_local_off`) — ctx rows were already normed inside
+            // `ingest_ctx_rows` above. ADR-016 Change 3: this is a SEPARATE
+            // launch from the ctx k_norm (was one combined launch over
+            // `[valid, kv_len)` pre-Change-3); RMSNorm is a per-row-independent
+            // op (the reduction is over `hd` within a row, not across rows), so
+            // splitting the combined range into two disjoint-range launches is
+            // expected to produce bit-identical results per row.
+            let rc = unsafe {
+                elementwise::laiath_esimd_rms_norm(
+                    round.k_full_f32.as_ptr().offset(noise_local_off), layer.k_norm.as_ptr(),
+                    round.k_full_f32.as_mut_ptr().offset(noise_local_off),
+                    (q_len * n_kv) as i32, hd as i32, eps,
+                )
+            };
+            if rc != 0 { bail!("layer {li} k_norm failed"); }
+
+            // --- 4. Asymmetric RoPE on Q (pos_offset = ctx_len) and K
+            //         (pos_offset = ctx_len, this call's noise rows only). ---
+            // Takes the YaRN inv-freq-table kernel when `round.yarn` is Some
+            // (DSpark draft: rope_type=yarn, factor=32, orig_max_pos=8192), else
+            // the plain scalar-theta kernel. ADR-008 §5.7-1 / risk R2.
+            unsafe {
+                rope_asymmetric_maybe_yarn(
+                    round.yarn.as_ref(), round.q_f32.as_mut_ptr(),
+                    q_len, n_h, hd, rope_dim, rope_theta, ctx_len,
+                )
+            }.map_err(|e| anyhow!("layer {li} q rope failed: {e}"))?;
+            unsafe {
+                rope_asymmetric_maybe_yarn(
+                    round.yarn.as_ref(), round.k_full_f32.as_mut_ptr().offset(noise_local_off),
+                    q_len, n_kv, hd, rope_dim, rope_theta, ctx_len,
+                )
+            }.map_err(|e| anyhow!("layer {li} k rope failed: {e}"))?;
+
+            // --- 5. Transpose + cast F32 [T, H, D] → BF16 [H, T, D] ---
+            // Q → round.q_bf16 [n_h, q_len, hd]
+            let rc = unsafe {
+                elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
+                    round.q_f32.as_ptr(), round.q_bf16.as_mut_ptr(),
+                    q_len as i32, n_h as i32, hd as i32, (q_len * hd) as i32,
+                )
+            };
+            if rc != 0 { bail!("layer {li} q transpose failed"); }
+
+            // K/V (noise rows only — ctx rows were already appended by
+            // `ingest_ctx_rows` above, clamped to `[cache_write_start,
+            // ctx_len)`) → persistent per-layer cache [n_kv, cache_rows (FIXED
+            // stride), hd], at absolute rows `[ctx_len, kv_len)` = this call's
+            // `q_len` noise rows. `dst` is offset by `(ctx_len -
+            // cache_base)*hd`; `src` reads `k_full_f32`/`v_full_f32` at the
+            // FIXED local `noise_local_off` (ADR-016 Change 3-into-Change-4
+            // coupling fix: was `cache_src_row_off = cache_write_start * n_kv *
+            // hd`, an ABSOLUTE offset into what was then a `max_ctx_len`-sized
+            // buffer — now local, since the noise segment always lives at
+            // `noise_local_off` regardless of `ctx_len`).
+                let rc = unsafe {
+                elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
+                    round.k_full_f32.as_ptr().offset(noise_local_off),
+                    ctx.k_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
+                    q_len as i32, n_kv as i32, hd as i32, ctx.kv_head_stride as i32,
+                )
+            };
+            if rc != 0 { bail!("layer {li} k transpose failed"); }
+
+            let rc = unsafe {
+                elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
+                    round.v_full_f32.as_ptr().offset(noise_local_off),
+                    ctx.v_ctx_cache[li].as_mut_ptr().offset(cache_dst_off),
+                    q_len as i32, n_kv as i32, hd as i32, ctx.kv_head_stride as i32,
+                )
+            };
+            if rc != 0 { bail!("layer {li} v transpose failed"); }
+        }
 
         // --- 6. GQA expansion n_kv → n_h. Reads the windowed range
         //         `[win_start, kv_len)` from the fixed-stride cache — the
@@ -3422,9 +3979,12 @@ pub fn dflash_forward<'s, 't>(
         //         §4.3 union slice). This step stays O(kv_len_win) per call
         //         by design (repeat_kv needs packed, non-strided output; a
         //         known, accepted Phase-2-deferred limitation). ---
-        let kv_len_win = kv_len - win_start;
+        // `win_eff` (floor-clamped window start) keeps both lines non-negative for the causal
+        // arm too: the helper already checked `cache_base <= win_eff <= ctx_len`.
+        let kv_len_win = kv_len - sc.win_eff;
         // ADR-016 Change 4: local-indexed the same way as `cache_dst_off`.
-        let cache_src_off = ((win_start - ctx.cache_base) * hd) as isize;
+        let cache_src_off = ((sc.win_eff - ctx.cache_base) * hd) as isize;
+        let mut attn_thd_done = false;
         // DFlash2 block-causal drafter (task 12-11 C-ATTN): ONE fast-kernel launch
         // (hd128, 16/2 heads, q_len 8, exact 2048 window). No fallback on rc != 0.
         if cfg.is_causal == Some(true) {
@@ -3440,6 +4000,7 @@ pub fn dflash_forward<'s, 't>(
             // Block K/V as [n_kv, q_len, hd] bf16 (kernel's k_blk/v_blk layout); k_exp/v_exp
             // are unused scratch in this branch and are large enough.
             let blk_stride = (q_len * hd) as i32;
+            if !fused_noise {
             let rc = unsafe {
                 elementwise::laiath_f32_to_bf16_transpose_thd_to_htd(
                     round.k_full_f32.as_ptr().offset(noise_local_off),
@@ -3456,6 +4017,7 @@ pub fn dflash_forward<'s, 't>(
                 )
             };
             if rc != 0 { bail!("layer {li} v block transpose failed"); }
+            }
             // One-session device pointer arrays: entry `li` / `n_layers + li` of the
             // per-layer ctx-base table, uploaded only when a base changed (t267).
             let n_ctx_layers = ctx.k_ctx_cache.len();
@@ -3472,6 +4034,10 @@ pub fn dflash_forward<'s, 't>(
                 round.attn_ptr_cache.df2_ctx_sig = want_sig;
             }
             let ptr_base = round.attn_ptr_cache.df2_ctx_ptrs.as_ptr() as *const *const u16;
+            if g3_attn_thd() && !debug_enabled {
+                unsafe { laiath_kernels::attention::laiath_df2_attn_set_thd_out(round.attn_out_bf16.as_mut_ptr()) };
+                attn_thd_done = true;
+            }
             let rc = unsafe {
                 laiath_kernels::attention::laiath_esimd_df2_draft_attn_splitkv(
                     round.q_bf16.as_ptr(), round.attn_out_htd.as_mut_ptr(),
@@ -3480,7 +4046,7 @@ pub fn dflash_forward<'s, 't>(
                     ptr_base.add(li),
                     ptr_base.add(n_ctx_layers + li),
                     std::ptr::null(),
-                    ctx_len as i32, win_start as i32, ctx.cache_base as i32, ctx.kv_head_stride as i32,
+                    sc.ctx_len_t as i32, sc.win_start_t as i32, sc.cache_base_t as i32, ctx.kv_head_stride as i32,
                     DF2_DRAFT_ATTN_NSPLIT, DF2_DRAFT_ATTN_KV_CHUNK_TILES,
                 )
             };
@@ -3563,6 +4129,8 @@ pub fn dflash_forward<'s, 't>(
         }
 
         // --- 8. Transpose back [H, T, D] → [T, H*D] BF16 + o_proj ---
+        // q4m_dec G3 (`LAIATH_G3_ATTN_THD=1`): the split-KV merge already stored bf16 [T, H*D] (bitwise).
+        if !attn_thd_done {
         let rc = unsafe {
             elementwise::laiath_f32_to_bf16_transpose_htd_to_thd(
                 round.attn_out_htd.as_ptr(), round.attn_out_bf16.as_mut_ptr(),
@@ -3570,21 +4138,50 @@ pub fn dflash_forward<'s, 't>(
             )
         };
         if rc != 0 { bail!("layer {li} attn out transpose failed"); }
+        }
 
         // o_proj's input is the attention output at width `n_h*hd`, NOT
         // `hidden` — the two only coincide for DSpark/DFlash1 (ADR-009 R1).
+        if round.mg_draft_q4k {
+            run_proj_mg_q4k(
+                round.mg_draft_pk.as_ref(), round.attn_out_bf16.as_ptr(),
+                &[(&layer.o_proj, round.o_proj_out_f32.as_mut_ptr(), hidden, "o_proj")],
+                q_len, n_h * hd,
+            ).with_context(|| format!("layer {li}"))?;
+        } else {
         run_proj_kq(
             round.attn_out_bf16.as_ptr(),
             &layer.o_proj,
             round.o_proj_out_f32.as_mut_ptr(),
             q_len, n_h * hd, hidden, "o_proj",
         )?;
+        }
 
         // --- ADR-009 §12 task 9, site 2: GroupedDynamicCausalConv "finish"
         //     on the o_proj output, using `conv.dyn_f32`'s phase-1 half
         //     (still device-resident from site 1's `prepare()` call) —
         //     writes into `conv.fin_out_f32` (distinct buffer). `None` for
         //     DFlash1/DSpark — no-op.
+        // q4m_dec D (`LAIATH_DF2_FUSE`): conv finish + residual add + post_attn_norm in ONE launch (bit-identical).
+        // NOT bit-identical yet (ULT 12-22: hidden off by a few ulp on rows t >= 1) and only ~1.3 us/site faster: separate
+        // opt-in `LAIATH_DF2_FUSE_CONV=1`, default off.
+        let fuse_conv = df2_fuse_on() && laiath_diag::diag_env!("LAIATH_DF2_FUSE_CONV").is_ok_and(|v| v == "1")
+            && !host_conv_oracle && !debug_enabled && round.conv_scratch.is_some();
+        let mut attn_fused = false;
+        if fuse_conv {
+            let conv = round.conv_scratch.as_ref().unwrap();
+            let base = layer.attn_conv_base.as_ref()
+                .ok_or_else(|| anyhow!("layer {li} conv_scratch present but attn_conv_base missing"))?;
+            let rc = unsafe {
+                elementwise::df2_fuse::conv_add_rms_norm_bf16out(
+                    round.hidden_f32.as_mut_ptr(), round.o_proj_out_f32.as_ptr(), conv.dyn_f32.as_ptr(), base.as_ptr(),
+                    layer.post_attn_norm.as_ptr(), round.norm2_bf16.as_mut_ptr(),
+                    q_len as i32, hidden as i32, conv.group_size as i32, conv.kernel_size as i32, eps,
+                )
+            };
+            attn_fused = rc == 0;
+        }
+        if !attn_fused {
         if let Some(conv) = round.conv_scratch.as_ref() {
             let base = layer.attn_conv_base.as_ref()
                 .ok_or_else(|| anyhow!("layer {li} conv_scratch present but attn_conv_base missing"))?;
@@ -3615,6 +4212,7 @@ pub fn dflash_forward<'s, 't>(
             )
         };
         if rc != 0 { bail!("layer {li} fused attn-residual + post_attn_norm failed"); }
+        }
 
         // Debug: snapshot post-attn hidden. Gated on `LAIATH_DFLASH_DEBUG`
         // to keep the fast path free of D2H roundtrips in production.
@@ -3648,31 +4246,58 @@ pub fn dflash_forward<'s, 't>(
             None => round.norm2_bf16.as_ptr(),
         };
 
-        run_proj_pair_quant(
-            mlp_src_ptr,
-            &layer.gate_proj, &layer.up_proj,
-            round.gate_f32.as_mut_ptr(), round.up_f32.as_mut_ptr(),
-            q_len, hidden, intermediate, "gate_proj", "up_proj",
-        ).with_context(|| format!("layer {li}"))?;
+        // df2-drafter (LAIATH_DF2_GEMV_DP=1): gate/up + SwiGLU in one XMX launch writing act_bf16 directly
+        // (same f32 SwiGLU formula and bf16 RNE rounding as laiath_esimd_swiglu_bf16_out). The Muse-Glimmer drafter
+        // route (`mg_draft_q4k`) keeps its K-split gate/up entry and the separate SwiGLU launch.
+        let gate_up_dp = !round.mg_draft_q4k && run_gate_up_swiglu_dp(
+            mlp_src_ptr, &layer.gate_proj, &layer.up_proj, round.act_bf16.as_mut_ptr(), q_len, hidden, intermediate,
+        );
+        if !gate_up_dp {
+            if round.mg_draft_q4k {
+                run_proj_mg_q4k(
+                    round.mg_draft_pk.as_ref(), mlp_src_ptr,
+                    &[
+                        (&layer.gate_proj, round.gate_f32.as_mut_ptr(), intermediate, "gate_proj"),
+                        (&layer.up_proj, round.up_f32.as_mut_ptr(), intermediate, "up_proj"),
+                    ],
+                    q_len, hidden,
+                ).with_context(|| format!("layer {li}"))?;
+            } else {
+                run_proj_pair_quant(
+                    mlp_src_ptr,
+                    &layer.gate_proj, &layer.up_proj,
+                    round.gate_f32.as_mut_ptr(), round.up_f32.as_mut_ptr(),
+                    q_len, hidden, intermediate, "gate_proj", "up_proj",
+                ).with_context(|| format!("layer {li}"))?;
+            }
 
-        // Fused SwiGLU → BF16 (one launch, no act_f32 scratch).
-        let rc = unsafe {
-            elementwise::laiath_esimd_swiglu_bf16_out(
-                round.gate_f32.as_ptr(), round.up_f32.as_ptr(),
-                round.act_bf16.as_mut_ptr(),
-                (q_len * intermediate) as i32,
-            )
-        };
-        if rc != 0 { bail!("layer {li} swiglu_bf16_out failed"); }
+            // Fused SwiGLU → BF16 (one launch, no act_f32 scratch).
+            let rc = unsafe {
+                elementwise::laiath_esimd_swiglu_bf16_out(
+                    round.gate_f32.as_ptr(), round.up_f32.as_ptr(),
+                    round.act_bf16.as_mut_ptr(),
+                    (q_len * intermediate) as i32,
+                )
+            };
+            if rc != 0 { bail!("layer {li} swiglu_bf16_out failed"); }
+        }
 
         // down_proj maps `intermediate -> hidden`, so its K is `intermediate`,
         // not `hidden` — the same asymmetric-K situation `o_proj` has above.
+        if round.mg_draft_q4k {
+            run_proj_mg_q4k(
+                round.mg_draft_pk.as_ref(), round.act_bf16.as_ptr(),
+                &[(&layer.down_proj, round.mlp_out_f32.as_mut_ptr(), hidden, "down_proj")],
+                q_len, intermediate,
+            ).with_context(|| format!("layer {li}"))?;
+        } else {
         run_proj_kq(
             round.act_bf16.as_ptr(),
             &layer.down_proj,
             round.mlp_out_f32.as_mut_ptr(),
             q_len, intermediate, hidden, "down_proj",
         )?;
+        }
 
         // --- ADR-009 §12 task 9, site 4: GroupedDynamicCausalConv "finish"
         //     on the down_proj output, using `conv.dyn_f32`'s phase-1 half
@@ -3681,6 +4306,22 @@ pub fn dflash_forward<'s, 't>(
         //     earlier in this layer — safe because site 2's residual add
         //     above has already fully consumed it. `None` for DFlash1/
         //     DSpark — no-op.
+        // q4m_dec D (`LAIATH_DF2_FUSE`): conv finish + residual add + next input_norm in ONE launch (layers < last).
+        let mut mlp_fused = false;
+        if fuse_conv && li + 1 < n_draft_layers {
+            let conv = round.conv_scratch.as_ref().unwrap();
+            let base = layer.ffn_conv_base.as_ref()
+                .ok_or_else(|| anyhow!("layer {li} conv_scratch present but ffn_conv_base missing"))?;
+            let rc = unsafe {
+                elementwise::df2_fuse::conv_add_rms_norm_bf16out(
+                    round.hidden_f32.as_mut_ptr(), round.mlp_out_f32.as_ptr(), conv.dyn_f32.as_ptr(), base.as_ptr(),
+                    weights.layers[li + 1].input_norm.as_ptr(), round.norm1_bf16.as_mut_ptr(),
+                    q_len as i32, hidden as i32, conv.group_size as i32, conv.kernel_size as i32, eps,
+                )
+            };
+            mlp_fused = rc == 0;
+        }
+        if !mlp_fused {
         if let Some(conv) = round.conv_scratch.as_ref() {
             let base = layer.ffn_conv_base.as_ref()
                 .ok_or_else(|| anyhow!("layer {li} conv_scratch present but ffn_conv_base missing"))?;
@@ -3728,6 +4369,7 @@ pub fn dflash_forward<'s, 't>(
             };
             if rc != 0 { bail!("layer {li} fused mlp-residual + final norm failed"); }
         }
+        }
 
         // Diagnostic only (LAIATH_DFLASH2_SNAP): async D2D snapshot of the
         // post-residual hidden state into the per-round/per-layer arena. Zero
@@ -3767,6 +4409,7 @@ pub fn dflash_forward<'s, 't>(
     // The final top-level norm is no longer a standalone launch: ADR-015
     // fuse site B's last-layer arm already wrote `round.out_f32` together
     // with that layer's MLP residual add.
+    crate::spec_decode::dflash2::g_ts(21);
 
     // Success path only: commit the watermark so the NEXT `reuse_ctx=true`
     // call can trust rows `[0, ctx_len)`. Note this commits `ctx_len`, NOT
@@ -3968,6 +4611,10 @@ pub fn dflash_forward_batched<'s, 't>(
         cache_write_start: usize,
         thc_row_base: usize,
         kv_len: usize,
+        /// Floor-translated kernel scalars (`dflash_win_scalars`).
+        ctx_len_t: usize,
+        win_start_t: usize,
+        cache_base_t: usize,
     }
     let mut books: Vec<SessBook> = Vec::with_capacity(n);
     for i in 0..n {
@@ -3988,6 +4635,12 @@ pub fn dflash_forward_batched<'s, 't>(
             0
         };
         if valid == 0 {
+            if ctx.win_floor > 0 {
+                bail!(
+                    "dflash ctx: valid_ctx_len collapsed to 0 with win_floor={} (seeded cache forwarded before ingest; session {i})",
+                    ctx.win_floor
+                );
+            }
             ctx.cache_base = 0;
         }
         if thc_relative_to_valid
@@ -4033,11 +4686,18 @@ pub fn dflash_forward_batched<'s, 't>(
                     }
                 }
                 ctx.cache_base = win_start;
+                debug_assert!(ctx.win_floor <= ctx.cache_base);
             }
         }
+        let sc = dflash_win_scalars(cfg.is_causal, cfg.sliding_window, ctx_len, ctx.cache_base, ctx.win_floor)
+            .with_context(|| format!("dflash_forward_batched: session {i}"))?;
+        let win_start = sc.win_eff;
         let cache_write_start = valid.max(win_start);
         let thc_row_base = if thc_relative_to_valid { valid } else { 0 };
-        books.push(SessBook { valid, win_start, cache_write_start, thc_row_base, kv_len });
+        books.push(SessBook {
+            valid, win_start, cache_write_start, thc_row_base, kv_len,
+            ctx_len_t: sc.ctx_len_t, win_start_t: sc.win_start_t, cache_base_t: sc.cache_base_t,
+        });
     }
 
     // -------------------------------------------------------------------
@@ -4120,8 +4780,8 @@ pub fn dflash_forward_batched<'s, 't>(
         let mut params: Vec<i32> = Vec::with_capacity(4 * n);
         for i in 0..n {
             params.extend([
-                ctx_lens[i] as i32, books[i].win_start as i32,
-                ctxs[i].cache_base as i32, ctxs[i].kv_head_stride as i32,
+                books[i].ctx_len_t as i32, books[i].win_start_t as i32,
+                books[i].cache_base_t as i32, ctxs[i].kv_head_stride as i32,
             ]);
         }
         round.attn_ptr_cache.df2b_params.copy_from_host(&params)
@@ -4251,6 +4911,8 @@ pub fn dflash_forward_batched<'s, 't>(
 
             // GQA expand n_kv -> n_h into THIS session's own k_exp/v_exp
             // region of the pooled buffer (`i * n_h * kv_exp_len * hd`).
+            // Non-causal arm: guarded by `dflash_win_scalars` check 1, so `win_start == win_eff`
+            // here (no floor translation).
             let kv_len_win_i = books[i].kv_len - books[i].win_start;
             let cache_src_off = ((books[i].win_start - ctx.cache_base) * hd) as isize;
             let exp_dst_off = (i * n_h * kv_exp_len * hd) as isize;
@@ -4312,8 +4974,8 @@ pub fn dflash_forward_batched<'s, 't>(
                     ptr_base.add(li * n),
                     ptr_base.add((n_ctx_layers + li) * n),
                     round.attn_ptr_cache.df2b_params.as_ptr(),
-                    ctx_lens[0] as i32, books[0].win_start as i32,
-                    ctxs[0].cache_base as i32, ctxs[0].kv_head_stride as i32,
+                    books[0].ctx_len_t as i32, books[0].win_start_t as i32,
+                    books[0].cache_base_t as i32, ctxs[0].kv_head_stride as i32,
                     DF2_DRAFT_ATTN_NSPLIT, DF2_DRAFT_ATTN_KV_CHUNK_TILES,
                 )
             };
@@ -4344,6 +5006,7 @@ pub fn dflash_forward_batched<'s, 't>(
             // `kv_len_win` genuinely changes every round even when the
             // pointer set doesn't — see `DFlashAttnPtrCache`'s doc. Always
             // re-uploaded, never gated by `ptr_sig`.
+            // Non-causal arm: guarded by `dflash_win_scalars` check 1 (no floor translation).
             let kv_len_win_host: Vec<i32> = (0..n)
                 .map(|i| (books[i].kv_len - books[i].win_start) as i32)
                 .collect();
@@ -5032,5 +5695,387 @@ mod cov_tests {
             "KR-P1-BUDGET n=4 rows=8 layers={} per_session_ms={sess_ms:.3} one_launch_ms={one_ms:.3} saved_ms={:.3} launches_per_layer=20->7",
             draft.layers.len(), sess_ms - one_ms
         );
+    }
+
+    // ---- dflash_win_scalars: host-only helper table ----
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_win_scalars_table() {
+        for &ctx_len in &[1usize, 65, 1025, 2047, 2048, 4095] {
+            for &f in &[0usize, 64, 1024] {
+                let nat = ctx_len.saturating_sub(2047);
+                // cache_base values the engine can hold: the floor itself, or the natural window start.
+                for &cb in &[f, nat.max(f)] {
+                    if cb > ctx_len { continue; }
+                    let r = dflash_win_scalars(Some(true), Some(2048), ctx_len, cb, f);
+                    let win_eff = nat.max(f);
+                    if win_eff < cb || win_eff > ctx_len {
+                        assert!(r.is_err(), "ctx_len={ctx_len} f={f} cb={cb}");
+                        continue;
+                    }
+                    let sc = r.expect("in-range row");
+                    assert_eq!(sc.win_start_nat, nat);
+                    assert_eq!(sc.win_eff, win_eff);
+                    assert_eq!(sc.ctx_len_t, ctx_len - f);
+                    assert_eq!(sc.win_start_t, win_eff - f);
+                    assert_eq!(sc.cache_base_t, cb - f);
+                    // translated window start never exceeds the tight start of the translated length.
+                    assert!(sc.win_start_t <= sc.ctx_len_t.saturating_sub(2047).max(sc.win_start_t));
+                    assert!(sc.win_start_t <= sc.ctx_len_t);
+                    if f == 0 {
+                        assert_eq!((sc.ctx_len_t, sc.win_start_t, sc.cache_base_t), (ctx_len, nat, cb));
+                    }
+                }
+            }
+        }
+        // Bound-check Err rows (no subtraction precedes them).
+        assert!(dflash_win_scalars(Some(true), Some(2048), 100, 200, 0).is_err()); // cache_base > ctx_len
+        assert!(dflash_win_scalars(Some(true), Some(2048), 1200, 10, 64).is_err()); // cache_base < win_floor
+        assert!(dflash_win_scalars(Some(true), Some(2048), 3000, 1000, 0).is_err()); // win_eff 953 < cache_base
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_win_scalars_noncausal_guard() {
+        for causal in [Some(false), None] {
+            let e = dflash_win_scalars(causal, Some(2048), 1200, 1024, 1024).expect_err("floor on non-causal");
+            let m = format!("{e}");
+            assert!(m.contains("win_floor") && m.contains("non-causal"), "{m}");
+            let sc = dflash_win_scalars(causal, Some(2048), 1200, 0, 0).expect("floor 0 ok");
+            assert_eq!((sc.ctx_len_t, sc.win_start_t, sc.cache_base_t), (1200, 0, 0));
+        }
+        // Causal short prompt under the floor (P=1200, b=1024, natural start 0): the old underflow case.
+        let sc = dflash_win_scalars(Some(true), Some(2048), 1200, 1024, 1024).expect("floored");
+        assert_eq!((sc.win_eff, sc.ctx_len_t, sc.win_start_t, sc.cache_base_t), (1024, 176, 0, 0));
+    }
+
+    // ---- floor translation on the causal split-KV draft attention kernel ----
+
+    fn floor_fill(n: usize, seed: u32) -> Vec<u16> {
+        let mut x = seed.wrapping_mul(2654435761).wrapping_add(12345);
+        (0..n).map(|_| {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            bf16(((x >> 8) as f32 / (1u32 << 24) as f32) - 0.5)
+        }).collect()
+    }
+
+    const FL_NH: usize = 16;
+    const FL_NKV: usize = 2;
+    const FL_HD: usize = 128;
+    const FL_Q: usize = 8;
+
+    /// Session cache: `rows` local rows per head, local row r = absolute row `cache_base + r`.
+    struct FlSess { k: DeviceBuffer<u16>, v: DeviceBuffer<u16>, k_h: Vec<u16>, v_h: Vec<u16>, rows: usize }
+
+    fn fl_sess(gpu: &GpuDevice, rows: usize, seed: u32, live_rows: usize) -> FlSess {
+        let mut k_h = floor_fill(FL_NKV * rows * FL_HD, seed);
+        let mut v_h = floor_fill(FL_NKV * rows * FL_HD, seed + 1);
+        // rows past the live range hold NaN: a kernel that reads them poisons the output.
+        let nan = 0x7fc0u16;
+        for h in 0..FL_NKV {
+            for r in live_rows..rows {
+                for d in 0..FL_HD {
+                    k_h[(h * rows + r) * FL_HD + d] = nan;
+                    v_h[(h * rows + r) * FL_HD + d] = nan;
+                }
+            }
+        }
+        let k = gpu.alloc::<u16>(k_h.len()).expect("k");
+        let v = gpu.alloc::<u16>(v_h.len()).expect("v");
+        k.copy_from_host(&k_h).expect("k h2d");
+        v.copy_from_host(&v_h).expect("v h2d");
+        FlSess { k, v, k_h, v_h, rows }
+    }
+
+    /// One causal split-KV call over `sess` with per-session `(ctx_len, win_start, cache_base)`.
+    /// Returns dst `[n_h, n*q, hd]` f32.
+    fn fl_run(gpu: &GpuDevice, sess: &[&FlSess], q: &[u16], kb: &[u16], vb: &[u16], sc: &[(usize, usize, usize)]) -> Vec<f32> {
+        let n = sess.len();
+        let n_t = n * FL_Q;
+        let qd = gpu.alloc::<u16>(q.len()).expect("q");
+        let kd = gpu.alloc::<u16>(kb.len()).expect("kb");
+        let vd = gpu.alloc::<u16>(vb.len()).expect("vb");
+        qd.copy_from_host(q).unwrap();
+        kd.copy_from_host(kb).unwrap();
+        vd.copy_from_host(vb).unwrap();
+        let dst = gpu.alloc::<f32>(FL_NH * n_t * FL_HD).expect("dst");
+        let mut ptrs: Vec<u64> = sess.iter().map(|s| s.k.as_ptr() as u64).collect();
+        ptrs.extend(sess.iter().map(|s| s.v.as_ptr() as u64));
+        let pd = gpu.alloc::<u64>(ptrs.len()).expect("ptrs");
+        pd.copy_from_host(&ptrs).unwrap();
+        let mut params: Vec<i32> = Vec::new();
+        for (i, s) in sess.iter().enumerate() {
+            params.extend([sc[i].0 as i32, sc[i].1 as i32, sc[i].2 as i32, (s.rows * FL_HD) as i32]);
+        }
+        let prm = gpu.alloc::<i32>(params.len()).expect("params");
+        prm.copy_from_host(&params).unwrap();
+        let base = pd.as_ptr() as *const *const u16;
+        let rc = unsafe {
+            laiath_kernels::attention::laiath_esimd_df2_draft_attn_splitkv(
+                qd.as_ptr(), dst.as_mut_ptr(), kd.as_ptr(), vd.as_ptr(),
+                n as i32, FL_Q as i32, FL_NH as i32, FL_NKV as i32, FL_HD as i32,
+                1.0f32 / (FL_HD as f32).sqrt(),
+                base, base.add(n), prm.as_ptr(),
+                sc[0].0 as i32, sc[0].1 as i32, sc[0].2 as i32, (sess[0].rows * FL_HD) as i32,
+                DF2_DRAFT_ATTN_NSPLIT, DF2_DRAFT_ATTN_KV_CHUNK_TILES,
+            )
+        };
+        assert_eq!(rc, 0, "df2_draft_attn_splitkv rc");
+        unsafe { laiath_kernels::gpu::laiath_gpu_sync() };
+        let mut out = vec![0f32; FL_NH * n_t * FL_HD];
+        dst.copy_to_host(&mut out).unwrap();
+        out
+    }
+
+    fn fl_block(n: usize, seed: u32) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+        let n_t = n * FL_Q;
+        (floor_fill(FL_NH * n_t * FL_HD, seed), floor_fill(FL_NKV * n_t * FL_HD, seed + 7), floor_fill(FL_NKV * n_t * FL_HD, seed + 9))
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_floor_translation_invariance() {
+        let _g = gpu_serial();
+        let gpu = gpu_required("dflash_floor_translation_invariance");
+        // The n == 1 kernel guard rejects an untranslated win_start above max(0, ctx_len - 2047)
+        // (sdp_gqa_noncausal_nsess_lgrf.cpp:1201-1202), so a floor above the natural start cannot
+        // run untranslated (that case is dflash_floor_vs_host_reference). Here f equals the natural
+        // start, so both arms pass the guard: physical window [f, ctx_len) of 2047 rows.
+        let (ctx_len, f) = (1200usize + 2047, 1200usize);
+        let live = ctx_len - f;
+        let s = fl_sess(&gpu, live + FL_Q + 8, 11, live);
+        let (q, kb, vb) = fl_block(1, 21);
+        // Same cache bytes, same physical window: untranslated (cache_base = f) vs translated.
+        let a = fl_run(&gpu, &[&s], &q, &kb, &vb, &[(ctx_len, f, f)]);
+        let sc = dflash_win_scalars(Some(true), Some(2048), ctx_len, f, f).expect("scalars");
+        let b = fl_run(&gpu, &[&s], &q, &kb, &vb, &[(sc.ctx_len_t, sc.win_start_t, sc.cache_base_t)]);
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().all(|x| x.is_finite()), "NaN in untranslated output");
+        assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "translated output differs");
+    }
+
+    /// Host reference for session `si` of `n`: window `[win, ctx_len)` in absolute rows, cache base `cb`,
+    /// block rows causal. Returns `[n_h, q, hd]`.
+    #[allow(clippy::too_many_arguments)]
+    fn fl_reference(s: &FlSess, q: &[u16], kb: &[u16], vb: &[u16], n: usize, si: usize, ctx_len: usize, win: usize, cb: usize) -> Vec<f32> {
+        let n_t = n * FL_Q;
+        let grp = FL_NH / FL_NKV;
+        let scale = 1.0f32 / (FL_HD as f32).sqrt();
+        let mut out = vec![0f32; FL_NH * FL_Q * FL_HD];
+        for h in 0..FL_NH {
+            let kvh = h / grp;
+            for r in 0..FL_Q {
+                let qrow = &q[(h * n_t + si * FL_Q + r) * FL_HD..][..FL_HD];
+                let mut keys: Vec<(&[u16], &[u16])> = Vec::new();
+                for abs in win..ctx_len {
+                    let l = abs - cb;
+                    keys.push((&s.k_h[(kvh * s.rows + l) * FL_HD..][..FL_HD], &s.v_h[(kvh * s.rows + l) * FL_HD..][..FL_HD]));
+                }
+                for j in 0..=r {
+                    let o = (kvh * n_t + si * FL_Q + j) * FL_HD;
+                    keys.push((&kb[o..o + FL_HD], &vb[o..o + FL_HD]));
+                }
+                let sc: Vec<f32> = keys.iter()
+                    .map(|(k, _)| qrow.iter().zip(*k).map(|(a, b)| unbf16(*a) * unbf16(*b)).sum::<f32>() * scale)
+                    .collect();
+                let m = sc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let e: Vec<f32> = sc.iter().map(|x| (x - m).exp()).collect();
+                let z: f32 = e.iter().sum();
+                for d in 0..FL_HD {
+                    out[(h * FL_Q + r) * FL_HD + d] =
+                        keys.iter().zip(&e).map(|((_, v), w)| w * unbf16(v[d])).sum::<f32>() / z;
+                }
+            }
+        }
+        out
+    }
+
+    fn fl_assert_close(got: &[f32], si: usize, n: usize, want: &[f32]) {
+        let n_t = n * FL_Q;
+        for h in 0..FL_NH {
+            for r in 0..FL_Q {
+                for d in 0..FL_HD {
+                    let g = got[(h * n_t + si * FL_Q + r) * FL_HD + d];
+                    let w = want[(h * FL_Q + r) * FL_HD + d];
+                    assert!(g.is_finite(), "non-finite out h={h} r={r} d={d}");
+                    assert!((g - w).abs() <= 2e-2 + 2e-2 * w.abs(), "h={h} r={r} d={d}: got {g} want {w}");
+                }
+            }
+        }
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_floor_vs_host_reference() {
+        let _g = gpu_serial();
+        let gpu = gpu_required("dflash_floor_vs_host_reference");
+        let (ctx_len, f) = (1200usize, 1024usize);
+        let live = ctx_len - f;
+        // The cache holds absolute rows [f, ctx_len) (nothing exists below f); later rows are NaN.
+        let s = fl_sess(&gpu, live + FL_Q + 8, 31, live);
+        let (q, kb, vb) = fl_block(1, 41);
+        let sc = dflash_win_scalars(Some(true), Some(2048), ctx_len, f, f).expect("scalars");
+        let got = fl_run(&gpu, &[&s], &q, &kb, &vb, &[(sc.ctx_len_t, sc.win_start_t, sc.cache_base_t)]);
+        let want = fl_reference(&s, &q, &kb, &vb, 1, 0, ctx_len, sc.win_eff, f);
+        fl_assert_close(&got, 0, 1, &want);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_floor_batched_mix() {
+        let _g = gpu_serial();
+        let gpu = gpu_required("dflash_floor_batched_mix");
+        // Session 0 floored (f = 1024), session 1 unfloored (f = 0, cache_base = 0).
+        let (ctx0, f0) = (1200usize, 1024usize);
+        let ctx1 = 300usize;
+        let s0 = fl_sess(&gpu, (ctx0 - f0) + FL_Q + 8, 51, ctx0 - f0);
+        let s1 = fl_sess(&gpu, ctx1 + FL_Q + 8, 61, ctx1);
+        let (q, kb, vb) = fl_block(2, 71);
+        let a = dflash_win_scalars(Some(true), Some(2048), ctx0, f0, f0).expect("s0");
+        let b = dflash_win_scalars(Some(true), Some(2048), ctx1, 0, 0).expect("s1");
+        // The f = 0 session's params equal today's untranslated triple.
+        assert_eq!((b.ctx_len_t, b.win_start_t, b.cache_base_t), (ctx1, 0, 0));
+        let got = fl_run(&gpu, &[&s0, &s1], &q, &kb, &vb, &[
+            (a.ctx_len_t, a.win_start_t, a.cache_base_t),
+            (b.ctx_len_t, b.win_start_t, b.cache_base_t),
+        ]);
+        fl_assert_close(&got, 0, 2, &fl_reference(&s0, &q, &kb, &vb, 2, 0, ctx0, a.win_eff, f0));
+        fl_assert_close(&got, 1, 2, &fl_reference(&s1, &q, &kb, &vb, 2, 1, ctx1, b.win_eff, 0));
+    }
+
+    // ---- win_floor: seed / reset table and the floor-collapse bail ----
+
+    /// `win_floor` is set only by `seed_radix_replay_floor`; every other seed and
+    /// `invalidate_ctx_cache` clear it; the helper rejects `cache_base < win_floor`.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="model-agnostic", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_floor_reset_table() {
+        let _g = gpu_serial();
+        let gpu = gpu_required("dflash_floor_reset_table");
+        let mut c = DFlashCtxCache::alloc_dims(2, 8, 3, Some(4), 4, 16, &gpu).expect("alloc_dims");
+        assert_eq!(c.win_floor, 0, "fresh cache has no floor");
+        // Floored seed: floor == cache_base == valid == b.
+        c.seed_radix_replay_floor(5);
+        assert_eq!((c.win_floor, c.cache_base, c.valid_ctx_len()), (5, 5, 5));
+        // Plain seed (DSpine and non-Qwen4 DFlash2 caller): floor stays 0, and it clears a prior floor.
+        c.seed_radix_replay_base(7);
+        assert_eq!((c.win_floor, c.cache_base, c.valid_ctx_len()), (0, 7, 7));
+        let mut d = DFlashCtxCache::alloc_dims(2, 8, 3, Some(4), 4, 16, &gpu).expect("alloc_dims");
+        d.seed_radix_replay_base(6);
+        assert_eq!(d.win_floor, 0, "plain seed on a fresh cache leaves the floor at 0");
+        // invalidate clears.
+        c.seed_radix_replay_floor(5);
+        c.invalidate_ctx_cache();
+        assert_eq!((c.win_floor, c.cache_base, c.valid_ctx_len()), (0, 0, 0));
+        // prefix-row seed clears.
+        c.seed_radix_replay_floor(5);
+        c.seed_prefix_rows(3, std::ptr::null());
+        assert_eq!((c.win_floor, c.cache_base, c.valid_ctx_len()), (0, 0, 3));
+        // Rebase keeps `win_floor <= cache_base`: the helper accepts a raised base and rejects a lowered one.
+        assert!(dflash_win_scalars(Some(true), Some(4), 20, 8, 5).is_ok(), "raised cache_base under the floor");
+        assert!(dflash_win_scalars(Some(true), Some(4), 20, 4, 5).is_err(), "cache_base below the floor");
+        // Positive control for the table: a mutated seed that forgot to clear would fail the first assert pair.
+        c.seed_radix_replay_floor(9);
+        assert_ne!(c.win_floor, 0, "positive control: floored seed does set a non-zero floor");
+    }
+
+    /// Needs the DFlash2 drafter GGUF (`DFLASH2_DRAFT_GGUF`, a causal drafter): never skips, panics when unset.
+    ///   Seeded-then-not-ingested cache with a floor: `dflash_forward` and `dflash_forward_batched` error naming
+    ///   `win_floor` (absolute and windowed thc); positive control seed -> ingest -> both forwards succeed;
+    ///   a floor-0 plain seed without ingest resets as before and succeeds.
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="qwen4-35b-a3b", feature="dflash2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn dflash_floor_collapse_bail() {
+        let _g = gpu_serial();
+        let gpu = gpu_required("dflash_floor_collapse_bail");
+        let path = std::env::var("DFLASH2_DRAFT_GGUF")
+            .unwrap_or_else(|_| panic!("DFLASH2_DRAFT_GGUF must name a causal DFlash2 drafter GGUF"));
+        assert!(std::path::Path::new(&path).exists(), "DFLASH2_DRAFT_GGUF={path:?} does not exist");
+        let vocab = {
+            let g = crate::model::gguf::GgufFile::open(&path).expect("open draft gguf");
+            let ti = g.tensor_info("selector_predecessor.weight").expect("selector_predecessor.weight");
+            ti.dims[1] as usize
+        };
+        let draft = DFlashWeights::load(&path, vocab, &gpu).expect("load DFlash2 draft");
+        let cfg = &draft.config;
+        assert_eq!(cfg.is_causal, Some(true), "the floor is causal-only: use the Qwen4 causal drafter");
+        let (hidden, n_extract, q) = (cfg.hidden_size, draft.target_layer_ids.len(), cfg.block_size);
+        let (ctx_len, b) = (96usize, 64usize);
+        let (mut ctx, mut round) = DFlashRoundScratch::alloc_bf16_thc(&draft, q, 128, 128, &gpu).expect("scratch");
+
+        let thc_abs_h = vec![0u16; ctx_len * n_extract * hidden];
+        let thc_abs = gpu.alloc::<u16>(thc_abs_h.len()).expect("thc abs");
+        thc_abs.copy_from_host(&thc_abs_h).unwrap();
+        let thc_win_h = vec![0u16; (ctx_len - b) * n_extract * hidden];
+        let thc_win = gpu.alloc::<u16>(thc_win_h.len()).expect("thc win");
+        thc_win.copy_from_host(&thc_win_h).unwrap();
+        let noise_h = vec![0f32; q * hidden];
+        let noise = gpu.alloc::<f32>(noise_h.len()).expect("noise");
+        noise.copy_from_host(&noise_h).unwrap();
+
+        let want = |e: anyhow::Error, what: &str| {
+            let m = format!("{e:#}");
+            assert!(m.contains("win_floor"), "{what}: error must name win_floor: {m}");
+        };
+
+        // (1) 4 bail calls: seeded floor, no ingest.
+        for (thc, rel, what) in [(&thc_abs, false, "absolute"), (&thc_win, true, "windowed")] {
+            ctx.seed_radix_replay_floor(b);
+            let e = dflash_forward(&draft, &noise, thc, q, ctx_len, true, rel, &mut ctx, &mut round, &gpu)
+                .err().expect("forward must fail on a collapsed floor");
+            want(e, &format!("dflash_forward {what}"));
+            ctx.seed_radix_replay_floor(b);
+            let e = dflash_forward_batched(
+                &draft, &[&noise], &[ThcRef::Bf16(thc)], q, &[ctx_len], true, rel, &mut [&mut ctx], &mut round, &gpu,
+            ).err().expect("batched forward must fail on a collapsed floor");
+            want(e, &format!("dflash_forward_batched {what}"));
+        }
+
+        // (2) Positive control: seed -> ingest -> both forwards Ok.
+        ctx.seed_radix_replay_floor(b);
+        dflash_ingest_ctx(&draft, &thc_win, ctx_len, &mut ctx, &mut round).expect("floored ingest");
+        assert_eq!(ctx.win_floor, b);
+        dflash_forward(&draft, &noise, &thc_win, q, ctx_len, true, true, &mut ctx, &mut round, &gpu)
+            .map(|_| ()).expect("forward after ingest");
+        ctx.seed_radix_replay_floor(b);
+        dflash_ingest_ctx(&draft, &thc_win, ctx_len, &mut ctx, &mut round).expect("floored ingest");
+        dflash_forward_batched(
+            &draft, &[&noise], &[ThcRef::Bf16(&thc_win)], q, &[ctx_len], true, true, &mut [&mut ctx], &mut round, &gpu,
+        ).map(|_| ()).expect("batched forward after ingest");
+
+        // (3) Floor 0: a plain seed without ingest resets exactly as before (cache_base cleared, full re-ingest).
+        ctx.seed_radix_replay_base(b);
+        dflash_forward(&draft, &noise, &thc_abs, q, ctx_len, true, false, &mut ctx, &mut round, &gpu)
+            .map(|_| ()).expect("floor-0 forward resets and succeeds");
+        assert_eq!(ctx.win_floor, 0);
     }
 }

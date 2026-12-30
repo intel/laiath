@@ -115,7 +115,7 @@ The protocol is configured by env (set per the GPU mode); every preflight failur
 | `LAIATH_GPU_SYNC` | optional local command, given the case command in `LAIATH_CASE_CMD`; must print `SYNCED <sha>` (≠ `LAIATH_SYNC_COMMIT` — HEAD, or the verify snapshot commit for an uncommitted scope — or missing → `remote-stale`) and may print one `EXEC <cmd>` line that replaces `run.cmd` on the remote; also given `LAIATH_TASK_DIR` (the case's task dir, repo-relative, so SYNC can ship gitignored task files); on `remote-stale` the sync output is saved as the run's `artifact` (`runs/<case>-<ts>-sync.log`) and its tail printed to stderr. |
 
 The command then runs as `$LAIATH_GPU_EXEC "export LAIATH_TEST_GPU=1; export LAIATH_VALIDATION_ROLE=head; <cmd>"`; a `run --at-base` run exports `LAIATH_VALIDATION_ROLE=base LAIATH_VALIDATION_BASE=<base sha>` instead.
-On the GPU box itself (local iGPU), set `LAIATH_GPU_EXEC=local` and `LAIATH_GPU_MACHINE`; the oneAPI and render-group wrapping of the whole `validation_status.py` call is in the execution-agent cards (`.claude/agents/runner.md`, Linux Bring-up & Execution Wrappers item 2; `.claude/agents/executor.md` shares it).
+On the GPU box itself (local iGPU), set `LAIATH_GPU_EXEC=local` and `LAIATH_GPU_MACHINE`; the oneAPI and render-group wrapping of the whole `validation_status.py` call is in the execution-agent cards (`.claude/agents/runner.md`, Linux Bring-up & Execution Wrappers item 2).
 An exit-0 log matching a known GPU-skip message → `gpu-skipped` (the GPU case of the
 general self-skip rule below: any other self-skip signal is `env-skipped`); then
 `evidence_required` applies as usual. Independently of all env (D3), a

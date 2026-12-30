@@ -1789,5 +1789,34 @@ class ExtractorTest(unittest.TestCase):
         self.assertTrue(ex.validate(man, o))
 
 
+class EffectiveFreeBytesTests(unittest.TestCase):
+    def _meminfo(self, text):
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.path.join(REPO, ".laiath", "tmp"))
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, "meminfo")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        return p
+
+    def test_uses_memavailable_when_sysman_mirrors_memfree(self):
+        p = self._meminfo("MemTotal: 100000 kB\nMemFree: 1000 kB\nMemAvailable: 50000 kB\n")
+        free, note = vlc.effective_free_bytes(1000 * 1024, p)
+        self.assertEqual(free, 50000 * 1024)
+        self.assertIn("MemFree=1024000", note)
+        self.assertIn("MemAvailable=51200000", note)
+
+    def test_dedicated_vram_value_is_kept(self):
+        p = self._meminfo("MemFree: 1000 kB\nMemAvailable: 50000 kB\n")
+        self.assertEqual(vlc.effective_free_bytes(30_000_000_000, p)[0], 30_000_000_000)
+
+    def test_falls_back_to_memfree_without_memavailable(self):
+        p = self._meminfo("MemFree: 1000 kB\n")
+        free, note = vlc.effective_free_bytes(1000 * 1024, p)
+        self.assertEqual(free, 1000 * 1024)
+        self.assertIn("MemAvailable=absent", note)
+
+
 if __name__ == "__main__":
     unittest.main()
+

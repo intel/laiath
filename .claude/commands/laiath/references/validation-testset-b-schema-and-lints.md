@@ -59,6 +59,7 @@ cases:
     design: <doc>#<anchor>            # design record this case guards (change_class: algorithm needs one)
     tier: prep|tier0|tier1|tier2      # prep = one-shot, before the tier0 sweep, needs wp: (lint prep-wp, §5c); tier0 = e2e only (§5c); tier2 = heavy (lint tier-declared); ULT never a case
     est_min: <n>                      # incl. server boot
+    requires: {gpu_visible_bytes: <int>, free_mem_mb: <int>}   # OPTIONAL; box memory the case needs (GPU-visible bytes, free host MB); `validation_status.py probe` prints it, the box read is not automated; lint `requires-shape`
     cost: heavy                       # OPTIONAL; a heavy tier2 case (also est_min >= 20 or a suite/perf pid) is deferred from --stale (§1 rule 9)
     passes: 2                         # OPTIONAL, default 1; 2 requires passes_reason (lint passes-invalid); a heavy case is 1 (lint passes-heavy)
     passes_reason: "<token>: <detail>" # token: sampling|concurrency|perf|known-flaky|cache-reuse|external-service; detail >= 10 chars
@@ -244,6 +245,8 @@ cases:
     prompt_source: "workloads/perf-sweep/prompts.json#32K"
     tier: tier2
     covered_early_by: [C11]
+    # modes: [ar, spec, "spec+batch"]        # optional; expands to instances <id>@<combo> (testset_modes.py); a driver declares MODES_SUPPORTED
+    # mode_args: {spec: ["--dspark-draft", "<p>"]}  # optional; argv appended to server.argv per mode of the combo
     est_min: 8
     run: {skill: run-case-local, args: "\"e2e/test_perf_sweep.py::test_perf_sweep_tq[32k]\""}
     pass: "PASS; record as new baseline (capture-mode: expect decode_tps same order as C06; <50% of bf16 32K = investigate)"
@@ -461,6 +464,8 @@ Request-stated environment preconditions (a host helper, permission, limit, devi
 | driver-kill-no-capture | warn | a task driver file has a wall-clock kill (`timeout <n>`, `subprocess` `timeout=`, `.kill()`, `kill -9`, `TerminateProcess`, `taskkill`) and no `proc_snapshot` call (§5a) |
 | driver-timeout-line | warn | a task-dir or `scenarios/` driver file named in a case `run.cmd` handles a timeout (`TimeoutExpired`, `TimeoutError`, `socket.timeout`, `requests.exceptions.Timeout`, `asyncio.TimeoutError`) and has no `[case] TIMEOUT` literal (§5a, Driver timeout line) |
 | passes-invalid | error | `passes` is not the integer 1 or 2, or `passes: 2` lacks a `passes_reason` of the form `<token>: <detail>` (tokens: `sampling`, `concurrency`, `perf`, `known-flaky`, `cache-reuse`, `external-service`; detail >= 10 chars) |
+| spec-mode-no-support | warning | a case whose name or cmd selects a speculative mode (dflash2, mtp, spec) cites no support-matrix line (`support:` or `note:` naming `<doc>.md:<line>`) |
+| driver-env-unset | warning | a task-dir driver reads a `LAIATH_*` env var that the case `cmd` does not set and no plan.md `## Runtime assumptions` row names |
 | passes-heavy | error | a heavy case (`cost: heavy` or est_min >= 20) declares `passes: 2`; a heavy case runs once (`.claude/rules/validation-and-fix-loop.md`) |
 | driver-carry-shape | error | a case `driver_carry:` is not `{paths: [<dep path>...], proof: <non-empty cmd>}`, or a path is not listed verbatim in the case's own `deps`, does not end in `.py`, or starts with `laiath/` |
 | passes-signal-single | warn | 1 pass but a flakiness signal (perf pid, non-zero temperature/do_sample, client-side concurrency, `flaky: true`); declare `passes: 2` + `passes_reason`, or `passes: 1` + a >= 15 char `passes_reason`; not raised for a heavy case |
@@ -517,7 +522,7 @@ Request-stated environment preconditions (a host helper, permission, limit, devi
 | scope-decision-flipped | error | a Scope decisions row's include/exclude differs from the scope.json `decision` of that component |
 | config-dimension-uncited | error | FE/ME/BF/PO with plan.md: a `config_candidates.py` CANDIDATE id has no `Config matrix` row (`\| <candidate id> \| <case ids> or n/a: <reason> \|`) |
 | scope-json-missing | error | FE/ME/BF/PO plan.md has `C<n>` Scope decisions rows but the task has no `scope/scope.json` (no scope.json and no `C<n>` rows: silent, legacy task) |
-| scope-deliverable-uncited | error | a deliverable `D<n>` of a scope.json include component is cited by no ledger R row as `D<n>: <what>` (normalised substring of its `what`), or the citing row's Cases cell names no testset case (C-LEDGER) |
+| scope-deliverable-uncited | error | a deliverable `D<n>` of a scope.json include component is cited by no ledger R row as `D<n>: <what>` (normalised substring of its `what`), or the citing row's Cases cell names no testset case (C-LEDGER); path mode waives the case only for a deliverable of a later stage, or, while the cursor is a quality session whose stage keeps its perf session, for a deliverable that names that stage and whose every citing row's WP cell names only that perf session (`<sid>/perf` or `WP-<sid>p<n>`) |
 | registry-proposal-unlanded | error | a scope.json `registry_proposals` `P<n>` has no ledger cell `P<n>: land <id> in <path>`, or that row's Cases cell names no case whose `deps` include `<path>` |
 | reference-finding-undispositioned | error | a scope.json `reference_findings` `F<n>` with `borrowable: yes\|partial` has no plan.md `Reference borrow` row `\| F<n> \| adopt -> WP<n> \|` or `\| F<n> \| reject: <reason> \|` (C-BORROW) |
 | reference-conclusion-uncopied | error | scope.json has a `conclusions` chapter and plan.md's `Reference conclusion` section lacks the `\| F<n> \| use -> WP<n> \|` row of a used finding, or (nothing used) the `\| none \| <chapter conclusion> \|` row |
@@ -540,6 +545,7 @@ Request-stated environment preconditions (a host helper, permission, limit, devi
 | prep-after | error (all) | a `tier: prep` case is `after:` a tier0, tier1 or tier2 case (a higher tier may be `after:` a prep case; §5c) |
 | machine-facts | error | `<task>/scope/machine-facts.json` exists and: it is unreadable or not schema `laiath.machine-facts/v1`; or plan.md's `Machine facts` section has no `\| <fact id> \| <cell containing the fact summary> \|` row for a fact in the file (`memory_reading`, `gpu`, `gpu_memory`, `pages_limit`: the row only, their summaries carry a reading that changes on regeneration); or a case's `run.cmd` / `server` block sets `ONEAPI_DEVICE_SELECTOR=level_zero:<n>` or `ZE_AFFINITY_MASK=<n>` with n != the known device `l0_index`, or `--device <n>` / `LAIATH_GPU=<n>` with n != its `index` (plain integers only; `level_zero:gpu`, `0.1` / `0,1` forms and `LAIATH_GPU_EXEC=` never match); or the known `engine` fact's `target_os` is `windows` and a case cmd runs `host-helper ` (helpers are Linux-only). Silent without the file, except: a case cmd has `host-helper ` other than at its start after optional `export ...; ` statements. |
 | gate-record | error | a case or RA `gate:` mapping, or a brief `## ULT` design-cell `gate: at=<file:line> fact=<id> skip=/<regex>/`, is not a record with `at` = `<path>:<line>` (path exists in the repo), a non-empty `needs`, `fact` = a machine-facts id (optionally `.<field>`), `RA-<n>` or `none`, and, when set, a non-empty `skip` that compiles as a Python regex (§2a **Capability gate (gate:).**) |
+| requires-shape | error | a case `requires:` is not a mapping with only the keys `gpu_visible_bytes` and `free_mem_mb`, each a positive integer (§7a) |
 | gate-fact-unknown | error | a case `gate.fact` names a machine fact recorded `unknown` in `<task>/scope/machine-facts.json` and the case lists no `ra:` that reads it (§2a **Capability gate (gate:).**) |
 | skip-unobservable | error | a gate with `skip:` whose command cannot show the skip print to the classifier: `cargo test` without `--nocapture`/`--show-output`, or a `grep` filter keeping neither `SKIP` nor the skip text (cases, RA rows and brief ULT rows) |
 | guard-uncovered | error | an applicable guard (catalog tags: type, include caps, arch) has no `mandatory.guards` case, an unknown case, a `run.cmd` without the catalog test filter, or no `evidence_required` pattern matching the instantiated marker (and rejecting rows=0, and not matching a GUARD-SKIPPED line); `why` is never read |
@@ -554,3 +560,6 @@ Request-stated environment preconditions (a host helper, permission, limit, devi
 | epic-tier-scope | error | epic child: a case `tier` outside `meta.epic_tests.tiers` (prep always allowed) |
 | epic-bound-light | error | epic child: a `meta.epic_tests.bound` run item maps only light (canary/cheap/scale_of) cases |
 | guard-key-points-missing | error | gate on and plan.md exists, but it has no `## Guard key points` heading or a table row without `file:line` or `none found: read <files>` |
+| mode-unknown | error | a case `modes:` entry names a mode absent from `modes` of `docs/features/feature-obligation-catalog.yaml` |
+| mode-conflict | error | an instance `<id>@<combo>` expanded from `modes:` has a catalog `conflicts.argv` token in `server.argv` or in an exported `*_ARGV` value of `run.cmd` (e.g. an inherited `--no-mtp`), or a `conflicts.request` word in `run.cmd` |
+| mode-unsupported | warn | a `modes:` combo is not declared in `MODES_SUPPORTED` of a driver the case reaches (or no driver declares it); the combo is not expanded |

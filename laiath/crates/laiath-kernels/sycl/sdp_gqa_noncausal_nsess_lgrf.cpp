@@ -971,7 +971,8 @@ int submit_df2_draft_attn_skv(
     float                   scale,
     float*                  part,
     int                     tpc,
-    int                     grid_c)
+    int                     grid_c,
+    uint16_t*               dst_thd = nullptr)
 {
     constexpr int HD = DF2S_HD, HEADQ = DF2S_HEADQ, HEADKV = 2, QLEN = DF2S_ROWS, WIN = 2048;
     constexpr int MTILE = 8;
@@ -1130,7 +1131,16 @@ int submit_df2_draft_attn_skv(
                     acc += pv * wc;
                 }
                 acc = acc * inv;
-                block_store<float, DS>(dst + ((size_t)qh * nT + (size_t)sess * QLEN + m) * HD + ds * DS, acc);
+                if (dst_thd) {
+                    // q4m_dec G3 (LAIATH_G3_ATTN_THD): the [H,T,D] f32 -> [T,H*D] bf16 transpose folded into the
+                    // merge store; same RNE as laiath_f32_to_bf16_transpose_htd_to_thd (bitwise).
+                    simd<uint32_t, DS> bits = acc.template bit_cast_view<uint32_t>();
+                    simd<uint32_t, DS> rnd = (bits + (0x7FFFu + ((bits >> 16) & 1u))) >> 16;
+                    simd<uint16_t, DS> hb = convert<uint16_t>(rnd);
+                    block_store<uint16_t, DS>(dst_thd + ((size_t)sess * QLEN + m) * (HEADQ * HD) + qh * HD + ds * DS, hb);
+                } else {
+                    block_store<float, DS>(dst + ((size_t)qh * nT + (size_t)sess * QLEN + m) * HD + ds * DS, acc);
+                }
             });
     });
     return 0;
@@ -1157,6 +1167,11 @@ template int submit_df2_draft_attn_skv<3>(
 // Returns 1 on an unsupported shape / argument or scratch allocation failure
 // (nothing submitted).
 // =============================================================================
+// q4m_dec G3: one-shot bf16 [T, H*D] output for the NEXT laiath_esimd_df2_draft_attn_splitkv call (driver thread
+// only; consumed and cleared by that call). Replaces the f32 [H,T,D] store + the separate transpose launch.
+static uint16_t* g_df2s_thd_next = nullptr;
+extern "C" LAIATH_LGRF_API void laiath_df2_attn_set_thd_out(uint16_t* p) { g_df2s_thd_next = p; }
+
 extern "C" LAIATH_LGRF_API
 int laiath_esimd_df2_draft_attn_splitkv(
     const uint16_t*         q_bf16,
@@ -1171,6 +1186,7 @@ int laiath_esimd_df2_draft_attn_splitkv(
     int ctx_len_1, int win_start_1, int cache_base_1, int kv_head_stride_1,
     int nsplit, int kv_chunk_tiles)
 {
+    uint16_t* thd = g_df2s_thd_next; g_df2s_thd_next = nullptr;
     constexpr int DF2_WIN = 2048;
     if (!(head_dim == 128 && n_q_heads == 16 && n_kv_heads == 2 && seq_q == 8)) return 1;
     if (!(nsplit == 1 || nsplit == 2 || nsplit == 4)) return 1;
@@ -1197,7 +1213,7 @@ int laiath_esimd_df2_draft_attn_splitkv(
             case NS: return submit_df2_draft_attn_skv<NS>(                                 \
                 queue, q_bf16, dst, k_blk, v_blk, k_ctx_arr, v_ctx_arr, params_dev,        \
                 n_sessions, ctx_len_1, win_start_1, cache_base_1, kv_head_stride_1, scale, \
-                g_df2s_part, kv_chunk_tiles, grid_c);
+                g_df2s_part, kv_chunk_tiles, grid_c, thd);
         switch (nsplit) {
             DF2_SKV_CASE(1) DF2_SKV_CASE(2) DF2_SKV_CASE(4)
             default: return 1;

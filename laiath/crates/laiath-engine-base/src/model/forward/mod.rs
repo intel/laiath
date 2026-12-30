@@ -157,6 +157,11 @@ mod qwen4moe_batch_tests;
 /// toolchain; the GPU parts are `sycl`-gated inside.
 pub mod llama;
 
+/// muse-glimmer-arch (sliding window + NoPE global attention) forward driver —
+/// peer of `llama`. Declared unconditionally: the op schedule in
+/// `muse_glimmer::layer` is host logic; GPU parts are `sycl`-gated inside.
+pub mod muse_glimmer;
+
 #[cfg(feature = "sycl")]
 pub use crate::model::forward_result::{
     ForwardResult,
@@ -197,7 +202,11 @@ pub mod int4 {
         prefill_from_pos_gemma4,
         decode_step_gemma4,
         verify_seq_gemma4,
+        verify_seq_gemma4_rows,
+        VerifyRowsOut,
+        VerifyRowsWant,
         batched_verify_n_sessions_m_gemma4,
+        batched_verify_n_sessions_m_gemma4_rows,
         batched_decode_n_sessions_gemma4,
         batched_verify_n_m_gemma4,
     };

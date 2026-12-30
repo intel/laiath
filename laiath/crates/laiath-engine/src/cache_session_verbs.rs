@@ -185,7 +185,9 @@ pub struct DrainReport {
     pub demote_refused: usize,
     /// Demote deferred onto the background worker queue instead of being
     /// performed inline (R2: SGLang-aligned split — refcount release/unpin
-    /// stay inline, only the actual NVMe write is backgrounded).
+    /// stay inline, only the actual NVMe write is backgrounded). Also counts
+    /// a demote queued for the engine driver thread (issue 507: an off-thread
+    /// caller on a discrete GPU never issues the GPU copy itself).
     pub demote_queued: usize,
     /// `release_session_ref` returned `Released` — another session still
     /// holds a live ref on this shared prefix node. Unreferenced only;
@@ -290,6 +292,7 @@ pub(crate) fn run_demote_queue_once(rt: &RadixTree) -> (usize, usize) {
     };
     let mut demoted = 0usize;
     let mut refused = 0usize;
+    let mut deferred = 0usize;
     for path in batch {
         // ADR `docs/architecture/adr-host-kv-tier.md` §3.3/§7.1 (G-1 fix):
         // try the host tier first; `demote_path_kv_to_host` falls through to
@@ -299,8 +302,15 @@ pub(crate) fn run_demote_queue_once(rt: &RadixTree) -> (usize, usize) {
         // This is not a window-only-spill context, so `swa_window_only=false`.
         match rt.demote_path_kv_to_host(&path, false) {
             DemoteOutcome::Demoted => demoted += 1,
+            // Issue 507: on a discrete GPU this worker is not the device-op
+            // thread, so the demote (a GPU copy) is handed on to the engine
+            // driver thread; neither demoted nor refused here.
+            DemoteOutcome::Deferred => deferred += 1,
             _ => refused += 1,
         }
+    }
+    if deferred > 0 {
+        tracing::debug!(event = "cache_session_demote_queue_deferred_to_driver", deferred);
     }
     if demoted > 0 || refused > 0 {
         DEMOTE_WORKER_DEMOTED_TOTAL.fetch_add(demoted, Ordering::Relaxed);
@@ -501,6 +511,9 @@ pub fn drain_pending_cleanup(rt: &RadixTree, now: Instant) -> DrainReport {
                         // `run_demote_queue_once` above (see its comment).
                         match rt.demote_path_kv_to_host(&path, false) {
                             DemoteOutcome::Demoted => report.demoted += 1,
+                            // Issue 507: queued for the engine driver thread
+                            // (off-thread caller on a discrete GPU).
+                            DemoteOutcome::Deferred => report.demote_queued += 1,
                             DemoteOutcome::NoOffload
                             | DemoteOutcome::Pinned
                             | DemoteOutcome::Declined => {
@@ -731,6 +744,9 @@ pub struct DemoteReport {
     pub pinned_refused: usize,
     pub declined: usize,
     pub no_offload: usize,
+    /// Issue 507: paths whose demote was queued for the engine driver thread
+    /// (the verb ran off that thread on a discrete GPU). Not yet demoted.
+    pub deferred: usize,
 }
 
 /// Sequence: `drain_pending_cleanup` -> `session_snapshot` (CLONE — the
@@ -769,6 +785,7 @@ pub fn demote_session(
             DemoteOutcome::Pinned => report.pinned_refused += 1,
             DemoteOutcome::Declined => report.declined += 1,
             DemoteOutcome::NoOffload => report.no_offload += 1,
+            DemoteOutcome::Deferred => report.deferred += 1,
         }
     }
     Some(report)
@@ -970,6 +987,7 @@ pub(crate) mod plan_hints_verbs {
             nodes: a.nodes + b.nodes,
             freed: a.freed + b.freed,
             gdn_stripped: a.gdn_stripped + b.gdn_stripped,
+            gdn_strip_deferred: a.gdn_strip_deferred + b.gdn_strip_deferred,
             shared_kept: a.shared_kept + b.shared_kept,
         }
     }
@@ -994,6 +1012,7 @@ pub(crate) mod plan_hints_verbs {
             nodes = r.nodes,
             freed = r.freed,
             gdn_stripped = r.gdn_stripped,
+            gdn_strip_deferred = r.gdn_strip_deferred,
             shared_kept = r.shared_kept,
             pinned_bytes = rt.pinned_bytes(),
             budget = rt.pin_budget(),
@@ -1506,7 +1525,7 @@ pub fn cache_control_dispatch(
                     ensure_demote_worker(rt);
                     Ok(cache_control_outcome(
                         *handle,
-                        json_obj([("verb", jv("demote_session")), ("outcome", jv("ok")), ("demoted", jv(report.demoted)), ("pinned_refused", jv(report.pinned_refused)), ("declined", jv(report.declined)), ("no_offload", jv(report.no_offload))]),
+                        json_obj([("verb", jv("demote_session")), ("outcome", jv("ok")), ("demoted", jv(report.demoted)), ("pinned_refused", jv(report.pinned_refused)), ("declined", jv(report.declined)), ("no_offload", jv(report.no_offload)), ("deferred", jv(report.deferred))]),
                     ))
                 }
                 None => Ok(cache_control_outcome(
@@ -2699,7 +2718,8 @@ mod tests {
                 demoted: 0,
                 pinned_refused: 1,
                 declined: 0,
-                no_offload: 0
+                no_offload: 0,
+                deferred: 0
             }
         );
         assert_eq!(
@@ -2744,7 +2764,8 @@ mod tests {
                 demoted: 0,
                 pinned_refused: 0,
                 declined: 0,
-                no_offload: 1
+                no_offload: 1,
+                deferred: 0
             }
         );
 
@@ -2779,7 +2800,8 @@ mod tests {
                 demoted: 1,
                 pinned_refused: 0,
                 declined: 0,
-                no_offload: 0
+                no_offload: 0,
+                deferred: 0
             }
         );
         // The point of this test: the REAL verb (`demote_session`, which

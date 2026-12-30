@@ -1,0 +1,19 @@
+---
+id: S-616
+name: "laiath-optimization-lessons-qwen4"
+description: "Qwen4-35B-A3B on B70 optimization lessons (prefill 4K/31K, decode, DFlash2/MTP): process lessons, what worked with gains and numerics, tried-and-not-kept with bases, measurement traps, BFCL accuracy protocol; backs the mandatory items list"
+domain: model_inference
+scope:
+  read:
+    - "laiath/crates/laiath-kernels/sycl/*.cpp"
+  write: []
+prerequisites:
+  knowledge:
+    - "skills/pipeline/laiath-optimization-mandatory-items.md"
+  tools: []
+tags:
+  - performance
+  - lessons
+  - speculative-decode
+status: active
+source: "skills/pipeline/references/optimization-lessons-qwen4.md"

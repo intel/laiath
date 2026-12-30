@@ -39,7 +39,11 @@ use crate::model::session_cache::GpuSessionCache;
 use crate::model::shared_kv_backing::SharedKvBacking;
 use crate::model::weights::ModelWeights;
 
-use super::qwen4moe_batch::{verify_qwen4moe_batch, Q4mVerifyEntry, Q4mVerifyOut};
+use super::qwen::phase_state::{clear_extract_layers, set_extract_layers_gpu_bf16};
+use super::qwen4moe_batch::{
+    verify_qwen4moe_batch, verify_qwen4moe_df2, Df2Capture, Q4mVerifyEntry, Q4mVerifyOut, R_SERVE_MAX,
+};
+use crate::spec_decode::dspark::alloc_thc_gpu_bf16;
 use super::qwen4moe_mtp_batch::{draft_qwen4moe_batch, Q4mDraftEntry, Q4mDraftOut};
 
 const IDX_ROW: usize = laiath_kernels::qwen4exp_indexer::IDX_ROW;
@@ -246,7 +250,7 @@ fn run_verify(fx: &Fx, sh: &mut Q4mShared, b: &mut Batch) -> Q4mVerifyOut {
         .zip(b.ids.iter())
         .map(|(((session, gc), st), ids)| Q4mVerifyEntry { session, gc, st, ids })
         .collect();
-    verify_qwen4moe_batch(&fx.weights, &fx.gpu, &mut entries, sh).expect("batched verify")
+    verify_qwen4moe_batch(&fx.weights, &fx.gpu, &mut entries, sh, false).expect("batched verify")
 }
 
 /// Resolve the open lazy verify and apply the pending log rows: the live GDN states are readable afterwards.
@@ -287,6 +291,12 @@ struct Solo {
 /// Prefill session `s` on its own standalone cache and verify `ids` with row snapshots (`want_hc_rows`), the way the
 /// solo MTP loop does (`do_verify`, no-replay arm).
 fn solo_verify(fx: &Fx, s: usize, ids: &[u32]) -> Solo {
+    solo_verify_with(fx, s, ids, false, None)
+}
+
+/// [`solo_verify`] that can also return the host logits rows (`want_logits`) and write the DFlash2 capture of the
+/// verify (not of the prefill) to `capture = (target layers, thc base)` from row 0.
+fn solo_verify_with(fx: &Fx, s: usize, ids: &[u32], want_logits: bool, capture: Option<(&[usize], *mut u16)>) -> Solo {
     let mut session = new_session(fx);
     let mut gc = GpuSessionCache::from_session_standalone(&session, &fx.weights, &fx.gpu).expect("gpu cache");
     let p = prompt(s, plen(s));
@@ -299,8 +309,12 @@ fn solo_verify(fx: &Fx, s: usize, ids: &[u32]) -> Solo {
     ple_history_sync(&gc.ple_history, &mut session.ple_history);
     let (pre_gc_ple, pre_sess_ple, pre_pos) = (gc.ple_history.clone(), session.ple_history.clone(), session.pos);
     gc.ensure_paged_block_capacity_self(session.pos + n - 1).expect("paged blocks (verify)");
-    let out = verify_qwen4moe_snap(&fx.weights, ids, &mut session, &fx.gpu, &mut gc, false, true, Some(&snaps))
-        .expect("solo verify");
+    if let Some((layers, thc)) = capture {
+        set_extract_layers_gpu_bf16(layers, thc, 0);
+    }
+    let out = verify_qwen4moe_snap(&fx.weights, ids, &mut session, &fx.gpu, &mut gc, want_logits, true, Some(&snaps));
+    clear_extract_layers();
+    let out = out.expect("solo verify");
     Solo { session, gc, snaps, out, pre_gc_ple, pre_sess_ple, pre_pos }
 }
 
@@ -401,6 +415,183 @@ fn batch_verify_equals_solo() {
     verify_case(&fx, &mut sh, &[3, 1, 2, 3]);
     cases += 1;
     assert_eq!(cases, 7, "case count");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Test: mtp_batch_logits_rows_match_argmax (the logits rows a sampled MTP round draws from)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Two sessions with ragged row counts (3 and 2) through `verify_qwen4moe_batch` with logits rows: the device rows a
+/// sampled session draws from (`df2_logits_dev`) have, row by row, the returned argmax as their lowest-index maximum.
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+    model="model-agnostic", feature="qwen4moe-verify", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+#[ignore]
+fn mtp_batch_logits_rows_match_argmax() {
+    let _g = QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture();
+    let mut sh = Q4mShared::new(&fx.gpu, &fx.weights, CTX).expect("Q4mShared::new");
+    let ns = [3usize, 2];
+    let rows: usize = ns.iter().sum();
+    let vocab = fx.weights.vocab_size;
+    let rig = rig(&fx, ns.len());
+    let mut pool = Q4mSessPool::new(&fx.gpu, ns.len()).expect("session pool");
+    let mut b = make_batch(&fx, &rig, &mut pool, &ns);
+    let out = {
+        let mut entries: Vec<Q4mVerifyEntry<'_>> = b
+            .sess
+            .iter_mut()
+            .zip(b.gcs.iter_mut())
+            .zip(b.sts.iter_mut())
+            .zip(b.ids.iter())
+            .map(|(((session, gc), st), ids)| Q4mVerifyEntry { session, gc, st, ids })
+            .collect();
+        verify_qwen4moe_batch(&fx.weights, &fx.gpu, &mut entries, &mut sh, true).expect("batched verify")
+    };
+    let lr = out.logits_rows.expect("logits rows were asked for");
+    assert_eq!((lr.vocab, lr.rows), (vocab, rows), "logits rows descriptor");
+    let dev = sh.df2_logits_dev(0, rows, vocab).expect("device rows");
+    assert_eq!(dev, lr.ptr, "device pointer of row 0");
+    // The host copy reads the same device rows (from row 0).
+    let logits = sh.df2_logits_host(0, rows, vocab).expect("logits rows readback");
+    let argmax: Vec<u32> = out.argmax.iter().flatten().copied().collect();
+    assert_eq!(argmax.len(), rows, "argmax rows");
+    for (r, row) in logits.chunks_exact(vocab).enumerate() {
+        let best = (1..vocab).fold(0, |best, i| if row[i] > row[best] { i } else { best });
+        assert_eq!(best as u32, argmax[r], "row {r}: argmax of the logits row");
+    }
+    finish(b, &mut pool);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Test: verify_df2_mtp_route_capture_logits (the DFlash2 entry on an integrated GPU)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Cosine of two logits rows and their largest absolute difference.
+fn row_distance(a: &[f32], b: &[f32]) -> (f64, f32) {
+    assert_eq!(a.len(), b.len(), "row length");
+    let (mut ab, mut aa, mut bb, mut max_abs) = (0f64, 0f64, 0f64, 0f32);
+    for (&x, &y) in a.iter().zip(b) {
+        assert!(x.is_finite() && y.is_finite(), "non-finite logit");
+        ab += f64::from(x) * f64::from(y);
+        aa += f64::from(x) * f64::from(x);
+        bb += f64::from(y) * f64::from(y);
+        max_abs = max_abs.max((x - y).abs());
+    }
+    (ab / (aa.sqrt() * bb.sqrt()), max_abs)
+}
+
+/// The accepted distance of the m-row entries (a numeric reformulation) from the solo verify.
+fn rows_close(a: &[f32], b: &[f32]) -> bool {
+    let (cos, max_abs) = row_distance(a, b);
+    cos >= 0.9999 || max_abs <= 1e-3
+}
+
+fn zeroed_thc(fx: &Fx, n_layers: usize, rows: usize) -> DeviceBuffer<u16> {
+    let thc = alloc_thc_gpu_bf16(n_layers, fx.weights.hidden_size, rows, &fx.gpu).expect("thc_gpu alloc");
+    thc.copy_from_host(&vec![0u16; thc.len()]).expect("zero thc");
+    thc
+}
+
+/// Result of one ragged DFlash2 verify from freshly prefilled sessions.
+struct Df2Run {
+    ids: Vec<Vec<u32>>,
+    argmax: Vec<Vec<u32>>,
+    /// `[rows, vocab]`, session order.
+    logits: Vec<f32>,
+    /// Capture rows per session.
+    cap: Vec<Vec<u16>>,
+}
+
+fn df2_run(fx: &Fx, sh: &mut Q4mShared, ns: &[usize], layers: &[usize]) -> Df2Run {
+    let rig = rig(fx, ns.len());
+    let mut pool = Q4mSessPool::new(&fx.gpu, ns.len()).expect("session pool");
+    let mut b = make_batch(fx, &rig, &mut pool, ns);
+    let thc: Vec<DeviceBuffer<u16>> = ns.iter().map(|&n| zeroed_thc(fx, layers.len(), n)).collect();
+    // A row the verify does not write cannot compare equal to the previous run's.
+    if let Some(l) = sh.df2_logits.as_ref() {
+        l.copy_from_host(&vec![f32::NAN; l.len()]).expect("NaN fill");
+    }
+    let targets: Vec<(*mut u16, usize)> = thc.iter().map(|t| (t.as_mut_ptr(), 0)).collect();
+    let capture = Df2Capture { layers, targets: &targets };
+    let out = {
+        let mut entries: Vec<Q4mVerifyEntry<'_>> = b
+            .sess
+            .iter_mut()
+            .zip(b.gcs.iter_mut())
+            .zip(b.sts.iter_mut())
+            .zip(b.ids.iter())
+            .map(|(((session, gc), st), ids)| Q4mVerifyEntry { session, gc, st, ids })
+            .collect();
+        verify_qwen4moe_df2(&fx.weights, &fx.gpu, &mut entries, sh, true, Some(&capture)).expect("ragged verify")
+    };
+    let rows: usize = ns.iter().sum();
+    let lr = out.logits_rows.expect("logits rows were asked for");
+    assert_eq!((lr.vocab, lr.rows), (fx.weights.vocab_size, rows), "logits rows descriptor");
+    let logits = sh.df2_logits_host(0, rows, fx.weights.vocab_size).expect("logits rows readback");
+    let cap = thc.iter().map(rd_u16).collect();
+    let ids = b.ids.clone();
+    finish(b, &mut pool);
+    Df2Run { ids, argmax: out.argmax, logits, cap }
+}
+
+/// Two sessions (8 and 5 rows) through `verify_qwen4moe_df2` with logits rows and capture on an integrated GPU,
+/// against the solo verify of each session from the same state: argmax equal, logits rows within tolerance, capture
+/// rows bit equal. Then the same call again from a fresh state: bit-equal results (run to run).
+#[laiath_test_macros::laiath_test(
+    wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+    model="model-agnostic", feature="qwen4moe-verify", exe="none", api="none",
+    judgment="deterministic-assert",
+)]
+#[test]
+#[ignore]
+fn verify_df2_mtp_route_capture_logits() {
+    let _g = QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture();
+    if !laiath_kernels::gpu::q4m_igpu_batch_kernels() {
+        println!("SKIP: not an integrated GPU (q4m_igpu_batch_kernels=false)");
+        return;
+    }
+    let (n_layers, hidden, vocab) = (fx.weights.n_layers, fx.weights.hidden_size, fx.weights.vocab_size);
+    let layers = vec![0, 1, n_layers / 2, n_layers - 2];
+    let ns = [8usize, 5];
+    let r0s = row_starts(&ns);
+    let row_w = layers.len() * hidden;
+    let mut sh = Q4mShared::with_rows_max(&fx.gpu, &fx.weights, CTX, R_SERVE_MAX).expect("Q4mShared (DFlash2 rows)");
+
+    let run = df2_run(&fx, &mut sh, &ns, &layers);
+    for (s, &n) in ns.iter().enumerate() {
+        let thc = zeroed_thc(&fx, layers.len(), n);
+        let mut so = solo_verify_with(&fx, s, &run.ids[s], true, Some((&layers, thc.as_mut_ptr())));
+        assert_eq!(run.argmax[s][..], so.out.argmax[..n], "session {s}: argmax differs from the solo verify");
+        let solo_logits = so.out.logits.as_ref().expect("solo logits");
+        for t in 0..n {
+            let got = &run.logits[(r0s[s] + t) * vocab..(r0s[s] + t + 1) * vocab];
+            let want = &solo_logits[t * vocab..(t + 1) * vocab];
+            let (cos, max_abs) = row_distance(got, want);
+            println!("DF2MTP session {s} row {t} cos={cos:.7} max_abs={max_abs:e}");
+            assert!(rows_close(got, want), "session {s} row {t}: logits differ: cos={cos} max_abs={max_abs:e}");
+        }
+        let solo_cap = rd_u16(&thc);
+        assert!(solo_cap.iter().any(|&x| x != 0), "session {s}: the solo capture wrote nothing");
+        assert_bits_u16(&format!("session {s} capture rows"), &run.cap[s], &solo_cap);
+        so.snaps.resolve_open(&mut so.gc).expect("solo resolve_open");
+        solo_finish(&mut so);
+    }
+    // Positive controls: rows of the two sessions differ, so a row or a scatter of the wrong session cannot pass.
+    assert!(!rows_close(&run.logits[..vocab], &run.logits[r0s[1] * vocab..(r0s[1] + 1) * vocab]), "control: logits");
+    assert_ne!(run.cap[0][..row_w], run.cap[1][..row_w], "control: capture");
+
+    let again = df2_run(&fx, &mut sh, &ns, &layers);
+    assert_eq!(again.ids, run.ids, "R2R: verify ids");
+    assert_eq!(again.argmax, run.argmax, "R2R: argmax");
+    assert_bits("R2R logits rows", &again.logits, &run.logits);
+    for s in 0..ns.len() {
+        assert_bits_u16(&format!("R2R session {s} capture rows"), &again.cap[s], &run.cap[s]);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

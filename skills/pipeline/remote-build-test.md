@@ -90,7 +90,7 @@ repo_ult, machine_facts and the monitor's machine-watch then use it without a re
 Second box: name it with `python .laiath/scripts/gpu_target.py set <task> --name <n> --exec '<wrapper>' --sync '<wrapper>'`
 (the `set` without `--name` box is `primary`). Run on it with
 `LAIATH_GPU_BOX=<n> python .laiath/scripts/validation_status.py run ...` (an unknown name exits 2 `BOX-UNKNOWN`), and register that
-runner item with `python .laiath/scripts/subtasks.py add --owner runner --box <n> ...` (or `--owner executor` for the executor) so the summary shows `@<n>`.
+runner item with `python .laiath/scripts/subtasks.py add --owner runner --box <n> ...` so the summary shows `@<n>`.
 Each run record carries `box: {exec, host, gpu, name}`. A case's `boxes:` key (default `[primary]` for perf cases, `any` otherwise)
 decides which box's PASS counts; a PASS from another box leaves the case `stale` with reason `box`; a record without `box` counts as `primary`.
 

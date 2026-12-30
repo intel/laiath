@@ -67,6 +67,28 @@ mod raw {
         /// `laiath_esimd_sigmoid_mul(gate, dst, dst, n)`. head_dim 128 only;
         /// any other head_dim (or null gate) returns 1 before any launch.
         pub fn laiath_esimd_gqa_attention_bf16_kv_decode_multiq_v2_lgrf_paged_gated(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, seq_q: i32, seq_k: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, q_head_per_t: i32, sp_blk_size: i32, chunk_size: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, fa_layer_rank: i32, window_len: i32, gate: *const f32) -> i32;
+        /// Muse-Glimmer decode attention (esimd_muse_glimmer_decode_attn_gated_lgrf.cpp, LGRF lib): the argument
+        /// list of `_multiq_v2_lgrf_paged_gated` (q_head_per_t, sp_blk_size, chunk_size, fa_layer_rank unused),
+        /// `dst = sigmoid(gate) * attention`. Serves seq_q 1, 32/2/128, page 64, window 0 or 2048,
+        /// attend_len = pos_start + 1 in 1..=8192; returns 1 for anything else and 2 when the attended span
+        /// (attend_len, or window when attend_len > window) is shorter than the crossover, both before any launch.
+        /// part_* need 32 * ceil(span / 64) slots (at most 4096).
+        pub fn laiath_muse_glimmer_decode_attn_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, seq_q: i32, seq_k: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, q_head_per_t: i32, sp_blk_size: i32, chunk_size: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, fa_layer_rank: i32, window_len: i32, gate: *const f32) -> i32;
+        /// `laiath_muse_glimmer_decode_attn_gated_lgrf` with an explicit shortest span (`min_span <= 1` serves
+        /// every span); used by the reference / R2R tests and the crossover bench.
+        pub fn laiath_muse_glimmer_decode_attn_gated_lgrf_span(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, seq_q: i32, seq_k: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32, min_span: i32) -> i32;
+        /// Muse-Glimmer m-row verify attention (esimd_muse_glimmer_verify_attn_gated_lgrf.cpp, LGRF lib): rows r in
+        /// 0..m at positions pos_start + r, `dst[r] = sigmoid(gate[r]) * attention(q[r])` over keys
+        /// [lo_r, pos_start + r] (window 0 or 2048). q / gate / dst f32 [m][32][128]. Serves m 1..=16, 32/2/128,
+        /// page 64, pos_start + m <= 131072; part_* capacity `part_slots` floats (part_out: times 128), m * 4096
+        /// always enough. Row r depends only on its own query / gate and position (bit-equal across m, run to run).
+        /// Returns -1 (declined, nothing launched or written) for anything else; -2..-4 exceptions.
+        pub fn laiath_muse_glimmer_verify_attn_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, part_slots: i32, m: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32) -> i32;
+        /// Muse-Glimmer m-row verify attention, K / V of a chunk shared by the rows
+        /// (esimd_muse_glimmer_verify_attn_rows_gated_lgrf.cpp, LGRF lib): same function, arguments, declines and
+        /// part-buffer sizing as `laiath_muse_glimmer_verify_attn_gated_lgrf`; row r bit-equal to that entry's row r
+        /// (so to its m = 1 launch at pos_start + r). The verify forward calls it; single-token decode keeps the first.
+        pub fn laiath_muse_glimmer_verify_attn_rows_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, part_slots: i32, m: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32) -> i32;
         /// R2R: N-session decode-order form of the paged v2 LGRF decode SDP
         /// (seq_q=1 per session). Session s's dst row is bit-equal to the 1-session
         /// `_multiq_v2_lgrf_paged` call with seq_q=1, q_head_per_t, and
@@ -433,6 +455,7 @@ mod raw {
             ctx_len_1: i32, win_start_1: i32, cache_base_1: i32, kv_head_stride_1: i32,
             nsplit: i32,
         ) -> i32;
+        pub fn laiath_df2_attn_set_thd_out(p: *mut u16);
         /// Split-KV DFlash2 draft attention (S1/perf t276): df2 shape only, ctx tiles
         /// chunked over threads (>= `kv_chunk_tiles` 16-row tiles per chunk, <= 32
         /// chunks) + an in-order merge launch; `nsplit` in {1, 2, 4}. Deterministic,
@@ -480,6 +503,38 @@ mod raw {
             scale: f32,
             q_start_pos: i32,
         ) -> i32;
+        /// Gemma 4 N-session x M-row paged SDP phase 1 (LGRF DLL,
+        /// sdp_gemma4_paged_nsess_lgrf.cpp). See the safe-ish wrapper below.
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+            q: *const f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32,
+            k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64,
+            kv_len0_arr: *const u64, m_valid_arr: *const u64, nblk_arr: *const u64,
+            n_sessions: i32, mx: i32, max_end: i32, page_size: i32, window: i32,
+            n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32,
+        ) -> i32;
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+            q: *const f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32,
+            k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64,
+            kv_len0_arr: *const u64, m_valid_arr: *const u64, nblk_arr: *const u64,
+            n_sessions: i32, mx: i32, max_end: i32, page_size: i32, window: i32,
+            n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32,
+        ) -> i64;
+        /// Gemma 4 N-session x M-row paged SDP merge (LGRF DLL).
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_merge(
+            part_out: *const f32, part_max: *const f32, part_lse: *const f32, out: *mut f32,
+            kv_len0_arr: *const u64, m_valid_arr: *const u64,
+            n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32, head_dim: i32,
+        ) -> i32;
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+            part_out: *const f32, part_max: *const f32, part_lse: *const f32, out: *mut f32,
+            kv_len0_arr: *const u64, m_valid_arr: *const u64,
+            n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32, head_dim: i32,
+        ) -> i64;
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_part_slots(
+            n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32,
+        ) -> i64;
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_row_group() -> i32;
+        pub fn laiath_esimd_gemma4_sdp_paged_nsess_last_items(which: i32) -> i64;
     }
 }
 
@@ -604,6 +659,66 @@ pub unsafe fn laiath_esimd_gqa_attention_bf16_kv_decode_multiq_v2_lgrf_paged_gat
     let dur = crate::trace::now_ns() - t0;
     let shape = format!("seq_q={seq_q} seq_k={seq_k} n_q_heads={n_q_heads} n_kv_heads={n_kv_heads} head_dim={head_dim} scale={scale} pos_start={pos_start} q_head_per_t={q_head_per_t} sp_blk_size={sp_blk_size} chunk_size={chunk_size} page_size={page_size}");
     crate::trace::record("laiath_esimd_gqa_attention_bf16_kv_decode_multiq_v2_lgrf_paged_gated", "f32,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer decode attention (LGRF lib). See the raw declaration.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_decode_attn_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, seq_q: i32, seq_k: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, q_head_per_t: i32, sp_blk_size: i32, chunk_size: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, fa_layer_rank: i32, window_len: i32, gate: *const f32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_decode_attn_gated_lgrf(q, dst, part_out, part_max, part_lse, seq_q, seq_k, n_q_heads, n_kv_heads, head_dim, scale, pos_start, q_head_per_t, sp_blk_size, chunk_size, kv_pool_k, kv_pool_v, block_table, page_size, fa_layer_rank, window_len, gate) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_decode_attn_gated_lgrf(q, dst, part_out, part_max, part_lse, seq_q, seq_k, n_q_heads, n_kv_heads, head_dim, scale, pos_start, q_head_per_t, sp_blk_size, chunk_size, kv_pool_k, kv_pool_v, block_table, page_size, fa_layer_rank, window_len, gate) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    // rc != 0 launched nothing (the caller falls back); the shape string carries rc so the trace tells them apart.
+    let shape = format!("seq_q={seq_q} seq_k={seq_k} n_q_heads={n_q_heads} n_kv_heads={n_kv_heads} head_dim={head_dim} pos_start={pos_start} window_len={window_len} page_size={page_size} rc={rc}");
+    crate::trace::record("laiath_muse_glimmer_decode_attn_gated_lgrf", "f32,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer decode attention with an explicit shortest span. See the raw declaration.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_decode_attn_gated_lgrf_span(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, seq_q: i32, seq_k: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32, min_span: i32) -> i32 {
+    unsafe { raw::laiath_muse_glimmer_decode_attn_gated_lgrf_span(q, dst, part_out, part_max, part_lse, seq_q, seq_k, n_q_heads, n_kv_heads, head_dim, scale, pos_start, kv_pool_k, kv_pool_v, block_table, page_size, window_len, gate, min_span) }
+}
+
+/// Muse-Glimmer m-row verify attention (LGRF lib). See the raw declaration.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_attn_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, part_slots: i32, m: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_attn_gated_lgrf(q, dst, part_out, part_max, part_lse, part_slots, m, n_q_heads, n_kv_heads, head_dim, scale, pos_start, kv_pool_k, kv_pool_v, block_table, page_size, window_len, gate) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_attn_gated_lgrf(q, dst, part_out, part_max, part_lse, part_slots, m, n_q_heads, n_kv_heads, head_dim, scale, pos_start, kv_pool_k, kv_pool_v, block_table, page_size, window_len, gate) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} n_q_heads={n_q_heads} n_kv_heads={n_kv_heads} head_dim={head_dim} pos_start={pos_start} window_len={window_len} page_size={page_size} rc={rc}");
+    crate::trace::record("laiath_muse_glimmer_verify_attn_gated_lgrf", "f32,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer m-row verify attention with the chunk K / V shared by the rows (LGRF lib). See the raw declaration.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_attn_rows_gated_lgrf(q: *const f32, dst: *mut f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32, part_slots: i32, m: i32, n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32, pos_start: i32, kv_pool_k: *const u16, kv_pool_v: *const u16, block_table: *const i32, page_size: i32, window_len: i32, gate: *const f32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_attn_rows_gated_lgrf(q, dst, part_out, part_max, part_lse, part_slots, m, n_q_heads, n_kv_heads, head_dim, scale, pos_start, kv_pool_k, kv_pool_v, block_table, page_size, window_len, gate) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_attn_rows_gated_lgrf(q, dst, part_out, part_max, part_lse, part_slots, m, n_q_heads, n_kv_heads, head_dim, scale, pos_start, kv_pool_k, kv_pool_v, block_table, page_size, window_len, gate) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} n_q_heads={n_q_heads} n_kv_heads={n_kv_heads} head_dim={head_dim} pos_start={pos_start} window_len={window_len} page_size={page_size} rc={rc}");
+    crate::trace::record("laiath_muse_glimmer_verify_attn_rows_gated_lgrf", "f32,u16", "f32", &shape, t0, dur);
     rc
 }
 
@@ -1417,6 +1532,11 @@ pub unsafe fn laiath_esimd_df2_draft_attn_split(
     rc
 }
 
+/// q4m_dec G3: one-shot bf16 [T, H*D] output for the next `laiath_esimd_df2_draft_attn_splitkv` call (the merge
+/// stores bf16 THD directly instead of f32 HTD; replaces the transpose launch, bitwise).
+#[cfg(feature = "sycl")]
+pub unsafe fn laiath_df2_attn_set_thd_out(p: *mut u16) { unsafe { raw::laiath_df2_attn_set_thd_out(p) } }
+
 /// Split-KV DFlash2 draft attention (S1/perf t276): same arguments as
 /// [`laiath_esimd_df2_draft_attn_split`] plus `kv_chunk_tiles`; `nsplit` in
 /// {1, 2, 4}. Deterministic, session-independent, NOT bit-identical to the
@@ -1653,6 +1773,150 @@ pub unsafe fn laiath_vit_flash_attn_noncausal(q_bf16: *const u16, k_bf16: *const
     let shape = format!("p={p} q_row_count={q_row_count} n_heads={n_heads} head_dim={head_dim} scale={scale}");
     crate::trace::record("laiath_vit_flash_attn_noncausal", "u16", "f32", &shape, t0, dur);
     rc
+}
+
+/// Gemma 4 N-session x M-row paged bf16 GQA SDP, phase 1 (LGRF DLL,
+/// `sycl/sdp_gemma4_paged_nsess_lgrf.cpp`). One launch for every session and row:
+/// work-groups = N x C x ceil(mx / row_group) x n_kv. `q` is `[n_sessions * mx, n_q * hd]`
+/// f32, session-major with row stride `mx`. The six `u64` arrays of `n_sessions` are device
+/// memory: k/v pool base of this layer (pre-offset), block table (`i32` entries), `kv_len0`
+/// (row-0 attend length), `m_valid`, `nblk` (block-table capacity in pages). Row
+/// `j < m_valid[s]` attends `[max(0, kv_len0+j-window), kv_len0+j)`; `window` 0 = full.
+/// `max_end >= kv_len0[s] + m_valid[s] - 1` for every s; the caller checks
+/// `kv_len0[s] + m_valid[s] <= nblk[s] * page_size`. Partial buffers hold
+/// [`laiath_esimd_gemma4_sdp_paged_nsess_part_slots`] slots. Shapes (n_q, n_kv, hd):
+/// (16, 8, 256) and (16, 2, 512). Returns 0 ok, 1 not served, < 0 SYCL error. The trace
+/// record carries `shape="n=<N> m=<mx> gi=<items>"` with gi from the `_items` query.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+    q: *const f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32,
+    k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64,
+    kv_len0_arr: *const u64, m_valid_arr: *const u64, nblk_arr: *const u64,
+    n_sessions: i32, mx: i32, max_end: i32, page_size: i32, window: i32,
+    n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32,
+) -> i32 {
+    let call = || unsafe {
+        raw::laiath_esimd_gemma4_sdp_paged_nsess_mrows(
+            q, part_out, part_max, part_lse, k_pool_arr, v_pool_arr, bt_arr,
+            kv_len0_arr, m_valid_arr, nblk_arr, n_sessions, mx, max_end, page_size, window,
+            n_q_heads, n_kv_heads, head_dim, scale,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe {
+        laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+            q, part_out, part_max, part_lse, k_pool_arr, v_pool_arr, bt_arr,
+            kv_len0_arr, m_valid_arr, nblk_arr, n_sessions, mx, max_end, page_size, window,
+            n_q_heads, n_kv_heads, head_dim, scale,
+        )
+    };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_sessions} m={mx} gi={gi}");
+    crate::trace::record("laiath_esimd_gemma4_sdp_paged_nsess_mrows", "f32,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Global work-items the phase-1 launch submits for these arguments (same C++ helper as
+/// the launch; pointers are not read). -1 for arguments the launch does not serve.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+    q: *const f32, part_out: *mut f32, part_max: *mut f32, part_lse: *mut f32,
+    k_pool_arr: *const u64, v_pool_arr: *const u64, bt_arr: *const u64,
+    kv_len0_arr: *const u64, m_valid_arr: *const u64, nblk_arr: *const u64,
+    n_sessions: i32, mx: i32, max_end: i32, page_size: i32, window: i32,
+    n_q_heads: i32, n_kv_heads: i32, head_dim: i32, scale: f32,
+) -> i64 {
+    unsafe {
+        raw::laiath_esimd_gemma4_sdp_paged_nsess_mrows_items(
+            q, part_out, part_max, part_lse, k_pool_arr, v_pool_arr, bt_arr,
+            kv_len0_arr, m_valid_arr, nblk_arr, n_sessions, mx, max_end, page_size, window,
+            n_q_heads, n_kv_heads, head_dim, scale,
+        )
+    }
+}
+
+/// Gemma 4 N-session x M-row paged SDP merge (LGRF DLL): one work-item per
+/// (session, row, q head), the row's chunk partials in ascending order. Same
+/// `n_sessions`, `mx`, `max_end`, `window` as the phase-1 call. `out` is
+/// `[n_sessions * mx, n_q * hd]` f32; rows `j >= m_valid[s]` are left untouched.
+/// Trace shape `n=<N> m=<mx> gi=<items>`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_gemma4_sdp_paged_nsess_merge(
+    part_out: *const f32, part_max: *const f32, part_lse: *const f32, out: *mut f32,
+    kv_len0_arr: *const u64, m_valid_arr: *const u64,
+    n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32, head_dim: i32,
+) -> i32 {
+    let call = || unsafe {
+        raw::laiath_esimd_gemma4_sdp_paged_nsess_merge(
+            part_out, part_max, part_lse, out, kv_len0_arr, m_valid_arr,
+            n_sessions, mx, max_end, window, n_q_heads, head_dim,
+        )
+    };
+    if !crate::trace::enabled() {
+        return call();
+    }
+    let gi = unsafe {
+        laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+            part_out, part_max, part_lse, out, kv_len0_arr, m_valid_arr,
+            n_sessions, mx, max_end, window, n_q_heads, head_dim,
+        )
+    };
+    let t0 = crate::trace::now_ns();
+    let rc = call();
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("n={n_sessions} m={mx} gi={gi}");
+    crate::trace::record("laiath_esimd_gemma4_sdp_paged_nsess_merge", "f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Global work-items the merge launch submits (same C++ helper as the launch).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+    part_out: *const f32, part_max: *const f32, part_lse: *const f32, out: *mut f32,
+    kv_len0_arr: *const u64, m_valid_arr: *const u64,
+    n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32, head_dim: i32,
+) -> i64 {
+    unsafe {
+        raw::laiath_esimd_gemma4_sdp_paged_nsess_merge_items(
+            part_out, part_max, part_lse, out, kv_len0_arr, m_valid_arr,
+            n_sessions, mx, max_end, window, n_q_heads, head_dim,
+        )
+    }
+}
+
+/// Partial slots the caller allocates for one phase-1 + merge pair (part_out: slots x
+/// head_dim f32; part_max, part_lse: slots f32). -1 on invalid arguments.
+#[cfg(feature = "sycl")]
+pub fn laiath_esimd_gemma4_sdp_paged_nsess_part_slots(
+    n_sessions: i32, mx: i32, max_end: i32, window: i32, n_q_heads: i32,
+) -> i64 {
+    unsafe { raw::laiath_esimd_gemma4_sdp_paged_nsess_part_slots(n_sessions, mx, max_end, window, n_q_heads) }
+}
+
+/// Query rows per phase-1 row group (constant 4).
+#[cfg(feature = "sycl")]
+pub fn laiath_esimd_gemma4_sdp_paged_nsess_row_group() -> i32 {
+    unsafe { raw::laiath_esimd_gemma4_sdp_paged_nsess_row_group() }
+}
+
+/// Global size the last launch actually submitted: `which` 0 = phase 1, 1 = merge.
+#[cfg(feature = "sycl")]
+pub fn laiath_esimd_gemma4_sdp_paged_nsess_last_items(which: i32) -> i64 {
+    unsafe { raw::laiath_esimd_gemma4_sdp_paged_nsess_last_items(which) }
 }
 
 #[cfg(test)]

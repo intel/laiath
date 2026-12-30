@@ -76,6 +76,16 @@ mod raw {
             fa_rank: i32, n_blocks: i32, page_size: i32, pos_start: i32, m: i32,
             scores: *mut f32, ld_s: i32,
         ) -> i32;
+        pub fn laiath_qwen4exp_idx_score3_m(
+            q: *const f32, idx_pool: *const u16, block_table: *const i32,
+            fa_rank: i32, n_blocks: i32, page_size: i32, pos_start: i32, m: i32,
+            scores: *mut f32, ld_s: i32,
+        ) -> i32;
+        pub fn laiath_qwen4exp_idx_score4_m(
+            q: *const f32, idx_pool: *const u16, block_table: *const i32,
+            fa_rank: i32, n_blocks: i32, page_size: i32, pos_start: i32, m: i32,
+            scores: *mut f32, ld_s: i32, variant: i32,
+        ) -> i32;
         pub fn laiath_qwen4exp_idx_select2_m(
             scores: *const f32, ld_s: i32, pos_start: i32, m: i32, top_g: i32,
             sel: *mut i32, ld_sel: i32,
@@ -184,6 +194,34 @@ pub unsafe fn laiath_qwen4exp_idx_score2_m(
 ) -> i32 {
     traced("laiath_qwen4exp_idx_score2_m", || format!("pos_start={pos_start} m={m} ld_s={ld_s}"), || unsafe {
         raw::laiath_qwen4exp_idx_score2_m(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s)
+    })
+}
+
+/// v3 of [`laiath_qwen4exp_idx_score_m`] (q4m_dec I3): bitwise equal to v2, last 4 tree levels + relu / head sum
+/// vectorized over the work-item's 16 groups.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_qwen4exp_idx_score3_m(
+    q: *const f32, idx_pool: *const u16, block_table: *const i32,
+    fa_rank: i32, n_blocks: i32, page_size: i32, pos_start: i32, m: i32,
+    scores: *mut f32, ld_s: i32,
+) -> i32 {
+    traced("laiath_qwen4exp_idx_score3_m", || format!("pos_start={pos_start} m={m} ld_s={ld_s}"), || unsafe {
+        raw::laiath_qwen4exp_idx_score3_m(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s)
+    })
+}
+
+/// DPAS idx score (q4m_dec I4): fp32 q split into `variant / 10` bf16 terms (exact residuals), bf16 keys exact, fp32
+/// DPAS accumulation; NOT bitwise vs v2 (accumulation order). `variant` = 10 * terms + tokens per work item (22, 21, 31).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_qwen4exp_idx_score4_m(
+    q: *const f32, idx_pool: *const u16, block_table: *const i32,
+    fa_rank: i32, n_blocks: i32, page_size: i32, pos_start: i32, m: i32,
+    scores: *mut f32, ld_s: i32, variant: i32,
+) -> i32 {
+    traced("laiath_qwen4exp_idx_score4_m", || format!("pos_start={pos_start} m={m} ld_s={ld_s} v={variant}"), || unsafe {
+        raw::laiath_qwen4exp_idx_score4_m(q, idx_pool, block_table, fa_rank, n_blocks, page_size, pos_start, m, scores, ld_s, variant)
     })
 }
 

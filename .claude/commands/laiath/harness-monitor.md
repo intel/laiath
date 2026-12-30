@@ -40,9 +40,11 @@ python skills/governance/harness-monitor/launch.py $ARGUMENTS
 - No `--port`: the launcher picks the first free port from 18799 (20 tries).
 - `--port N` busy: it exits non-zero with no fallback — report that and suggest
   another port or omitting `--port`.
-- `--task` defaults to the session's pointer (`.laiath/.sessions/<sid>.task`).
+- `--task` defaults to the session's pointer (`.laiath/.sessions/<sid>.task`). With no `--task` it binds the single active task (or an epic parent with its children) without a question; with two or more unrelated active tasks it exits 5 printing `TASK-CHOICE` and the list `<n>. <task dir>`: tell the user that list and relaunch with `--task <chosen>` (the same notify rule as the non-loopback bind).
 - Re-running with no `-r` reuses this session's live monitor: nothing is stopped or started; the launcher prints its `MONITOR_URL`, `already running (reused)` and the options (`-r`/`--restart` restarts, `-stop [PID]` stops, `--list`, `--keep-old`). `--port`/`--task` only apply to a new start (use with `-r`).
 - `-r` stops this session's monitors, then starts a new one; `--keep-old` starts another next to the running one. The launcher prints `session registry: <path>`.
+- Exit 6 (`NONLOOPBACK-NEEDS-CONSENT` or `LAN-NEEDS-APPROVAL`): a non-loopback `--host` without TLS is never launched on your own say. The monitor serves task state without a login. Routes: (a) SSH tunnel to the loopback monitor, (b) `--tls-cert`/`--tls-key` with a certificate the user supplies, (c) `--tls-self-signed` (throwaway 24 h untrusted certificate). For (c): run `python .laiath/scripts/decide.py record --escalate --user-only-reason authorization ...` with subject `May I expose the harness monitor on <host> with TLS ...?` (unmasked, verify exit 0), ask it with AskUserQuestion in a LATER turn (options Allow / Cancel, single select), then relaunch with `LAIATH_MONITOR_LAN_APPROVED=<d-id> python skills/governance/harness-monitor/launch.py --host <host> --tls-self-signed`. On Cancel, offer routes (a) or (b).
+- If the monitor child itself refuses to start (exit 2) the launcher prints the child's `error:` line; report that line, do not retry.
 - Never pick a port a CI-hosted monitor already serves; the launcher's own range (from 18799) is safe.
 
 ### 4. Report

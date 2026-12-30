@@ -872,11 +872,18 @@ pub struct Delta {
 // Usage + LAIATH metrics
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     pub total_tokens: u32,
+    /// LAIATH extension: speculation route the request took (`spec`, `ar`, `df2_batch`); qwen4moe only,
+    /// omitted for every other model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// LAIATH extension: why the request took `route` (`ok`, `images`, `grammar`, `igpu_no_ragged`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2254,12 +2261,34 @@ mod cov_tests {
         judgment="deterministic-assert",
     )]
     #[test]
+    fn usage_route_fields_serialize_only_when_set() {
+        let plain = Usage { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3, ..Default::default() };
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}),
+            "no route fields for a model that reports none"
+        );
+        let routed = Usage { route: Some("ar".into()), route_reason: Some("images".into()), ..plain.clone() };
+        assert_eq!(
+            serde_json::to_value(&routed).unwrap(),
+            json!({"prompt_tokens":1,"completion_tokens":2,"total_tokens":3,"route":"ar","route_reason":"images"})
+        );
+        // the non-streaming response and the final streaming usage chunk both serialize `Usage` as is
+        assert_eq!(serde_json::to_value(UsageField::Set(routed)).unwrap()["route"], "ar");
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="laiath-api", api="OpenAI:/v1/chat/completions",
+        judgment="deterministic-assert",
+    )]
+    #[test]
     fn cov_usage_field_serialize() {
         assert!(UsageField::Omit.is_omit());
         assert!(!UsageField::Null.is_omit());
         assert_eq!(serde_json::to_string(&UsageField::Omit).unwrap(), "null");
         assert_eq!(serde_json::to_string(&UsageField::Null).unwrap(), "null");
-        let set = UsageField::Set(Usage { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 });
+        let set = UsageField::Set(Usage { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3, ..Default::default() });
         assert_eq!(
             serde_json::to_value(&set).unwrap(),
             json!({"prompt_tokens":1,"completion_tokens":2,"total_tokens":3})

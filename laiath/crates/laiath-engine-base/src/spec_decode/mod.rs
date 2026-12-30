@@ -22,3 +22,5 @@ pub mod dspark;
 pub mod inkling2_spec;
 pub mod dspine;
 pub mod dspine_ref;
+pub mod request_kind;
+pub mod verify_rows;

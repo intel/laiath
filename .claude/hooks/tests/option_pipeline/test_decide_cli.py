@@ -409,6 +409,23 @@ class TestDecideCLI(unittest.TestCase):
                 "--revisit-trigger", "the user states the token is in a file", "--escalate", "--session", self.sid] + list(extra)
         return self.with_probe(args) if probe else args
 
+    def test_quiet_prints_only_the_recorded_line_and_keeps_warnings_and_exit_code(self):
+        # --quiet: short stdout, WARNING still printed, same exit code; default output unchanged.
+        flags = ("--user-only-reason", "authorization", *self.ESC_FLAGS)
+        subj = "Which quantization should the first stage measure"      # a C6 case (see the test below)
+        rc0, out0, err0 = self.run_cli(*self.esc_args(*flags, subject=subj))
+        self.assertEqual(rc0, 0, err0)
+        self.assertIn("Decision recorded successfully", out0)
+        self.assertIn("WARNING: C6", err0)
+        self.tmp.cleanup()
+        self.setUp()
+        qargs = self.esc_args(*flags, "--quiet", subject=subj)
+        rc1, out1, err1 = self.run_cli(*qargs)
+        self.assertEqual(rc1, rc0, err1)
+        self.assertEqual(out1.strip(), "recorded " + qargs[qargs.index("--id") + 1])
+        self.assertNotIn("decision-json", out1)
+        self.assertIn("WARNING: C6", err1)                              # positive control: the warning is not swallowed
+
     def test_escalate_authorization_warns_on_c6(self):
         # BD-7: the CLI accepted an authorization record the AskUserQuestion gate then denied (C6); it now warns, exit 0.
         # Subjects: the live engineering-only wording, and the live confirm step (d-confirm-platform), which passes C6.

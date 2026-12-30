@@ -121,7 +121,30 @@ impl HostBlobStore {
     /// `store()` calls racing for the last headroom cannot both be
     /// admitted past the budget.
     pub fn store(&self, kind: HostBlobKind, bytes: &[u8]) -> Option<u64> {
-        let len = bytes.len();
+        self.store_with(
+            kind,
+            bytes.len(),
+            |dst: &mut [std::mem::MaybeUninit<u8>]| -> Result<(), std::convert::Infallible> {
+                for (d, s) in dst.iter_mut().zip(bytes) {
+                    d.write(*s);
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Reserve `len` bytes of budget, allocate the pinned buffer and let
+    /// `fill` write straight into it (no intermediate host copy), then insert.
+    /// Budget semantics as `store`; over budget returns `None` without calling
+    /// `fill`; a `fill` error releases the reservation and returns `None`.
+    /// `fill` receives the still-uninitialised buffer and must write all of it
+    /// before returning `Ok`.
+    pub fn store_with<E>(
+        &self,
+        kind: HostBlobKind,
+        len: usize,
+        fill: impl FnOnce(&mut [std::mem::MaybeUninit<u8>]) -> Result<(), E>,
+    ) -> Option<u64> {
         let mut current = self.used_bytes.load(Ordering::Acquire);
         loop {
             let new_used = current.checked_add(len)?;
@@ -149,8 +172,17 @@ impl HostBlobStore {
             }
         };
         if len > 0 {
-            // SAFETY: `buf` was just allocated with size `len.max(1) >= len`.
-            unsafe { buf.write(0, bytes) };
+            // SAFETY: `buf` was just allocated with size `len.max(1) >= len`
+            // and is not yet shared, so this is the only reference to it.
+            // The buffer is uninitialised, so it is exposed as `MaybeUninit<u8>`
+            // (same size and alignment as `u8`).
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut std::mem::MaybeUninit<u8>, len)
+            };
+            if fill(dst).is_err() {
+                self.used_bytes.fetch_sub(len, Ordering::AcqRel);
+                return None;
+            }
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.blobs.lock().unwrap().insert(id, HostBlob { kind, buf, len });
@@ -301,6 +333,51 @@ mod tests {
         let id = store.store(HostBlobKind::KvObject, &payload);
         assert_eq!(id, None, "store() must refuse a blob larger than budget");
         assert_eq!(store.used_bytes(), 0, "used_bytes must be unchanged on refusal");
+    }
+
+    /// `store_with` over budget returns `None` without calling `fill` (no GPU needed: the
+    /// budget check precedes the pinned allocation).
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="host-kv-tier", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn store_with_over_budget_skips_fill() {
+        let store = HostBlobStore::new(16).expect("construct with tiny budget");
+        let mut called = false;
+        let id = store.store_with(HostBlobKind::GdnSnapshot, 64, |_dst| -> Result<(), ()> {
+            called = true;
+            Ok(())
+        });
+        assert_eq!(id, None);
+        assert!(!called, "fill must not run when over budget");
+        assert_eq!(store.used_bytes(), 0);
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="CI", tier="T2", status="active", needs_gpu="inference",
+        model="model-agnostic", feature="M2-cache-l2", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn store_with_fills_pinned_buffer_and_releases_on_error() {
+        let Some(_gpu) = gpu_test_enabled() else { return };
+        let store = HostBlobStore::new(1 << 20).expect("construct");
+        let payload: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+        let id = store
+            .store_with(HostBlobKind::GdnSnapshot, payload.len(), |dst| -> Result<(), ()> {
+                for (d, s) in dst.iter_mut().zip(&payload) {
+                    d.write(*s);
+                }
+                Ok(())
+            })
+            .expect("store_with must admit under budget");
+        assert_eq!(store.fetch(id, HostBlobKind::GdnSnapshot).unwrap(), payload);
+        assert_eq!(store.used_bytes(), payload.len());
+        let failed = store.store_with(HostBlobKind::GdnSnapshot, 512, |_dst| -> Result<(), ()> { Err(()) });
+        assert_eq!(failed, None);
+        assert_eq!(store.used_bytes(), payload.len(), "fill error must release the reservation");
     }
 
     #[laiath_test_macros::laiath_test(

@@ -20,7 +20,7 @@ Usage:
 
 `stamp` records the current HEAD sha, a deps-scoped diff fingerprint to
 <task-dir>/.validation-stamp.json
-(and stdout) — run once before an execution-agent dispatch (runner or executor).
+(and stdout) — run once before an execution-agent dispatch (runner).
 
 `append` adds one line to <task-dir>/validation-runs.jsonl for a single case
 result. <run-record> is a JSON object (or a path to a JSON file containing
@@ -3798,7 +3798,8 @@ def _selection_exempt(task_dir: Path, case: dict, tokens: set[str]) -> dict[str,
 def _knob_in_every_log(task_dir: Path, case: dict, tokens: set[str]) -> set[str]:
     """Subset of `tokens` that are `--flag`s of the case's declared `server.argv` and appear, same name and value, in
     EVERY logged SERVER_ARGV of the case's runs (at least one logged). Such a flag was already in force (a launcher
-    knob), so no flag-less twin can exist. Never raises (any failure -> set())."""
+    knob), so no flag-less twin can exist. A flag the case's own driver sets per server is also covered (see the
+    branch below). Never raises (any failure -> set())."""
     try:
         argv = (case.get("server") or {}).get("argv") if isinstance(case, dict) else None
         if not isinstance(argv, list) or not tokens:
@@ -3823,7 +3824,25 @@ def _knob_in_every_log(task_dir: Path, case: dict, tokens: set[str]) -> set[str]
                 logged.append(_argv_map(shlex.split(m.group(1).strip()))[0])
         if not logged:
             return set()
-        return {t for t in want if all(t in lm and str(lm[t]) == str(declared[t]) for lm in logged)}
+        out = {t for t in want if all(t in lm and str(lm[t]) == str(declared[t]) for lm in logged)}
+        # A driver that starts several servers may set the flag with a per-server value. The flag is still no knob when
+        # run.cmd does not pass it, a driver script named in run.cmd holds it as a quoted literal, it is in EVERY logged
+        # SERVER_ARGV (any value) and at least one line carries the declared value. Residual gap: a run.cmd option the
+        # driver maps onto this flag under another name is not seen here.
+        run_cmd = (case.get("run") or {}).get("cmd")
+        if isinstance(run_cmd, str):
+            srcs = []
+            for tok in shlex.split(run_cmd, posix=True):
+                f = repo_root / tok.removeprefix("./")
+                if tok.endswith((".py", ".sh")) and f.is_file():
+                    srcs.append(f.read_text(encoding="utf-8", errors="replace"))
+            for t in want - out:
+                if (not re.search(r"(?<![\w-])" + re.escape(t) + r"(?![\w-])", run_cmd)
+                        and any(f'"{t}"' in src or f"'{t}'" in src for src in srcs)
+                        and all(t in lm for lm in logged)
+                        and any(str(lm[t]) == str(declared[t]) for lm in logged)):
+                    out.add(t)
+        return out
     except Exception:
         return set()
 
@@ -5720,6 +5739,11 @@ def _ship_task_check(task_dir: Path, repo_root: Path) -> tuple[str, str]:
     if rel:
         return rel, ""
     mirror = Path(repo_root) / _TASKS_PREFIX / Path(task_dir).name
+    if mirror.is_dir() and mirror.resolve() == Path(task_dir).resolve():
+        # a linked worktree's `.laiath/tasks` is a symlink to the main checkout's task store
+        # (docs/architecture/task-isolation-worktree.md): the "mirror" is the task dir itself, so its
+        # repo-relative path ships the same files and there is nothing to compare
+        return f"{_TASKS_PREFIX}/{mirror.name}", ""
     if not (mirror.is_dir() and not mirror.is_symlink() and _rel_task_dir(mirror, repo_root)):
         line = f"TASK-DIR-NOT-SHIPPED {task_dir} outside {repo_root}, no mirror"
         _note_once(line)
@@ -8988,6 +9012,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if _pr_rc is not None:
         return _pr_rc
 
+    if not pr_run_env.is_pr_review(task_dir):
+        # A recording run from another branch than the one the base was recorded on syncs the wrong tree:
+        # refuse unless $LAIATH_VALIDATION_BASE overrides the recorded base (`run` has no --base flag).
+        r = task_base.resolve_base(repo_root, task_dir, getattr(args, "base", None))
+        if r.source == "stop" and r.note.startswith("BASE-STOP branch-changed"):
+            print(f"validation_status: REFUSED {r.note}", file=sys.stderr)
+            return 6
     if _require_testset_file(task_dir) is None:
         return 1
     testset = _load_testset(task_dir)
@@ -10633,6 +10664,11 @@ def cmd_probe(args: argparse.Namespace) -> int:
     if not isinstance(testset, dict):
         print("validation_status: testset is not a mapping", file=sys.stderr)
         return 1
+    for _c in testset.get("cases") or []:  # optional case `requires:`; the box read is not automated (no probe hook)
+        _rq = _c.get("requires") if isinstance(_c, dict) else None
+        if isinstance(_rq, dict) and _rq:
+            print(f"probe: requires {_c.get('id')}: " + " ".join(f"{k}={v}" for k, v in sorted(_rq.items()))
+                  + " (not checked on the box)")
     box = os.environ.get("LAIATH_GPU_MACHINE", "gpu")
     tree_fail: list[dict] = []
     libs = _probe_libs(testset, measure_root, tree_fail, task_dir=task_dir)
@@ -11897,7 +11933,7 @@ def _cmd_run_many(args: argparse.Namespace) -> int:
                     if _flags.get(_b):
                         print(f"MULTIBOX-IDLE {round_id} box={_b}: dispatch one runner: {sweep_state.box_env(_b)}"
                               f"python .laiath/scripts/validation_status.py run {_trel} {key} --detach "
-                              f"(one execution agent (runner or executor) per box; owner: validation-testset section 8 Boxes and shared sweeps)", flush=True)
+                              f"(one execution agent (runner) per box; owner: validation-testset section 8 Boxes and shared sweeps)", flush=True)
         except Exception:  # noqa: BLE001 - an advisory line never stops a sweep
             pass
 

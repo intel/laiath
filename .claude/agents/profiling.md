@@ -141,6 +141,9 @@ classification (compute-bound / memory-bound / latency-bound / host-overhead).
 For a decode kernel row also fill "existing similar kernel": an in-tree kernel of the same op and quant
 format with a nearby shape (path + entry, and the host guard / dispatch condition that keeps it off this
 shape), or "none found". `kernel-perf-optimization` uses it for its reuse-first check.
+Also tag a row with the mandatory item it matches (`PF-n` / `DC-n` / `SD-n` of
+`skills/pipeline/laiath-optimization-mandatory-items.md`, by its symptom) when one does; tagging only,
+the level and the epic plan stay `kernel-perf-optimization`'s.
 Recommended: group the rows by op family: entries that implement the same op in a
 different quant format or layer range (for example MoE verify iq4xs layers 0-7,
 q4k 8-31, q5k 32-39) get one family row with the summed share plus one row per

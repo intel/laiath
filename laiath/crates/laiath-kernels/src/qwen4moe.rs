@@ -37,6 +37,12 @@ mod raw {
             pos_start: i32, m: i32, n_heads: i32, n_kv: i32, scale: f32,
             mask: *const u32, ld_mask: i32, mask_row0: i32, out: *mut f32, gate_qg: *const f32, out_bf16: *mut u16,
         ) -> i32;
+        pub fn laiath_qwen4moe_fa_prefill_sp_lgrf(
+            q: *const f32, k_pool: *const u16, v_pool: *const u16, block_table: *const i32,
+            n_blocks: i32, page_size: i32, kv_stride: i32, pool_rows: i32,
+            pos_start: i32, m: i32, n_heads: i32, n_kv: i32, scale: f32,
+            mask: *const u32, ld_mask: i32, plan: *mut u32, out: *mut f32, gate_qg: *const f32, out_bf16: *mut u16,
+        ) -> i32;
         pub fn laiath_qwen4moe_sel_group_mask_m(
             sel: *const i32, ld_sel: i32, pos_start: i32, m: i32, top_g: i32, mask: *mut u32, ld_mask: i32,
         ) -> i32;
@@ -500,6 +506,30 @@ pub unsafe fn laiath_qwen4moe_fa_prefill2(
         raw::laiath_qwen4moe_fa_prefill2_lgrf(
             q, k_pool, v_pool, block_table, n_blocks, page_size, kv_stride, pool_rows,
             pos_start, m, n_heads, n_kv, scale, mask, ld_mask, mask_row0, out, gate_qg, out_bf16))
+}
+
+/// u32 per 16-token tile of the [`laiath_qwen4moe_fa_prefill_sp`] plan scratch (= `q4mfa_sp_plan_stride`).
+pub fn fa_sp_plan_stride(ld_mask: usize) -> usize {
+    16 + 48 * ld_mask
+}
+
+/// q4m_dec I sparse variant of [`laiath_qwen4moe_fa_prefill2`] for rows that ALL carry a selection (mask row 0 = row
+/// 0): a WG = 16 tokens x the 8 q heads of one kv head walks only the union of the tokens' selected groups (plan
+/// launch + FA launch). `plan`: `ceil(m / 16) * fa_sp_plan_stride(ld_mask)` u32, 64 B aligned. GQA 8 only (-4
+/// otherwise). Same cells as the masked kernel, different chunking (not bitwise vs it; deterministic).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_qwen4moe_fa_prefill_sp(
+    q: *const f32, k_pool: *const u16, v_pool: *const u16, block_table: *const i32,
+    n_blocks: i32, page_size: i32, kv_stride: i32, pool_rows: i32,
+    pos_start: i32, m: i32, n_heads: i32, n_kv: i32, scale: f32,
+    mask: *const u32, ld_mask: i32, plan: *mut u32, out: *mut f32, gate_qg: *const f32, out_bf16: *mut u16) -> i32 {
+    traced!("laiath_qwen4moe_fa_prefill_sp_lgrf", "f32,bf16,u32", "f32|bf16",
+        format!("pos_start={pos_start} m={m} n_heads={n_heads} n_kv={n_kv} gated={}", !gate_qg.is_null()),
+        raw::laiath_qwen4moe_fa_prefill_sp_lgrf(
+            q, k_pool, v_pool, block_table, n_blocks, page_size, kv_stride, pool_rows,
+            pos_start, m, n_heads, n_kv, scale, mask, ld_mask, plan, out, gate_qg, out_bf16))
 }
 
 /// Group bitmask of the selected-cell lists `sel [m, ld_sel]` (from
@@ -1069,6 +1099,26 @@ pub fn q4m_request_exact_verify() -> i32 {
     }
     eprintln!("[LAIATH] Q4M-EXACT-VERIFY requested latched_before={latched}");
     latched
+}
+
+static Q4M_SOLO_RELAXED_VERIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Single-stream DFlash2 (`max_concurrent` 1): no ragged batch ever puts rows of two sessions in one verify, so the
+/// Rule 9 batched-equals-solo property has nothing to protect and the exact m = 1 verify kernels cost ~20% of the
+/// decode round. The engine calls this INSTEAD of [`q4m_request_exact_verify`] at start; the four verify knobs then
+/// keep the faster upstream default (an explicitly set variable still wins), and the DFlash2 drafter load skips its
+/// own exact request (see [`q4m_solo_relaxed_verify`]). A later engine of the same process with `max_concurrent` > 1
+/// still calls [`q4m_request_exact_verify`], which fails loud on the already-read knobs.
+#[cfg(feature = "sycl")]
+pub fn q4m_mark_solo_relaxed_verify() {
+    Q4M_SOLO_RELAXED_VERIFY.store(true, std::sync::atomic::Ordering::SeqCst);
+    eprintln!("[LAIATH] Q4M-EXACT-VERIFY skipped (max_concurrent 1: no batched verify rows; upstream verify kernels)");
+}
+
+/// True once the engine marked this process as single-stream DFlash2 ([`q4m_mark_solo_relaxed_verify`]).
+#[cfg(feature = "sycl")]
+pub fn q4m_solo_relaxed_verify() -> bool {
+    Q4M_SOLO_RELAXED_VERIFY.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// 12-11 S2 KR-K1c. B70 R-row hc mix for the ragged DFlash2 verify (sycl/dgpu_esimd_qwen4moe_hc_mix_rrow.cpp):
@@ -1828,6 +1878,8 @@ mod raw_dgpu {
             xr: *mut f32, hidden: i32, ffn: i32, n_experts: i32, k: i32, m: i32) -> i32;
         #[link_name = "laiath_qwen4moe_moe_q4k_rows_launch_mask_dgpu"]
         pub fn laiath_qwen4moe_moe_q4k_rows_launch_mask(mask: i32) -> i32;
+        #[link_name = "laiath_qwen4moe_moe_q4k_rows_variant_dgpu"]
+        pub fn laiath_qwen4moe_moe_q4k_rows_variant(v: i32) -> i32;
         #[link_name = "laiath_qwen4moe_moe_iq4xs_decode_rows_dgpu"]
         pub fn laiath_qwen4moe_moe_iq4xs_decode_rows(
             x: *const f32, router_w: *const f32, gate_exps: *const u8, up_exps: *const u8,
@@ -1903,6 +1955,14 @@ pub fn q4k_rows_test_launch_mask(mask: i32) -> i32 {
             raw_dgpu::laiath_qwen4moe_moe_q4k_rows_launch_mask(mask)
         }
     }
+}
+
+/// TEST / BENCH ONLY (q4m-dec-A): kernel variant of the dGPU [`laiath_qwen4moe_moe_q4k_decode_rows`] m <= 8 path
+/// (0 = PR #382 kernels; the default comes from `LAIATH_Q4M_MOE_ROWS_A`). `v < 0` only reads. Returns the previous
+/// variant. Lets one bench process interleave the variants on the same card.
+#[cfg(feature = "sycl")]
+pub fn q4k_rows_test_variant(v: i32) -> i32 {
+    unsafe { raw_dgpu::laiath_qwen4moe_moe_q4k_rows_variant(v) }
 }
 
 /// TEST ONLY: stage mask of [`laiath_q4m_idx_attn_rows`] (bit 0 L1, 1 L2, 2 L3, 3 L4; 15 = all, the default).

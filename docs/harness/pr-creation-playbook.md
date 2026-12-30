@@ -36,3 +36,18 @@ Do not include task-local ids (decision, gap, entry, subtask, claim, work-packag
 4. Verify with `gh pr view <n> --json headRefOid,title,body`: the head SHA equals `git rev-parse HEAD`.
 5. After each later push, re-read the body against the diff; update "What changed" and "Verification" so they describe the head, not an earlier state.
 6. Never `gh pr merge`; report the PR URL and state it is ready for a person to merge.
+
+## 3a. Lifecycle: draft, scope and tooling
+
+1. **Draft while commits are planned.** Every push to an open PR retriggers CI. Open the PR as a draft (`gh pr create --draft`) or convert it (`gh pr ready <n> -R <upstream-slug> --undo`) while a review fix, a follow-up commit or a validation re-run is still planned. Mark it ready (`gh pr ready <n> -R <upstream-slug>`) once, after the last push. Query `gh pr view <n> -R <upstream-slug> --json isDraft,mergeStateStatus` before each push: the draft state is not injected into an agent's context. Record the PR number and its draft state in the task's progress notes so a later context finds it.
+2. **Scope of the PR.** Items that are core scope of the issue close in the PR. A caveat on a statement the PR makes is fixed in the PR (a doc edit). A coverage extension (more models, more cases) or an unrelated pre-existing failure goes to a follow-up task entry, named in "Out of scope". Decide the split before marking ready and state it in the body.
+3. **Tooling notes.** `gh pr edit` can fail on the Projects GraphQL query: update the body with `gh api -X PATCH repos/<upstream-slug>/pulls/<n> -F body=@<file>`. Inside a worktree pass `-R <upstream-slug>` to `gh pr view`. `mergeStateStatus` `UNSTABLE` means no conflicts but checks not yet all green (for example CI pending); `BLOCKED` means a required review or check; `DIRTY` means conflicts.
+
+## 4. After the merge
+
+When a person has merged the PR (confirm with `gh pr view <n> --json state,mergedAt`), clean up in the same turn:
+
+1. `python3 .laiath/scripts/worktree_finish.py <slug> --remove` from the primary checkout (salvages per-worktree state; a bare `git worktree remove` skips that).
+2. Check the branch is an ancestor of `<base-remote>/<base-branch>` (`git merge-base --is-ancestor feat/<slug> <base-remote>/<base-branch>`), then `git branch -d feat/<slug>`. The local `main` may lag, so `-d` can warn; the ancestor check against the base remote is the proof.
+3. Mark the task finished (`task.py finish`) and close its open entries and subtasks.
+4. Delete the fork's remote branch (`git push origin --delete feat/<slug>`) only when the person asks: it is outward-facing.

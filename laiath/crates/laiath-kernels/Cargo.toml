@@ -30,6 +30,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 laiath-diag = { workspace = true, features = ["diagnostics"] }
+laiath-sampling = { path = "../laiath-sampling" }
 laiath-core = { path = "../laiath-core" }
 half = "2"
 laiath-model = { path = "../laiath-model" }

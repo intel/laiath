@@ -10,10 +10,10 @@
 //! Qwen path (`prefill_with_cache_qwen` / `fast_batched_verify_qwen` /
 //! `GpuSessionCache` / `GpuGdnCheckpoint`), while reusing the
 //! target-agnostic draft forward (`dflash_forward`) and the DFlash weight
-//! loader (`DFlashWeights`) unchanged. Greedy / temperature=0 only (ADR
-//! §9 Q6) — DSpark's spec-decode is lossless by construction, so this
-//! driver's only correctness bar is exact-token equality with what the
-//! target AR path would have produced.
+//! loader (`DFlashWeights`) unchanged. The correctness bar is equality with
+//! what the target AR path would have produced: a greedy request accepts the
+//! draft prefix that matches the verify argmax; a sampled request draws every
+//! verify row as AR would (`DSparkSampling`).
 //!
 //! ## Draft KV "cache" (ADR §5.4) — implementation note / trade-off
 //!
@@ -75,6 +75,11 @@ use anyhow::{anyhow, bail, Result};
 use laiath_kernels::gpu::{DeviceBuffer, GpuDevice};
 
 #[cfg(feature = "sycl")]
+use laiath_sampling::{RowLogprobs, SamplingParams};
+
+#[cfg(feature = "sycl")]
+use crate::model::config::ModelArch;
+#[cfg(feature = "sycl")]
 use crate::model::drafts::dflash::{dflash_forward, DFlashCtxCache, DFlashRoundScratch};
 #[cfg(feature = "sycl")]
 use crate::model::forward::qwen::phase_state::{set_extract_layers_gpu, clear_extract_layers};
@@ -86,6 +91,10 @@ use crate::model::gdn_pertok_pool::GdnPertokPool;
 use crate::model::weights::ModelWeights;
 #[cfg(feature = "sycl")]
 use crate::model::weights_dflash::DFlashWeights;
+#[cfg(feature = "sycl")]
+use crate::model::eos_mask::apply_stop_mask;
+#[cfg(feature = "sycl")]
+use crate::spec_decode::verify_rows::{greedy_rows_logprobs, verify_rows_to_host};
 
 /// DSpark radix draft seed (WP-DR3, C-DR-SEED). `Some` iff the radix predicate holds:
 /// the ingest then runs in absolute-aligned slab mode (C-DR-ALIGN). A warm hit
@@ -178,6 +187,38 @@ pub struct DSparkGenerateResult {
     pub stopped_on: Option<u32>,
     /// `on_token` returned `false` (caller cancel).
     pub cancelled: bool,
+}
+
+/// Inputs of the AR stop mask, so a drawn or reported row is masked as AR masks its position.
+#[cfg(feature = "sycl")]
+pub struct DSparkStopMask {
+    pub arch_tag: ModelArch,
+    pub model_name: String,
+    pub eos: u32,
+    /// The tokenizer's extra stop ids.
+    pub extra: Vec<u32>,
+}
+
+#[cfg(feature = "sycl")]
+impl DSparkStopMask {
+    /// The masked ids after `generated` tokens.
+    pub fn ids(&self, generated: usize) -> Vec<u32> {
+        crate::model::eos_mask::masked_stop_ids(&self.arch_tag, &self.model_name, generated, self.eos, &self.extra)
+    }
+}
+
+/// Request state of a sampled or logprobs request. A greedy request without logprobs passes none.
+#[cfg(feature = "sycl")]
+pub struct DSparkSampling {
+    /// `None` = greedy (the request is here for its logprobs).
+    pub params: Option<SamplingParams>,
+    /// Per-request xorshift state (0 = unseeded, thread RNG).
+    pub rng: u64,
+    /// `Some(k)`: report the chosen logprob and the top `k` alternatives.
+    pub logprobs: Option<usize>,
+    /// The entry of the prefill's first token, which the caller chose.
+    pub first_logprobs: Option<RowLogprobs>,
+    pub stop_mask: DSparkStopMask,
 }
 
 /// C-COMMIT: scan the tokens one round commits (accepted draft rows, then the
@@ -468,8 +509,8 @@ pub fn dspark_generate(
     cfg: &DSparkGenerateConfig,
     // C-STOP: the caller's shared stop predicate (tokenizer stop OR eos-like).
     is_stop: &dyn Fn(u32) -> bool,
-    // C-EMIT: called once per committed token in order; `false` = cancel.
-    on_token: &mut dyn FnMut(u32) -> bool,
+    // C-EMIT: called once per committed token in order, with its logprob entry when asked for; `false` = cancel.
+    on_token: &mut dyn FnMut(u32, Option<RowLogprobs>) -> bool,
     // Bonus hook (issue 387): called once per round on the bonus token only, when no stop ends the round at or
     // before it; the returned id replaces the bonus (emitted and next round's anchor). Identity = unchanged.
     bonus_hook: &mut dyn FnMut(u32) -> u32,
@@ -486,6 +527,8 @@ pub fn dspark_generate(
     gpu: &GpuDevice,
     // WP-DR3: `Some` iff the radix predicate holds (see `DraftSeed`); `None` = unchanged path.
     seed: Option<DraftSeed>,
+    // `Some` for a sampled or logprobs request only; `None` = greedy without logprobs.
+    mut sampling: Option<&mut DSparkSampling>,
 ) -> Result<DSparkGenerateResult> {
     const GDN_POOL_SLOT: usize = 0;
     use laiath_kernels::{elementwise, elementwise_q4_0};
@@ -623,7 +666,8 @@ pub fn dspark_generate(
     {
         let (_, stop_at) = commit_round(&[first_token], is_stop);
         emitted = 1;
-        if !on_token(first_token) {
+        let first_lp = sampling.as_deref_mut().and_then(|s| s.first_logprobs.take());
+        if !on_token(first_token, first_lp) {
             cancelled = true;
         }
         if stop_at.is_some() {
@@ -686,6 +730,8 @@ pub fn dspark_generate(
 
     // Host source for the per-round async anchor-id H2D; must outlive the copy.
     let mut anchor_id_host = [0i32; 1];
+    // Host copy of the verify rows of a sampled round.
+    let mut rows_host: Vec<f32> = Vec::new();
 
     while start < max_length && stop_hit.is_none() && !cancelled {
         rounds += 1;
@@ -1180,34 +1226,74 @@ pub fn dspark_generate(
         // request on this driver thread write taps into freed memory (K10).
         clear_extract_layers();
         let verify = verify?;
-        let posterior = &verify.next_tokens;
-        if posterior.len() != round_width {
+        if verify.next_tokens.len() != round_width {
             bail!(
                 "round {rounds}: posterior has {} tokens, expected {round_width}",
-                posterior.len(),
+                verify.next_tokens.len(),
             );
         }
 
-        // ---- 7. Accept = longest common prefix (greedy argmax-equality,
+        // ---- 7 (sampled). Each verify row is drawn as AR draws it until a draw leaves its draft; the accept length
+        //          and the bonus are the run's. The close cap limits the rows, so the RNG steps equal AR's.
+        let cap = accept_cap();
+        // One entry per kept row `0..=accept_len`; empty when no logprobs are asked for.
+        let mut kept_lps: Vec<Option<RowLogprobs>> = Vec::new();
+        let mut sampled: Option<(usize, Vec<u32>)> = None;
+        if let Some(DSparkSampling { params: Some(params), rng, logprobs, stop_mask, .. }) = sampling.as_deref_mut() {
+            let n_rows = cap.saturating_add(1).min(round_width);
+            verify_rows_to_host(gpu_cache, 0, n_rows, vocab, &mut rows_host)?;
+            // The generated tokens so far: the prefill's first token up to this round's anchor.
+            let history = &output_ids[prompt_len..=start];
+            let run = laiath_sampling::sampled_accept(
+                &mut rows_host, vocab, &draft_ids[..n_rows - 1], params, history, rng, *logprobs,
+                &mut |i, row| apply_stop_mask(row, &stop_mask.ids(history.len() + i)),
+            );
+            let Some((accepted, bonus)) = run.accepted_bonus() else {
+                bail!("round {rounds}: sampled run has no bonus (accepted {}, {} tokens)", run.accepted, run.tokens.len());
+            };
+            debug_assert!(accepted <= cap);
+            let mut posterior = run.tokens;
+            posterior[accepted] = bonus;
+            // Padding is never a token id and never read as one.
+            posterior.resize(round_width, u32::MAX);
+            kept_lps = run.logprobs.into_iter().map(Some).collect();
+            sampled = Some((accepted, posterior));
+        }
+
+        // ---- 7 (greedy). Accept = longest common prefix (greedy argmax-equality,
         //          matching dflash.py::spec_generate / LAIATH's MTP accept
         //          logic). Bound is `chosen_len` (the ACTUAL number of
         //          draft tokens sent to verify this round), not
         //          `block_size` — `posterior` only has `round_width =
         //          chosen_len + 1` entries. ----
-        let mut accept_len = 0usize;
-        for i in 0..chosen_len {
-            if draft_ids[i] == posterior[i] {
-                accept_len += 1;
-            } else {
-                break;
+        let (accept_len, posterior) = match sampled {
+            Some(run) => run,
+            None => {
+                let posterior = verify.next_tokens.clone();
+                let mut accept_len = 0usize;
+                for i in 0..chosen_len {
+                    if draft_ids[i] == posterior[i] {
+                        accept_len += 1;
+                    } else {
+                        break;
+                    }
+                }
+                // Close cap: identical to a natural rejection at row `cap` (`posterior[cap]` is the target's own
+                // argmax and equals `draft_ids[cap]` here), applied before the flush, emit and GDN commit below.
+                if accept_len > cap {
+                    accept_len = cap;
+                }
+                // Greedy + logprobs: the kept rows, each under its position's AR stop mask.
+                if let Some(DSparkSampling { params: None, logprobs: Some(k), stop_mask, .. }) = sampling.as_deref() {
+                    let generated = start + 1 - prompt_len;
+                    let masked: Vec<Vec<u32>> = (0..=accept_len).map(|i| stop_mask.ids(generated + i)).collect();
+                    kept_lps = greedy_rows_logprobs(
+                        gpu, gpu_cache, 0, accept_len + 1, vocab, &posterior[..=accept_len], *k, stop_mask.eos, &masked,
+                    )?;
+                }
+                (accept_len, posterior)
             }
-        }
-        // Close cap: identical to a natural rejection at row `cap` (`posterior[cap]` is the target's own
-        // argmax and equals `draft_ids[cap]` here), applied before the flush, emit and GDN commit below.
-        let cap = accept_cap();
-        if accept_len > cap {
-            accept_len = cap;
-        }
+        };
 
         // WP6: flush the committed rows (rows 0..=accept_len at pos_start + i).
         if _rows_guard.is_some() {
@@ -1292,15 +1378,20 @@ pub fn dspark_generate(
         for (i, &tok) in committed[..n_emit].iter().enumerate() {
             // The bonus (`output_ids[start]`) is the only committed token whose KV is not written yet and the
             // next round's anchor: the hook may replace it before it is emitted and read back.
+            let mut lp = kept_lps.get_mut(i).and_then(Option::take);
             let tok = if i == accept_len && stop_at.is_none() {
                 let b = bonus_hook(tok);
                 output_ids[start] = b;
+                if b != tok {
+                    // The entry belongs to the drawn id; a substituted token carries none.
+                    lp = None;
+                }
                 b
             } else {
                 tok
             };
             emitted += 1;
-            if !on_token(tok) {
+            if !on_token(tok, lp) {
                 cancelled = true;
                 break;
             }

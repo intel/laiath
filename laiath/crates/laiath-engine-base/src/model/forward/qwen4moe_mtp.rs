@@ -97,7 +97,35 @@ enum OpOrder {
 /// and names the winner when it is not.
 const SHIPPED_OP_ORDER: OpOrder = OpOrder::RB;
 
-/// Block-40 forward over `ids.len()` (1..=64) rows at `[pos0, pos0 + m)`. See the module doc.
+/// Positions of the head rows' RoPE: `Flat { delta }` is `slot + delta` on all 3 axes (draft rows, text prefill with
+/// delta 0); `Rows` carries the trunk's own per-row positions for a vision prefill chunk (length m per axis).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HeadPos<'a> {
+    Flat { delta: i64 },
+    Rows([&'a [i32]; 3]),
+}
+
+/// The `3 x m` position upload of a head call at KV slot `pos0`: `Rows` verbatim, `Flat` as `pos0 + delta + t`.
+/// The KV slot stays `pos0`; only the rotation positions move.
+pub(crate) fn q4m_head_positions(pos0: usize, m: usize, pos: HeadPos<'_>) -> Vec<i32> {
+    match pos {
+        HeadPos::Flat { delta } => {
+            let flat: Vec<i32> = (0..m).map(|t| (pos0 as i64 + delta + t as i64) as i32).collect();
+            [flat.clone(), flat.clone(), flat].concat()
+        }
+        HeadPos::Rows(rows) => {
+            let mut out = Vec::with_capacity(3 * m);
+            for axis in rows {
+                assert_eq!(axis.len(), m, "head position rows: axis length {} != {m} rows", axis.len());
+                out.extend_from_slice(axis);
+            }
+            out
+        }
+    }
+}
+
+/// Block-40 forward over `ids.len()` (1..=64) rows at `[pos0, pos0 + m)`. See the module doc. Positions are the
+/// slot positions (`HeadPos::Flat { delta: 0 }`); a visual request uses [`mtp_forward_qwen4moe_at`].
 #[allow(clippy::too_many_arguments)]
 pub fn mtp_forward_qwen4moe(
     weights: &ModelWeights,
@@ -109,7 +137,23 @@ pub fn mtp_forward_qwen4moe(
     need: MtpNeed,
     gpu: &GpuDevice,
 ) -> Result<MtpOut> {
-    mtp_forward_with(SHIPPED_OP_ORDER, B2::get(), weights, head, sc, h_in, ids, pos0, need, gpu)
+    mtp_forward_qwen4moe_at(weights, head, sc, h_in, ids, pos0, HeadPos::Flat { delta: 0 }, need, gpu)
+}
+
+/// [`mtp_forward_qwen4moe`] with explicit head positions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mtp_forward_qwen4moe_at(
+    weights: &ModelWeights,
+    head: &Qwen4MoeMtpHead,
+    sc: &mut Qwen4MoeMtpScratch,
+    h_in: HcIn<'_>,
+    ids: &[u32],
+    pos0: usize,
+    head_pos: HeadPos<'_>,
+    need: MtpNeed,
+    gpu: &GpuDevice,
+) -> Result<MtpOut> {
+    mtp_forward_parts_with(SHIPPED_OP_ORDER, B2::get(), weights, head, sc.parts(), h_in, ids, pos0, head_pos, need, gpu)
 }
 
 /// [`mtp_forward_qwen4moe`] over a borrowed KV + scratch ([`MtpParts`]): the batch engine's per-session head KV
@@ -122,10 +166,11 @@ pub(crate) fn mtp_forward_qwen4moe_parts(
     h_in: HcIn<'_>,
     ids: &[u32],
     pos0: usize,
+    head_pos: HeadPos<'_>,
     need: MtpNeed,
     gpu: &GpuDevice,
 ) -> Result<MtpOut> {
-    mtp_forward_parts_with(SHIPPED_OP_ORDER, B2::get(), weights, head, sc, h_in, ids, pos0, need, gpu)
+    mtp_forward_parts_with(SHIPPED_OP_ORDER, B2::get(), weights, head, sc, h_in, ids, pos0, head_pos, need, gpu)
 }
 
 /// `LAIATH_Q4M_MTP_BATCHED2` (read once; default on, `0` disables every part): the round-4 MTP draft route
@@ -197,7 +242,7 @@ fn mtp_forward_with(
     need: MtpNeed,
     gpu: &GpuDevice,
 ) -> Result<MtpOut> {
-    mtp_forward_parts_with(order, b2, weights, head, sc.parts(), h_in, ids, pos0, need, gpu)
+    mtp_forward_parts_with(order, b2, weights, head, sc.parts(), h_in, ids, pos0, HeadPos::Flat { delta: 0 }, need, gpu)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -210,6 +255,7 @@ fn mtp_forward_parts_with(
     h_in: HcIn<'_>,
     ids: &[u32],
     pos0: usize,
+    head_pos: HeadPos<'_>,
     need: MtpNeed,
     gpu: &GpuDevice,
 ) -> Result<MtpOut> {
@@ -226,7 +272,7 @@ fn mtp_forward_parts_with(
     let Some(mut s) = sc.buf.qwen4moe_pf.take() else {
         bail!("qwen4moe MTP forward: scratch has no qwen4moe_pf");
     };
-    let r = body(order, b2, weights, g4, head, &kvcfg, &mut sc, &mut s, h_in, ids, pos0, need, gpu);
+    let r = body(order, b2, weights, g4, head, &kvcfg, &mut sc, &mut s, h_in, ids, pos0, head_pos, need, gpu);
     sc.buf.qwen4moe_pf = Some(s);
     r
 }
@@ -517,6 +563,7 @@ fn body(
     h_in: HcIn<'_>,
     ids: &[u32],
     pos0: usize,
+    head_pos: HeadPos<'_>,
     need: MtpNeed,
     gpu: &GpuDevice,
 ) -> Result<MtpOut> {
@@ -540,8 +587,7 @@ fn body(
 
     // Positions [pos0 .. pos0 + m) on the 3 axes (text: flat), and the e(t) rows (the main token embedding, host
     // dequant as the trunk).
-    let flat: Vec<i32> = (pos0 as i32..(pos0 + m) as i32).collect();
-    let positions = [flat.clone(), flat.clone(), flat].concat();
+    let positions = q4m_head_positions(pos0, m, head_pos);
     let e = {
         use crate::model::weights::tensor_dtype;
         let embd_dtype = tensor_dtype(&weights.gguf, "token_embd.weight");
@@ -1409,6 +1455,47 @@ fn draft_chunk_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Head position builder: `Flat` is `pos0 + delta + t` on 3 axes (delta 0 = the old flat table); `Rows` returns the
+    /// trunk's per-row positions verbatim, including a chunk straddling a 2D image span and the tail after it.
+    #[test]
+    fn q4m_head_positions_table_and_delta() {
+        let old: Vec<i32> = (5..9).collect();
+        assert_eq!(q4m_head_positions(5, 4, HeadPos::Flat { delta: 0 }), [old.clone(), old.clone(), old].concat());
+        let sh: Vec<i32> = (12..16).collect();
+        assert_eq!(q4m_head_positions(5, 4, HeadPos::Flat { delta: 7 }), [sh.clone(), sh.clone(), sh].concat());
+        // Text prefix 0..4, image span of 2x3 tokens at slots 4..10 (t = 4 fixed, h/w vary), text tail from slot 10 at
+        // p + delta with delta = -3 (the span advances the position by max(h, w) = 3, not 6).
+        let delta = -3i64;
+        let n = 14usize;
+        let (mut t, mut h, mut w) = (vec![], vec![], vec![]);
+        for p in 0..n {
+            if p < 4 {
+                t.push(p as i32);
+                h.push(p as i32);
+                w.push(p as i32);
+            } else if p < 10 {
+                let k = (p - 4) as i32;
+                t.push(4);
+                h.push(4 + k / 3);
+                w.push(4 + k % 3);
+            } else {
+                let v = (p as i64 + delta) as i32;
+                t.push(v);
+                h.push(v);
+                w.push(v);
+            }
+        }
+        assert_ne!(h, w, "the span axes differ");
+        // Chunk [8, 12) straddles the span end.
+        let got = q4m_head_positions(8, 4, HeadPos::Rows([&t[8..12], &h[8..12], &w[8..12]]));
+        assert_eq!(got, [&t[8..12], &h[8..12], &w[8..12]].concat());
+        assert_eq!(got[8..12], [5, 6, 7, 8], "w axis: span 5,6 then tail p + delta");
+        // Tail chunk [10, 14): p + delta on all axes.
+        let tail = q4m_head_positions(10, 4, HeadPos::Rows([&t[10..14], &h[10..14], &w[10..14]]));
+        let exp: Vec<i32> = (7..11).collect();
+        assert_eq!(tail, [exp.clone(), exp.clone(), exp].concat());
+    }
     use crate::cache::Session;
     use crate::model::forward::qwen4moe_prefill::{prefill_qwen4moe_with, ChunkRows, QWEN4MOE_GPU_TEST_LOCK};
     use crate::model::forward::qwen4moe_verify::verify_qwen4moe;

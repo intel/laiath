@@ -39,6 +39,16 @@ const DEF_HOLD: u32 = 32;
 const DEF_EXPLORE: u32 = 16;
 /// Default confidence cut (t365): on at 0.3 on the adaptive route; `conf=off` disables it.
 const DEF_CONF: f32 = 0.3;
+/// q4m-dec F: default confidence cut of the rate rule when `conf=` is not given (59 GPU0, request 2, 31K code
+/// "real sweep32": 0.2 372.5 vs 0.3 371.2 vs cut=cost 370.7 tok/s; sweep 4K 380.7 vs 374.1 vs 380.3).
+pub const RATE_DEF_CONF: f32 = 0.2;
+
+/// The rate rule's default confidence cut replaces the legacy default when the tune string has no `conf=` key.
+pub fn apply_rate_conf_default(t: &mut Tune, tune_raw: Option<&str>) {
+    if t.rate && t.conf == Some(DEF_CONF) && !tune_raw.is_some_and(|r| r.contains("conf=")) {
+        t.conf = Some(RATE_DEF_CONF);
+    }
+}
 /// Explore overshoot above `cur` (plan 3.3: the cur+2 form).
 const EXPLORE_STEP: usize = 2;
 /// Rounds at the start of each request whose cost sample is not kept (t382/t386): round 1 of a request costs 57-100 ms
@@ -75,6 +85,29 @@ const DEF_C0_BASE: f64 = 14.1;
 /// Default slope of `c0`; see `DEF_C0_BASE`.
 const DEF_C0_SLOPE: f64 = 1.86;
 
+// ---- q4m-dec F: "rate" width policy (`LAIATH_DFLASH2_ADAPT_POLICY=rate`) ----
+// The legacy rule kept the prior p = 0.6 for every draft position past the current width (never observed while held
+// there) and explored `cur+2` only when that pessimistic estimate already won, so on 31K code it held w5 while forced
+// w7/w8 gave +16% tok/s (59: 315 vs 366). The rate rule fills unobserved positions from the previous position's
+// estimate (flat tail), anchors unmeasured widths' cost on a width measured in this request plus a fitted per-width
+// slope, explores `cur+1` on a fixed cadence while it is near-competitive, and uses a short hold / small margin.
+/// Default of `LAIATH_DFLASH2_ADAPT_POLICY` when unset: true = rate rule (q4m-dec F; see the F DONE.md for the A/B).
+pub const DEF_POLICY_RATE: bool = true;
+/// Prior weight (observations) of the per-position estimate blend in the rate rule.
+const RATE_PRIOR_N: f64 = 4.0;
+/// Engine-wide observations after which `g[i]` (not the flat tail) is the prior of position i.
+const RATE_G_TRUST: u32 = 16;
+/// Kept cost samples of a width within the current request after which its own mean is used (else anchored).
+const RATE_FRESH: u32 = 2;
+/// Per-width slope clamp (ms per width step) of the fitted cost line.
+const RATE_SLOPE_MIN: f64 = 0.2;
+const RATE_SLOPE_MAX: f64 = 4.0;
+const RATE_DEF_MARGIN: f64 = 0.02;
+const RATE_DEF_HOLD: u32 = 4;
+const RATE_DEF_EXPLORE: u32 = 8;
+/// An explore at `cur+1` is taken when its estimated ratio is at least this share of `cur`'s.
+const RATE_DEF_TOL: f64 = 0.92;
+
 /// How a round picks between a lookup chain and the draft pass (plan 4.2). `Force` and `Off` are test hooks
 /// (`lookup=force|off` in `LAIATH_DFLASH2_ADAPT_TUNE`); no production default sets either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +137,20 @@ pub struct Tune {
     /// An upward switch to a width <= `free_max` needs no margin while the candidate's or the current width's cost is
     /// extrapolated (`free=<n>`; 0 = margin always). The verify stays full-width; only the width choice changes.
     pub free_max: usize,
+    /// q4m-dec F rate rule on/off (`LAIATH_DFLASH2_ADAPT_POLICY`, tune key `policy=rate|legacy`). Default false here so
+    /// the legacy unit tests keep their rule; the round loop installs `DEF_POLICY_RATE` unless the env var says otherwise.
+    pub rate: bool,
+    /// Rate rule: margin / hold / explore cadence / explore tolerance (`rmargin=`, `rhold=`, `rexplore=`, `rtol=`).
+    pub r_margin: f64,
+    pub r_hold: u32,
+    pub r_explore: u32,
+    pub r_tol: f64,
+    /// Rate rule: cost-aware confidence cut (`cut=cost`; `cut=conf` = the fixed `conf` threshold, default). Each drafter
+    /// round verifies the prefix n maximizing sum_{j<=n} P_j - R * c(n+1), P_j = calibrated P(drafts 1..j accepted)
+    /// from the chain confidence, R = the current estimated tokens/ms.
+    pub cut_cost: bool,
+    /// Per-width cost table, indexed by width (the muse-glimmer arm's measured seed); `None` keeps the linear shape.
+    pub c0_table: Option<[f64; 9]>,
 }
 
 impl Default for Tune {
@@ -117,6 +164,13 @@ impl Default for Tune {
             c0_base: DEF_C0_BASE,
             c0_slope: DEF_C0_SLOPE,
             free_max: 0,
+            rate: false,
+            r_margin: RATE_DEF_MARGIN,
+            r_hold: RATE_DEF_HOLD,
+            r_explore: RATE_DEF_EXPLORE,
+            r_tol: RATE_DEF_TOL,
+            cut_cost: false,
+            c0_table: None,
         }
     }
 }
@@ -124,7 +178,26 @@ impl Default for Tune {
 impl Tune {
     /// Cost shape for widths with no trusted sample (only ratios are used).
     pub fn c0(&self, m: usize) -> f64 {
+        if let Some(v) = self.c0_table.and_then(|t| t.get(m).copied()).filter(|v| *v > 0.0) {
+            return v;
+        }
         self.c0_base + self.c0_slope * (m as f64 - 3.0)
+    }
+
+    /// Tune of the opt-in muse-glimmer adaptive arm: no lookup, no confidence cut, measured per-width cost seed.
+    pub fn muse_glimmer() -> Tune {
+        Tune { conf: None, lookup: LookupMode::Off, c0_table: Some(MG_COST_SEED_MS), ..Tune::default() }
+    }
+
+    /// Muse-glimmer tune for a request whose matrix-unit verify threshold is `dpas_min_m`: widths at or above
+    /// `max(dpas_min_m, 5)` are priced by the DPAS seed, narrower widths by the shipped seed.
+    pub fn muse_glimmer_dpas(dpas_min_m: usize) -> Tune {
+        let from = dpas_min_m.max(5);
+        let mut t = MG_COST_SEED_MS;
+        for m in from..t.len() {
+            t[m] = MG_COST_SEED_DPAS_MS[m];
+        }
+        Tune { c0_table: Some(t), ..Tune::muse_glimmer() }
     }
 
     /// iGPU (qwen4moe target on an integrated GPU) calibration, else the default.
@@ -167,6 +240,269 @@ pub fn parse_adaptive(raw: Option<&str>) -> Result<bool> {
         Some("0") => Ok(false),
         Some(o) => bail!("LAIATH_DFLASH2_ADAPTIVE={o:?} is invalid (use 0 or 1)"),
     }
+}
+
+/// `LAIATH_DFLASH2_ADAPT_POLICY`: unset -> `DEF_POLICY_RATE`, `rate` -> true, `legacy` -> false, else an error.
+pub fn parse_policy(raw: Option<&str>) -> Result<bool> {
+    match raw.map(str::trim) {
+        None => Ok(DEF_POLICY_RATE),
+        Some("rate") => Ok(true),
+        Some("legacy") => Ok(false),
+        Some(o) => bail!("LAIATH_DFLASH2_ADAPT_POLICY={o:?} is invalid (use rate or legacy)"),
+    }
+}
+
+/// `LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE`: opt-in (off by default) dynamic verify width on the muse-glimmer DFlash2 spec
+/// route. Unset or `0` -> false, `1` -> true, anything else is an error. The knob changes the verify width only, not
+/// the computed tokens.
+pub fn parse_mg_adaptive(raw: Option<&str>) -> Result<bool> {
+    match raw {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(o) => bail!("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE={o:?} is invalid (use 0 or 1)"),
+    }
+}
+
+/// `LAIATH_MUSE_GLIMMER_SPEC_EXPLORE`: with the muse-glimmer adaptive width on, every Nth drafter round verifies at the
+/// widest width. Unset -> 32, `0` -> off, any other non-negative integer -> N, anything else is an error.
+pub fn parse_mg_explore(raw: Option<&str>) -> Result<u32> {
+    match raw {
+        None => Ok(MG_EXPLORE_DEFAULT),
+        Some(s) => s.parse::<u32>().map_err(|_| {
+            anyhow!("LAIATH_MUSE_GLIMMER_SPEC_EXPLORE={s:?} is invalid (use a non-negative integer, 0 for off)")
+        }),
+    }
+}
+
+/// `LAIATH_MUSE_GLIMMER_VERIFY_DPAS_MIN_M`: from this many rows per muse-glimmer verify call the IQ3_XXS projections use
+/// the matrix-unit (DPAS) entries instead of the exact ones. Non-muse architectures return 0 without reading `raw`
+/// (a stray value never fails their spec requests). Unset -> 5 on the muse-glimmer adaptive arm (the bench crossover
+/// of the four ops: below 5 rows the exact entries are faster), 0 (off) on any other arm; `0` -> off; `1..=16` -> that
+/// value (1 makes verify rows independent of the verify width, since every width then runs the same entries); anything
+/// else is an error. The matrix-unit rows equal the exact rows only outside near ties.
+pub fn mg_dpas_min_m(is_mg: bool, raw: Option<&str>, arm: AdaptArm) -> Result<usize> {
+    if !is_mg {
+        return Ok(0);
+    }
+    match raw {
+        None => Ok(if arm == AdaptArm::MuseGlimmer { 5 } else { 0 }),
+        Some(s) => match s.parse::<usize>() {
+            Ok(n) if n <= 16 && s.bytes().all(|b| b.is_ascii_digit()) => Ok(n),
+            _ => bail!("LAIATH_MUSE_GLIMMER_VERIFY_DPAS_MIN_M={s} is invalid (use 0 for off or 1..16)"),
+        },
+    }
+}
+
+/// Which adaptive-width arm a spec request runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdaptArm {
+    Off,
+    Qwen4Moe,
+    MuseGlimmer,
+}
+
+/// Pure gate of the adaptive width: an explicit width knob fixes the width (and short-circuits the env parse); the
+/// qwen4moe arm reads only `df2_adaptive`, the muse-glimmer arm (opt-in, off by default) only `mg_adaptive`; any other
+/// architecture is `Off` without parsing.
+pub fn spec_adapt_arm(
+    arch: crate::model::config::ModelArch,
+    width_knob_set: bool,
+    df2_adaptive: Option<&str>,
+    mg_adaptive: Option<&str>,
+) -> Result<AdaptArm> {
+    use crate::model::config::ModelArch;
+    if arch == ModelArch::Qwen4Moe {
+        Ok(if !width_knob_set && parse_adaptive(df2_adaptive)? { AdaptArm::Qwen4Moe } else { AdaptArm::Off })
+    } else if arch == ModelArch::MuseGlimmer {
+        Ok(if !width_knob_set && parse_mg_adaptive(mg_adaptive)? { AdaptArm::MuseGlimmer } else { AdaptArm::Off })
+    } else {
+        Ok(AdaptArm::Off)
+    }
+}
+
+impl AdaptArm {
+    /// Widest verify width the controller may see: the muse-glimmer arm caps at [`ADAPT_MAX_W`]; qwen keeps `width`.
+    pub fn max_w(self, width: usize) -> usize {
+        if self == AdaptArm::MuseGlimmer { width.min(ADAPT_MAX_W) } else { width }
+    }
+}
+
+/// Default explore period of the muse-glimmer adaptive width: an explore round at width 8 costs about 37 ms more than a
+/// width-3 round, so one in 32 adds about 1.2 ms per round (3 percent of a 40 ms round) and still verifies every position
+/// past the chosen width once per 32 rounds.
+const MG_EXPLORE_DEFAULT: u32 = 32;
+
+/// Prior weight of each confidence bin of [`ConfRate`], in proposals.
+const MG_RATE_PRIOR_WEIGHT: f64 = 32.0;
+
+/// Number of [`ConfRate`] bins: three log-spaced bins below 0.1 and the nine linear `ConfCal` bins from 0.1.
+const CONF_RATE_BINS: usize = 12;
+
+/// Start accept rate of each [`ConfRate`] bin: the pooled accept rate per calibration bin of the six requests of the
+/// accept-diagnosis prompt matrix (code, prose, word-salad 512/3584/7680, review 4K; B70, greedy, 256 tokens), run at
+/// fixed width 3 with the drafter head that feeds raw lm_head logits to the selector (no logit scale, no softcap), so
+/// only draft positions 1 and 2 are verified: pooled proposals per ten linear bins 95,67,63,72,70,72,71,64,72,637 and
+/// accepts 12,9,11,23,34,29,47,45,58,619. The three bins below 0.1 share the lowest linear bin's rate.
+const MG_CONF_RATE_SEED: [f64; CONF_RATE_BINS] =
+    [0.126, 0.126, 0.126, 0.134, 0.175, 0.319, 0.486, 0.403, 0.662, 0.703, 0.806, 0.972];
+
+/// Round cost in ms by verify width (index = width) on the shipping muse verify path: the mean over the same six prompts
+/// of the round time of fixed-width runs at widths 2..8 (round ms = 256 / decode tok/s / rounds). The step from 4 to 5 is
+/// the second weight decode of the 4+N tile. The online cost table replaces an entry after `COST_TRUST` kept samples.
+const MG_COST_SEED_MS: [f64; 9] = [0.0, 0.0, 37.7, 40.8, 46.5, 65.1, 69.9, 73.2, 78.1];
+
+/// Round cost in ms by verify width when the matrix-unit (DPAS) verify serves widths 5..=8: the mean round time of
+/// fixed-width DPAS rounds over the same six prompts (widths 5, 6, 7, 8). Entries below 5 are 0.0 (not measured here;
+/// [`Tune::muse_glimmer_dpas`] takes [`MG_COST_SEED_MS`] for them).
+const MG_COST_SEED_DPAS_MS: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 46.47, 47.52, 48.29, 49.47];
+
+/// Engine-wide accept rate of a draft position by its chain-confidence bin, with a prior of `MG_RATE_PRIOR_WEIGHT`
+/// proposals per bin.
+#[derive(Clone, Debug)]
+pub struct ConfRate {
+    prop: [f64; CONF_RATE_BINS],
+    acc: [f64; CONF_RATE_BINS],
+}
+
+impl Default for ConfRate {
+    fn default() -> Self {
+        let mut acc = [0.0; CONF_RATE_BINS];
+        for (a, s) in acc.iter_mut().zip(MG_CONF_RATE_SEED) {
+            *a = MG_RATE_PRIOR_WEIGHT * s;
+        }
+        ConfRate { prop: [MG_RATE_PRIOR_WEIGHT; CONF_RATE_BINS], acc }
+    }
+}
+
+impl ConfRate {
+    /// Bin of a chain confidence: below 0.01, below 0.03, below 0.1, then `2 +` the `ConfCal` bin (3..=11); a
+    /// non-finite or non-positive value is bin 0.
+    pub fn bin(c: f32) -> usize {
+        if !(c.is_finite() && c > 0.0) || c < 0.01 {
+            0
+        } else if c < 0.03 {
+            1
+        } else if c < 0.1 {
+            2
+        } else {
+            2 + ConfCal::bin(c)
+        }
+    }
+
+    pub fn rate(&self, bin: usize) -> f64 {
+        self.acc[bin] / self.prop[bin]
+    }
+
+    /// Rate of a draft position with chain confidence `c`.
+    pub fn q(&self, c: f32) -> f64 {
+        self.rate(Self::bin(c))
+    }
+
+    /// Every bin's rate, in bin order.
+    pub fn rates(&self) -> [f64; CONF_RATE_BINS] {
+        let mut r = [0.0; CONF_RATE_BINS];
+        for (b, x) in r.iter_mut().enumerate() {
+            *x = self.rate(b);
+        }
+        r
+    }
+
+    /// Add one round: the first `verified` positions of `conf` (positions not verified are not counted); position j is
+    /// accepted when `j < accepted` (same accounting as `ConfCal::record`).
+    pub fn record(&mut self, conf: &[f32], verified: usize, accepted: usize) {
+        for (j, &c) in conf.iter().take(verified).enumerate() {
+            let b = Self::bin(c);
+            self.prop[b] += 1.0;
+            if j < accepted {
+                self.acc[b] += 1.0;
+            }
+        }
+    }
+}
+
+/// State of the muse-glimmer per-round width rule, held by the engine-wide [`WidthCtl`].
+#[derive(Clone, Debug)]
+pub struct MgPolicy {
+    pub rate: ConfRate,
+    /// Every Nth round verifies at the widest width; 0 = never.
+    pub explore_period: u32,
+    round: u64,
+}
+
+impl Default for MgPolicy {
+    fn default() -> Self {
+        MgPolicy { rate: ConfRate::default(), explore_period: MG_EXPLORE_DEFAULT, round: 0 }
+    }
+}
+
+impl MgPolicy {
+    /// Counts a round; true when it is an explore round.
+    fn tick(&mut self) -> bool {
+        self.round += 1;
+        self.explore_period > 0 && self.round % self.explore_period as u64 == 0
+    }
+
+    /// True when the chain confidence at draft position 4 lies in a bin whose rate is at least 0.5.
+    pub fn past4(&self, conf: &[f32]) -> bool {
+        conf.len() >= 4 && self.rate.q(conf[3]) >= 0.5
+    }
+
+    /// Suffix of the `MG-SPEC-ADAPT` line: the 12 bin rates and the share of rounds with `past4`.
+    /// The last field counts the rounds where the policy itself picked a width of `MG_WIDE_MIN` or more.
+    pub fn line_suffix(&self, past4_rounds: u32, rounds: usize, chosen_wide: u32) -> String {
+        let r: Vec<String> = self.rate.rates().iter().map(|x| format!("{x:.3}")).collect();
+        let share = if rounds == 0 { 0.0 } else { past4_rounds as f64 / rounds as f64 };
+        format!(" conf_rate={} conf_past4={share:.3} chosen_wide={chosen_wide}", r.join(","))
+    }
+}
+
+/// Widest width a round with chain confidence `conf` may verify: `1 + conf.len()` capped at `max_w`; an empty `conf` -> 2.
+fn conf_m_cap(conf: &[f32], max_w: usize) -> usize {
+    if conf.is_empty() { 2.min(max_w) } else { max_w.min(1 + conf.len()) }
+}
+
+/// Verify width of a muse-glimmer round: the `m` in `2..=m_cap` maximizing expected tokens per ms,
+/// `(1 + sum of q(conf[j]) for j < m-1) / cost(m)`; ties go to the lower `m`.
+pub fn conf_round_width(conf: &[f32], rate: &ConfRate, ctl: &WidthCtl, max_w: usize) -> usize {
+    let m_cap = conf_m_cap(conf, max_w);
+    let mut best = 2.min(m_cap);
+    let mut best_r = f64::NEG_INFINITY;
+    let mut e = 1.0f64;
+    for m in 2..=m_cap {
+        // An empty `conf` caps at width 2 with no draft position to read: it adds no expected token.
+        e += conf.get(m - 2).map_or(0.0, |&c| rate.q(c));
+        let r = e / ctl.cost(m);
+        if r > best_r {
+            best_r = r;
+            best = m;
+        }
+    }
+    best
+}
+
+/// Width and explore flag of one muse-glimmer drafter round. Every `explore_period`-th round verifies at the widest width.
+pub fn mg_round_width(conf: &[f32], ctl: &mut WidthCtl, max_w: usize) -> (usize, bool) {
+    if ctl.mg.tick() {
+        (conf_m_cap(conf, max_w), true)
+    } else {
+        (conf_round_width(conf, &ctl.mg.rate, ctl, max_w), false)
+    }
+}
+
+/// Smallest verify width above the four-row verify tile.
+pub const MG_WIDE_MIN: usize = 5;
+
+/// True when a round's width came from the policy's own pick (not an explore round, not a missing decision) and the
+/// width actually verified is at least `MG_WIDE_MIN`.
+pub fn mg_wide_pick(decided: Option<(usize, bool)>, verified_w: usize) -> bool {
+    matches!(decided, Some((_, false))) && verified_w >= MG_WIDE_MIN
+}
+
+/// Truncate a round's draft to width `m`: `m - 1` chosen ids and `m` block ids. Returns the width left.
+pub fn mg_cut(chosen: &mut Vec<u32>, block_ids: &mut Vec<u32>, m: usize) -> usize {
+    chosen.truncate(m.saturating_sub(1));
+    block_ids.truncate(1 + chosen.len());
+    1 + chosen.len()
 }
 
 /// `LAIATH_DFLASH2_ADAPT_TUNE`: comma list of `key=value`, keys `margin`, `hold`, `explore`,
@@ -216,6 +552,13 @@ pub fn parse_adapt_tune_on(raw: Option<&str>, base: Tune) -> Result<Tune> {
                     _ => bail!("lookup={v:?} must be force or off (test hooks)"),
                 };
             }
+            "cut" => {
+                t.cut_cost = match v {
+                    "cost" => true,
+                    "conf" => false,
+                    _ => bail!("cut={v:?} must be cost or conf"),
+                };
+            }
             "conf" if v == "off" => t.conf = None,
             "conf" => {
                 let x: f32 = v.parse().map_err(|_| anyhow!("conf={v:?} is not a number"))?;
@@ -234,6 +577,31 @@ pub fn parse_adapt_tune_on(raw: Option<&str>, base: Tune) -> Result<Tune> {
                 t.c0_base = b;
                 t.c0_slope = s;
             }
+            "policy" => {
+                t.rate = parse_policy(Some(v))?;
+            }
+            "rmargin" | "rtol" => {
+                let x: f64 = v.parse().map_err(|_| anyhow!("{k}={v:?} is not a number"))?;
+                if !(x.is_finite() && x >= 0.0 && x <= 2.0) {
+                    bail!("{k}={v:?} must be a number in [0, 2]");
+                }
+                if k == "rmargin" {
+                    t.r_margin = x;
+                } else {
+                    t.r_tol = x;
+                }
+            }
+            "rhold" | "rexplore" => {
+                let x: u32 = v.parse().map_err(|_| anyhow!("{k}={v:?} must be a positive integer"))?;
+                if x == 0 {
+                    bail!("{k}=0 must be a positive integer");
+                }
+                if k == "rhold" {
+                    t.r_hold = x;
+                } else {
+                    t.r_explore = x;
+                }
+            }
             "free" => {
                 let x: usize = v.parse().map_err(|_| anyhow!("free={v:?} must be an integer 0..=8"))?;
                 if x > ADAPT_MAX_W {
@@ -242,7 +610,7 @@ pub fn parse_adapt_tune_on(raw: Option<&str>, base: Tune) -> Result<Tune> {
                 t.free_max = x;
             }
             other => bail!(
-                "LAIATH_DFLASH2_ADAPT_TUNE unknown key {other:?} (known: margin, hold, explore, lookup, conf, c0, free)"
+                "LAIATH_DFLASH2_ADAPT_TUNE unknown key {other:?} (known: margin, hold, explore, lookup, conf, c0, free, policy, rmargin, rhold, rexplore, rtol, cut)"
             ),
         }
     }
@@ -296,6 +664,17 @@ pub struct WidthCtl {
     /// Rounds (drafter and lookup) observed in the current request, saturating; `begin_request` sets 0 and the first
     /// [`REQ_START_SKIP`] rounds keep no cost sample. `new` starts past the skip (no request open: every sample kept).
     pub req_round: u32,
+    /// Rate rule: engine-wide accept observations per draft position (prior trust of `g`).
+    pub ng: [u32; NP],
+    /// Rate rule: kept cost samples per width in the current request (freshness), reset by `begin_request`.
+    pub req_n_ms: [u32; ADAPT_MAX_W + 1],
+    /// Rate rule: request-local running mean of the kept cost samples per width.
+    pub req_ms: [f64; ADAPT_MAX_W + 1],
+    /// Cost-aware cut: engine-wide chain-confidence calibration, per bin floor(10 c): verified positions / accepted.
+    pub cal_prop: [f64; 10],
+    pub cal_acc: [f64; 10],
+    /// Muse-glimmer per-round width rule state (accept rate by confidence bin, explore counter).
+    pub mg: MgPolicy,
 }
 
 /// Per-request confidence-cut counters (WP-S1p12): drafter rounds cut, and drafter rounds per verified width `m`.
@@ -337,6 +716,12 @@ impl WidthCtl {
             lk_stats: LookupStats::default(),
             cut_stats: CutStats::default(),
             req_round: REQ_START_SKIP,
+            ng: [0; NP],
+            req_n_ms: [0; ADAPT_MAX_W + 1],
+            req_ms: [0.0; ADAPT_MAX_W + 1],
+            cal_prop: [0.0; 10],
+            cal_acc: [0.0; 10],
+            mg: MgPolicy::default(),
         }
     }
 
@@ -346,15 +731,87 @@ impl WidthCtl {
         self.req_round > REQ_START_SKIP
     }
 
-    /// E(m) = 1 + sum_{j=1}^{m-1} prod_{i<=j} p[i] (plan 3.3).
+    /// E(m) = 1 + sum_{j=1}^{m-1} prod_{i<=j} p[i] (plan 3.3). Rate rule: p from `rate_p`.
     pub fn expected(&self, req: &ReqAccept, m: usize) -> f64 {
+        let q = self.rate_p(req);
         let mut e = 1.0f64;
         let mut prod = 1.0f64;
         for j in 1..m.min(NP + 1) {
-            prod *= req.p[j - 1] as f64;
+            prod *= q[j - 1];
             e += prod;
         }
         e
+    }
+
+    /// Per-position accept estimate. Legacy: the request's running mean `req.p` (unobserved slots keep `g`).
+    /// Rate rule: `req.p` blended with a prior by observation count (full weight after `RATE_PRIOR_N`); the prior is `g`
+    /// once trusted engine-wide, else the previous position's estimate (flat tail: a position past the held width is
+    /// assumed as good as the last one, so the cost model, not a fixed 0.6, decides whether to widen; explores correct it).
+    pub fn rate_p(&self, req: &ReqAccept) -> [f64; NP] {
+        let mut q = [0.0f64; NP];
+        for i in 0..NP {
+            if !self.tune.rate {
+                q[i] = req.p[i] as f64;
+                continue;
+            }
+            let prior = if self.ng[i] >= RATE_G_TRUST || i == 0 { self.g[i] as f64 } else { q[i - 1] };
+            let w = (req.n[i] as f64 / RATE_PRIOR_N).min(1.0);
+            q[i] = (w * req.p[i] as f64 + (1.0 - w) * prior).clamp(0.0, 1.0);
+        }
+        q
+    }
+
+    /// Rate rule: ms per width step at cost level `level`. OLS over the widths fresh in this request (their
+    /// request-local means) when >= 2; else the engine table's relative slope (OLS slope / mean cost over its trusted
+    /// widths; a clock throttle scales the whole table, so the relative slope survives it) times `level`; else the `c0`
+    /// shape at `level`. Clamped to [RATE_SLOPE_MIN, RATE_SLOPE_MAX].
+    fn rate_slope(&self, level: f64, at: usize) -> f64 {
+        let fit = |sel: &dyn Fn(usize) -> bool, v: &[f64; ADAPT_MAX_W + 1]| -> Option<(f64, f64)> {
+            let pts: Vec<(f64, f64)> = (2..=ADAPT_MAX_W).filter(|&m| sel(m)).map(|m| (m as f64, v[m])).collect();
+            if pts.len() < 2 {
+                return None;
+            }
+            let n = pts.len() as f64;
+            let mx = pts.iter().map(|p| p.0).sum::<f64>() / n;
+            let my = pts.iter().map(|p| p.1).sum::<f64>() / n;
+            let sxx: f64 = pts.iter().map(|p| (p.0 - mx) * (p.0 - mx)).sum();
+            let sxy: f64 = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+            Some((sxy / sxx, my + sxy / sxx * (at as f64 - mx)))
+        };
+        let s = if let Some((s, _)) = fit(&|m| self.rate_fresh(m), &self.req_ms) {
+            s
+        } else if let Some((s, lv)) = fit(&|m| self.n_ms[m] >= COST_TRUST, &self.ms) {
+            if lv > 0.0 { s / lv * level } else { self.tune.c0_slope / self.tune.c0(at) * level }
+        } else {
+            self.tune.c0_slope / self.tune.c0(at) * level
+        };
+        s.clamp(RATE_SLOPE_MIN, RATE_SLOPE_MAX)
+    }
+
+    fn rate_fresh(&self, m: usize) -> bool {
+        self.req_n_ms[m] >= RATE_FRESH
+    }
+
+    /// Round cost used by the rule: legacy `cost`; rate rule: a width fresh in this request -> its request-local mean;
+    /// else the nearest fresh width plus the slope (stale entries, e.g. from a throttled earlier request, never set the
+    /// level); with no fresh width yet -> legacy `cost`.
+    pub fn cost_rule(&self, m: usize) -> f64 {
+        if !self.tune.rate {
+            return self.cost(m);
+        }
+        if self.rate_fresh(m) {
+            return self.req_ms[m];
+        }
+        let anchor = (2..=ADAPT_MAX_W)
+            .filter(|&a| self.rate_fresh(a))
+            .min_by_key(|&a| (a.abs_diff(m), a));
+        match anchor {
+            Some(a) => {
+                let lv = self.req_ms[a];
+                (lv + self.rate_slope(lv, a) * (m as f64 - a as f64)).max(0.1)
+            }
+            None => self.cost(m),
+        }
     }
 
     /// c(m): kept mean when trusted, else neighbour scaling by `c0` (plan 3.2 rules, RT-95).
@@ -384,7 +841,12 @@ impl WidthCtl {
     }
 
     fn ratio(&self, req: &ReqAccept, m: usize) -> f64 {
-        self.expected(req, m) / self.cost(m)
+        self.expected(req, m) / self.cost_rule(m)
+    }
+
+    /// Estimated tokens per ms at width m (diagnostics / trace).
+    pub fn rate_at(&self, req: &ReqAccept, m: usize) -> f64 {
+        self.ratio(req, m)
     }
 
     /// argmax over `2..=max_w` of E(m)/c(m); ties go to the lower m.
@@ -406,8 +868,16 @@ impl WidthCtl {
     /// request after code requests started at cur=5 (prior from `g`) and stayed there 32+ rounds (t309/exp-3:
     /// m5 n=37, +4.5 ms per round against m=3 at the same accept).
     pub fn begin_request(&mut self, req: &ReqAccept, max_w: usize) {
+        if self.tune.rate {
+            // Rate rule: this request's level is re-learned quickly (EMA weight >= 1/4 for the first new samples) and
+            // nothing is fresh yet, so a throttled previous request's costs only seed the start width.
+            self.req_n_ms = [0; ADAPT_MAX_W + 1];
+            for m in 2..=ADAPT_MAX_W {
+                self.n_ms[m] = self.n_ms[m].min(COST_TRUST);
+            }
+        }
         self.cur = self.argmax(req, max_w);
-        self.since = self.tune.hold;
+        self.since = if self.tune.rate { self.tune.r_hold } else { self.tune.hold };
         self.rounds = 0;
         self.lk_stats = LookupStats::default();
         self.cut_stats = CutStats::default();
@@ -466,6 +936,9 @@ impl WidthCtl {
 
     /// Width of the next drafter round (plan 3.3): hold, margin, explore.
     pub fn pick(&mut self, req: &ReqAccept, max_w: usize) -> usize {
+        if self.tune.rate {
+            return self.pick_rate(req, max_w);
+        }
         self.rounds += 1;
         self.since += 1;
         self.cur = self.cur.clamp(2, max_w);
@@ -486,6 +959,76 @@ impl WidthCtl {
         if self.rounds % self.tune.explore == 0 {
             let m_e = (self.cur + EXPLORE_STEP).min(max_w);
             if m_e > self.cur && self.explore_can_win(req, m_e) {
+                return m_e;
+            }
+        }
+        self.cur
+    }
+
+    /// Rate rule pick: argmax of estimated tokens/ms with a short hold and a small margin; every `r_explore`-th drafter
+    /// round verifies `cur+1` while its estimate is within `r_tol` of `cur` (observes the position past the held width,
+    /// whose estimate otherwise only comes from the flat-tail prior).
+    /// Cost-aware cut: record a verified drafter round (`conf` = chain confidence per draft, `verified` drafts checked,
+    /// `accepted` drafts accepted): position j is a success iff j < accepted (all of 1..=j+1 accepted).
+    pub fn cal_record(&mut self, conf: &[f32], verified: usize, accepted: usize) {
+        for (j, &c) in conf.iter().take(verified).enumerate() {
+            let b = ConfCal::bin(c);
+            self.cal_prop[b] += 1.0;
+            if j < accepted {
+                self.cal_acc[b] += 1.0;
+            }
+        }
+    }
+
+    /// Calibrated P(chain through this draft accepted) per confidence bin: (acc + 2 * centre) / (prop + 2), made
+    /// non-decreasing in the bin (running max from the low bins).
+    pub fn cal_p(&self) -> [f64; 10] {
+        let mut q = [0.0f64; 10];
+        let mut run = 0.0f64;
+        for b in 0..10 {
+            let centre = (b as f64 + 0.5) / 10.0;
+            let v = (self.cal_acc[b] + 2.0 * centre) / (self.cal_prop[b] + 2.0);
+            run = run.max(v);
+            q[b] = run;
+        }
+        q
+    }
+
+    /// Cost-aware cut length: the number of drafts n in 1..=conf.len() maximizing sum_{j<=n} P_j - R * c(n+1), with
+    /// R = the estimated tokens/ms at `cur` and c the rule's cost table.
+    pub fn cost_cut_len(&self, req: &ReqAccept, conf: &[f32]) -> usize {
+        if conf.is_empty() {
+            return 0;
+        }
+        let q = self.cal_p();
+        let r = self.ratio(req, self.cur.clamp(2, ADAPT_MAX_W));
+        let (mut best_n, mut best_v, mut acc) = (1usize, f64::NEG_INFINITY, 0.0f64);
+        for n in 1..=conf.len().min(ADAPT_MAX_W - 1) {
+            acc += q[ConfCal::bin(conf[n - 1])];
+            let v = acc - r * self.cost_rule(n + 1);
+            if v > best_v {
+                best_v = v;
+                best_n = n;
+            }
+        }
+        best_n
+    }
+
+    fn pick_rate(&mut self, req: &ReqAccept, max_w: usize) -> usize {
+        self.rounds += 1;
+        self.since += 1;
+        self.cur = self.cur.clamp(2, max_w);
+        let best = self.argmax(req, max_w);
+        if best != self.cur
+            && self.since >= self.tune.r_hold
+            && self.ratio(req, best) > self.ratio(req, self.cur) * (1.0 + self.tune.r_margin)
+        {
+            self.cur = best;
+            self.since = 0;
+        }
+        if self.rounds % self.tune.r_explore == 0 && self.cur < max_w {
+            let m_e = self.cur + 1;
+            if self.ratio(req, m_e) >= self.tune.r_tol * self.ratio(req, self.cur) {
                 return m_e;
             }
         }
@@ -515,6 +1058,7 @@ impl WidthCtl {
             req.p[i] += alpha * (x - req.p[i]);
             req.n[i] += 1;
             self.g[i] += ALPHA_GLOBAL * (x - self.g[i]);
+            self.ng[i] = self.ng[i].saturating_add(1);
         }
     }
 
@@ -572,6 +1116,14 @@ impl WidthCtl {
             self.ms[m] += a * (s - self.ms[m]);
         }
         self.n_ms[m] += 1;
+        let k = self.req_n_ms[m];
+        if k == 0 {
+            self.req_ms[m] = s;
+        } else {
+            let a = COST_ALPHA.max(1.0 / (k as f64 + 1.0));
+            self.req_ms[m] += a * (s - self.req_ms[m]);
+        }
+        self.req_n_ms[m] = k.saturating_add(1);
     }
 }
 
@@ -695,7 +1247,7 @@ impl Lookup {
         match ctl.tune.lookup {
             LookupMode::Off => false,
             LookupMode::Force => true,
-            LookupMode::Auto => self.yield_ / ctl.cost_lk(m_lk) > ctl.expected(req, m_star) / ctl.cost(m_star),
+            LookupMode::Auto => self.yield_ / ctl.cost_lk(m_lk) > ctl.expected(req, m_star) / ctl.cost_rule(m_star),
         }
     }
 
@@ -1926,5 +2478,350 @@ mod df2b_tests {
             crate::spec_decode::dflash2::effective_verify_width(ModelArch::Qwen4Moe, true, 8, None, Some(w_lo)).unwrap(),
             w_lo
         );
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn mg_dpas_min_m_table() {
+        let f = mg_dpas_min_m;
+        assert_eq!(f(true, None, AdaptArm::MuseGlimmer).unwrap(), 5);
+        assert_eq!(f(true, None, AdaptArm::Off).unwrap(), 0);
+        assert_eq!(f(true, Some("0"), AdaptArm::MuseGlimmer).unwrap(), 0);
+        assert_eq!(f(true, Some("0"), AdaptArm::Off).unwrap(), 0);
+        assert_eq!(f(true, Some("1"), AdaptArm::Off).unwrap(), 1);
+        assert_eq!(f(true, Some("16"), AdaptArm::MuseGlimmer).unwrap(), 16);
+        assert_eq!(f(true, Some("16"), AdaptArm::Off).unwrap(), 16);
+        for bad in ["17", "-1", "x", "", "+1"] {
+            let e = f(true, Some(bad), AdaptArm::Off).unwrap_err().to_string();
+            assert!(e.contains("LAIATH_MUSE_GLIMMER_VERIFY_DPAS_MIN_M") && e.contains("1..16"), "{bad}: {e}");
+        }
+        // Non-muse architectures never read the value.
+        assert_eq!(f(false, Some("x"), AdaptArm::Qwen4Moe).unwrap(), 0);
+        assert_eq!(f(false, Some("1"), AdaptArm::Off).unwrap(), 0);
+        assert_eq!(f(false, None, AdaptArm::Qwen4Moe).unwrap(), 0);
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn adapt_arm_gate_table() {
+        use crate::model::config::ModelArch::{Gemma4, MuseGlimmer, Qwen4Moe};
+        let a = spec_adapt_arm;
+        // Qwen4Moe: the muse variable is never read.
+        assert_eq!(a(Qwen4Moe, false, None, None).unwrap(), AdaptArm::Qwen4Moe);
+        assert_eq!(a(Qwen4Moe, false, Some("0"), None).unwrap(), AdaptArm::Off);
+        assert_eq!(a(Qwen4Moe, true, None, None).unwrap(), AdaptArm::Off);
+        assert_eq!(a(Qwen4Moe, true, Some("x"), None).unwrap(), AdaptArm::Off);
+        assert!(a(Qwen4Moe, false, Some("x"), None).is_err());
+        assert_eq!(a(Qwen4Moe, false, None, Some("1")).unwrap(), AdaptArm::Qwen4Moe);
+        assert_eq!(a(Qwen4Moe, false, Some("0"), Some("1")).unwrap(), AdaptArm::Off);
+        // MuseGlimmer: the qwen variable is never read.
+        assert_eq!(a(MuseGlimmer, false, None, None).unwrap(), AdaptArm::Off);
+        assert_eq!(a(MuseGlimmer, false, Some("1"), None).unwrap(), AdaptArm::Off);
+        assert_eq!(a(MuseGlimmer, false, Some("x"), None).unwrap(), AdaptArm::Off);
+        assert_eq!(a(MuseGlimmer, false, None, Some("0")).unwrap(), AdaptArm::Off);
+        assert_eq!(a(MuseGlimmer, false, None, Some("1")).unwrap(), AdaptArm::MuseGlimmer);
+        assert_eq!(a(MuseGlimmer, true, None, Some("1")).unwrap(), AdaptArm::Off);
+        assert_eq!(a(MuseGlimmer, true, None, Some("2")).unwrap(), AdaptArm::Off);
+        let e = a(MuseGlimmer, false, None, Some("2")).unwrap_err().to_string();
+        assert!(e.contains("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE"), "{e}");
+        assert_eq!(a(Gemma4, false, Some("1"), Some("1")).unwrap(), AdaptArm::Off);
+        // max_w
+        assert_eq!(AdaptArm::MuseGlimmer.max_w(16), 8);
+        assert_eq!(AdaptArm::Qwen4Moe.max_w(8), 8);
+        assert_eq!(AdaptArm::Qwen4Moe.max_w(16), 16);
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn adapt_parse_mg_adaptive_rows() {
+        assert!(!parse_mg_adaptive(None).unwrap());
+        assert!(!parse_mg_adaptive(Some("0")).unwrap());
+        assert!(parse_mg_adaptive(Some("1")).unwrap());
+        for bad in ["2", "", "true", "on"] {
+            let e = parse_mg_adaptive(Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE"), "{e}");
+        }
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn adapt_tune_muse_glimmer() {
+        let t = Tune::muse_glimmer();
+        let d = Tune::default();
+        assert_eq!(t.lookup, LookupMode::Off);
+        assert_eq!(t.conf, None);
+        assert_eq!(t.c0_table, Some(MG_COST_SEED_MS));
+        assert_eq!(Tune { conf: d.conf, lookup: d.lookup, c0_table: d.c0_table, ..t }, d);
+        // The table prices a width by its entry; the qwen tune keeps the linear shape.
+        assert_eq!(t.c0(3), 40.8);
+        assert_eq!(t.c0(8), 78.1);
+        assert_eq!(d.c0(3), d.c0_base);
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn adapt_muse_glimmer_seed_table() {
+        // A width with no trusted sample scales the nearest trusted width's mean by the seed ratio.
+        let mut c = WidthCtl::new(3, Tune::muse_glimmer());
+        assert_eq!(c.cost(5), 65.1);
+        c.n_ms[3] = COST_TRUST;
+        c.seen[3] = true;
+        c.ms[3] = 20.0;
+        assert_eq!(c.cost(3), 20.0);
+        assert!((c.cost(8) - 78.1 / 40.8 * 20.0).abs() < 1e-9, "{}", c.cost(8));
+        assert!((c.cost(2) - 37.7 / 40.8 * 20.0).abs() < 1e-9, "{}", c.cost(2));
+        // Learned costs override the seed: a steep learned table picks width 3.
+        let mut c = WidthCtl::new(3, Tune::muse_glimmer());
+        for m in 2..=ADAPT_MAX_W {
+            c.ms[m] = if m == 2 { 19.5 } else { 20.0 + 10.0 * (m as f64 - 3.0) };
+            c.n_ms[m] = COST_TRUST;
+            c.seen[m] = true;
+        }
+        let mut req = ReqAccept::new(&c);
+        req.p[0] = 0.5;
+        req.p[1] = 0.324;
+        assert_eq!(c.argmax(&req, 8), 3);
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn mg_seed_dpas_table() {
+        // Threshold 0 keeps the shipped seed; 5 swaps entries 5..=8 only; 7 swaps entries 7..=8 only.
+        assert_eq!(Tune::muse_glimmer().c0_table, Some(MG_COST_SEED_MS));
+        let t5 = Tune::muse_glimmer_dpas(5).c0_table.unwrap();
+        assert_eq!(&t5[..5], &MG_COST_SEED_MS[..5]);
+        assert_eq!(&t5[5..], &[46.47, 47.52, 48.29, 49.47]);
+        let t7 = Tune::muse_glimmer_dpas(7).c0_table.unwrap();
+        assert_eq!(&t7[..7], &MG_COST_SEED_MS[..7]);
+        assert_eq!(&t7[7..], &[48.29, 49.47]);
+        // A threshold below 5 never prices width 4 by the DPAS table.
+        assert_eq!(Tune::muse_glimmer_dpas(2).c0_table, Some(t5));
+        let ctl = WidthCtl::new(3, Tune::muse_glimmer_dpas(5));
+        assert_eq!(ctl.cost(4), 46.5);
+        assert_eq!(ctl.cost(5), 46.47);
+        // Worked values with the DPAS table (E = 1 + (m-1) r; rate E/c):
+        // q = 1 at every position -> E/c grows with m -> 8.
+        let mid = 0.55f32;
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(1.0), &ctl, 8), 8);
+        // r = 0.151: E3/c3 = 0.0319, E5/c5 = 0.0345, E8/c8 = 2.057/49.47 = 0.0416 -> 8
+        // (with the shipped seed c5 = 65.1 it stays 3).
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(0.151), &ctl, 8), 8);
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(0.151), &mg_ctl(), 8), 3);
+        // r = 0.05: E2/c2 = 0.02785 is the best of 2..=8 -> 2.
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(0.05), &ctl, 8), 2);
+    }
+
+    fn mg_ctl() -> WidthCtl {
+        WidthCtl::new(3, Tune::muse_glimmer())
+    }
+
+    /// A rate table whose every bin has accept rate `r`.
+    fn flat_rate(r: f64) -> ConfRate {
+        let mut cr = ConfRate::default();
+        for b in 0..CONF_RATE_BINS {
+            cr.prop[b] = MG_RATE_PRIOR_WEIGHT;
+            cr.acc[b] = MG_RATE_PRIOR_WEIGHT * r;
+        }
+        cr
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn conf_round_width_table() {
+        let ctl = mg_ctl();
+        let hi = 0.95f32; // bin 11
+        let mid = 0.55f32; // bin 7
+        let low = 0.02f32; // bin 1
+        // (a) every position at rate 0.05 -> the narrowest width.
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(0.05), &ctl, 8), 2);
+        // (b) seed rates, every position in the lowest bins -> 3.
+        assert_eq!(conf_round_width(&[low; 7], &ConfRate::default(), &ctl, 8), 3);
+        // (c) rate 1 everywhere -> 8.
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(1.0), &ctl, 8), 8);
+        // (d) rate 1 at positions 1-3 and 0.5 at 4-7 -> 4.
+        let mut r = flat_rate(0.5);
+        r.acc[ConfRate::bin(hi)] = MG_RATE_PRIOR_WEIGHT;
+        let conf = [hi, hi, hi, mid, mid, mid, mid];
+        assert_eq!(conf_round_width(&conf, &r, &ctl, 8), 4);
+        // (e) flat costs with any positive rate -> the widest width.
+        let flat = WidthCtl::new(3, Tune { c0_table: Some([1.0; 9]), ..Tune::muse_glimmer() });
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(0.05), &flat, 8), 8);
+        // (f) every cost doubled -> the same width.
+        let table = MG_COST_SEED_MS.map(|x| x * 2.0);
+        let dbl = WidthCtl::new(3, Tune { c0_table: Some(table), ..Tune::muse_glimmer() });
+        for (conf, rate) in [([mid; 7], flat_rate(1.0)), ([low; 7], ConfRate::default()), (conf, r.clone())] {
+            assert_eq!(conf_round_width(&conf, &rate, &dbl, 8), conf_round_width(&conf, &rate, &ctl, 8));
+        }
+        // (g) a conf of length 2 -> at most width 3; an empty conf -> 2.
+        assert_eq!(conf_round_width(&[hi, hi], &flat_rate(1.0), &ctl, 8), 3);
+        assert_eq!(conf_round_width(&[], &flat_rate(1.0), &ctl, 8), 2);
+        assert_eq!(conf_round_width(&[hi; 7], &flat_rate(1.0), &ctl, 5), 4);
+        // (h) three kept samples 50 percent above the seed: the sample is the cost, untrusted widths scale with it.
+        let mut c = mg_ctl();
+        c.ms[8] = 78.1 * 1.5;
+        c.n_ms[8] = COST_TRUST;
+        c.seen[8] = true;
+        assert_eq!(c.cost(8), 78.1 * 1.5);
+        assert!((c.cost(4) - 46.5 / 78.1 * c.cost(8)).abs() < 1e-9);
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(1.0), &c, 8), 8);
+        // A sample on width 8 only that is far above the seed pushes the choice off 8 once width 7 is also learned.
+        c.ms[7] = 73.2;
+        c.n_ms[7] = COST_TRUST;
+        c.seen[7] = true;
+        assert_eq!(conf_round_width(&[mid; 7], &flat_rate(1.0), &c, 8), 7);
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn conf_rate_record() {
+        // Bin edges.
+        for (c, b) in [
+            (0.009f32, 0usize),
+            (0.01, 1),
+            (0.029, 1),
+            (0.03, 2),
+            (0.099, 2),
+            (0.1, 3),
+            (0.19, 3),
+            (0.5, 7),
+            (1.0, 11),
+            (0.0, 0),
+            (-1.0, 0),
+            (f32::NAN, 0),
+            (f32::INFINITY, 0),
+        ] {
+            assert_eq!(ConfRate::bin(c), b, "c={c}");
+        }
+        let r = ConfRate::default();
+        assert_eq!(r.rates()[0], 0.126);
+        assert!((r.rate(3) - 0.134).abs() < 1e-12);
+        assert!((r.rate(11) - 0.972).abs() < 1e-12);
+        // A narrowed record adds proposals only for the verified positions.
+        let mut r = ConfRate::default();
+        r.record(&[0.95, 0.55, 0.02, 0.02], 2, 1);
+        assert_eq!(r.prop[11], 33.0);
+        assert!((r.acc[11] - (32.0 * 0.972 + 1.0)).abs() < 1e-9, "{}", r.acc[11]);
+        assert_eq!(r.prop[7], 33.0);
+        assert!((r.acc[7] - 32.0 * 0.403).abs() < 1e-9, "{}", r.acc[7]);
+        assert_eq!(r.prop[1], 32.0);
+        // 200 zero-accept positions move a seeded bin to about 0.017.
+        let mut r = ConfRate::default();
+        r.record(&[0.02; 200], 200, 0);
+        assert!((r.rate(1) - 0.0174).abs() < 0.001, "{}", r.rate(1));
+        // A review-like stream: deep positions in bin 1 accepted about 40 percent; with an explore period of 32 only the
+        // explore rounds verify them, and the bin rises above 0.25 within 400 rounds.
+        let mut ctl = mg_ctl();
+        ctl.mg.explore_period = 32;
+        let conf = [0.9f32, 0.5, 0.02, 0.02, 0.02, 0.02, 0.02];
+        for _ in 0..400 {
+            let (m, _) = mg_round_width(&conf, &mut ctl, 8);
+            let accepted = 4.min(m - 1);
+            ctl.mg.rate.record(&conf, m - 1, accepted);
+        }
+        assert!(ctl.mg.rate.rate(1) > 0.25, "{}", ctl.mg.rate.rate(1));
+        // Positive control: without exploration the bin never gets a deep sample and stays at the seed.
+        let mut ctl = mg_ctl();
+        ctl.mg.explore_period = 0;
+        for _ in 0..400 {
+            let (m, ex) = mg_round_width(&conf, &mut ctl, 8);
+            assert!(!ex);
+            ctl.mg.rate.record(&conf, m - 1, 4.min(m - 1));
+        }
+        assert!((ctl.mg.rate.rate(1) - 0.126).abs() < 1e-9, "{}", ctl.mg.rate.rate(1));
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn mg_round_wiring() {
+        let conf = [0.95f32; 7];
+        let ids: Vec<u32> = (10..17).collect();
+        let block: Vec<u32> = (9..17).collect();
+        // The decision truncates the draft: chosen to m-1, block ids to m.
+        let (mut chosen, mut b) = (ids.clone(), block.clone());
+        assert_eq!(mg_cut(&mut chosen, &mut b, 4), 4);
+        assert_eq!(chosen, vec![10, 11, 12]);
+        assert_eq!(b, vec![9, 10, 11, 12]);
+        let (mut chosen, mut b) = (ids.clone(), block.clone());
+        assert_eq!(mg_cut(&mut chosen, &mut b, 8), 8);
+        assert_eq!((chosen.len(), b.len()), (7, 8));
+        // Period 4: the 4th round explores at the widest width and only that one.
+        let mut ctl = mg_ctl();
+        ctl.mg.explore_period = 4;
+        ctl.mg.rate = flat_rate(0.05);
+        let got: Vec<(usize, bool)> = (0..8).map(|_| mg_round_width(&conf, &mut ctl, 8)).collect();
+        assert_eq!(got, vec![(2, false), (2, false), (2, false), (8, true), (2, false), (2, false), (2, false), (8, true)]);
+        // An explore round is capped by the conf length.
+        let mut ctl = mg_ctl();
+        ctl.mg.explore_period = 1;
+        assert_eq!(mg_round_width(&conf[..3], &mut ctl, 8), (4, true));
+        // Period 0 never explores.
+        let mut ctl = mg_ctl();
+        ctl.mg.explore_period = 0;
+        for _ in 0..100 {
+            assert!(!mg_round_width(&conf, &mut ctl, 8).1);
+        }
+        // Server-start parse.
+        assert_eq!(parse_mg_explore(None).unwrap(), 32);
+        assert_eq!(parse_mg_explore(Some("0")).unwrap(), 0);
+        assert_eq!(parse_mg_explore(Some("16")).unwrap(), 16);
+        for bad in ["-1", "x", "", "1.5"] {
+            let e = parse_mg_explore(Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("LAIATH_MUSE_GLIMMER_SPEC_EXPLORE"), "{e}");
+        }
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn mg_wide_pick_table() {
+        let cases: [(Option<(usize, bool)>, usize, bool); 7] = [
+            (Some((6, false)), 6, true),
+            (Some((5, false)), 5, true),
+            (Some((8, false)), 8, true),
+            (Some((8, true)), 8, false),
+            (None, 8, false),
+            (Some((5, false)), 4, false),
+            (Some((4, false)), 4, false),
+        ];
+        for (d, w, want) in cases {
+            assert_eq!(mg_wide_pick(d, w), want, "{d:?} {w}");
+        }
+    }
+
+#[laiath_test_macros::laiath_test(wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no", model="model-agnostic", feature="M5-spec-decode,dflash2-batch", exe="none", api="none", judgment="deterministic-assert")]
+    #[test]
+    fn mg_line_suffix_fields() {
+        let ctl = mg_ctl();
+        let s = ctl.mg.line_suffix(1, 4, 2);
+        assert!(s.ends_with(" chosen_wide=2"), "{s}");
+        let rest = s.strip_prefix(" conf_rate=").expect(&s);
+        let (rates, tail) = rest.split_once(" conf_past4=").expect(&s);
+        let past4 = tail.strip_suffix(" chosen_wide=2").expect(&s);
+        let v: Vec<&str> = rates.split(',').collect();
+        assert_eq!(v.len(), 12, "{s}");
+        assert_eq!(v[0], "0.126");
+        assert_eq!(v[3], "0.134");
+        assert_eq!(v[11], "0.972");
+        assert_eq!(past4, "0.250");
+        assert_eq!(ctl.mg.line_suffix(0, 0, 2), s.replace("0.250", "0.000"));
+        // The composed line keeps the existing prefix fields.
+        let mut h = [0u32; 9];
+        h[3] = 5;
+        let line = format!("{}{s}", crate::spec_decode::dflash2::df2_adapt_line("MG-SPEC-ADAPT", &h, 2, &ctl));
+        let mut it = line.split(' ');
+        assert_eq!(it.next(), Some("MG-SPEC-ADAPT"));
+        let hist = it.next().unwrap().strip_prefix("m_hist=").expect(&line);
+        assert_eq!(hist.split(',').count(), 7, "{line}");
+        assert!(hist.split(',').all(|x| x.parse::<u32>().is_ok()), "{line}");
+        assert_eq!(it.next(), Some("explore=2"));
+        assert!(it.next().unwrap().strip_prefix("cur=").unwrap().parse::<u32>().is_ok(), "{line}");
+        assert!(it.next().unwrap().starts_with("ms="), "{line}");
+        assert!(it.next().unwrap().starts_with("conf_rate="), "{line}");
+        assert_eq!(it.next(), Some("conf_past4=0.250"));
+        // past4 reads the rate of the bin at draft position 4.
+        let mut conf = vec![0.95f32; 4];
+        assert!(ctl.mg.past4(&conf));
+        conf[3] = 0.02;
+        assert!(!ctl.mg.past4(&conf));
+        assert!(!ctl.mg.past4(&conf[..3]));
     }
 }

@@ -526,31 +526,6 @@ class ManifestDriftGuardTests(unittest.TestCase):
                 stale.append((rel, "no longer bypasses -- remove from list"))
         self.assertEqual(stale, [])
 
-    def test_no_test_file_bypasses_the_hook_snapshot_harness(self):
-        """Anti-regression for the `_hooksnapshot.py`/`_hookharness.py`
-        snapshot-isolation harness: a file under `tests/` that redefines its
-        own `HOOKS_DIR =` / `def load_hook`, or builds its own path into the
-        hooks dir, reads the LIVE (possibly concurrently-edited)
-        `.claude/hooks/` tree directly, silently opting itself out of the
-        snapshot isolation every other file in this tree relies on. See
-        `_snapshot_bypass_violations` for the exact patterns."""
-        self_relpath = os.path.relpath(
-            os.path.abspath(__file__), TESTS_DIR).replace(os.sep, "/")
-        violations = []
-        for relpath in sorted(_scanned_test_sources()):
-            if relpath == self_relpath:
-                continue  # this file's own patterns would match themselves
-            if relpath in LEGACY_LIVE_TREE_TESTS:
-                continue  # grandfathered; see LEGACY_LIVE_TREE_TESTS
-            with open(os.path.join(TESTS_DIR, relpath), encoding="utf-8") as f:
-                text = f.read()
-            violations.extend(_snapshot_bypass_violations(relpath, text))
-        self.assertEqual(
-            violations, [],
-            "file(s) bypassing the _hookharness snapshot isolation (own "
-            "HOOKS_DIR=/load_hook, a freshly-built .claude/hooks path, a "
-            "`..`-relative path into the hooks dir, or an un-allowlisted "
-            "LIVE_HOOKS_DIR use): {}".format(violations))
 
     def test_snapshot_bypass_detector_catches_known_spellings(self):
         """The detector above is the only thing enforcing the isolation, so

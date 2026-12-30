@@ -97,16 +97,17 @@ def vocab_strings(gguf_path):
 
 
 def filler_words(gguf_path, manifest):
-    """Single-token words (vocab 'Ġ' + 3..8 lowercase letters) found in repo docs and refseq text; the
-    longctx_needle vocab sample when fewer than MIN_POOL occur."""
+    """Single-token words (vocab word-start marker 'Ġ' or '▁' + 3..8 lowercase letters) found in repo docs and
+    refseq text; the longctx_needle vocab sample when fewer than MIN_POOL occur."""
     vocab = vocab_strings(gguf_path)
     known = set(vocab)
+    sp = longctx_needle.word_prefix(vocab)
     texts = [p.read_text(encoding="utf-8", errors="replace") for p in sorted((me_client.REPO / "docs").rglob("*.md"))]
     ref = me_client.REPO / manifest["refseq"]
     if ref.exists():
         for s in json.loads(ref.read_text(encoding="utf-8"))["sequences"]:
-            texts.append("".join(vocab[i] for i in s["continuation_ids"]).replace("Ġ", " ").replace("Ċ", "\n"))
-    found = {w for t in texts for w in re.findall(r"[a-z]{3,8}", t) if "Ġ" + w in known}
+            texts.append("".join(vocab[i] for i in s["continuation_ids"]).replace(sp, " ").replace("Ċ", "\n"))
+    found = {w for t in texts for w in re.findall(r"[a-z]{3,8}", t) if sp + w in known}
     return sorted(found) if len(found) >= MIN_POOL else longctx_needle.single_token_words(gguf_path)
 
 

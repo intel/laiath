@@ -593,7 +593,7 @@ def _capture_part(keys, ids, roots, run_log, active):
     two = ["CAPTURE-FIRST-UNMET: <why no live capture was possible>", "NEXT: debug " + case + " " + (run_log or "<run log>")]
     ways = ["before your first edit Read/Grep/Glob/Bash the run's capture dir (summary.json and the stacks); "
             "a liveness.jsonl series alone is not a capture",
-            "end with WAITING ON EXPERIMENT naming `proc_snapshot.py hang ...` for the execution agent, runner or executor (or write that experiment to "
+            "end with WAITING ON EXPERIMENT naming `proc_snapshot.py hang ...` for the execution agent, runner (or write that experiment to "
             "debug-graph.json); the resumed leg after it is met",
             "be given a debug-graph.json whose proc_snapshot experiment is done with a non-empty raw_data_path"]
     what = ("trigger(s) " + ", ".join(keys) + "; case(s) " + (", ".join(ids) or "-") + "; capture evidence: "
@@ -628,7 +628,8 @@ def _valid_pause_hit(payload, role, kinds=None):
             sid = payload.get("session_id")
             append_event(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or "",
                          {"event_name": "valid_pause.hit", "timestamp": time.time(), "session_id": sid if isinstance(sid, str) else "",
-                          "hook": NAME, "role": role, "kind": p.kind})
+                          "hook": NAME, "role": role, "kind": p.kind,
+                          **(getattr(p, "extra", None) or {})})
         except Exception:
             pass
         return True

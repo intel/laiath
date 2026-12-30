@@ -114,6 +114,9 @@ pub fn batched_decode_n_sessions_lp_qwen(
     if crate::model::arch_dispatch::is_llama(weights) {
         return Err(crate::model::forward::llama::llama_capability_error("batched_decode_n_sessions"));
     }
+    if crate::model::arch_dispatch::is_muse_glimmer(weights) {
+        return Err(crate::model::forward::muse_glimmer::muse_glimmer_capability_error("batched_decode_n_sessions"));
+    }
     // S3 FIX8 (DA-20): `advanced` is set before the layer loop, the first point that
     // writes session state; an Err after it carries `BatchedStateAdvanced`.
     let advanced = std::cell::Cell::new(false);
@@ -147,6 +150,8 @@ fn batched_decode_n_sessions_lp_qwen_inner(
     assert_eq!(n, mask_eos_flags.len());
     assert_eq!(n, want_logprobs_flags.len());
     assert!(n >= 2, "batched_decode_n_sessions_qwen requires n >= 2");
+    // AR rows overwrite the first cache's verify-logits buffer.
+    gpu_caches[0].verify_rows_m = None;
 
     // Hadamard-rotated trunk (Bonsai 27B, type 143): one N x 1 rotated forward (C-ROTF, AR),
     // then the shared argmax / logprobs tail. No per-session loop.
@@ -1521,6 +1526,7 @@ fn batched_decode_n_sessions_lp_qwen_inner(
     gpu_caches[0].gdn_ptr_arr_conv = Some(gdn_ptr_conv);
     gpu_caches[0].gdn_ptr_arr_conv_new = Some(gdn_ptr_conv_new);
     gpu_caches[0].gdn_ptr_arr_cap = cap_needed;
+    gpu_caches[0].verify_rows_m = Some(n);
 
     Ok(BatchedDecodeResult {
         next_tokens: argmax_host.iter().map(|&x| x as u32).collect(),

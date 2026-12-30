@@ -47,3 +47,18 @@ sub-block (attention / GDN mixer and MoE): 80 HC down + 80 HC up per prefill. De
 The same oneDNN HC down config is 97 µs standalone with random data, 88 µs in layer 0 and 130 µs
 in layers 1–39: data / power dependent, not a config problem. Accept on in-engine per-kernel
 time (`kernel_toolchain_skills/esimd-kernel-testing`).
+
+## Long-prompt round (31K prompt, 4096-row chunks, B70 local box, driver 25.44, 2026-12-23)
+
+Source: LAIATH Qwen4 DFlash2 round-2 integration PR (`esimd_hc_mix.cpp`; env switches default off there).
+ULT `tests/gpu_h_hc_test.rs`, synthetic data, m = 1..4096.
+
+| change | result | numerics |
+|---|---|---|
+| up_collapse + bf16 copy: stage each output row in SLM and write whole 64 B lines (`LAIATH_H_UPC_ST=1`) | 453.0 / 428.0 / 262.5 -> 392.4 / 362.8 / 218.4 µs at m = 4096 / 3860 / 2204 (71.8 -> 82.9% of 587 GB/s); e2e prefill -45 ms (local, 3x) | bitwise (all output hashes, ROWS-POS, run to run) |
+| MoE combine deferred into the next layer's combine_norm (`LAIATH_H_MOE_DEFER=1`) | -37 ms alone, -64 ms with UPC_ST (local e2e) | bitwise (fused == reference == rerun at m 4096 / 3860 / 2204 / 100) |
+| combine_norm with 2 / 4 / 8 tokens per WG (`CN_TPW`) | 704 -> 720 / 725 / 728 µs (slower) | bitwise; combine_norm is already at 89% of DRAM BW, the gamma / W_inject re-reads are not the limit |
+| run the HC chain in sub-chunks of S = 1024 / 512 / 256 rows so the intermediates stay in L3 | +90..190 µs per chain at m = 4096 (more launches, smaller oneDNN GEMMs) | **not** bitwise: oneDNN's deterministic split-K down GEMM gives different row results at smaller m |
+
+Lesson (O): a sub-chunking plan that changes m for a library GEMM changes its blocking and therefore its rows'
+bits, even with a deterministic library mode; check bit identity before timing.

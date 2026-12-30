@@ -17,7 +17,6 @@ POINTER_FILES = (
     ".claude/commands/laiath/rules-reminder.md",
     "docs/_doc-index.yaml",
     ".claude/agents/runner.md",
-    ".claude/agents/executor.md",
 )
 CLAUDE_MD_MAX_LINES = 200
 
@@ -78,7 +77,7 @@ def test_validation_run_action_text_matches_the_hook():
     lines = [ln for ln in _read("AGENTS.md").splitlines() if ln.startswith(prefix)]
     assert len(lines) == 1
     assert lines[0][len(prefix):].strip() == _action_map()["validation-run"]
-    assert "executor" in lines[0] and "runner" in lines[0]
+    assert "executor" not in lines[0] and "runner" in lines[0]
 
 
 def test_no_stale_model_or_wait_wording():
@@ -97,10 +96,10 @@ def test_manifest_pattern_is_not_vacuous():
 SCOPE_CARDS = (".claude/agents/implement.md", ".claude/agents/debug.md", ".claude/agents/check.md")
 # HOOK-CHANGE-TRIAGE 2026-12-24 cards and docs now say "at or above the executor threshold" instead of a minute count (single home: docs/harness/waiting-time-playbook.md); failure was the old phrase missing; verdict: TEST-WRONG; action: assertions follow the new phrase, intent unchanged.
 SCOPE_SENTENCE = (
-    "You are not given a command expected to run at or above the executor threshold (playbook section 5), and you do not run one. "
+    "You are not given a command expected to run at or above the long-run threshold (playbook section 5), and you do not run one. "
     "If you find that a step needs one, do not start it, do not message main, do not dispatch an agent and do not wait: "
     "finish what does not need it and end your turn with your final report, naming the command, its expected minutes "
-    "and the output path. Main decides and dispatches `executor`."
+    "and the output path. Main decides and dispatches `runner`."
 )
 # A card line that has the subagent dispatch, await or ask main for an executor.
 SUBAGENT_EXECUTOR_RE = re.compile(
@@ -127,5 +126,5 @@ def test_scope_rule_is_documented_once_in_the_canonical_doc():
     text = _read(DOC)
     assert text.count("## 12. Scope is fixed at dispatch") == 1
     assert "stage-long-row" in text
-    assert "SCOPE: no command at or above the executor threshold" in text
+    assert "SCOPE: no command at or above the long-run threshold" in text
 

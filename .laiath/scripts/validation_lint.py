@@ -89,6 +89,9 @@ RULES: dict[str, str] = {
     "guard-unknown-id": "a `mandatory.guards` key is not in the acceptance catalog, or (gate on) not applicable for the type, this stage's capabilities and arch",
     "guard-na-reason": "`mandatory.guards.<id>` not_applicable with a reason under 15 characters, a user_quote not verbatim in prd.md / scope/request.md, or a capability-bound guard whose capability is include",
     "guard-stage-unresolved": "stage child whose id is not in the parent scope roadmap, or whose parent scope.json is unreadable: no guards are selected",
+    "mode-unknown": "a case `modes:` entry names a mode that the feature obligation catalog (`docs/features/feature-obligation-catalog.yaml`) does not list under `modes` (error)",
+    "mode-conflict": "an instance expanded from a case `modes:` combo carries a catalog conflict for one of its modes: a `conflicts.argv` token in `server.argv` or in an exported `*_ARGV` value of `run.cmd`, or a `conflicts.request` word in `run.cmd` (error)",
+    "mode-unsupported": "a case `modes:` combo is not declared in the `MODES_SUPPORTED` of a driver the case reaches, or no reachable driver declares it; the combo is not expanded (warning)",
     "guard-key-points-missing": "gate on and plan.md exists, but it has no `## Guard key points` heading or a table row without `file:line` or `none found: read <files>`",
     "level1-na-noreason":"FE/ME/PO: `mandatory.features.<id>` is `{not_applicable: <reason>}` with a reason under 15 characters",
     "acceptance-perf-quality-missing": "FE/ME/PO: no perf case (perf-sweep pool, suite/perf pid, PERF_RATIO evidence) or quality case (bfcl/conformance/modelenable pool, or a features map) and no valid waiver; FE/PO waiver needs a verbatim `user_quote`",
@@ -202,6 +205,10 @@ RULES: dict[str, str] = {
     "whole-suite-run": "case with est_min >= 1 runs a whole test collection without selecting suites (warning; R22b)",
     "passes-invalid": "`passes` is not the integer 1 or 2, or `passes: 2` lacks a `passes_reason` of the form `<token>: <detail>` "
                       "(token in sampling|concurrency|perf|known-flaky|cache-reuse|external-service, detail >= 10 chars); always an error",
+    "spec-mode-no-support": "case whose name or cmd selects a speculative mode (dflash2, mtp, spec) cites no support-matrix line "
+                            "(a `support:` or `note:` field naming `<doc>.md:<line>`) (warning)",
+    "driver-env-unset": "case driver reads a LAIATH_* env var that its `cmd` does not set and no `## Runtime assumptions` "
+                        "row of plan.md names (warning)",
     "passes-heavy": "a heavy case (`cost: heavy` or est_min >= 20) declares `passes: 2`; a heavy case runs once "
                     "(validation-and-fix-loop.md § Heavy cases run once); always an error",
     "passes-signal-single": "case runs 1 pass but shows a flakiness signal (perf pid, non-zero temperature/do_sample, client-side "
@@ -238,6 +245,7 @@ RULES: dict[str, str] = {
                    "`<path>:<line>` whose path exists in the repo, a non-empty `needs`, `fact` = a machine-facts id (optionally `.<field>`), `RA-<n>` or `none`, "
                    "and, when set, a non-empty `skip` that compiles as a Python regex (error)",
     "gate-fact-unknown": "a case `gate.fact` names a machine fact recorded `unknown` in `<task>/scope/machine-facts.json` and the case lists no `ra:` that reads it (error)",
+    "requires-shape": "a case `requires:` is not a mapping with only the keys `gpu_visible_bytes` and `free_mem_mb`, each a positive integer (error)",
     "skip-unobservable": "a gate with `skip:` whose command cannot show the skip print to the classifier: `cargo test` without `--nocapture`/`--show-output`, "
                          "or a `grep` filter keeping neither `SKIP` nor the skip text (error; for cases, RA rows and brief ULT rows)",
     "machine-facts": "`<task>/scope/machine-facts.json` exists and: it is unreadable or not schema `laiath.machine-facts/v1`; or plan.md's `Machine facts` section has no `| <fact id> | <cell containing the fact summary> |` row for a fact (memory_reading, gpu, gpu_memory, pages_limit: row presence only); or a case sets `ONEAPI_DEVICE_SELECTOR=level_zero:<n>` / `ZE_AFFINITY_MASK=<n>` other than the known device `l0_index`, or `--device <n>` / `LAIATH_GPU=<n>` other than its `index`; or the known `engine` fact's `target_os` is `windows` and a case cmd runs `host-helper ` (helpers are Linux-only); with or without the file, a case cmd has `host-helper ` other than at its start after optional `export ...; ` statements",
@@ -517,6 +525,7 @@ def _scope_json_findings(td: Path, scope: dict | None, plan_txt: str | None, by_
                 if not rids or not set(rids) <= ledger_ids:
                     out.append(("scope-component-uncited", "", f"{c['id']} include row lists no existing ledger R id: {r['row'].strip()[:80]}"))
     later = _later_path_stages(td)
+    perf_stage = _quality_stage_with_kept_perf(td)
     stage_ids = {s.get("id") for s in scope.get("roadmap") or [] if isinstance(s, dict) and isinstance(s.get("id"), str)}
     names = {c["id"]: str(c.get("name") or "") for c in comps}
     for d in scope_validate.deliverables(scope):
@@ -531,7 +540,12 @@ def _scope_json_findings(td: Path, scope: dict | None, plan_txt: str | None, by_
             out.append(("scope-deliverable-uncited", "", f"deliverable {did} ({d['component']}) is cited by no ledger R row as `{did}: <what>`"))
         elif not full:
             out.append(("scope-deliverable-uncited", "", f"deliverable {did}: ledger row {cited[0]['id']} cites it but its cell lacks the scope.json `what` text"))
-        elif not future_only and not any(_case_ids_in(r["cases"], by_id) for r in full):
+        elif future_only:
+            continue
+        elif (perf_stage is not None and perf_stage in named
+              and all(_owner_is_perf_session(r["wp"], perf_stage) for r in full)):
+            continue  # measured by this stage's kept perf session: its cases are written when it starts
+        elif not any(_case_ids_in(r["cases"], by_id) for r in full):
             out.append(("scope-deliverable-uncited", "", f"deliverable {did}: ledger row {full[0]['id']} Cases cell names no testset case"))
     excluded = {c["id"] for c in comps if c.get("decision") == "exclude"}
     excluded |= {n.get("component") for n in ((scope.get("conclusions") or {}).get("not_done") or [])
@@ -1017,6 +1031,28 @@ def _gate_fact_findings(td: Path, cases: list[dict]) -> list[tuple[str, str, str
         if isinstance(base, dict) and base.get("status") == "unknown":
             out.append(("gate-fact-unknown", str(c.get("id", "")),
                         f"gate.fact {fact!r} is unknown in scope/machine-facts.json and the case lists no `ra:` that reads it"))
+    return out
+
+
+_REQUIRES_KEYS = ("gpu_visible_bytes", "free_mem_mb")
+
+
+def _requires_findings(cases: list[dict]) -> list[tuple[str, str, str]]:
+    """`requires-shape`: the optional case `requires: {gpu_visible_bytes, free_mem_mb}` box-memory requirement."""
+    out: list[tuple[str, str, str]] = []
+    for c in cases:
+        if "requires" not in c:
+            continue
+        r = c["requires"]
+        bad = ([] if isinstance(r, dict) else ["not a mapping"])
+        if isinstance(r, dict):
+            bad += [f"unknown key {k!r}" for k in r if k not in _REQUIRES_KEYS]
+            bad += [f"{k} must be a positive integer" for k, v in r.items()
+                    if k in _REQUIRES_KEYS and (isinstance(v, bool) or not isinstance(v, int) or v <= 0)]
+            if not r:
+                bad.append("empty mapping")
+        if bad:
+            out.append(("requires-shape", str(c.get("id", "")), "`requires:` " + "; ".join(bad)))
     return out
 
 
@@ -1593,6 +1629,28 @@ _BIN_RE = re.compile(r"target/(?:release|debug)/([A-Za-z_][\w\-]*)(?![\w./\-])")
 _MODEL_LIT_RE = re.compile(r"[\"']model[\"']\s*:\s*[\"']([^\"']+)[\"']")
 _SERVED_LIT_RE = re.compile(r"--(?:served-model-name|model)[ =][\"']?([\w./:\-]+)")
 _MODEL_AUTO_DEFAULT_RE = re.compile(r"--model[\"'][^\n]*default\s*=[^\n]*[\"']auto[\"']")
+
+
+def _strip_py_docstrings(text: str) -> str:
+    """`text` with the lines of its Python docstrings (module, class, function) blanked.
+
+    A docstring documents a schema or an example; it is never a request body, so a
+    `"model": "<id>"` in one is not a request literal. Other strings stay; text that
+    does not parse as Python (a shell command) is returned unchanged."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return text
+    lines = text.split("\n")
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = node.body
+        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str) and body[0].end_lineno is not None):
+            for i in range(body[0].lineno - 1, body[0].end_lineno):
+                lines[i] = ""
+    return "\n".join(lines)
 
 
 _ABS_SCRIPT_REF_RE = re.compile(r"(?:^|[\s\"'=])((?:[A-Za-z]:)?/(?:[\w.\-]+/)*[\w.\-]+\.(?:sh|py))")
@@ -2411,7 +2469,8 @@ def _lint_new_gpu_case(c: dict, cmd: str, task_dir: Path | None, errors: list, w
         _emit(errors, warnings, True, "model-id-unserved", cid,
               "driver defaults --model to \"auto\" but never resolves it from GET /v1/models; "
               "the server answers 404 model_not_found for an unserved id")
-    for lit in sorted(set(_MODEL_LIT_RE.findall(blob))):
+    code_blob = chr(10).join(_strip_py_docstrings(t) for t in texts)
+    for lit in sorted(set(_MODEL_LIT_RE.findall(code_blob))):
         if lit in served or (not explicit_alias and lit.startswith("claude-")):  # default_aliases (state.rs)
             continue
         _emit(errors, warnings, bool(served), "model-id-unserved", cid,
@@ -2820,18 +2879,38 @@ def _path_entries(task_dir) -> list | None:
     return [e for e in st if isinstance(e, dict)] if isinstance(st, list) else []
 
 
-def _path_perf_kept_skip(task_dir) -> frozenset:
-    """Path mode, cursor is a quality session whose stage keeps a perf session (entry without `skip`):
-    the perf-sweep slot belongs to that later perf session, so the quality cursor owes no perf case."""
+def _quality_stage_with_kept_perf(task_dir) -> str | None:
+    """Path mode: the cursor's stage id when the cursor is a quality session whose stage keeps a perf session
+    (entry without `skip`), else None."""
     entries = _path_entries(task_dir)
     if entries is None:
-        return frozenset()
+        return None
     import task_types
     cur = task_types.path_cursor(task_dir)
     if not cur or cur[1] != "quality":
-        return frozenset()
+        return None
     kept = any(e.get("stage") == cur[0] and e.get("session") == "perf" and not e.get("skip") for e in entries)
-    return frozenset({("perf_sweep",)}) if kept else frozenset()
+    return cur[0] if kept else None
+
+
+def _path_perf_kept_skip(task_dir) -> frozenset:
+    """Path mode, cursor is a quality session whose stage keeps a perf session (entry without `skip`):
+    the perf-sweep slot belongs to that later perf session, so the quality cursor owes no perf case."""
+    return frozenset({("perf_sweep",)}) if _quality_stage_with_kept_perf(task_dir) else frozenset()
+
+
+def _owner_is_perf_session(wp_cell: str, stage: str) -> bool:
+    """True when the ledger row's WP (owner) cell names at least one session owner and every owner it names is
+    `<stage>`'s perf session: a session-named WP id (`WP-<sid>p<n>`, `WP-BUILD-ULT-<sid>p`, `WP-V<sid>p<n>`) or
+    a `<sid>/perf` pair. Any other WP id (a plain numbered brief id, a quality `WP-VS2q1`) or a pair of another session makes it False."""
+    import task_types
+    owners = []
+    for tok in re.findall(r"(?<![\w-])(WP[\w.-]*|S\d+/(?:quality|perf))(?![\w-])", wp_cell or ""):
+        if "/" in tok:
+            owners.append(tuple(tok.split("/", 1)))
+        else:
+            owners.append(task_types.brief_session(tok.rstrip(".,;") + ".md"))
+    return bool(owners) and all(o == (stage, "perf") for o in owners)
 
 
 def _later_path_stages(td) -> frozenset:
@@ -2933,6 +3012,39 @@ def _epic_bound_untagged(items: dict, run: list, bound: list, by_id: dict, em: d
             extra = f" (unknown AC id {', '.join(unknown)})" if unknown else ""
             sink.append(("bound-untagged", "", f"bound item `{item}` has no non-light case with an existing AC tag{extra}; "
                          "add `acs: [AC<n>]` to a full case of this item"))
+
+
+def _mode_findings(cases: list, task_dir, errors: list, warnings: list) -> None:
+    """`modes:` axis (testset_modes): unknown mode, conflict, unsupported combo. No-op without a `modes:` case."""
+    if not any(isinstance(c.get("modes"), list) and c.get("modes") for c in cases):
+        return
+    try:
+        import testset_modes as tm
+        catalog = tm.load_catalog()
+    except Exception:  # missing module or catalog never breaks lint of other testsets
+        return
+    known = set((catalog.get("modes") or {}).keys())
+    for case in cases:
+        cid = str(case.get("id"))
+        ok_modes = []
+        for combo in tm.case_modes(case):
+            bad = [p for p in combo.split("+") if p not in known]
+            if bad:
+                errors.append(("mode-unknown", cid, f"modes entry `{combo}` names unknown mode(s) {', '.join(bad)}; "
+                               f"catalog modes: {', '.join(sorted(known)) or 'none'}"))
+            else:
+                ok_modes.append(combo)
+        if not ok_modes:
+            continue
+        texts: list[str] = []
+        for _k, cmd in _case_cmds(case):
+            texts += _driver_texts(cmd, Path(task_dir) if task_dir else None, imports=True)[1:]
+        insts, fnd = tm.expand_case(dict(case, modes=ok_modes), catalog, tm.driver_modes(texts))
+        for rule, fid, msg in fnd:
+            warnings.append((rule, fid, msg))
+        for inst in insts:
+            for msg in tm.conflicts(inst, catalog):
+                errors.append(("mode-conflict", inst["id"], msg))
 
 
 def _epic_findings(testset: dict, cases: list, by_id: dict, task_dir, errors: list, warnings: list) -> None:
@@ -3159,6 +3271,57 @@ def _acceptance_findings(testset: dict, task_types: list, cases: list, by_id: di
     cc = testset.get("change_class")
     if cc == "algorithm" and not any(isinstance(c, dict) and c.get("design") for c in cases):
         errors.append(("algorithm-no-design-case", "", "change_class: algorithm needs >= 1 case with `design: <doc>#<anchor>`"))
+
+
+_SPEC_MODE_RE = re.compile(r"(?<![A-Za-z0-9])(dflash2|mtp|spec|speculative)(?![A-Za-z0-9])", re.I)
+_SUPPORT_LINE_RE = re.compile(r"[\w./-]+\.md[:#]L?\d+")
+_DRIVER_ENV_RE = re.compile(
+    r"""(?:os\.environ(?:\.get)?\s*[\[(]|os\.getenv\s*\(|environ\.get\s*\()\s*["'](LAIATH_[A-Z0-9_]+)["']""")
+
+
+def _ra_section_text(task_dir: Path | None) -> str:
+    """Text of plan.md from the `## Runtime assumptions` heading to the next H2 ("" when absent)."""
+    if task_dir is None:
+        return ""
+    try:
+        text = (Path(task_dir) / "plan.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(r"^##[ \t]+(?:\d+(?:\.\d+)*\.?[ \t]+)?Runtime assumptions[ \t]*$", text, re.M | re.I)
+    if not m:
+        return ""
+    rest = text[m.end():]
+    n = re.search(r"^##[ \t]+\S", rest, re.M)
+    return rest[:n.start()] if n else rest
+
+
+def _spec_and_env_findings(cases: list[dict], task_dir: Path | None, warnings: list[tuple[str, str, str]]) -> None:
+    """Warning-level rules `spec-mode-no-support` and `driver-env-unset` (narrow by design)."""
+    ra_text = _ra_section_text(task_dir)
+    for c in cases:
+        cid = c.get("id", "")
+        cmds = [cmd for _, cmd in _case_cmds(c)]
+        selects = " ".join([str(c.get("name") or "")] + cmds)
+        if _SPEC_MODE_RE.search(selects):
+            support = " ".join(str(c.get(k) or "") for k in ("support", "note", "notes"))
+            if not _SUPPORT_LINE_RE.search(support):
+                warnings.append(("spec-mode-no-support", cid, RULES["spec-mode-no-support"]))
+        if task_dir is None or not cmds:
+            continue
+        seen: set[str] = set()
+        for cmd in cmds:
+            files: list[Path] = []
+            _driver_texts(cmd, task_dir, files)
+            tdir = Path(task_dir).resolve()
+            for f in files:  # only the case's own task-dir drivers; shared repo scripts read their own env
+                if not f.is_relative_to(tdir):
+                    continue
+                for var in _DRIVER_ENV_RE.findall(f.read_text(encoding="utf-8", errors="replace")):
+                    if var in seen:
+                        continue
+                    seen.add(var)
+                    if not any(var in k for k in cmds) and var not in ra_text:
+                        warnings.append(("driver-env-unset", cid, f"driver reads {var}: " + RULES["driver-env-unset"]))
 
 
 def lint_testset(testset: object, crates_root: Path | None = None, task_dir: Path | None = None) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
@@ -3974,6 +4137,7 @@ def lint_testset(testset: object, crates_root: Path | None = None, task_dir: Pat
                 errors.append(("gguf-analysis", "", m))
 
     # scope.json fidelity (any task with scope/scope.json) + design-alignment invariant tags (FE/ME/BF/PO)
+    errors.extend(_requires_findings(cases))
     if task_dir is not None:
         td = Path(task_dir)
         plan_f = td / "plan.md"
@@ -4007,8 +4171,10 @@ def lint_testset(testset: object, crates_root: Path | None = None, task_dir: Pat
                     errors.append(("da-invariant-test", "", f"{i} is tagged `[invariant]` but cites no existing product-test case "
                                    "(`machine: local`, or `machine: gpu` running `cargo test`; not a `scenarios/` driver)"))
 
+    _spec_and_env_findings(cases, task_dir, warnings)
     _acceptance_findings(testset, task_types, cases, by_id, task_dir, errors, warnings)
     _epic_findings(testset, cases, by_id, task_dir, errors, warnings)
+    _mode_findings(cases, task_dir, errors, warnings)
 
     # deps-catch-all (R5): every case shares one directory glob (or the bare default) as its whole deps
     if len(cases) >= 2:
@@ -4055,6 +4221,7 @@ DRIVER_INPUT_FLAGS: dict[str, tuple[str, ...]] = {
     "workloads/modelenable/me_tierb.py": ("--expected-divergences",),
     "workloads/modelenable/me_2b.py": ("--bc-ids",),
     "tools/tok-conformance/compare.py": ("--expected-divergences",),
+    ".laiath/tasks/12-25-muse-glimmer-b70-enable-s1-quality/scenarios/mg_replay.py": ("--replay", "--manifest"),
 }
 _CMD_SEG_RE = re.compile(r"\n|&&|\|\||[;|]")
 

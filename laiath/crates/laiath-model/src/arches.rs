@@ -17,7 +17,7 @@
 use crate::crypto;
 
 /// Archs LAIATH can load as a model; the decisions preflight architecture_supported check reads this.
-pub const SUPPORTED_ARCHES: &[&str] = &["qwen35", "qwen35moe", "gemma4", "minicpm5", "llama", "inkling2_loop"];
+pub const SUPPORTED_ARCHES: &[&str] = &["qwen35", "qwen35moe", "gemma4", "minicpm5", "llama", "inkling2_loop", "muse-glimmer"];
 
 /// Family key of MiniCPM5-2B: GGUF arch `llama` with `tokenizer.ggml.pre = minicpm5`.
 pub const MINICPM5_DENSE: &str = "minicpm5-dense";
@@ -79,6 +79,8 @@ pub fn supports_tools(arch: &str) -> bool {
         "gemma4" => true,
         // inkling2_loop: `<|content_invoke_tool_json|>` blocks, `invoke_tool_json` parser.
         "inkling2_loop" => true,
+        // muse-glimmer: `to=<recipient>` tool-call headers in the embedded template.
+        "muse-glimmer" => true,
         _ => false,
     }
 }
@@ -86,7 +88,7 @@ pub fn supports_tools(arch: &str) -> bool {
 /// Whether this arch serves per-request `logprobs`. Archs outside the
 /// allowlist do not (logprobs requests finish with error).
 pub fn supports_logprobs(arch: &str) -> bool {
-    matches!(arch, "qwen35moe" | "qwen35" | "qwen4exp" | "gemma4" | "minicpm5" | "inkling2_loop" | MINICPM5_DENSE)
+    matches!(arch, "qwen35moe" | "qwen35" | "qwen4exp" | "gemma4" | "minicpm5" | "inkling2_loop" | "muse-glimmer" | MINICPM5_DENSE)
 }
 
 /// Whether this arch has a wired vision path (Qwen3-VL tower + mmproj splice,
@@ -187,6 +189,8 @@ pub fn supports_thinking(arch: &str) -> bool {
         // inkling2_loop: `<|content_thinking|>...<|end_message|>` message, split by the API
         // Router (not the engine, see `engine_splits_reasoning`); template default is ON.
         "inkling2_loop" => true,
+        // muse-glimmer: the template renders `Reasoning strength: N.` (default on).
+        "muse-glimmer" => true,
         _ => false,
     }
 }
@@ -230,7 +234,7 @@ pub fn thinking_default_when_unset(arch: &str) -> bool {
 /// by the API Router (WP10b); every other arch is split by the engine
 ///.
 pub fn engine_splits_reasoning(arch: &str) -> bool {
-    !matches!(arch, "gemma4" | "inkling2_loop")
+    !matches!(arch, "gemma4" | "inkling2_loop" | "muse-glimmer")
 }
 
 /// ADVISORY ONLY (#1402 D4, ADR-1 amendment): return the set of
@@ -275,9 +279,18 @@ pub fn blessed_template_hashes(arch: &str) -> &'static [crypto::Fingerprint] {
         // MINICPM5_DENSE covers MiniCPM5-2B (arch llama + pre minicpm5), whose
         // GGUF-embedded template has the same 32-byte fingerprint.
         "minicpm5" | MINICPM5_DENSE => &MINICPM5_BLESSED,
+        // muse-glimmer GGUF-embedded template (sha256 of the embedded string).
+        "muse-glimmer" => &MUSE_GLIMMER_BLESSED,
         _ => &[],
     }
 }
+
+const MUSE_GLIMMER_BLESSED: [crypto::Fingerprint; 1] = [[
+    0xea, 0x99, 0x6e, 0x9c, 0x98, 0x30, 0xd7, 0x40,
+    0xc1, 0x52, 0x7f, 0xbd, 0x51, 0xa3, 0xdd, 0x88,
+    0xef, 0x26, 0x33, 0xbb, 0xfc, 0xe9, 0xa6, 0xe9,
+    0x69, 0xb2, 0xd6, 0x17, 0xaf, 0x5f, 0x5b, 0xe3,
+]];
 
 const MINICPM5_BLESSED: [crypto::Fingerprint; 1] = [[
     0xcc, 0x94, 0x57, 0x52, 0xdb, 0x55, 0x5d, 0x60,
@@ -620,7 +633,7 @@ mod tests {
     )]
     #[test]
     fn supported_arches_table() {
-        for a in ["qwen35", "qwen35moe", "gemma4", "minicpm5", "llama", "inkling2_loop"] {
+        for a in ["qwen35", "qwen35moe", "gemma4", "minicpm5", "llama", "inkling2_loop", "muse-glimmer"] {
             assert!(is_supported_arch(a), "{a}");
         }
         for a in ["clip", ""] {

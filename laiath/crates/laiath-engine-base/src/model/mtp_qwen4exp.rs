@@ -301,8 +301,6 @@ struct Q4eSpec<'a> {
     rc: RoundClock,
     /// Sampled request: samples the verify targets (`None` = greedy: the device argmax, no row copy).
     picker: Option<SampledPicker>,
-    /// Host copy of the first m rows of the verify logits (`VERIFY_M_MAX x vocab`, allocated once; empty when greedy).
-    rows_host: Vec<f32>,
     err: Option<anyhow::Error>,
 }
 
@@ -347,7 +345,7 @@ pub(crate) struct SampledRound {
     /// The picked targets (`u32::MAX` after the first mismatch).
     pub targets: Vec<u32>,
     pub mask_rows: usize,
-    /// Wall time of the logits copy to the host and of `SampledPicker::pick` (the `Q32A-HOST` line).
+    /// Wall time of the observer's logits copy to the host and of `SampledPicker::pick_device` (the `Q32A-HOST` line).
     pub d2h: std::time::Duration,
     pub pick: std::time::Duration,
 }
@@ -537,8 +535,8 @@ impl Q4eSpec<'_> {
             }
         }
         self.round += 1;
-        // Sampled request (plan 34.20.3a): the targets are drawn from the copied rows; the device argmax and its
-        // `eos_bits` do not describe a sampled pick. Greedy: HEAD code (no row copy).
+        // Sampled request (plan 34.20.3a): the targets are drawn on the device from the verify rows; the device argmax
+        // and its `eos_bits` do not describe a sampled pick.
         let targets = if self.picker.is_some() {
             self.eos_bits = 0;
             self.pick_targets(ids, &out.argmax, mask_rows)?
@@ -555,30 +553,33 @@ impl Q4eSpec<'_> {
         Ok(targets)
     }
 
-    /// Sampled verify targets: copy the first `ids.len()` rows of the verify scratch logits (written before the
-    /// argmax readback that synced the queue) into the once-allocated host buffer and let the picker draw them.
+    /// Sampled verify targets: the picker draws them on the device from the first `ids.len()` rows of the verify
+    /// scratch logits (written before the argmax readback that synced the queue).
     fn pick_targets(&mut self, ids: &[u32], dev_argmax: &[u32], mask_rows: usize) -> Result<Vec<u32>> {
         let (m, vocab) = (ids.len(), self.weights.vocab_size);
+        let rows = self.vs.logits_dev();
         anyhow::ensure!(
-            m <= VERIFY_M_MAX && self.rows_host.len() >= m * vocab,
-            "qwen4exp sampled verify: {m} rows of {vocab} exceed the host row buffer ({} floats)", self.rows_host.len()
+            m <= VERIFY_M_MAX && rows.len() >= m * vocab,
+            "qwen4exp sampled verify: {m} rows of {vocab} exceed the verify logits ({} floats)", rows.len()
         );
-        let buf = &mut self.rows_host[..m * vocab];
+        // The round observer of the tests reads a host copy of the rows.
         #[cfg(test)]
-        let t0 = std::time::Instant::now();
-        self.vs.logits_dev().copy_to_host(buf)?;
-        #[cfg(test)]
-        let d2h = t0.elapsed();
-        #[cfg(test)]
-        let observed = SAMPLED_OBS.lock().unwrap().is_some().then(|| buf.to_vec());
+        let observed = if SAMPLED_OBS.lock().unwrap().is_some() {
+            let t0 = std::time::Instant::now();
+            let mut buf = vec![0.0f32; m * vocab];
+            rows.copy_to_host(&mut buf)?;
+            Some((buf, t0.elapsed()))
+        } else {
+            None
+        };
         #[cfg(test)]
         let t1 = std::time::Instant::now();
         let picker = self.picker.as_mut().expect("pick_targets runs with a picker");
-        let targets = picker.pick(buf, vocab, &ids[1..], self.emitted);
+        let targets = picker.pick_device(self.gpu, rows.as_ptr(), vocab, &ids[1..], self.emitted)?;
         #[cfg(test)]
         let pick = t1.elapsed();
         #[cfg(test)]
-        if let (Some(rows), Some(obs)) = (observed, SAMPLED_OBS.lock().unwrap().as_mut()) {
+        if let (Some((rows, d2h)), Some(obs)) = (observed, SAMPLED_OBS.lock().unwrap().as_mut()) {
             obs(&SampledRound {
                 emitted: self.emitted, ids: ids.to_vec(), rows, dev_argmax: dev_argmax.to_vec(), targets: targets.clone(), mask_rows,
                 d2h, pick,
@@ -900,7 +901,6 @@ pub fn generate_mtp_qwen4exp_ex(
         weights, head, gpu, gc, session, kv, ckpt, vs, slots: crate::model::mem_budget::q4e_mtp_slots(Ok(k)), max_ctx, eos, min: eos_mask_min, emitted: 1, hc_len: 1,
         hc_dev, chain: None, chain_pos: 0, draft_j: 0,
         pre_pos: 0, last_ids: Vec::new(), kept: 0, eos_masked: 0, eos_bits: 0, rejects: 0, round: 0, rc: RoundClock::default(),
-        rows_host: if sampled { vec![0.0f32; VERIFY_M_MAX * weights.vocab_size] } else { Vec::new() },
         picker: sampler,
         err: None,
     };

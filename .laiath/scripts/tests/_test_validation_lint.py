@@ -653,6 +653,19 @@ def test_newtest7() -> None:
              not errs(lint(gcase("python3 scenarios/drv2.py", server=served), d), "model-id-unserved")
              and len(errs(lint(gcase("python3 scenarios/drv2.py", server=dict(served, argv=["--model-alias", "a=b"])), d),
                           "model-id-unserved")) == 1)
+        # a `"model": "<id>"` inside a docstring is schema text, not a request literal
+        (d / "scenarios" / "drv_doc.py").write_text(
+            '"""Schema:\n    {"model": "<model id>"}\n"""\n\n\ndef f():\n    """Ex: {"model": "x"}"""\n'
+            '    return {"model": "qwen"}\n', encoding="utf-8")
+        _row("model_literal_in_docstring_clean",
+             not errs(lint(gcase("python3 scenarios/drv_doc.py", server=served), d), "model-id-unserved"))
+        (d / "scenarios" / "drv_doc2.py").write_text(
+            '"""Schema: {"model": "<model id>"}"""\nbody = {"model": "other"}\nT = """{"model": "tmpl"}"""\n',
+            encoding="utf-8")
+        _row("model_literal_beside_docstring_errors",
+             {e[2].split('"model": "')[1].split('"')[0]
+              for e in errs(lint(gcase("python3 scenarios/drv_doc2.py", server=served), d), "model-id-unserved")}
+             == {"other", "tmpl"})
     ev = [{"pattern": "p", "why": "w", "expect": "x"}]
     _row("expect_without_formula_ref_warns",
          len(warns(lint(gcase(evidence_required=ev)), "expect-no-formula-ref")) == 1

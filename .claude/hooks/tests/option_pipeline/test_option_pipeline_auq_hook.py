@@ -1419,6 +1419,18 @@ class MaskedExitAndProvenance(AuqBase):
         self.assertIsNone(LIB.masked_cli_since_user(entries))
         self.assertEqual(LIB.masked_cli_since_user(entries[:2]), self.RECORD + " || true")
 
+    # HOOK-CHANGE-TRIAGE 2026-12-29: a later unpiped `decide.py show <d-id>` releases the masked-exit-code deny; failure was "none (new coverage)"; verdict: ADDED; evidence: _option_pipeline.py masked_cli_since_user; action: test added.
+    def test_a_later_unpiped_show_of_the_same_id_releases_the_deny(self):
+        show = ".venv/bin/python .laiath/scripts/decide.py show " + self.DID
+        entries = [{"type": "user", "uuid": "u1", "message": {"role": "user", "content": "go"}}]
+        for i, cmd in enumerate((self.RECORD + " | tail -n 3", show)):
+            entries.append({"type": "assistant", "uuid": "a%d" % i, "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t%d" % i, "name": "Bash", "input": {"command": cmd}}]}})
+        self.assertIsNone(LIB.masked_cli_since_user(entries))
+        self.assertIsNotNone(LIB.masked_cli_since_user(entries[:2]))           # positive control: without the show it is masked
+        self.assertIsNotNone(LIB.masked_cli_since_user(entries[:2] + [dict(entries[2], uuid="a9", message={"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t9", "name": "Bash", "input": {"command": show + " | head -n 2"}}]})]))   # a piped show does not release
+
     # HOOK-CHANGE-TRIAGE 2026-11-28: option-pipeline-auq.py denies a question after a masked decide.py/flow_verify.py call and prints an allow provenance line; failure was "none (new coverage)"; verdict: ADDED; evidence: hook diff, option-pipeline-auq.py; these tests only add checks; action: test added.
     def test_allowed_interactive_question_prints_the_provenance_line(self):
         ctx = self.assertAllow(self.ask_after(None))

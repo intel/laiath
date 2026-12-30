@@ -25,6 +25,40 @@ mod raw {
         pub fn laiath_dequant_matvec_q5_k(weight: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32;
         /// SOA f32-in variants mirroring the AOS scalar kernels bit-for-bit.
         pub fn laiath_dequant_matvec_q4_k_soa_aosparity(d: *const u8, dmin: *const u8, scales: *const u8, qs: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer Q4_K lm_head: m = 1 SoA matvec, 202048 x 6656 only (q4kk K split 2, fixed order).
+        pub fn laiath_muse_glimmer_q4k_lm_head_m1_soa(d: *const u8, dmin: *const u8, scales: *const u8, qs: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS decode attn q + attn output gate: two 4096 x 6656 weights, one input, one launch.
+        pub fn laiath_muse_glimmer_iq3xxs_decode_m1_pair(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS decode attn output: m = 1, 6656 x 4096 only (fixed-order partials).
+        pub fn laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(weight: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS decode FFN gate + FFN up: two 19968 x 6656 weights, one input, one launch.
+        pub fn laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify attn q + attn output gate: m = 1..16 rows, two 4096 x 6656 weights, one launch.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify attn output: m = 1..16 rows, 6656 x 4096 only.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_attn_out(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify FFN gate + FFN up: m = 1..16 rows, two 19968 x 6656 weights, one launch.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// `laiath_muse_glimmer_verify_iq3xxs_qgate_pair` on the LGRF lib (x-stationary tiles, grf_size<256>); same results.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up` on the LGRF lib (x-stationary tiles, grf_size<256>); same results.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// `laiath_muse_glimmer_verify_iq3xxs_attn_out` on the LGRF lib (x-stationary tiles, grf_size<256>); same results.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// `laiath_muse_glimmer_verify_iq3xxs_ffn_down` on the LGRF lib (x-stationary tiles, grf_size<256>); same results.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify attn q + attn output gate on DPAS (LGRF lib): own numerics class, rows invariant in m.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify FFN gate + FFN up on DPAS (LGRF lib): own numerics class, rows invariant in m.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify attn output on DPAS (LGRF lib): own numerics class, rows invariant in m.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify FFN down on DPAS (LGRF lib): three K slices into the caller's scratch, then one combine.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(weight: *const u8, input: *const f32, output: *mut f32, scratch: *mut f32, scratch_floats: i32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer IQ3_XXS verify FFN down: m = 1..16 rows, 6656 x 19968 only.
+        pub fn laiath_muse_glimmer_verify_iq3xxs_ffn_down(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer Q4_K lm_head verify: m = 1..16 rows, 202048 x 6656 SoA planes only.
+        pub fn laiath_muse_glimmer_verify_q4k_lm_head(d: *const u8, dmin: *const u8, scales: *const u8, qs: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32;
         /// Segmented m=1 Q4_K SoA GEMV: up to 4 tensors sharing one f32 input, one launch.
         pub fn laiath_dequant_matvec_q4_k_soa_m1_seg(segs: *const super::LaiathQ4kSeg, n_segs: i32, input: *const f32, ncols: i32) -> i32;
         /// WP-R6-QKV: Q (q4kk K-split body) + K(+V) (row body) in one launch, bit-equal to the separate m=1 calls.
@@ -61,6 +95,11 @@ mod raw {
         /// m-row case of `laiath_q8_0_matvec_decode_m1_soa`: f32 input [m, ncols], f32 output [m, nrows],
         /// m in 1..=16; output row j bit-identical to the m1 call on input row j.
         pub fn laiath_q8_0_matvec_decode_m_soa(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32;
+        /// Muse-Glimmer decode K/V projection: m = 1 Q8_0 SOA matvec, ncols 6656 only (K split 8, fixed order).
+        pub fn laiath_muse_glimmer_q8_0_kv_decode_m1_soa(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32;
+        /// Muse-Glimmer verify K/V projection: m-row Q8_0 SOA matvec, ncols 6656, m in 1..=16; output row j is
+        /// bit-identical to `laiath_muse_glimmer_q8_0_kv_decode_m1_soa` on input row j.
+        pub fn laiath_muse_glimmer_verify_q8_0_kv_soa(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32;
         /// Batched (multi-M) AOS-parity Q8_0 ESIMD matvec. f32 input [m, ncols],
         /// f32 output [m, nrows]. Bit-identical to calling
         /// `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd` m times. Reads
@@ -191,8 +230,23 @@ mod raw {
             nrows: i32, ncols: i32, m: i32,
         ) -> i32;
         /// ESIMD Q8_0 SOA dequant-matvec, bf16 input → f32 output, multi-M variant.
-        /// `input` [m, ncols] bf16, `output` [m, nrows] f32. m ∈ [1, 32] (one launch; rows equal the <= 15-row leaves bit for bit).
+        /// `input` [m, ncols] bf16, `output` [m, nrows] f32. m >= 1, one launch (m > 32: ceil(m / 32) tiles of 32
+        /// rows as extra work-groups); rows equal the <= 15-row leaves bit for bit.
         pub fn laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(scales: *const u8, values: *const u8, input: *const u16, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32;
+        /// Global work-items the entry above submits for the same arguments (-1: refused).
+        pub fn laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(scales: *const u8, values: *const u8, input: *const u16, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i64;
+        /// WP-K3 m-grid Q8_0 SOA AOS-parity matvec (f32 [m, ncols] -> f32 [m, nrows]), one launch at every m >= 1.
+        pub fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32;
+        /// Global work-items the entry above submits for the same arguments (-1: refused).
+        pub fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i64;
+        /// Register tile (rows per work-item) of the m-grid entry at this nrows.
+        pub fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nrows: i32) -> i64;
+        /// m-row Q8_0 SOA GEMV, f32 [m, ncols] -> f32 [m, nrows], one launch at every m >= 1
+        /// (`sycl/q8_0_soa_f32in_m_verify_gemv.cpp`, kernel_optimizer run g4p_r1_q8m_verify_ptl_v1).
+        /// Row r's result is bit-equal for every m (fixed K partition from ncols only, no atomics);
+        /// a different reduction order than the aosparity entries (tolerance-checked against them).
+        /// nrows even, ncols a multiple of 32; -4 = refused shape.
+        pub fn laiath_q8_0_soa_f32in_m_verify_gemv(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32;
         /// ESIMD Q6_K SOA dequant-matvec, bf16 input → f32 output (Phase-2 step 2).
         /// SOA inputs from `split_q6k_to_soa`: ql:u8[128 B/blk], qh:u8[64 B/blk],
         /// scales:i8[16 B/blk] (SIGNED), d:fp16[2 B/blk].
@@ -445,6 +499,18 @@ mod raw {
             scales_base: *const u8, qs_base: *const u8,
             input: *const u16, output: *mut f32,
             nrows: i32, ncols: i32, m: i32,
+        ) -> i32;
+        /// Muse-Glimmer DFlash2 drafter Q4_K m-row GEMV (LGRF). Same I/O as
+        /// `laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf` plus an optional packed input; the five drafter shapes only.
+        pub fn laiath_muse_glimmer_draft_q4k_m16_lgrf(
+            d_base: *const u8, dmin_base: *const u8,
+            scales_base: *const u8, qs_base: *const u8,
+            input: *const u16, packed: *const u16, output: *mut f32,
+            nrows: i32, ncols: i32, m: i32,
+        ) -> i32;
+        /// Packs the bf16 input of `laiath_muse_glimmer_draft_q4k_m16_lgrf` into its fp16 DPAS operand order.
+        pub fn laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(
+            input: *const u16, packed: *mut u16, ncols: i32, m: i32,
         ) -> i32;
         /// DPAS-fp16 Q5_K FLAT m-batched GEMV (LGRF, doubleGRF). Sibling of
         /// `laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf`; same I/O as
@@ -719,6 +785,430 @@ pub unsafe fn laiath_dequant_matvec_q4_k_soa_aosparity(d: *const u8, dmin: *cons
     rc
 }
 
+/// Muse-Glimmer Q4_K lm_head (sycl/esimd_dequant_matvec.cpp): m = 1 Q4_K SoA matvec with the planes and argument list
+/// of `laiath_dequant_matvec_q4_k_soa_aosparity`, `output[r] = dot(dequant(row r), input)`, for the muse-glimmer
+/// `output.weight` shape only: nrows 202048 (vocab), ncols 6656 (hidden).
+/// REORDER numerics: each row is split into two K halves whose f32 partial sums are added in a fixed order, so the
+/// result is run-to-run deterministic but not bit-identical to the scalar aosparity kernel (no greedy flip outside
+/// a near-tie; behavioral-guidelines section 9).
+/// Returns -1 before any launch (output untouched) for any other shape, a null pointer, `scales` / `output` not
+/// 4-byte, `qs` / `input` not 16-byte or `d` / `dmin` not 2-byte aligned: the caller then runs its existing path.
+/// -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_q4k_lm_head_m1_soa(d: *const u8, dmin: *const u8, scales: *const u8, qs: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_q4k_lm_head_m1_soa(d, dmin, scales, qs, input, output, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_q4k_lm_head_m1_soa(d, dmin, scales, qs, input, output, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_q4k_lm_head_m1_soa", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS decode attn q + attn output gate (sycl/esimd_dequant_matvec.cpp): m = 1, two weights of the
+/// in-place GGUF layout of `laiath_dequant_matvec_iq3_xxs` (`weight0`, `weight1` each [nrows, ncols / 256, 98] u8)
+/// that read the same f32 `input` [ncols], one launch: `output0[r] = dot(row r of weight0, input)` and
+/// `output1[r] = dot(row r of weight1, input)`, for nrows 4096 and ncols 6656 only (each weight's shape).
+/// REORDER numerics: the per-thread partials of each row are summed in a fixed thread order, so the result is
+/// run-to-run deterministic but not bit-identical to `laiath_dequant_matvec_iq3_xxs` (no greedy flip outside a
+/// near-tie; behavioral-guidelines section 9).
+/// Returns -1 before any launch (outputs untouched) for any other shape, a null pointer or a pointer that is not
+/// 4-byte aligned: the caller then runs its existing path. -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_iq3xxs_decode_m1_pair(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_pair(weight0, weight1, input, output0, output1, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_pair(weight0, weight1, input, output0, output1, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_iq3xxs_decode_m1_pair", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS decode attn output (sycl/esimd_dequant_matvec.cpp): m = 1, the argument list and in-place GGUF
+/// weight layout of `laiath_dequant_matvec_iq3_xxs` (`weight` [nrows, ncols / 256, 98] u8, f32 `input` [ncols],
+/// f32 `output` [nrows]), for nrows 6656 and ncols 4096 only.
+/// REORDER numerics: the per-thread partials of each row are summed in a fixed thread order, so the result is
+/// run-to-run deterministic but not bit-identical to `laiath_dequant_matvec_iq3_xxs`.
+/// Returns -1 before any launch (output untouched) for any other shape, a null pointer or a pointer that is not
+/// 4-byte aligned: the caller then runs its existing path. -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(weight: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(weight, input, output, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_attn_out(weight, input, output, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_iq3xxs_decode_m1_attn_out", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS decode FFN gate + FFN up (sycl/esimd_dequant_matvec.cpp): m = 1, two weights of the in-place
+/// GGUF layout of `laiath_dequant_matvec_iq3_xxs` (`weight0`, `weight1` each [nrows, ncols / 256, 98] u8) that read
+/// the same f32 `input` [ncols], one launch: `output0[r] = dot(row r of weight0, input)` and
+/// `output1[r] = dot(row r of weight1, input)`, for nrows 19968 and ncols 6656 only (each weight's shape).
+/// REORDER numerics: the per-thread partials of each row are summed in a fixed thread order, so the result is
+/// run-to-run deterministic but not bit-identical to `laiath_dequant_matvec_iq3_xxs` (no greedy flip outside a
+/// near-tie; behavioral-guidelines section 9).
+/// Returns -1 before any launch (outputs untouched) for any other shape, a null pointer or a pointer that is not
+/// 4-byte aligned: the caller then runs its existing path. -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(weight0, weight1, input, output0, output1, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up(weight0, weight1, input, output0, output1, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn q + attn output gate (sycl/esimd_muse_glimmer_verify_iq3xxs.cpp): two 4096 x 6656
+/// weights that read the same input rows, one launch: `output0[r][n] = dot(row n of weight0, input row r)`, likewise
+/// `output1` with weight1. Row r is bit-identical to `laiath_muse_glimmer_iq3xxs_decode_m1_pair` on input row r.
+/// m-row layout: f32 `input` [m, ncols] and f32 output [m, nrows], both row-major; m in 1..=16; weights in the in-place
+/// GGUF layout of `laiath_dequant_matvec_iq3_xxs` ([nrows, ncols / 256, 98] u8).
+/// Row invariance: output row r depends only on input row r (never on m, on the other rows or on the weight slot),
+/// no atomics, so reruns are byte-identical and row r of any m is bit-identical to row r of any other m.
+/// Returns -1 before any launch (outputs untouched) for any other shape, m outside 1..=16, a null pointer or a pointer
+/// that is not 4-byte aligned (the verify forward reports the decline; it never falls back to another kernel there).
+/// -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_qgate_pair", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn output (sycl/esimd_muse_glimmer_verify_iq3xxs.cpp): one 6656 x 4096 weight,
+/// `output[r][n] = dot(row n of weight, input row r)`. Row r is bit-identical to
+/// `laiath_muse_glimmer_iq3xxs_decode_m1_attn_out` on input row r.
+/// m-row layout: f32 `input` [m, ncols] and f32 output [m, nrows], both row-major; m in 1..=16; weights in the in-place
+/// GGUF layout of `laiath_dequant_matvec_iq3_xxs` ([nrows, ncols / 256, 98] u8).
+/// Row invariance: output row r depends only on input row r (never on m, on the other rows or on the weight slot),
+/// no atomics, so reruns are byte-identical and row r of any m is bit-identical to row r of any other m.
+/// Returns -1 before any launch (outputs untouched) for any other shape, m outside 1..=16, a null pointer or a pointer
+/// that is not 4-byte aligned (the verify forward reports the decline; it never falls back to another kernel there).
+/// -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_attn_out(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out(weight, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out(weight, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_attn_out", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN gate + FFN up (sycl/esimd_muse_glimmer_verify_iq3xxs.cpp): two 19968 x 6656 weights
+/// that read the same input rows, one launch: `output0[r][n] = dot(row n of weight0, input row r)`, likewise `output1`
+/// with weight1. Row r is bit-identical to `laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up` on input row r.
+/// m-row layout: f32 `input` [m, ncols] and f32 output [m, nrows], both row-major; m in 1..=16; weights in the in-place
+/// GGUF layout of `laiath_dequant_matvec_iq3_xxs` ([nrows, ncols / 256, 98] u8).
+/// Row invariance: output row r depends only on input row r (never on m, on the other rows or on the weight slot),
+/// no atomics, so reruns are byte-identical and row r of any m is bit-identical to row r of any other m.
+/// Returns -1 before any launch (outputs untouched) for any other shape, m outside 1..=16, a null pointer or a pointer
+/// that is not 4-byte aligned (the verify forward reports the decline; it never falls back to another kernel there).
+/// -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn q + attn output gate on the LGRF lib
+/// (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp): the argument list, layout, guards (-1 before any launch, outputs
+/// untouched) and results of `laiath_muse_glimmer_verify_iq3xxs_qgate_pair`; row r is bit-identical to
+/// `laiath_muse_glimmer_iq3xxs_decode_m1_pair` on input row r, independent of m and of the other rows, byte-identical
+/// reruns. Both outputs 16-byte aligned: x-stationary kernel (grf_size<256>); otherwise the main-DLL entry runs.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    // An output that is not 16-byte aligned runs the main-DLL entry inside the LGRF entry: named apart in the trace.
+    let name = if ((output0 as usize) | (output1 as usize)) & 15 != 0 {
+        "laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf_fallback"
+    } else {
+        "laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf"
+    };
+    crate::trace::record(name, "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN gate + FFN up on the LGRF lib (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp):
+/// the argument list, layout, guards (-1 before any launch, outputs untouched) and results of
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up`; row r is bit-identical to
+/// `laiath_muse_glimmer_iq3xxs_decode_m1_ffn_gate_up` on input row r, independent of m and of the other rows,
+/// byte-identical reruns. Both outputs 16-byte aligned: x-stationary kernel (grf_size<256>); otherwise the main-DLL
+/// entry runs.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    // An output that is not 16-byte aligned runs the main-DLL entry inside the LGRF entry: named apart in the trace.
+    let name = if ((output0 as usize) | (output1 as usize)) & 15 != 0 {
+        "laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf_fallback"
+    } else {
+        "laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf"
+    };
+    crate::trace::record(name, "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN down (sycl/esimd_muse_glimmer_verify_iq3xxs.cpp): one 6656 x 19968 weight,
+/// `output[r][n] = dot(row n of weight, input row r)`. Row r is bit-identical to `laiath_dequant_matvec_iq3_xxs` on
+/// input row r (the entry the AR decode runs for the down projection; same combine order as its ESIMD row-range body).
+/// m-row layout: f32 `input` [m, ncols] and f32 output [m, nrows], both row-major; m in 1..=16; weights in the in-place
+/// GGUF layout of `laiath_dequant_matvec_iq3_xxs` ([nrows, ncols / 256, 98] u8).
+/// Row invariance: output row r depends only on input row r (never on m, on the other rows or on the weight slot),
+/// no atomics, so reruns are byte-identical and row r of any m is bit-identical to row r of any other m.
+/// Returns -1 before any launch (outputs untouched) for any other shape, m outside 1..=16, a null pointer or a pointer
+/// that is not 4-byte aligned (the verify forward reports the decline; it never falls back to another kernel there).
+/// -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_down(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down(weight, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down(weight, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_ffn_down", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn output on the LGRF lib (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp): the
+/// argument list, layout, guards (-1 before any launch, output untouched) and results of
+/// `laiath_muse_glimmer_verify_iq3xxs_attn_out`; row r is bit-identical to `laiath_muse_glimmer_iq3xxs_decode_m1_attn_out` on input row r,
+/// independent of m and of the other rows, byte-identical reruns. Output 16-byte aligned: x-stationary kernel
+/// (grf_size<256>); otherwise the main-DLL entry runs (trace name `..._lgrf_fallback`).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(weight, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf(weight, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    let name = if (output as usize) & 15 != 0 {
+        "laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf_fallback"
+    } else {
+        "laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf"
+    };
+    crate::trace::record(name, "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN down on the LGRF lib (sycl/esimd_muse_glimmer_verify_iq3xxs_pair_lgrf.cpp): the
+/// argument list, layout, guards (-1 before any launch, output untouched) and results of
+/// `laiath_muse_glimmer_verify_iq3xxs_ffn_down`; row r is bit-identical to `laiath_dequant_matvec_iq3_xxs` on input row r,
+/// independent of m and of the other rows, byte-identical reruns. Output 16-byte aligned: x-stationary kernel
+/// (grf_size<256>); otherwise the main-DLL entry runs (trace name `..._lgrf_fallback`).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(weight, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf(weight, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    let name = if (output as usize) & 15 != 0 {
+        "laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf_fallback"
+    } else {
+        "laiath_muse_glimmer_verify_iq3xxs_ffn_down_lgrf"
+    };
+    crate::trace::record(name, "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn q + attn output gate on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp,
+/// LGRF lib): the argument list and layout of `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_lgrf` (two 4096 x 6656
+/// weights, f32 input [m, 6656], f32 outputs [m, 4096], m 1..=16), computed with DPAS: x scaled per row and block by an
+/// exact power of two and split into fp16 high and low parts, block partials combined in a fixed order. Row r depends
+/// only on input row r and the weights: bit-identical for every m and run to run; rows >= m untouched. Each element is
+/// within 2^-19 x sum |w x| of the exact dot. Its own numerics class: not bit-equal to the shipped verify entries or the
+/// AR decode entries. Returns -1 before any launch (outputs untouched) for another shape, m outside 1..=16, a null
+/// pointer, a weight or input pointer not 4-byte aligned or an output not 16-byte aligned (it never calls another
+/// entry); -2..-4 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN gate + FFN up on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp, LGRF
+/// lib): the argument list and layout of `laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_lgrf` (two 19968 x 6656
+/// weights, m 1..=16); numerics, row invariance, error bound and declines as
+/// `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(weight0: *const u8, weight1: *const u8, input: *const f32, output0: *mut f32, output1: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf(weight0, weight1, input, output0, output1, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows=2x{nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_ffn_gate_up_dpas_lgrf", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify attn output on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp, LGRF lib):
+/// the argument list and layout of `laiath_muse_glimmer_verify_iq3xxs_attn_out_lgrf` (one 6656 x 4096 weight, m
+/// 1..=16); numerics, row invariance, error bound and declines as `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(weight: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(weight, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf(weight, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_attn_out_dpas_lgrf", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer IQ3_XXS verify FFN down on DPAS (sycl/esimd_muse_glimmer_verify_iq3xxs_dpas_lgrf.cpp, LGRF lib): one
+/// 6656 x 19968 weight, m 1..=16. The K axis is split into three 6656-column slices; slice u writes its partial rows
+/// into plane u of `scratch` (f32 [3][16][6656], rows < m), then one combine launch writes
+/// `output = (slice0 + slice1) + slice2`. `scratch_floats` is the length of `scratch` in floats and must be at least
+/// 3 x 16 x 6656 = 319488; `scratch` must not overlap `input` or `output` and holds no result after the call.
+/// Numerics, row invariance and error bound as `laiath_muse_glimmer_verify_iq3xxs_qgate_pair_dpas_lgrf`; returns -1
+/// before any launch (output and scratch untouched) for another shape, m outside 1..=16, a null pointer, a weight,
+/// input or scratch pointer not 4-byte aligned, an output not 16-byte aligned or a scratch shorter than 319488 floats.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(weight: *const u8, input: *const f32, output: *mut f32, scratch: *mut f32, scratch_floats: i32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(weight, input, output, scratch, scratch_floats, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf(weight, input, output, scratch, scratch_floats, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_iq3xxs_ffn_down_dpas_lgrf", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer Q4_K lm_head verify (sycl/esimd_muse_glimmer_verify_kv_head.cpp): output.weight 202048 x 6656 in the
+/// SoA planes of `laiath_muse_glimmer_q4k_lm_head_m1_soa`, `output[r][n] = dot(row n, input row r)`. Row r is within
+/// |y - y_m1| <= 1e-5 * max |y_m1| of `laiath_muse_glimmer_q4k_lm_head_m1_soa` on input row r (same source sequence;
+/// not bit-identical because the backend forms mad differently in that entry; measured 1.1e-7 on B70).
+/// m-row layout: f32 `input` [m, ncols] and f32 output [m, nrows], both row-major; m in 1..=16.
+/// Row invariance: output row r depends only on input row r (never on m or on the other rows), no atomics, so reruns
+/// are byte-identical and row r of any m is bit-identical to row r of any other m.
+/// Returns -1 before any launch (output untouched) unless nrows == 202048, ncols == 6656, m in 1..=16, every pointer
+/// is non-null, scales and output are 4-byte, qs and input 16-byte and d / dmin 2-byte aligned; -2..-4 on an exception.
+/// The K/V projections run `laiath_muse_glimmer_verify_q8_0_kv_soa` (row r bit-identical to
+/// `laiath_muse_glimmer_q8_0_kv_decode_m1_soa` on input row r).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_q4k_lm_head(d: *const u8, dmin: *const u8, scales: *const u8, qs: *const u8, input: *const f32, output: *mut f32, m: i32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_q4k_lm_head(d, dmin, scales, qs, input, output, m, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_q4k_lm_head(d, dmin, scales, qs, input, output, m, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("m={m} nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_verify_q4k_lm_head", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
 /// One Q4_K SoA weight tensor of `laiath_dequant_matvec_q4_k_soa_m1_seg`
 /// (mirrors `LaiathQ4kSeg` in sycl/ffi.h). `d`/`dmin` are fp16 planes.
 #[repr(C)]
@@ -987,6 +1477,45 @@ pub unsafe fn laiath_q8_0_matvec_decode_m1_soa(scales: *const u8, values: *const
     rc
 }
 
+/// Muse-Glimmer decode K/V projection (sycl/esimd_q8_0_matvec_decode_m1_soa.cpp): m = 1 Q8_0 SOA matvec with the
+/// layout and argument list of `laiath_q8_0_matvec_decode_m1_soa`, `output[r] = dot(dequant(row r), input)`.
+/// Serves ncols 6656 and any nrows >= 1 (K split 8 per row, fixed reduction order, run-to-run deterministic).
+/// Returns -4 before any launch (output untouched) when ncols != 6656, nrows < 1, a pointer is null, values or
+/// input are not 16-byte aligned or scales / output not 4-byte aligned; -1..-3 on an exception.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_q8_0_kv_decode_m1_soa(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_q8_0_kv_decode_m1_soa(scales, values, input, output, nrows, ncols) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_q8_0_kv_decode_m1_soa(scales, values, input, output, nrows, ncols) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols}");
+    crate::trace::record("laiath_muse_glimmer_q8_0_kv_decode_m1_soa", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer verify K/V projection: f32 input [m, 6656], f32 output [m, nrows], m in 1..=16. Output row j is
+/// bit-identical to `laiath_muse_glimmer_q8_0_kv_decode_m1_soa` on input row j; -4 = declined, nothing launched.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_verify_q8_0_kv_soa(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_verify_q8_0_kv_soa(scales, values, input, output, nrows, ncols, m) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_verify_q8_0_kv_soa(scales, values, input, output, nrows, ncols, m) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols} m={m}");
+    crate::trace::record("laiath_muse_glimmer_verify_q8_0_kv_soa", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
 /// m-row decode Q8_0 SOA matvec: f32 input [m, ncols], f32 output [m, nrows], m in 1..=16. Output row j is
 /// bit-identical to `laiath_q8_0_matvec_decode_m1_soa` on input row j; the weights are read once per launch.
 #[cfg(feature = "sycl")]
@@ -1213,7 +1742,8 @@ pub unsafe fn laiath_esimd_dequant_matvec_q8_0_soa_bf16in(scales: *const u8, val
 }
 
         /// ESIMD Q8_0 SOA dequant-matvec, bf16 input → f32 output, multi-M variant.
-        /// `input` [m, ncols] bf16, `output` [m, nrows] f32. m ∈ [1, 32] (one launch; rows equal the <= 15-row leaves bit for bit).
+        /// `input` [m, ncols] bf16, `output` [m, nrows] f32. m >= 1, one launch (m > 32: ceil(m / 32) tiles of 32
+        /// rows as extra work-groups); rows equal the <= 15-row leaves bit for bit.
 #[cfg(feature = "sycl")]
 #[inline]
 #[allow(non_snake_case, clippy::too_many_arguments)]
@@ -1225,8 +1755,72 @@ pub unsafe fn laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(scales: *const u8, v
     let rc = unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m(scales, values, input, output, nrows, ncols, m) };
     crate::trace::sync_if_enabled();
     let dur = crate::trace::now_ns() - t0;
-    let shape = format!("nrows={nrows} ncols={ncols} m={m}");
+    // C-ITEMS (WP-K3): gi = the submitted global work-items; tile = rows per m tile (32).
+    let gi = unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(scales, values, input, output, nrows, ncols, m) };
+    let shape = format!("n=1 m={m} gi={gi} tile=32 nrows={nrows} ncols={ncols}");
     crate::trace::record("laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m", "u8,u16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Host query: global work-items `laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m` submits for these arguments
+/// (-1 when it refuses). No launch.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(scales: *const u8, values: *const u8, input: *const u16, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i64 {
+    unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_bf16in_m_items(scales, values, input, output, nrows, ncols, m) }
+}
+
+/// WP-K3 m-grid Q8_0 SOA AOS-parity matvec: f32 input [m, ncols], f32 output [m, nrows], ONE launch at every
+/// m >= 1. Row j is bit-identical to `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_esimd` on input row j, for
+/// both Q8_0 SOA owners (`KQuantSoa::Q8_0` and the `(scales, values)` tuple). Returns -4 (no launch) only when
+/// m < 1, nrows < 1 or ncols is not a positive multiple of 32. Trace shape (C-ITEMS):
+/// `n=1 m=<m> gi=<items> tile=<tile>`.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(scales, values, input, output, nrows, ncols, m) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m(scales, values, input, output, nrows, ncols, m) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let gi = unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(scales, values, input, output, nrows, ncols, m) };
+    let tile = unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nrows) };
+    let shape = format!("n=1 m={m} gi={gi} tile={tile}");
+    crate::trace::record("laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m", "u8,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Host query: global work-items `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m` submits for these arguments
+/// (-1 when it refuses). No launch.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i64 {
+    unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_items(scales, values, input, output, nrows, ncols, m) }
+}
+
+/// Register tile (rows per work-item) of `laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m` at this nrows.
+#[cfg(feature = "sycl")]
+pub fn laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nrows: i32) -> i64 {
+    unsafe { raw::laiath_esimd_dequant_matvec_q8_0_soa_aosparity_m_tile(nrows) }
+}
+
+/// Wrapper for `laiath_q8_0_soa_f32in_m_verify_gemv` (see the FFI declaration above).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_q8_0_soa_f32in_m_verify_gemv(scales: *const u8, values: *const u8, input: *const f32, output: *mut f32, nrows: i32, ncols: i32, m: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_q8_0_soa_f32in_m_verify_gemv(scales, values, input, output, nrows, ncols, m) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_q8_0_soa_f32in_m_verify_gemv(scales, values, input, output, nrows, ncols, m) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols} m={m}");
+    crate::trace::record("laiath_q8_0_soa_f32in_m_verify_gemv", "u8,f32", "f32", &shape, t0, dur);
     rc
 }
 
@@ -1941,6 +2535,66 @@ pub unsafe fn laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf(
     let dur = crate::trace::now_ns() - t0;
     let shape = format!("nrows={nrows} ncols={ncols} m={m}");
     crate::trace::record("laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf", "u16,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Muse-Glimmer DFlash2 drafter Q4_K m-row GEMV (LGRF DLL, grf_size<256>;
+/// esimd_muse_glimmer_draft_q4k_m16_lgrf.cpp). Same SOA weight, bf16 input `[m, ncols]` and f32 output `[m, nrows]`
+/// as `laiath_esimd_dpas_ggemv_q4_k_m_fp16_lgrf`; `packed` is null or the output of
+/// `laiath_muse_glimmer_draft_q4k_m16_pack_lgrf` for the same input, ncols and m (same bits either way). Shapes
+/// 19968x6656, 6656x19968, 1024x6656, 4096x6656, 6656x4096, m 1..16; any other call returns -1 before a launch (the
+/// caller runs the shared entry). Results are within f32 rounding of the shared entry (K split over S slices added in
+/// slice order), byte-identical reruns, row r depends only on input row r. An output that is not 16-byte aligned runs
+/// the shared entry inside the LGRF entry (trace name `..._lgrf_fallback`).
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case, clippy::too_many_arguments)]
+pub unsafe fn laiath_muse_glimmer_draft_q4k_m16_lgrf(
+    d_base: *const u8, dmin_base: *const u8,
+    scales_base: *const u8, qs_base: *const u8,
+    input: *const u16, packed: *const u16, output: *mut f32,
+    nrows: i32, ncols: i32, m: i32,
+) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe {
+            raw::laiath_muse_glimmer_draft_q4k_m16_lgrf(
+                d_base, dmin_base, scales_base, qs_base, input, packed, output, nrows, ncols, m,
+            )
+        };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe {
+        raw::laiath_muse_glimmer_draft_q4k_m16_lgrf(
+            d_base, dmin_base, scales_base, qs_base, input, packed, output, nrows, ncols, m,
+        )
+    };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("nrows={nrows} ncols={ncols} m={m}");
+    let name = if (output as usize) & 15 != 0 {
+        "laiath_muse_glimmer_draft_q4k_m16_lgrf_fallback"
+    } else {
+        "laiath_muse_glimmer_draft_q4k_m16_lgrf"
+    };
+    crate::trace::record(name, "u16,f32", "f32", &shape, t0, dur);
+    rc
+}
+
+/// Packs the bf16 input `[m, ncols]` (m 1..16, ncols 4096 / 6656 / 19968) into the fp16 DPAS operand order read by
+/// `laiath_muse_glimmer_draft_q4k_m16_lgrf` (`16 * ncols` u16, 16-byte aligned). -1 before any launch otherwise.
+#[cfg(feature = "sycl")]
+#[inline]
+#[allow(non_snake_case)]
+pub unsafe fn laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(input: *const u16, packed: *mut u16, ncols: i32, m: i32) -> i32 {
+    if !crate::trace::enabled() {
+        return unsafe { raw::laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(input, packed, ncols, m) };
+    }
+    let t0 = crate::trace::now_ns();
+    let rc = unsafe { raw::laiath_muse_glimmer_draft_q4k_m16_pack_lgrf(input, packed, ncols, m) };
+    crate::trace::sync_if_enabled();
+    let dur = crate::trace::now_ns() - t0;
+    let shape = format!("ncols={ncols} m={m}");
+    crate::trace::record("laiath_muse_glimmer_draft_q4k_m16_pack_lgrf", "u16", "u16", &shape, t0, dur);
     rc
 }
 
@@ -4143,5 +4797,84 @@ mod cov_tests_w2 {
         let want: Vec<f32> = (0..nrows).map(|r| 0.5 * q4_row(&w4, r * bpr, bpr, &xin)).collect();
         rel_rms("shexp_down_q4_k", &rd_bf16(&acc, nrows), &want, 3e-2);
         drop(gpu);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// df2-drafter: DFlash2 drafter m <= 8 Q4_K / Q6_K GEMV on XMX with exact operands
+// (sycl/dgpu_esimd_df2_draft_gemv_dp.cpp). B = raw quant code as exact bf16 (16 + q / 64 + q), A = the bf16 rows,
+// f32 accumulate; fixed-order K reduce; row r independent of the other rows and of m. Return 0 on success, < 0 when
+// the shape is unsupported (caller falls back to the FMA kernels).
+// ---------------------------------------------------------------------------------------------------------------
+#[cfg(feature = "sycl")]
+pub mod df2_dp {
+    mod ffi {
+        unsafe extern "C" {
+            pub fn laiath_df2_gemv_q4k_dp_m(d: *const u8, dmin: *const u8, sc: *const u8, qs: *const u8, x: *const u16, out: *mut f32, n: i32, k: i32, m: i32) -> i32;
+            pub fn laiath_df2_gemv_q6k_dp_m(ql: *const u8, qh: *const u8, sc: *const u8, d: *const u8, x: *const u16, out: *mut f32, n: i32, k: i32, m: i32) -> i32;
+            pub fn laiath_df2_gemv_q4k_pair_dp_m(ad: *const u8, admin: *const u8, asc: *const u8, aqs: *const u8, bd: *const u8, bdmin: *const u8, bsc: *const u8, bqs: *const u8, x: *const u16, oa: *mut f32, ob: *mut f32, n: i32, k: i32, m: i32) -> i32;
+            pub fn laiath_df2_gemv_q4k_q6k_pair_dp_m(ad: *const u8, admin: *const u8, asc: *const u8, aqs: *const u8, bql: *const u8, bqh: *const u8, bsc: *const u8, bd: *const u8, x: *const u16, oa: *mut f32, ob: *mut f32, n: i32, k: i32, m: i32) -> i32;
+            pub fn laiath_df2_gemv_jt_dp_m(jobs: *const super::JtJob, njobs: i32, x: *const u16, k: i32, m: i32) -> i32;
+            pub fn laiath_df2_gemv_q4k_swiglu_dp_m(gd: *const u8, gdmin: *const u8, gsc: *const u8, gqs: *const u8, ud: *const u8, udmin: *const u8, usc: *const u8, uqs: *const u8, x: *const u16, out_bf16: *mut u16, n: i32, k: i32, m: i32) -> i32;
+        }
+    }
+    /// q4m_dec G4 job-table entry (C layout of `LaiathDf2JtJob`): kind 0 = pair (a Q4_K, b Q4_K / Q6_K by `b_is6`),
+    /// kind 1 = one matrix `a` (Q4_K / Q6_K by `a_is6`). Q4_K ptrs [d, dmin, scales, qs], Q6_K [ql, qh, scales, d].
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct JtJob {
+        pub kind: i32, pub a_is6: i32, pub b_is6: i32, pub n: i32,
+        pub a: [*const u8; 4], pub b: [*const u8; 4],
+        pub oa: *mut f32, pub ob: *mut f32,
+    }
+    pub const JT_MAX: usize = 8;
+    /// q4m_dec G4: several m-row DP GEMVs sharing x bf16 [m x k] in ONE launch (bit-identical to the per-job launches).
+    /// Returns < 0 when unsupported (caller runs the per-job launches).
+    /// # Safety
+    /// Every job's device pointers sized as in `q4k` / `q6k` / `q4k_pair` / `q4k_q6k_pair`.
+    pub unsafe fn jt(jobs: &[JtJob], x: *const u16, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_jt_dp_m", jobs.len() as i32, k, m, || unsafe { ffi::laiath_df2_gemv_jt_dp_m(jobs.as_ptr(), jobs.len() as i32, x, k, m) })
+    }
+    #[inline]
+    fn traced(name: &'static str, n: i32, k: i32, m: i32, f: impl FnOnce() -> i32) -> i32 {
+        if !crate::trace::enabled() {
+            return f();
+        }
+        let t0 = crate::trace::now_ns();
+        let rc = f();
+        crate::trace::sync_if_enabled();
+        let dur = crate::trace::now_ns() - t0;
+        crate::trace::record(name, "u8,u16", "f32", &format!("nrows={n} ncols={k} m={m}"), t0, dur);
+        rc
+    }
+    /// # Safety
+    /// Device pointers of the SOA Q4_K matrix [n x k], x bf16 [m x k], out f32 [m x n].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn q4k(d: *const u8, dmin: *const u8, sc: *const u8, qs: *const u8, x: *const u16, out: *mut f32, n: i32, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_q4k_dp_m", n, k, m, || unsafe { ffi::laiath_df2_gemv_q4k_dp_m(d, dmin, sc, qs, x, out, n, k, m) })
+    }
+    /// # Safety
+    /// Device pointers of the SOA Q6_K matrix [n x k], x bf16 [m x k], out f32 [m x n].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn q6k(ql: *const u8, qh: *const u8, sc: *const u8, d: *const u8, x: *const u16, out: *mut f32, n: i32, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_q6k_dp_m", n, k, m, || unsafe { ffi::laiath_df2_gemv_q6k_dp_m(ql, qh, sc, d, x, out, n, k, m) })
+    }
+    /// # Safety
+    /// Two SOA Q4_K matrices [n x k] sharing x bf16 [m x k]; outputs f32 [m x n].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn q4k_pair(ad: *const u8, admin: *const u8, asc: *const u8, aqs: *const u8, bd: *const u8, bdmin: *const u8, bsc: *const u8, bqs: *const u8, x: *const u16, oa: *mut f32, ob: *mut f32, n: i32, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_q4k_pair_dp_m", n, k, m, || unsafe { ffi::laiath_df2_gemv_q4k_pair_dp_m(ad, admin, asc, aqs, bd, bdmin, bsc, bqs, x, oa, ob, n, k, m) })
+    }
+    /// # Safety
+    /// SOA Q4_K (a) + Q6_K (b) matrices [n x k] sharing x bf16 [m x k]; outputs f32 [m x n].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn q4k_q6k_pair(ad: *const u8, admin: *const u8, asc: *const u8, aqs: *const u8, bql: *const u8, bqh: *const u8, bsc: *const u8, bd: *const u8, x: *const u16, oa: *mut f32, ob: *mut f32, n: i32, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_q4k_q6k_pair_dp_m", n, k, m, || unsafe { ffi::laiath_df2_gemv_q4k_q6k_pair_dp_m(ad, admin, asc, aqs, bql, bqh, bsc, bd, x, oa, ob, n, k, m) })
+    }
+    /// # Safety
+    /// gate / up SOA Q4_K [n x k] sharing x bf16 [m x k]; out bf16 [m x n] = bf16_rne(silu(g) * u).
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn q4k_swiglu(gd: *const u8, gdmin: *const u8, gsc: *const u8, gqs: *const u8, ud: *const u8, udmin: *const u8, usc: *const u8, uqs: *const u8, x: *const u16, out: *mut u16, n: i32, k: i32, m: i32) -> i32 {
+        traced("laiath_df2_gemv_q4k_swiglu_dp_m", n, k, m, || unsafe { ffi::laiath_df2_gemv_q4k_swiglu_dp_m(gd, gdmin, gsc, gqs, ud, udmin, usc, uqs, x, out, n, k, m) })
     }
 }

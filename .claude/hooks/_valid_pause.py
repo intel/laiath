@@ -4,21 +4,26 @@
 
 """Shared valid-pause check for every Stop / SubagentStop gate (RC22).
 
-`valid_pause(payload, role)` returns a `Pause(kind, ids, left_s, source)` when ending the turn is a legitimate pause, else None
+`valid_pause(payload, role)` returns a `Pause(kind, ids, left_s, source, extra)` when ending the turn is a legitimate pause, else None
 (the gate then runs its own deny check, so the old behaviour is the floor). Pure stdlib; total: any exception returns None.
 `check(...)` returns `(pause, expired_ids)`: the caller that emits the engine `DEADLINE-MISS` moment (as `subagent-live-hold.py`
 does for `subagent_bg_hold`) reads `expired_ids` (ids whose own T5 launch bound is spent or whose launch is unknown), before it denies.
 
 Roles: "main", "main-headless", "subagent", "author". Kinds, in order:
- 1 user-pause (main)            2 own-claim-round (author, main; from `extra`)    3 live-agent (T5 per id)
+ 1 user-pause (main; once per typed message)   2 own-claim-round (author, main; from `extra`)    3 live-agent (T5 per id)
  4 live-shell (not main-headless, G2; T5 per id)   5 validation-job (main, main-headless)   6 wait-line (names a live id)
  7 escalated-open (main)   8 handback-delivered (subagent, author)   9 claim-handed (main)
 Kinds 7 and 9 are reserved: no gate supplies `extra["escalated_open"]` or `extra["claims_handed"]` at HEAD.
+Kind 1 is bound to the closing that answers one typed message: `user_msg_release` keys the last typed message
+(sha1 of entry uuid + text) and releases it for the first closing that sees it (and for re-reads of that same transcript state by sibling
+gates); a later closing with another transcript state is not released. No key or unreadable state releases (fail open).
+`Pause.extra` = `{"open_work": int|None, "user_msg": key}` for the `valid_pause.hit` telemetry event.
 Kind 10 (open items) is no pause: `no_pause_text` carries it.
 Own-session cap `T5_pause_cap` (default 8, PROXY: no measured value, tunable in `claim_schema.json` `constants`): after that many
 consecutive live-only pause hits (kinds 3, 4, 6) with no other pause kind between them the next closing is
 not a valid pause and the count resets. Counted once per transcript state (size), so several gates in one Stop count once.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -31,7 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-Pause = namedtuple("Pause", "kind ids left_s source")
+Pause = namedtuple("Pause", "kind ids left_s source extra", defaults=({},))
+MSGS_CAP = 16
 ROLES = ("main", "main-headless", "subagent", "author")
 CAP_DEFAULT = 8
 LIVE_ONLY = ("live-agent", "live-shell", "wait-line")
@@ -78,6 +84,68 @@ def _write_counter(path, v):
         pass
 
 
+def _put(p, v, new):
+    """Write `new` counter fields, keeping the `msgs` map of the value read."""
+    if isinstance(v.get("msgs"), dict):
+        new["msgs"] = v["msgs"]
+    _write_counter(p, new)
+
+
+def _tsig(tp):
+    """Transcript size, the state signature of one Stop (several gates of one Stop read the same value). None when unknown."""
+    try:
+        return os.stat(tp).st_size if tp else None
+    except OSError:
+        return None
+
+
+def entries_sig(entries):
+    """Signature of the transcript state from its last entry (uuid, else timestamp); None when the tail has none (fail open)."""
+    try:
+        for e in reversed(entries or []):
+            if isinstance(e, dict):
+                for k in ("uuid", "timestamp"):
+                    if isinstance(e.get(k), str) and e[k]:
+                        return e[k]
+                break
+    except Exception:
+        pass
+    return None
+
+
+def user_msg_release(base, sid, entries, sig):
+    """`(released, key, text)`: whether the last typed user message may still release a pause for this closing.
+    `key` = sha1(entry uuid or timestamp + "|" + text)[:16] of that message (None when the tail holds none). An unseen key is recorded
+    with `sig` and released; the same key with the same `sig` is released again (sibling gates, a re-asked Stop); the same key with
+    another `sig` was used by an earlier closing and is not released. No key, sid, base or `sig`, or unreadable/unwritable state: released."""
+    text = None
+    try:
+        import _option_pipeline as OP
+        text, ent = OP.last_real_user_entry(entries)
+        if text is None or not isinstance(ent, dict):
+            return True, None, text
+        ident = ent.get("uuid") if isinstance(ent.get("uuid"), str) and ent.get("uuid") else (
+            ent.get("timestamp") if isinstance(ent.get("timestamp"), str) else "")
+        key = hashlib.sha1(((ident or "") + "|" + text).encode("utf-8")).hexdigest()[:16]
+        p = _counter_path(base, sid)
+        if not p or sig is None:
+            return True, key, text
+        v = _read_counter(p)
+        msgs = v.get("msgs") if isinstance(v.get("msgs"), dict) else {}
+        if key in msgs:
+            return msgs[key] == sig, key, text
+        msgs = dict(msgs)
+        msgs[key] = sig
+        while len(msgs) > MSGS_CAP:
+            msgs.pop(next(iter(msgs)))
+        v = dict(v)
+        v["msgs"] = msgs
+        _write_counter(p, v)
+        return True, key, text
+    except Exception:
+        return True, None, text
+
+
 def _apply_cap(base, sid, kind, sig, cap):
     """True when the live-only hit is within the cap. Non-live kinds reset the count. Same `sig` re-asked returns the same answer."""
     p = _counter_path(base, sid)
@@ -86,14 +154,14 @@ def _apply_cap(base, sid, kind, sig, cap):
     v = _read_counter(p)
     if kind not in LIVE_ONLY:
         if v["run"]:
-            _write_counter(p, {"run": 0, "sig": sig, "last": True})
+            _put(p, v, {"run": 0, "sig": sig, "last": True})
         return True
     if sig is not None and v.get("sig") == sig and v.get("last") is not None:
         return bool(v["last"])
     if v["run"] >= cap:
-        _write_counter(p, {"run": 0, "sig": sig, "last": False})
+        _put(p, v, {"run": 0, "sig": sig, "last": False})
         return False
-    _write_counter(p, {"run": v["run"] + 1, "sig": sig, "last": True})
+    _put(p, v, {"run": v["run"] + 1, "sig": sig, "last": True})
     return True
 
 
@@ -210,22 +278,29 @@ def check(payload, role, *, now=None, base=None, extra=None):
         if tp:
             import _option_pipeline as OP
             entries = OP.read_tail(tp)[0]
-        sig = None
-        try:
-            sig = os.stat(tp).st_size if tp else None
-        except OSError:
-            pass
+        sig = _tsig(tp)
         cap = pause_cap()
+        released, umsg, _utext = True, None, None
+        if role in ("main", "main-headless"):
+            released, umsg, _utext = user_msg_release(base, sid, entries, entries_sig(entries))
+
+        def _open_work():
+            try:
+                import _option_pipeline as OP
+                st = OP.open_work_state(base, sid)
+                return (len(st["items"]) + len(st["untriaged"]) + len(st["gaps"])) if st else 0
+            except Exception:
+                return None
 
         def hit(kind, ids=(), left=0, source=""):
             if not _apply_cap(base, sid, kind, sig, cap):
                 return None
-            return Pause(kind, tuple(ids), left, source)
+            return Pause(kind, tuple(ids), left, source, {"open_work": _open_work(), "user_msg": umsg or ""})
 
         # 1 user pause / opinion (main), cap USER_PAUSE_CAP via the gate state counter
         if role in ("main", "main-headless"):
             import _option_pipeline as OP
-            if OP.USER_PAUSE_RE.search(OP.last_real_user_text(entries) or ""):
+            if released and OP.USER_PAUSE_RE.search(OP.last_real_user_text(entries) or ""):
                 used = 0
                 try:
                     st, status = OP.read_state(os.path.join(base, ".laiath", ".option-pipeline"), sid)

@@ -147,11 +147,13 @@ def sparse_positions(k0: int, m: int, S: int) -> float:
     return (2 * p0 + lo - 1) * lo / 2.0 + (m - lo) * S
 
 
-def int8_peak(xmx_tflops: float, xmx_int8_tflops: float | None = None) -> tuple:
-    """-> (int8 TFLOPS, source): the measured int8 peak, else INT8_PEAK_X x the bf16 peak (assumed)."""
+def int8_peak(xmx_tflops: float, xmx_int8_tflops: float | None = None, ratio: float | None = None) -> tuple:
+    """-> (int8 TFLOPS, source): the measured int8 peak, else ratio (the profile's xmx.int8_peak_x, from its probe
+    override; e.g. 1.0 on a part whose integer DPAS runs at the bf16 rate) or INT8_PEAK_X x the bf16 peak (assumed)."""
     if xmx_int8_tflops:
         return float(xmx_int8_tflops), "measured"
-    return INT8_PEAK_X * float(xmx_tflops), f"assumed:{INT8_PEAK_X:g}x-bf16"
+    x = float(ratio) if ratio else INT8_PEAK_X
+    return x * float(xmx_tflops), f"assumed:{x:g}x-bf16" + (":profile" if ratio else "")
 
 
 def prefill_time(info: dict, L: int, C: int, xmx_tflops: float, bw_gbps: float, clock: float = 1.0,

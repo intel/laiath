@@ -3520,6 +3520,11 @@ fn gguf_head_dim_for_layer(gguf: &GgufFile, lt: LayerType) -> usize {
             .get_u32(&k("attention.key_length"))
             .map(|v| v as usize)
             .unwrap_or(128),
+        // Muse-Glimmer: all layers key_length 128 (global and sliding alike).
+        ModelArch::MuseGlimmer => gguf
+            .get_u32(&k("attention.key_length"))
+            .map(|v| v as usize)
+            .unwrap_or(128),
         ModelArch::Qwen35Moe
         | ModelArch::Qwen35Dense
         | ModelArch::MiniCpm5
@@ -3664,6 +3669,9 @@ fn layer_tensor_names_qwen(gguf: &GgufFile, i: usize, layer_type: LayerType) -> 
     );
     if crate::model::config::ModelArch::from_arch_str(arch) == crate::model::config::ModelArch::Llama {
         return super::weights_llama::llama_layer_tensor_names(i);
+    }
+    if crate::model::config::ModelArch::from_arch_str(arch) == crate::model::config::ModelArch::MuseGlimmer {
+        return super::weights_muse_glimmer::muse_glimmer_layer_tensor_names(i);
     }
     if super::weights_qwen4moe::is_qwen4moe(gguf) {
         return super::weights_qwen4moe::layer_tensor_names(gguf, i, layer_type);
@@ -4420,6 +4428,9 @@ fn load_layer_impl(
                 i, layer_type, gguf, gpu, cache, shared_file, skip_routed_experts,
             )
         }
+        crate::model::config::ModelArch::MuseGlimmer => {
+            load_layer_impl_muse_glimmer(i, layer_type, gguf, gpu, cache, shared_file)
+        }
         _ => load_layer_impl_qwen(i, layer_type, gguf, gpu, cache, shared_file, skip_routed_experts),
     }
 }
@@ -4598,6 +4609,74 @@ pub(crate) fn load_layer_impl_llama(
     })
 }
 
+/// Muse-Glimmer (dense, sliding + NoPE global attention, sandwich norms) layer-load entry point — peer of
+/// [`load_layer_impl_llama`]. Tensor loading and the q/k row un-permute live in
+/// `weights_muse_glimmer.rs`; this wrapper owns the arenas and assembles `LayerWeights`
+/// from the existing `fa` / `dense_mlp` / `ffn_norm` slots (no new fields).
+#[cfg(feature = "sycl")]
+pub(crate) fn load_layer_impl_muse_glimmer(
+    i: usize,
+    layer_type: LayerType,
+    gguf: &GgufFile,
+    gpu: &GpuDevice,
+    cache: Option<&WeightCache>,
+    shared_file: Option<&mut File>,
+) -> Result<LayerWeights, anyhow::Error> {
+    let layer_names = super::weights_muse_glimmer::muse_glimmer_layer_tensor_names(i);
+    super::weights_muse_glimmer::first_missing_tensor(&layer_names, |n| gguf.tensor_map.contains_key(n))?;
+    let (perm_size, soa_size, kq_size) = split_arena_sizes(gguf, &layer_names);
+    let mut arena = DeviceArena::new(gpu, perm_size + 4096)?;
+    memtrace_alloc!(scope = "weights.layer_arena", bytes = arena.capacity(), device = "gpu");
+    let mut soa_arena = if soa_size > 0 {
+        let a = DeviceArena::new(gpu, soa_size + 4096)?;
+        memtrace_alloc!(scope = "weights.layer_arena", bytes = a.capacity(), device = "gpu");
+        a
+    } else {
+        DeviceArena::empty()
+    };
+    let mut kq_arena = if kq_size > 0 {
+        let a = DeviceArena::new(gpu, kq_size + 4096)?;
+        memtrace_alloc!(scope = "weights.layer_arena", bytes = a.capacity(), device = "gpu");
+        a
+    } else {
+        DeviceArena::empty()
+    };
+    let mut owned_file;
+    let file: &mut File = if let Some(f) = shared_file {
+        f
+    } else {
+        owned_file = File::open(&gguf.path)?;
+        &mut owned_file
+    };
+    let ld = LayerLoader::new(i, gguf, cache);
+    let d = super::weights_muse_glimmer::load_muse_glimmer_layer(&ld, file, &mut arena, &mut soa_arena, &mut kq_arena)?;
+
+    Ok(LayerWeights {
+        layer_type,
+        head_dim: gguf_head_dim_for_layer(gguf, layer_type),
+        n_kv_heads: gguf_n_kv_heads_for_layer(gguf, layer_type),
+        attn_norm: d.attn_norm,
+        post_attention_norm: d.post_attention_norm,
+        moe: empty_moe_placeholder(),
+        gdn: None,
+        fa: Some(d.fa),
+        ffn_norm: Some(d.ffn_norm),
+        post_ffw_norm_1: None,
+        pre_ffw_norm_2: None,
+        post_ffw_norm_2: None,
+        post_ffw_norm: Some(d.post_ffw_norm),
+        layer_scalar: None,
+        dense_mlp: Some(d.mlp),
+        gemma4_router: None,
+        _arena: Some(arena),
+        _soa_source_arena: if soa_size > 0 { Some(soa_arena) } else { None },
+        _kq_source_arena: if kq_size > 0 { Some(kq_arena) } else { None },
+        qwen4exp: None,
+        qwen4moe: None,
+        inkling2: None,
+    })
+}
+
 /// All-empty `MoeWeights` for dense layers that carry no MoE block (mirrors the
 /// `is_dense` arm of `load_layer_body`).
 #[cfg(feature = "sycl")]
@@ -4720,7 +4799,7 @@ fn load_layer_streaming_impl(
 ) -> Result<LayerWeights, anyhow::Error> {
     let arch = gguf.get_str("general.architecture").unwrap_or("");
     anyhow::ensure!(
-        !matches!(crate::model::config::ModelArch::from_arch_str(arch), crate::model::config::ModelArch::Gemma4 | crate::model::config::ModelArch::Llama | crate::model::config::ModelArch::Inkling2Loop),
+        !matches!(crate::model::config::ModelArch::from_arch_str(arch), crate::model::config::ModelArch::Gemma4 | crate::model::config::ModelArch::Llama | crate::model::config::ModelArch::MuseGlimmer | crate::model::config::ModelArch::Inkling2Loop),
         "{arch} streaming layer load is not implemented (Stage A AR-path uses eager load only)"
     );
     // Fresh layer memory may reuse freed addresses: see load_layer_impl.
@@ -4797,7 +4876,7 @@ fn load_layer_streaming_into_arena(
 ) -> Result<LayerWeights, anyhow::Error> {
     let arch = gguf.get_str("general.architecture").unwrap_or("");
     anyhow::ensure!(
-        !matches!(crate::model::config::ModelArch::from_arch_str(arch), crate::model::config::ModelArch::Gemma4 | crate::model::config::ModelArch::Llama | crate::model::config::ModelArch::Inkling2Loop),
+        !matches!(crate::model::config::ModelArch::from_arch_str(arch), crate::model::config::ModelArch::Gemma4 | crate::model::config::ModelArch::Llama | crate::model::config::ModelArch::MuseGlimmer | crate::model::config::ModelArch::Inkling2Loop),
         "{arch} streaming layer load is not implemented (Stage A AR-path uses eager load only)"
     );
     // Compute SOA-eligible size for streaming tensors (excluding routed experts).
@@ -4866,7 +4945,9 @@ pub(crate) fn dense_refuses_streaming(
 ) -> bool {
     matches!(
         arch,
-        super::config::ModelArch::Qwen35Dense | super::config::ModelArch::Llama
+        super::config::ModelArch::Qwen35Dense
+            | super::config::ModelArch::Llama
+            | super::config::ModelArch::MuseGlimmer
     )
         // Direct field access, not the `moe()` accessor: `moe()` `.expect()`s
         // on `None`, which would panic for every non-MoE model reaching this check.
@@ -4913,6 +4994,7 @@ fn refuse_moe_streaming_on_dense(config: &super::config::ModelConfig) -> Result<
              model.",
             match config.arch_tag() {
                 super::config::ModelArch::Llama => "Llama",
+                super::config::ModelArch::MuseGlimmer => "MuseGlimmer",
                 super::config::ModelArch::Qwen35Dense => "Qwen35Dense",
                 _ => "single-expert MoeConfig",
             },

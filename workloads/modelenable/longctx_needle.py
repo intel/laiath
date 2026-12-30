@@ -23,14 +23,23 @@ ANSWER_TOKENS = 48  # max_tokens of the needle request
 QUESTION = "What is the secret passphrase stated in the text above? Answer with the passphrase only."
 
 
+def word_prefix(tokens):
+    """Word-start marker of the vocab: byte-BPE 'Ġ' (U+0120) or SentencePiece '▁' (U+2581, e.g. Gemma4),
+    whichever starts more tokens (an SPM vocab also holds a few literal 'Ġ...' pieces)."""
+    n_g = sum(1 for t in tokens if t.startswith("Ġ"))
+    n_s = sum(1 for t in tokens if t.startswith("▁"))
+    return "Ġ" if n_g >= n_s else "▁"
+
+
 def single_token_words(gguf_path, n=1500, seed=0):
-    """Deterministic words that are one whole token in the GGUF vocab (byte-BPE 'G' + lowercase
+    """Deterministic words that are one whole token in the GGUF vocab (word-start marker + lowercase
     letters, 3..8 chars), so a filler of W words + '.' costs exactly W + 1 tokens."""
     # header-only stdlib reader: the `gguf` package rejects ggml types it does not know (e.g. 143 PTQ1_0)
     import me_manifest  # lazy: only the real-GGUF path needs it
-    pat = re.compile("^Ġ[a-z]{3,8}$")
+    tokens = me_manifest.read_gguf(gguf_path)[0]["tokenizer.ggml.tokens"]
+    pat = re.compile("^" + word_prefix(tokens) + "[a-z]{3,8}$")
     words = []
-    for tok in me_manifest.read_gguf(gguf_path)[0]["tokenizer.ggml.tokens"]:
+    for tok in tokens:
         if pat.match(tok):
             words.append(tok[1:])
     words = sorted(set(words))

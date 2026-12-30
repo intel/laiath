@@ -32,6 +32,46 @@ use crate::model::forward_result::BatchedVerifyResult;
 use crate::model::scratch::ScratchBuffers;
 use crate::model::utils::embed_lookup;
 
+/// Which host data [`verify_seq_gemma4_rows`] hands back besides the argmax ids.
+///
+/// Every verify leaves its post-softcap rows in the cache's `verify_logits_batch` (the primary cache of a batched
+/// verify), allocated once and reused, with `verify_rows_m` set: a sampled draw reads them there
+/// (`spec_decode::verify_rows::RowsSrc::Cache`, row [`VerifyRowsOut::row0`]) with no host copy. `HostRows` is for
+/// the greedy logprobs, which are taken from the host rows as AR gemma4 takes them (`decode_step_gemma4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyRowsWant {
+    /// Argmax ids only.
+    None,
+    /// Also every post-softcap logits row.
+    HostRows,
+}
+
+/// Host data of one verify, as asked by [`VerifyRowsWant`].
+#[derive(Debug, Default)]
+pub struct VerifyRowsOut {
+    /// `M * vocab` post-softcap logits, row `j` predicting the token after `tokens[0..=j]`.
+    pub rows: Option<Vec<f32>>,
+    /// First row of this session in the verify cache's `verify_logits_batch` (0 for a single-session verify).
+    pub row0: usize,
+}
+
+/// The cache's persistent verify-logits buffer, grown when it holds fewer than `n` values (never per round once
+/// the largest row count was seen). Returns its device pointer.
+#[cfg(feature = "sycl")]
+pub(super) fn verify_logits_ptr(
+    gc: &mut crate::model::forward::int4::GpuSessionCache,
+    gpu: &GpuDevice,
+    n: usize,
+) -> Result<*mut f32, anyhow::Error> {
+    if gc.verify_logits_batch.as_ref().is_none_or(|b| b.len() < n) {
+        gc.verify_logits_batch = None;
+        let lb = gpu.alloc::<f32>(n)?;
+        crate::memtrace_alloc!(scope = "session_scratch.verify_logits_batch", bytes = lb.size_bytes(), device = "gpu");
+        gc.verify_logits_batch = Some(lb);
+    }
+    Ok(gc.verify_logits_batch.as_ref().expect("allocated above").as_mut_ptr())
+}
+
 /// Run one session's M-token verify sequence through a single fused
 /// `seq_q = M` paged forward.
 ///
@@ -53,7 +93,7 @@ pub fn verify_seq_gemma4(
     tokens: &[u32],
     session: &mut crate::cache::Session,
     gpu: &GpuDevice,
-    mut gpu_cache: Option<&mut crate::model::forward::int4::GpuSessionCache>,
+    gpu_cache: Option<&mut crate::model::forward::int4::GpuSessionCache>,
     start_pos: usize,
     eos_id: u32,
     mask_eos: bool,
@@ -71,6 +111,30 @@ pub fn verify_seq_gemma4(
     // installs, matching AR's seq_q=1 decode write).
     skip_seed_kv_write: bool,
 ) -> Result<BatchedVerifyResult, anyhow::Error> {
+    verify_seq_gemma4_rows(
+        weights, tokens, session, gpu, gpu_cache, start_pos, eos_id, mask_eos, want_hidden,
+        skip_seed_kv_write, VerifyRowsWant::None,
+    )
+    .map(|(result, _)| result)
+}
+
+/// [`verify_seq_gemma4`] that can also copy the logits rows to the host. The rows are what AR samples from
+/// (softcap applied, no stop mask, no penalties).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_seq_gemma4_rows(
+    weights: &ModelWeights,
+    tokens: &[u32],
+    session: &mut crate::cache::Session,
+    gpu: &GpuDevice,
+    mut gpu_cache: Option<&mut crate::model::forward::int4::GpuSessionCache>,
+    start_pos: usize,
+    eos_id: u32,
+    mask_eos: bool,
+    want_hidden: bool,
+    skip_seed_kv_write: bool,
+    want: VerifyRowsWant,
+) -> Result<(BatchedVerifyResult, VerifyRowsOut), anyhow::Error> {
     use laiath_kernels::elementwise_q4_0 as elementwise;
     use crate::model::forward_gemma4::gemma4_layer_paged;
     use crate::model::weights::{LayerType, LayerWeights, tensor_dtype};
@@ -94,13 +158,21 @@ pub fn verify_seq_gemma4(
         start_pos, m, session.max_context,
     );
 
+    // Q8_0 dense matvecs take the same m-row kernel as the batched verify and the
+    // AR decode step, so each verify row equals the AR row.
+    let _g4_dense = crate::model::utils::G4DenseScope::enter();
+
     let gc = gpu_cache.as_mut().ok_or_else(|| anyhow::anyhow!(
         "verify_seq_gemma4 requires Some(gpu_cache)"
     ))?;
+    // Writer discipline of `verify_logits_batch`: no rows are readable until this verify wrote them.
+    gc.verify_rows_m = None;
 
     // Reuse the persistent chunked-prefill scratch (sized for seq_len rows).
-    // Verify M is small (k+1, typically 3), so this is always a cheap reuse
-    // of the prefill scratch that already exists post-prefill.
+    // Verify M is small (k+1, typically 3). The scheduler releases the
+    // prefill scratch at the prefill-to-decode transition, so the first
+    // verify of a scheduler session allocates an M-row scratch here and
+    // later rounds reuse it.
     let cached_ok = gc.chunked_scratch.is_some()
         && gc.chunked_scratch_seq_len >= m;
     let mut buf = if cached_ok {
@@ -224,17 +296,17 @@ pub fn verify_seq_gemma4(
     // the attention/KV path (seq_q=M paged SDP vs seq_q=1 decode SDP), which
     // is exactly what the AC1 parity test isolates.
     //
-    // buf.logits is sized [vocab_size] (1 row); allocate an M-row logits slab
-    // locally for Phase 1 correctness. Phase 2 promotes this to a persistent
-    // gc buffer to avoid the per-call alloc.
-    let logits_batch = gpu.alloc::<f32>(m * vocab_size)?;
+    // buf.logits is sized [vocab_size] (1 row); the M rows go to the cache's
+    // persistent `verify_logits_batch` (no per-round alloc/free), where a
+    // sampled draw reads them on the device.
+    let logits_ptr = verify_logits_ptr(gc, gpu, m * vocab_size)?;
     let no_soa: Option<(laiath_kernels::gpu::DeviceView<u8>, laiath_kernels::gpu::DeviceView<u8>)> = None;
     let rc = unsafe {
         crate::model::utils::quant_matvec_batched_soa_kq(
             weights.output_dtype,
             weights.output.as_ptr(), &no_soa, &weights.output_kq_soa,
             buf.scratch.as_ptr(),
-            logits_batch.as_mut_ptr(),
+            logits_ptr,
             m as i32, vocab_size as i32, hidden_size as i32, gpu,
         )
     };
@@ -245,7 +317,7 @@ pub fn verify_seq_gemma4(
     if g4.final_logit_softcap > 0.0 {
         let rc = unsafe {
             laiath_kernels::elementwise::laiath_esimd_logit_softcap(
-                logits_batch.as_mut_ptr(),
+                logits_ptr,
                 g4.final_logit_softcap,
                 (m * vocab_size) as i32,
             )
@@ -259,7 +331,7 @@ pub fn verify_seq_gemma4(
     let argmax_dev = gpu.alloc::<i32>(m)?;
     let rc = unsafe {
         elementwise::laiath_argmax_f32_m(
-            logits_batch.as_ptr(),
+            logits_ptr,
             vocab_size as i32,
             eos_id as i32,
             if mask_eos { 1 } else { 0 },
@@ -273,42 +345,30 @@ pub fn verify_seq_gemma4(
     argmax_dev.copy_to_host(&mut argmax_host)?;
     let next_tokens: Vec<u32> = argmax_host.iter().map(|&t| t as u32).collect();
 
+    let logits = gc.verify_logits_batch.as_ref().expect("written above");
+    let out = super::batched_decode::session_rows_to_host(logits, &[want], m, &[m], vocab_size)?
+        .pop()
+        .unwrap_or_default();
+    gc.verify_rows_m = Some(m);
+
     // Advance session position past the M verify tokens.
     session.pos = total_seq_k;
 
     // Return scratch for reuse.
     gc.chunked_scratch = Some(buf);
 
-    Ok(BatchedVerifyResult { next_tokens, hidden_states })
+    Ok((BatchedVerifyResult { next_tokens, hidden_states }, out))
 }
 
-/// **N-session batched speculative-verify** for Gemma4 (#668, issue task #3).
+/// **N-session batched speculative-verify** for Gemma4 (#668).
 ///
-/// Runs M verify tokens for each of N concurrent `ReadyToVerify` sessions.
-/// The signature mirrors `batched_verify_n_sessions_m_qwen`, but Gemma4 is
-/// structurally much simpler: FROZEN_KV / 0-GDN means there is no GDN
-/// recurrence ptr-array bundle, no per-tok conv/state snapshots, no rollback
-/// side channel, and no `set_kv_pos` — none of the Qwen verify machinery
-/// applies here.
+/// Runs `tokens_per_session[i]` verify tokens for each of N concurrent
+/// `ReadyToVerify` sessions in one fused forward, for every N and for a
+/// different M per session (M == 1 included); see
+/// [`batched_verify_n_m_gemma4`] for the row layout, the guards and the
+/// `skip_seed_kv_write` rule (#668: `true` keeps the seed row's prefill K/V).
 ///
-/// **Phase 1 (correctness-first):** the body is a per-session loop that calls
-/// the validated single-session `verify_seq_gemma4` for each session. This is
-/// correct by construction — each session's result is identical to its
-/// single-session verify, which AC1 (`gemma4_verify_parity`) already proved
-/// equals the chained sequential decode.
-///
-/// Phase 2 / follow-up would amortise the shared MTP/LM-head weights across
-/// the N sessions by stacking their N×M verify rows into one contiguous
-/// forward so the weights load once. See the marker in the loop body.
-///
-/// Per-session math is bit-identical to running each session through
-/// `verify_seq_gemma4(tokens, session, gpu, gpu_cache, start_pos, ..)`
-/// separately.
-///
-/// Pre-conditions:
-/// - `n >= 2` (N=1 callers fall through to `verify_seq_gemma4` directly).
-/// - `n == sessions.len() == gpu_caches.len() == mask_eos_flags.len()`.
-/// - All sessions have the same M (`tokens_per_session[i].len()`).
+/// [`batched_verify_n_m_gemma4`]: crate::model::forward::gemma4::batched_decode::batched_verify_n_m_gemma4
 #[cfg(feature = "sycl")]
 pub fn batched_verify_n_sessions_m_gemma4(
     weights: &ModelWeights,
@@ -319,54 +379,32 @@ pub fn batched_verify_n_sessions_m_gemma4(
     eos_id: u32,
     mask_eos_flags: &[bool],
     want_hidden: bool,
-    // #668 ROOT-CAUSE FIX: per-session — when `true`, the seed (row 0) K/V is
-    // NOT written (preserves the prefill write on the first verify round). See
-    // `verify_seq_gemma4`.
     skip_seed_kv_write: &[bool],
 ) -> Result<Vec<BatchedVerifyResult>, anyhow::Error> {
-    let n = tokens_per_session.len();
-    assert!(n >= 2, "batched_verify_n_sessions_m_gemma4 requires n >= 2");
-    assert_eq!(n, sessions.len());
-    assert_eq!(n, gpu_caches.len());
-    assert_eq!(n, mask_eos_flags.len());
-    assert_eq!(n, skip_seed_kv_write.len());
-    let m = tokens_per_session[0].len();
-    assert!(m >= 1, "M must be >= 1");
-    for tps in tokens_per_session.iter() {
-        assert_eq!(tps.len(), m, "all sessions must have same M");
-    }
-
-    // Phase 2: when M==1 (the scheduler's per-round case — verify and AR both
-    // run one token per round), delegate to the weight-amortized batched-N
-    // decode forward (`batched_decode_n_sessions_gemma4`). That stacks the N
-    // rows into ONE forward so the weight-bound stages (norms, Q/K/V/O proj,
-    // dense MLP, MoE, LM head) load once across the N sessions instead of N
-    // times. The per-session math is byte-identical to the M=1 per-session loop
-    // (the per-session SDP is the same seq_q=1 decode path) — the
-    // `gemma4_batched_decode_equiv` test (gemma4_verify_parity.rs) is the guard.
-    if m == 1 {
-        // M==1 (k==0): the single verify token IS the seed and MUST be written
-        // (a plain decode). first-round skip never applies here — gemma4 spec_k
-        // is >= 1 so the first verify always has M >= 2. Guard it.
-        debug_assert!(
-            skip_seed_kv_write.iter().all(|&s| !s),
-            "M==1 verify cannot skip the seed K/V write (gemma4 spec_k >= 1 \
-             guarantees first-round M >= 2)",
-        );
-        let tokens: Vec<u32> = tokens_per_session.iter().map(|t| t[0]).collect();
-        return crate::model::forward::gemma4::batched_decode::batched_decode_n_sessions_gemma4(
-            weights, &tokens, sessions, gpu_caches, gpu, eos_id, mask_eos_flags, want_hidden,
-        );
-    }
-
-    // M > 1: the N×M flatten fused forward (#668). Each session contributes M
-    // rows (M_total = N*M); the weight-bound stages load weights ONCE across
-    // all N*M rows, and attention is a per-session `gemma4_attn_paged(seq_q=M)`
-    // loop — the SAME path `verify_seq_gemma4` uses. So each session's result is
-    // byte-identical to running it SOLO through `verify_seq_gemma4` (the
-    // `gemma4_nxm_flatten_equiv` test in gemma4_verify_parity.rs is the guard).
     crate::model::forward::gemma4::batched_decode::batched_verify_n_m_gemma4(
         weights, tokens_per_session, sessions, gpu_caches, gpu,
         eos_id, mask_eos_flags, want_hidden, skip_seed_kv_write,
+    )
+}
+
+/// [`batched_verify_n_sessions_m_gemma4`] that also copies the logits rows of each session whose `want` asks for
+/// them, one [`VerifyRowsOut`] per session (`M_i * vocab`, as [`verify_seq_gemma4_rows`]).
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub fn batched_verify_n_sessions_m_gemma4_rows(
+    weights: &ModelWeights,
+    tokens_per_session: &[Vec<u32>],
+    sessions: &mut [&mut crate::cache::Session],
+    gpu_caches: &mut [&mut crate::model::forward::int4::GpuSessionCache],
+    gpu: &GpuDevice,
+    eos_id: u32,
+    mask_eos_flags: &[bool],
+    want_hidden: bool,
+    skip_seed_kv_write: &[bool],
+    want: &[VerifyRowsWant],
+) -> Result<(Vec<BatchedVerifyResult>, Vec<VerifyRowsOut>), anyhow::Error> {
+    crate::model::forward::gemma4::batched_decode::batched_verify_n_m_gemma4_rows(
+        weights, tokens_per_session, sessions, gpu_caches, gpu,
+        eos_id, mask_eos_flags, want_hidden, skip_seed_kv_write, want,
     )
 }

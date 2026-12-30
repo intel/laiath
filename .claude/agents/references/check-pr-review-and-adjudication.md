@@ -91,7 +91,7 @@ Reference companion for `.claude/agents/check.md`. Read when dispatched with `CH
       its own files, or main has recorded the user's decision to set them aside.
     - P3: you reviewed the diff of `p` against the brief's Goal/Contracts, and no open HIGH/MED FINDING names it.
   - DEFECT: a path no brief covers needs a reproduced tool defect (command + raw error) and the minimal fix, proven
-    by the tooling's own suite run by runner/executor.
+    by the tooling's own suite run by runner.
   - Closed, one key per accept with its own reason:
     - C1: guard paths (`.claude/hooks/protected-path-gate.py`, `.claude/settings.json`,
       `.laiath/scripts/validation_status.py`, `.laiath/scripts/validation_lint.py`, `.claude/hooks/_hook_errors.py`,
@@ -117,7 +117,7 @@ Reference companion for `.claude/agents/check.md`. Read when dispatched with `CH
 
 - `INTEGRITY hook:<hook>:<sha> hook-error ...` lines (including `hook:<hook>:import` and `hook:unparsed:<sha>`) are
   findings like `case:`/`path:`; the tool's `HOOK-ERROR` signals and `auto-held:` items point to them.
-- Accept only when (a) the root cause is named and (b) runner/executor replayed every recorded `payload` of the key through
+- Accept only when (a) the root cause is named and (b) runner replayed every recorded `payload` of the key through
   the current hook, decision shown: `LAIATH_HOOK_ERROR_LOG=<task>/runs/hook-replay.jsonl python .claude/hooks/<hook>.py < <payload file>`.
 - The scratch `hook-replay.jsonl` keeps replays out of the task log; a replay that raises again is recorded there.
 - A replay giving deny/block for a fail-open record means the slipped call is itself a finding: revert or redo its

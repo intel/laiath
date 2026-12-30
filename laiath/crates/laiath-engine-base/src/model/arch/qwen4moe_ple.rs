@@ -313,8 +313,37 @@ impl TablePtr {
     }
 }
 
+/// `LAIATH_G_PLE_ADVISE_WORKER=1` (read once, default off): see `Job::Gather::advise`.
+fn g_ple_advise_worker() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| laiath_diag::diag_env!("LAIATH_G_PLE_ADVISE_WORKER").is_ok_and(|v| v == "1"))
+}
+
+/// `LAIATH_G_PLE_POPULATE=1` (read once, default off): see `PlePrefetcher` construction from the mmap.
+fn g_ple_populate() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAIATH_G_PLE_POPULATE").is_ok_and(|v| v == "1"))
+}
+
+/// MADV_WILLNEED of every in-range row of `ids` (advisory; failures ignored).
+fn advise_rows(table: &TablePtr, row_bytes: usize, ids: &[[i32; PLE_N_HEADS]]) {
+    for tok_ids in ids {
+        for &id in tok_ids {
+            let lo = (id as usize).saturating_mul(row_bytes);
+            if let Some(hi) = lo.checked_add(row_bytes) {
+                if id >= 0 && hi <= table.1 {
+                    // SAFETY: `lo..hi` lies inside the live table mapping (`TablePtr` contract).
+                    let _ = crate::model::weights::platform::advise_willneed_range(unsafe { table.0.add(lo) }, row_bytes);
+                }
+            }
+        }
+    }
+}
+
 enum Job {
-    Gather { seq: u64, ids: Vec<[i32; PLE_N_HEADS]> },
+    /// `advise`: q4m_dec G (`LAIATH_G_PLE_ADVISE_WORKER=1`), the worker issues the MADV_WILLNEED advise of every row
+    /// itself before the gather (instead of the issuing engine thread).
+    Gather { seq: u64, ids: Vec<[i32; PLE_N_HEADS]>, advise: bool },
     /// Cache warm-up (SSD source): read the rows and drop them; never answered, never counted as outstanding.
     Warm { ids: Vec<[i32; PLE_N_HEADS]> },
     #[cfg(test)]
@@ -432,6 +461,27 @@ impl PlePrefetcher {
     /// `table[..len]` must stay mapped and unchanged until the prefetcher is dropped.
     /// `async_mode == false` spawns no worker: `issue` is a no-op and `collect` gathers synchronously.
     pub unsafe fn new(table: *const u8, len: usize, row_bytes: usize, head_dim: usize, async_mode: bool) -> Self {
+        if g_ple_populate() {
+            // q4m_dec G (`LAIATH_G_PLE_POPULATE=1`, default off): map the whole table in the background
+            // (MADV_POPULATE_READ, 64 MiB steps), so the per-round row gathers of a speculative verify (5-8 tokens x 16
+            // new n-gram rows, ~70% never touched before in the request) take no page faults on the critical path.
+            let tp = TablePtr(table, len);
+            let _ = std::thread::Builder::new().name("ple-populate".into()).spawn(move || {
+                let tp = tp;
+                let t0 = std::time::Instant::now();
+                const STEP: usize = 64 << 20;
+                let (mut off, mut fail) = (0usize, 0usize);
+                while off < tp.1 {
+                    let n = STEP.min(tp.1 - off);
+                    // SAFETY: `off..off + n` lies inside the live table mapping (`TablePtr` contract).
+                    if crate::model::weights::platform::populate_read_range(unsafe { tp.0.add(off) }, n).is_err() {
+                        fail += 1;
+                    }
+                    off += n;
+                }
+                eprintln!("[ple_populate] bytes={} ms={:.0} fail_steps={fail}", tp.1, t0.elapsed().as_secs_f64() * 1e3);
+            });
+        }
         Self::build(PleRowSource::Mmap(TablePtr(table, len)), row_bytes, head_dim, async_mode)
     }
 
@@ -475,9 +525,14 @@ impl PlePrefetcher {
                     let _token = token;
                     for job in job_rx {
                         match job {
-                            Job::Gather { seq, ids } => {
+                            Job::Gather { seq, ids, advise } => {
                                 if seq < wlatest.load(std::sync::atomic::Ordering::SeqCst) {
                                     continue; // superseded: nobody collects it
+                                }
+                                if advise {
+                                    if let PleRowSource::Mmap(table) = &wsrc {
+                                        advise_rows(table, row_bytes, &ids);
+                                    }
                                 }
                                 #[cfg(test)]
                                 wran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -632,7 +687,12 @@ impl PlePrefetcher {
         // The decode issue kinds (1 entry fallback, 2 drain) and kind 3 (small verify chunk) advise; kind 0 (prefill
         // chunk entry, tests) does not.
         let (mut advised, mut failed) = (0u64, 0u64);
-        if let (PleRowSource::Mmap(table), true) = (&self.src, kind != 0) {
+        // q4m_dec G: the small-verify-chunk advise (kind 3, ~70 us of madvise calls for 5-8 rows x 16 heads on the
+        // serial draft -> verify host path) moves to the worker; its counts then stay out of the stats.
+        // With `LAIATH_G_PLE_POPULATE=1` the table is mapped up front, so kind 3 advises nothing at all.
+        let populated = kind == 3 && g_ple_populate() && matches!(self.src, PleRowSource::Mmap(_));
+        let worker_advise = kind == 3 && !populated && g_ple_advise_worker() && matches!(self.src, PleRowSource::Mmap(_));
+        if let (PleRowSource::Mmap(table), true) = (&self.src, kind != 0 && !worker_advise && !populated) {
             for tok_ids in &ids {
                 for &id in tok_ids {
                     let lo = (id as usize).saturating_mul(self.row_bytes);
@@ -661,7 +721,7 @@ impl PlePrefetcher {
         st.next_seq += 1;
         self.latest.store(seq, std::sync::atomic::Ordering::SeqCst);
         let sent = match st.tx.as_ref() {
-            Some(tx) => tx.send(Job::Gather { seq, ids: ids.clone() }).is_ok(),
+            Some(tx) => tx.send(Job::Gather { seq, ids: ids.clone(), advise: worker_advise }).is_ok(),
             None => false,
         };
         if sent {

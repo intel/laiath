@@ -115,6 +115,30 @@ the implementer (see `workflow/roles/impl_agent.md`'s "Roofline access").
 into measured profile data is `DESIGN_RESULT.profiling_summary`
 (`design_agent`'s distillation).
 
+## Latency floor (5 us per serialized grid-wide sync)
+
+Below a few microseconds a kernel is pure latency and `roofline_pct` stops
+meaning anything: a 0.25 us rmsnorm roofline run at 5 us reads 5% and is done. The floor is
+**5 us x the serialized grid-wide syncs of one call** -- a kernel launch on
+the critical path or an in-kernel barrier across all work-groups
+(`LATENCY_FLOOR_US_PER_SYNC` in `roofline_calc.py`, same on every platform
+measured so far).
+
+- **Single op:** 1 sync; at or under 5 us is "low" ROI whatever the
+  `roofline_pct`. Further gain needs fusion with neighbours upstream.
+- **Several ops:** roofline = summed memory / XVE / XMX work as usual; floor
+  = 5 us x dependency levels needing a grid-wide sync (`director_agent`,
+  `--sync-stages N`). Low ROI at `max(roofline_ms x 100 / low_min_pct, floor)`.
+- **Per node:** `verify_agent` counts the node's real syncs (`--tier ...
+  --sync-count S`); the floor uses `min(estimate, S)`, so a math-equivalent
+  restructuring that drops a sync lowers that node's floor.
+
+`roofline.json` keeps `table_category` / `table_low_min_pct` /
+`table_mid_min_pct` and records `latency_floor`; when the floor is above the
+table's low-ROI latency the thresholds are lowered to it, and a kernel whose
+roofline is under the floor gets `category: "latency_floor"`. A "low" tier
+still only steers base choice and the ledger cap, never effort or stopping.
+
 ## The compute model
 
 - **The current script's XMX gate**: a matmul whose shape inference succeeds is priced at

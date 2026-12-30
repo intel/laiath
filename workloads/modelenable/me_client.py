@@ -32,7 +32,12 @@ FAULT_RE = re.compile(
 TEE_PREFIXES = ("[kv_pool]", "[prefill] effective prefill_chunk_size", "[moe-prefill] minicpm5 grouped m=",
                 "[prefill-attn] pf4a", "[prefill-mgrid]",
                 "INKLING2-KV-POOL blocks=", "INKLING2-KV-BACKING ",
-                "INKLING2-CONV-POOL ", "INKLING2-SLOTS ", "INKLING2-ALLOC ", "INKLING2-DEVICE ")
+                "INKLING2-CONV-POOL ", "INKLING2-SLOTS ", "INKLING2-ALLOC ", "INKLING2-DEVICE ",
+                # one engine route line and one done line per muse-glimmer request with the drafter loaded
+                # (state.rs `MG-SPEC-ROUTE`, `MG-SPEC-DONE`)
+                "MG-SPEC-ROUTE ", "MG-SPEC-DONE ",
+                # the per-request adaptive-width line (opt-in adaptive verify width)
+                "MG-SPEC-ADAPT ")
 # the engine FATAL line reaches stdout through the log bridge, behind "<ts> ERROR laiath_engine_bridge: "
 TEE_SUBSTRINGS = ("[LAIATH] run_prefill_chunk FATAL",)
 MODEL = "default"  # set to the served model id by Server.wait_ready
@@ -365,7 +370,12 @@ class Server:
         if not ok and self.proc is not None and self.proc.poll() is not None:
             self._th.join(timeout=5)  # let the pump drain the child's last lines
             print(f"SERVER_EXIT code={self.proc.returncode}", flush=True)
-            for line in self.snapshot()[-30:]:
+            lines = self.snapshot()
+            # the last line naming the failure first: a trailing unrelated line must not hide an engine_init error
+            cause = next((l for l in reversed(lines) if "Error:" in l or "engine_init" in l), None)
+            if cause is not None:
+                print(f"SERVER_CAUSE {cause}", flush=True)
+            for line in lines[-30:]:
                 print(f"SERVER_TAIL {line}", flush=True)
         if ok:
             echo_phase(self.phase, time.time() - self.t0)

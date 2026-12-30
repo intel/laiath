@@ -191,6 +191,38 @@ pub fn dflash2_radix_decide(
     requested && (!is_qwen4moe || radix_route)
 }
 
+/// Parses `LAIATH_DF2_STRICT_ROUTE`: unset or empty is off; `1`/`true`/`on`/`yes` (case-insensitive) is on;
+/// any other value is an error naming the variable.
+pub(crate) fn parse_df2_strict_route(v: Option<&str>) -> Result<bool, String> {
+    match v.map(str::trim) {
+        None | Some("") => Ok(false),
+        Some(s) if ["1", "true", "on", "yes"].iter().any(|t| s.eq_ignore_ascii_case(t)) => Ok(true),
+        Some(s) => Err(format!(
+            "LAIATH_DF2_STRICT_ROUTE={s:?} is not valid (want 1, true, on or yes; unset for off)"
+        )),
+    }
+}
+
+/// Parses a whole-MiB env value (`LAIATH_SAFE_USM_MB`, `LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB`): unset gives
+/// `Ok(None)` (the caller keeps its default); an unparsable value is an error naming the variable.
+pub fn parse_mb_env(name: &str, v: Option<&str>) -> Result<Option<usize>, String> {
+    match v {
+        None => Ok(None),
+        Some(s) => s
+            .trim()
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|_| format!("{name}={s:?} is not a whole number of MiB")),
+    }
+}
+
+/// Whether a Qwen4Moe DFlash2 config is refused at startup for `max_concurrent > 1`: only a non-iGPU config that
+/// lacks the ragged engine. On the iGPU the requests route to the batched AR engine instead, unless `strict`
+/// (env `LAIATH_DF2_STRICT_ROUTE=1`) asks for the refusal there too.
+pub(crate) fn df2_multislot_refusal(max_concurrent: usize, ragged_device: bool, igpu: bool, strict: bool) -> bool {
+    max_concurrent > 1 && !ragged_device && (!igpu || strict)
+}
+
 /// Whether a DFlash2 target has a route that serves radix: any non-Qwen4Moe target (the generic scheduler
 /// route), the ragged engine at max_concurrent > 1, or the Qwen4Moe solo route at max_concurrent 1 on a
 /// discrete GPU (it matches and publishes the tree itself).
@@ -599,8 +631,8 @@ pub struct EngineState {
     /// Qwen4Moe MTP batch engine (WP-S1q6): `Some(_)` iff the model carries the head and `max_concurrent > 1`
     /// (shared batch scratch + `max_concurrent` session states). Driver-thread access, no Mutex.
     pub q4m_batch: Option<model::mtp_qwen4moe::Q4mBatch>,
-    /// 12-11 S2 (C-S2-BOOT): the B70 ragged DFlash2 engine, `Some(_)` iff the model is Qwen4Moe, a DFlash2 draft is
-    /// loaded, `max_concurrent > 1` and the device is not the PTL iGPU: one `Q4mShared` with `R_SERVE_MAX` rows and a
+    /// 12-11 S2 (C-S2-BOOT): the ragged DFlash2 engine, `Some(_)` iff the model is Qwen4Moe, a DFlash2 draft is
+    /// loaded and `max_concurrent > 1` (discrete or integrated GPU): one `Q4mShared` with `R_SERVE_MAX` rows and a
     /// `Q4mSessPool` of `min(max_concurrent, 4)` slots. Separate from `q4m_batch` (the iGPU MTP batch engine the
     /// scheduler reads). Driver-thread access, no Mutex.
     #[cfg(feature = "sycl")]
@@ -901,11 +933,49 @@ pub(crate) fn llama_kv_block_bytes(
 /// effective value and, when it was lowered, the startup line to print.
 #[cfg(any(feature = "sycl", test))]
 pub(crate) fn llama_clamp_concurrency(is_llama: bool, requested: usize) -> (usize, Option<String>) {
-    if is_llama && requested > 1 {
-        (1, Some("max_concurrent clamped to 1 (arch llama, stage S1)".to_string()))
-    } else {
-        (requested, None)
+    s1_clamp_concurrency(is_llama.then_some("llama"), requested)
+}
+
+/// Arch-named form of [`llama_clamp_concurrency`]: `arch` is `Some` for an S1 one-session arch.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn s1_clamp_concurrency(arch: Option<&str>, requested: usize) -> (usize, Option<String>) {
+    match arch {
+        Some(a) if requested > 1 => (1, Some(format!("max_concurrent clamped to 1 (arch {a}, stage S1)"))),
+        _ => (requested, None),
     }
+}
+
+/// The S1 one-session, bf16-KV-only arch name of a config (llama, muse-glimmer), else `None`.
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn s1_single_session_arch(cfg: &model::config::ModelConfig) -> Option<&'static str> {
+    if cfg.is_llama() {
+        Some("llama")
+    } else if cfg.is_muse_glimmer() {
+        Some("muse-glimmer")
+    } else {
+        None
+    }
+}
+
+/// True when the arch serves no radix prefix reuse in S1 (muse-glimmer only: its sliding-window
+/// layers hold no full-length prefix state a radix hit could restore). Read by the engine's
+/// `req_disable_radix` and by the `MG-CAPS` line, so both show the same value.
+pub fn arch_refuses_radix(cfg: &model::config::ModelConfig) -> bool {
+    arch_tag_refuses_radix(cfg.arch_tag())
+}
+
+/// [`arch_refuses_radix`] on the arch tag (pure, table-testable).
+pub fn arch_tag_refuses_radix(tag: model::config::ModelArch) -> bool {
+    matches!(tag, model::config::ModelArch::MuseGlimmer)
+}
+
+/// The once-per-load `MG-CAPS` capability line (radix field from [`arch_refuses_radix`]).
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn mg_caps_line(radix_off: bool) -> String {
+    format!(
+        "MG-CAPS arch=muse-glimmer radix={} cascade=off",
+        if radix_off { "off" } else { "on" }
+    )
 }
 
 /// S1 KV-format gate: llama prefill and decode read only the bf16 paged backing, which
@@ -913,12 +983,17 @@ pub(crate) fn llama_clamp_concurrency(is_llama: bool, requested: usize) -> (usiz
 /// format at init instead of failing on the first request.
 #[cfg(any(feature = "sycl", test))]
 pub(crate) fn llama_kv_format_gate(is_llama: bool, fmt: laiath_cache::KvFormat) -> Result<(), String> {
-    if is_llama && fmt != laiath_cache::KvFormat::Bf16 {
-        Err(format!(
-            "LAIATH_KV_FORMAT={fmt:?} is not supported for arch llama (stage S1 serves bf16 KV only)"
-        ))
-    } else {
-        Ok(())
+    s1_kv_format_gate(is_llama.then_some("llama"), fmt)
+}
+
+/// Arch-named form of [`llama_kv_format_gate`].
+#[cfg(any(feature = "sycl", test))]
+pub(crate) fn s1_kv_format_gate(arch: Option<&str>, fmt: laiath_cache::KvFormat) -> Result<(), String> {
+    match arch {
+        Some(a) if fmt != laiath_cache::KvFormat::Bf16 => Err(format!(
+            "LAIATH_KV_FORMAT={fmt:?} is not supported for arch {a} (stage S1 serves bf16 KV only)"
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -1006,7 +1081,6 @@ pub(crate) struct PrioBypassInputs {
     pub dflash2_force_scheduler_env: bool,
     pub gemma4: bool,
     pub g4_mtp_loaded: bool,
-    pub g4_pool_present: bool,
     pub qwen_mtp_loaded: bool,
     pub qwen_pool_present: bool,
     /// `LAIATH_MTP_SCHEDULER != "0"` (restates `dropkv_gate::scheduler_mtp_enabled`).
@@ -1032,7 +1106,7 @@ pub(crate) fn prio_bypass_configs(i: &PrioBypassInputs) -> Vec<&'static str> {
     if i.inkling2_loop && i.inkling_draft {
         v.push("inkling2_spec");
     }
-    if i.gemma4 && i.g4_mtp_loaded && !(i.mtp_scheduler_env && i.g4_pool_present) {
+    if i.gemma4 && i.g4_mtp_loaded && i.mtp_pool_size <= 1 && i.max_concurrent <= 1 {
         v.push("gemma4_mtp_standalone");
     }
     if i.qwen_mtp_loaded && i.mtp_pool_size <= 1 && !(i.mtp_scheduler_env && i.qwen_pool_present) {
@@ -1448,8 +1522,13 @@ impl EngineState {
         // a DFlash2 server runs the exact qwen4moe verify kernels (Rule 9: a batched ragged row
         // equals the solo verify row); requested here, before any weight load or forward reads the knobs.
         // fail loud when a knob was already read (latched with the relaxed default).
+        // Single-stream (max_concurrent 1) has no batched rows to keep bit-equal: keep the upstream verify kernels.
         #[cfg(feature = "sycl")]
-        if cfg.dflash2_draft_path.is_some() {
+        if cfg.dflash2_draft_path.is_some() && cfg.max_concurrent <= 1 {
+            laiath_kernels::qwen4moe::q4m_mark_solo_relaxed_verify();
+        }
+        #[cfg(feature = "sycl")]
+        if cfg.dflash2_draft_path.is_some() && cfg.max_concurrent > 1 {
             let latched = laiath_kernels::qwen4moe::q4m_request_exact_verify();
             if latched > 0 {
                 return Err(EngineStateError::ConfigUnsupported(format!(
@@ -1545,6 +1624,7 @@ impl EngineState {
             // the qwen4moe fit check (which must know whether the routed experts stay resident).
             let decision = Self::resolve_moe_offload(&gpu, weights_fit);
             let is_q4m = matches!(model_cfg.arch_tag(), model::config::ModelArch::Qwen4Moe);
+            if is_q4m { model::utils::set_qwen4moe_active(); }
             let q4m_offload = is_q4m && decision.offload;
             let q4m_igpu = is_q4m
                 && matches!(
@@ -2140,11 +2220,15 @@ impl EngineState {
         let mut max_concurrent = cfg.max_concurrent as usize;
         // C-CONC (RT-5): llama serves one session in S1; clamp, never a startup error.
         {
-            let (clamped, line) = llama_clamp_concurrency(weights.config.is_llama(), max_concurrent);
+            let (clamped, line) = s1_clamp_concurrency(s1_single_session_arch(&weights.config), max_concurrent);
             if let Some(line) = line {
                 eprintln!("{line}");
             }
             max_concurrent = clamped;
+            // MG-CAPS: once per model load, from this load path only.
+            if weights.config.is_muse_glimmer() {
+                eprintln!("{}", mg_caps_line(arch_refuses_radix(&weights.config)));
+            }
         }
 
         // Load MTP head here; scratch allocation is deferred until after
@@ -2202,25 +2286,35 @@ impl EngineState {
             }
             abi_stable::std_types::ROption::RSome(mtp_path) => {
                 let path_str = mtp_path.as_str();
-                // Probe arch via a cheap GGUF header read; fall through to the
-                // legacy Qwen loader if the probe fails (preserves prior behavior).
-                let is_gemma4_mtp = match model::gguf::GgufFile::open(path_str) {
-                    Ok(g) => model::mtp_gemma4::MtpHeadWeightsGemma4Soa::is_gemma4_mtp_gguf(&g),
-                    Err(_) => false,
+                // Every unusable draft is reported once; the engine then runs without MTP.
+                let warn = |stage: &str, e: &dyn std::fmt::Display| {
+                    eprintln!(
+                        "[mtp] WARNING: MTP draft {path_str} not loaded ({stage}): {e:#}; running without MTP"
+                    );
                 };
-                if is_gemma4_mtp {
-                    match model::mtp_gemma4::MtpHeadWeightsGemma4Soa::load(path_str, &gpu) {
+                // Probe arch via a cheap GGUF header read. A file that does not open is not
+                // passed to the Qwen loader, which parses it with the same reader.
+                let is_gemma4_mtp = model::gguf::GgufFile::open(path_str)
+                    .map(|g| model::mtp_gemma4::MtpHeadWeightsGemma4Soa::is_gemma4_mtp_gguf(&g));
+                match is_gemma4_mtp {
+                    Err(e) => {
+                        warn("open", &e);
+                        (None, None)
+                    }
+                    Ok(true) => match model::mtp_gemma4::MtpHeadWeightsGemma4Soa::load(path_str, &gpu) {
                         Ok(head) => (None, Some(head)),
                         Err(e) => {
-                            eprintln!("[mtp_gemma4] load failed: {e}; running without MTP");
+                            warn("gemma4 load", &e);
                             (None, None)
                         }
-                    }
-                } else {
-                    match model::mtp::MtpHeadWeightsSoa::load(path_str, &gpu) {
+                    },
+                    Ok(false) => match model::mtp::MtpHeadWeightsSoa::load(path_str, &gpu) {
                         Ok(head) => (Some(head), None),
-                        Err(_) => (None, None),
-                    }
+                        Err(e) => {
+                            warn("qwen load", &e);
+                            (None, None)
+                        }
+                    },
                 }
             }
             // No separate companion file given. Fall back to the EMBEDDED
@@ -2372,7 +2466,7 @@ impl EngineState {
         let tq_kv_format = std::env::var("LAIATH_KV_FORMAT")
             .map(|v| laiath_cache::KvFormat::from_env_str(&v))
             .unwrap_or(laiath_cache::KvFormat::Bf16);
-        llama_kv_format_gate(weights.config.is_llama(), tq_kv_format)
+        s1_kv_format_gate(s1_single_session_arch(&weights.config), tq_kv_format)
             .map_err(EngineStateError::ConfigUnsupported)?;
 
         // ADR-008 (DSpark) — optional draft model. Mutually exclusive with
@@ -2657,14 +2751,16 @@ impl EngineState {
                 }
                 let is_dense = matches!(
                     weights.config.arch_tag(),
-                    model::config::ModelArch::Qwen35Dense | model::config::ModelArch::Qwen4Moe
+                    model::config::ModelArch::Qwen35Dense
+                        | model::config::ModelArch::Qwen4Moe
+                        | model::config::ModelArch::MuseGlimmer
                 );
                 if !is_dense {
                     return Err(EngineStateError::ConfigUnsupported(format!(
                         "--dflash2-draft ({}) is only supported for a dense Qwen3.x \
-                         target (ADR-009 targets Qwen3.8-27B-Q4_K_M) or a Qwen4Moe \
-                         target; the loaded model is not tagged ModelArch::Qwen35Dense \
-                         or ModelArch::Qwen4Moe.",
+                         target (ADR-009 targets Qwen3.8-27B-Q4_K_M), a Qwen4Moe \
+                         target or a muse-glimmer target; the loaded model is not tagged \
+                         ModelArch::Qwen35Dense, ModelArch::Qwen4Moe or ModelArch::MuseGlimmer.",
                         draft_path.as_str(),
                     )));
                 }
@@ -2672,16 +2768,19 @@ impl EngineState {
                     // plan.md C-CAP: an invalid LAIATH_DFLASH2_CAPTURE value is an error at server start.
                     model::forward::qwen4moe::capture_value()
                         .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
-                    // 12-11 S2 (C-S2-BOOT): max_concurrent > 1 is served by the B70 ragged route (the `q4m_df2` batch
-                    // engine built below the match); only a PTL iGPU, which has no ragged DFlash2 kernels, stays solo.
+                    // 12-11 S2 (C-S2-BOOT): max_concurrent > 1 is served by the batched DFlash2 route (the `q4m_df2`
+                    // engine built below the match), on a discrete or an integrated GPU; it needs a SYCL build.
+                    let df2_ragged_device: bool = cfg!(feature = "sycl");
                     #[cfg(feature = "sycl")]
-                    let df2_ragged_device: bool = !q4m_igpu_batch;
+                    let df2_igpu: bool = q4m_igpu_batch;
                     #[cfg(not(feature = "sycl"))]
-                    let df2_ragged_device: bool = false;
-                    if max_concurrent > 1 && !df2_ragged_device {
+                    let df2_igpu: bool = false;
+                    let df2_strict = parse_df2_strict_route(std::env::var("LAIATH_DF2_STRICT_ROUTE").ok().as_deref())
+                        .map_err(EngineStateError::ConfigUnsupported)?;
+                    if df2_multislot_refusal(max_concurrent, df2_ragged_device, df2_igpu, df2_strict) {
                         return Err(EngineStateError::ConfigUnsupported(format!(
-                            "--dflash2-draft ({}) on a Qwen4Moe target supports only one concurrent session on this \
-                             device (max_concurrent={max_concurrent}; the ragged route needs a non-iGPU SYCL device); \
+                            "--dflash2-draft ({}) on a Qwen4Moe target supports only one concurrent session in this \
+                             build (max_concurrent={max_concurrent}; the batched route needs the sycl feature); \
                              start with --max-concurrent 1.",
                             draft_path.as_str(),
                         )));
@@ -2705,13 +2804,59 @@ impl EngineState {
                         // DSpark's). Assert the existing MTP/DSpark verify-width
                         // ceiling rather than silently truncating.
                         let width = dw.block_size;
-                        if width < 2 || width > 8 {
+                        let max_w = crate::spec_decode::dflash2::dflash2_max_block_size(
+                            weights.config.arch_tag(),
+                        );
+                        if !crate::spec_decode::dflash2::dflash2_width_admitted(
+                            weights.config.arch_tag(),
+                            width,
+                        ) {
                             return Err(EngineStateError::ConfigUnsupported(format!(
-                                "dflash2 block_size={width} (verify width) is outside [2, 8] \
+                                "dflash2 block_size={width} (verify width) is outside [2, {max_w}] \
                                  — the existing MTP/DSpark verify-width budget of 8 \
-                                 (qwen_mtp_draft_size clamp). Refusing rather than silently \
-                                 truncating (ADR-009 §4.7/R2)."
+                                 (qwen_mtp_draft_size clamp; a muse-glimmer target admits 16). \
+                                 Refusing rather than silently truncating (ADR-009 §4.7/R2)."
                             )));
+                        }
+                        if weights.config.arch_tag() == model::config::ModelArch::MuseGlimmer {
+                            // An invalid LAIATH_DFLASH2_VERIFY_WIDTH is an error at server start (as for Qwen4Moe).
+                            let vw = crate::spec_decode::dflash2::parse_verify_width(
+                                std::env::var("LAIATH_DFLASH2_VERIFY_WIDTH").ok().as_deref(),
+                                dw.block_size,
+                            )
+                            .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
+                            // An invalid opt-in adaptive-width value is refused at server start too.
+                            crate::spec_decode::dflash2_adapt::parse_mg_adaptive(
+                                std::env::var("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE").ok().as_deref(),
+                            )
+                            .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
+                            crate::spec_decode::dflash2_adapt::parse_mg_explore(
+                                std::env::var("LAIATH_MUSE_GLIMMER_SPEC_EXPLORE").ok().as_deref(),
+                            )
+                            .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
+                            // The matrix-unit verify threshold a request would resolve (same env inputs as the
+                            // request path); a bad value is refused here.
+                            let init_arm = crate::spec_decode::dflash2_adapt::spec_adapt_arm(
+                                model::config::ModelArch::MuseGlimmer,
+                                std::env::var("LAIATH_DFLASH2_VERIFY_WIDTH").is_ok(),
+                                std::env::var("LAIATH_DFLASH2_ADAPTIVE").ok().as_deref(),
+                                std::env::var("LAIATH_MUSE_GLIMMER_SPEC_ADAPTIVE").ok().as_deref(),
+                            )
+                            .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
+                            let dpas_min_m = crate::spec_decode::dflash2_adapt::mg_dpas_min_m(
+                                true,
+                                std::env::var("LAIATH_MUSE_GLIMMER_VERIFY_DPAS_MIN_M").ok().as_deref(),
+                                init_arm,
+                            )
+                            .map_err(|e| EngineStateError::ConfigUnsupported(format!("{e}")))?;
+                            eprintln!(
+                                "MG-SPEC-INIT block={} verify_width={} taps={:?} mask={} dpas_min_m={}",
+                                dw.block_size,
+                                vw,
+                                dw.target_layer_ids,
+                                dw.mask_token_id,
+                                dpas_min_m,
+                            );
                         }
                         if weights.config.arch_tag() == model::config::ModelArch::Qwen4Moe {
                             // C-WIDTH: an invalid LAIATH_DFLASH2_VERIFY_WIDTH (against the drafter's
@@ -2853,8 +2998,8 @@ impl EngineState {
             abi_stable::std_types::ROption::RNone => (None, None, None),
         };
 
-        // 12-11 S2 C-S2-BOOT (RC-7): the B70 ragged DFlash2 engine. Qwen4Moe + a loaded DFlash2 draft + max_concurrent > 1
-        // on a non-iGPU device: ONE `Q4mShared` with its row scratch at `R_SERVE_MAX` rows and a `Q4mSessPool` of
+        // 12-11 S2 C-S2-BOOT (RC-7): the ragged DFlash2 engine. Qwen4Moe + a loaded DFlash2 draft + max_concurrent > 1
+        // (discrete or integrated GPU): ONE `Q4mShared` with its row scratch at `R_SERVE_MAX` rows and a `Q4mSessPool` of
         // `min(max_concurrent, Q4M_DF2_SESS_MAX)` slots (a request that finds none goes to AR). No solo fallback: a failed
         // build or cap check stops the server naming the constant (D-S2-1). DFlash2 is exclusive with MTP (a built q4m MTP
         // pool is refused here). Kept in its own field, never in `q4m_batch` (the scheduler reads that one as the iGPU MTP batch).
@@ -2862,7 +3007,6 @@ impl EngineState {
         let q4m_df2: Option<model::mtp_qwen4moe::Q4mBatch> = if dflash2_weights.is_some()
             && weights.config.arch_tag() == model::config::ModelArch::Qwen4Moe
             && max_concurrent > 1
-            && !q4m_igpu_batch
         {
             use model::forward::qwen4moe_batch::{Q4M_DF2_SESS_MAX, R_SERVE_MAX};
             if q4m_mtp.is_some() {
@@ -3399,7 +3543,8 @@ impl EngineState {
                 .filter(|lt| matches!(lt, laiath_cache::LayerType::FullAttention))
                 .count();
             model::arch::qwen4moe_kv::block_bytes(page_size, n_fa_layers) as u64
-        } else if weights.config.is_llama() {
+        } else if weights.config.is_llama() || weights.config.is_muse_glimmer() {
+            // muse-glimmer: all 52 layers are FullAttention in `layer_types` (full-length blocks, bf16).
             let b = llama_kv_block_bytes(weights.n_layers, n_kv_heads, head_dim, page_size, 2);
             debug_assert_eq!(b, sum_fa_stride * kv_word_mul);
             b
@@ -4527,10 +4672,14 @@ impl EngineState {
                 let pertok_m = dflash2_weights.as_ref().map_or(0, |dw| dw.block_size);
                 let pertok_slots = dflash2_round_slots.max(1);
                 let f32state = std::env::var("LAIATH_GDN_VERIFY_F32STATE").ok().as_deref() != Some("0");
-                let headroom_mb = std::env::var("LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB")
-                    .ok()
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .unwrap_or(2048);
+                let headroom_mb = parse_mb_env(
+                    "LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB",
+                    std::env::var("LAIATH_DFLASH2_TRANSIENT_HEADROOM_MB").ok().as_deref(),
+                )
+                .map_err(EngineStateError::ConfigUnsupported)?
+                .unwrap_or(2048);
+                parse_mb_env("LAIATH_SAFE_USM_MB", std::env::var("LAIATH_SAFE_USM_MB").ok().as_deref())
+                    .map_err(EngineStateError::ConfigUnsupported)?;
                 let fit = Dflash2RadixFit {
                     live: laiath_kernels::vram_tracker::snapshot().0 as u64,
                     kv_pool: pool_blocks as u64 * fa_per_block_bytes as u64,
@@ -5949,6 +6098,17 @@ impl EngineState {
                 gpu.platform_kind(),
                 laiath_kernels::gpu::PlatformKind::DiscreteVRAM
             );
+            // Issue 507: on a discrete GPU a spill hook's GPU-to-host copy
+            // issued from a thread other than the engine driver thread (HTTP
+            // cache verbs, plan-hint release, the session demote worker,
+            // the standalone backup drain) can deadlock inside the Level Zero
+            // driver against a shared-USM page fault on the driver thread.
+            // Such spills are queued and run by the driver thread
+            // (`RadixTree::drain_deferred_device_ops`, called from the driver
+            // loop, which binds itself with `bind_device_op_thread`).
+            // Integrated GPUs keep the inline path: shared USM there is host
+            // memory with no driver page-fault migration.
+            radix_tree.set_defer_offthread_device_ops(kv_platform_discrete);
             if kv_platform_discrete && model::shared_kv_backing::swa_pool_flag(shared_fa_kv_backing.as_deref()) {
                 tracing::info!(
                     event = "kv_host_tier_off_swa_pool",
@@ -6155,22 +6315,32 @@ impl EngineState {
                                     let mut out = Vec::with_capacity(slots.len());
                                     for (i, &slot) in slots.iter().enumerate() {
                                         let pos = positions.get(i).copied().unwrap_or(0);
-                                        match gdn_spill_host.copy_slot_to_host(slot) {
-                                            Ok(bytes) => {
-                                                let stored = host_store_gdn_spill
-                                                    .store(HostBlobKind::GdnSnapshot, &bytes)
-                                                    .or_else(|| {
-                                                        if radix_tree_for_gdn_host_retry
-                                                            .demote_coldest_host_gdn_to_disk()
-                                                        {
-                                                            host_store_gdn_spill.store(
-                                                                HostBlobKind::GdnSnapshot,
-                                                                &bytes,
-                                                            )
-                                                        } else {
-                                                            None
-                                                        }
-                                                    });
+                                        // The D2H copy fills the pinned store buffer directly
+                                        // (no intermediate Vec / second memcpy).
+                                        let snap_bytes = gdn_spill_host.snapshot_bytes();
+                                        let copy_err: std::cell::RefCell<Option<anyhow::Error>> =
+                                            std::cell::RefCell::new(None);
+                                        let fill = |dst: &mut [std::mem::MaybeUninit<u8>]| -> Result<(), ()> {
+                                            gdn_spill_host
+                                                .copy_slot_to_host_into(slot, dst)
+                                                .map_err(|e| *copy_err.borrow_mut() = Some(e))
+                                        };
+                                        let mut stored = host_store_gdn_spill.store_with(
+                                            HostBlobKind::GdnSnapshot,
+                                            snap_bytes,
+                                            &fill,
+                                        );
+                                        if stored.is_none() && copy_err.borrow().is_none() {
+                                            if radix_tree_for_gdn_host_retry.demote_coldest_host_gdn_to_disk() {
+                                                stored = host_store_gdn_spill.store_with(
+                                                    HostBlobKind::GdnSnapshot,
+                                                    snap_bytes,
+                                                    &fill,
+                                                );
+                                            }
+                                        }
+                                        match copy_err.into_inner() {
+                                            None => {
                                                 if let Some(id) = stored {
                                                     out.push((
                                                         pos,
@@ -6182,7 +6352,7 @@ impl EngineState {
                                                 // falls through to the direct
                                                 // disk edge (ADR §7.1).
                                             }
-                                            Err(e) => {
+                                            Some(e) => {
                                                 tracing::warn!(
                                                     event = "gdn_host_spill_copy_failed",
                                                     slot = slot.0, pos, error = %e,
@@ -6309,10 +6479,25 @@ impl EngineState {
         // allocated when a Gemma 4 MTP head is loaded AND the mode permits
         // batching (pool_size >= 2). At pool_size == 1 (SingleLongCtx) the
         // standalone driver keeps the single `mtp_gemma4_scratch` (AC5).
+        // A target the batched path cannot serve gets no pool: its requests run batched AR, as on any no-pool target.
         let mtp_gemma4_pool = if mtp_mode.pool_size() >= 2 {
-            if let Some(ref mtp_g4) = mtp_gemma4_weights {
+            let refusal = mtp_gemma4_weights
+                .as_ref()
+                .and_then(|_| model::utils::g4_mtp_weights_refusal(&weights));
+            if let Some(why) = refusal {
+                crate::eprint_line(&format!(
+                    "[mtp_gemma4] warning: this target has no batched MTP path, requests run batched AR without MTP: {why}"
+                ));
+                None
+            } else if let Some(ref mtp_g4) = mtp_gemma4_weights {
+                let g4_pool_size = g4_mtp_pool_size(mtp_mode.pool_size());
+                if g4_pool_size < mtp_mode.pool_size() {
+                    crate::eprint_line(&format!(
+                        "[mtp_gemma4] pool clamped to 64 sessions (max_concurrent={max_concurrent})"
+                    ));
+                }
                 match model::mtp_scratch_pool::MtpScratchPoolGemma4::new(
-                    mtp_mode.pool_size(),
+                    g4_pool_size,
                     &gpu,
                     mtp_g4,
                     weights.hidden_size,
@@ -6321,7 +6506,7 @@ impl EngineState {
                         tracing::info!(
                             event = "mtp_gemma4_pool_init",
                             mode = ?mtp_mode,
-                            pool_size = mtp_mode.pool_size(),
+                            pool_size = g4_pool_size,
                             "Gemma 4 MTP scratch pool allocated"
                         );
                         Some(pool)
@@ -6330,7 +6515,7 @@ impl EngineState {
                         tracing::warn!(
                             event = "mtp_gemma4_pool_alloc_failed",
                             error = %e,
-                            "Gemma 4 MTP scratch pool allocation failed — falling back to standalone driver"
+                            "Gemma 4 MTP scratch pool allocation failed — requests run batched AR scheduler slots without MTP"
                         );
                         None
                     }
@@ -6356,7 +6541,6 @@ impl EngineState {
                     == Some("1"),
                 gemma4: weights.config.is_gemma4(),
                 g4_mtp_loaded: mtp_gemma4_weights.is_some() && mtp_gemma4_scratch.is_some(),
-                g4_pool_present: mtp_gemma4_pool.is_some(),
                 qwen_mtp_loaded: mtp_weights.is_some() && mtp_scratch.is_some() && !qwen4moe,
                 qwen_pool_present: mtp_scratch_pool.is_some(),
                 mtp_scheduler_env: std::env::var("LAIATH_MTP_SCHEDULER").ok().as_deref() != Some("0"),
@@ -6853,6 +7037,13 @@ mod inkling2_sizing {
     }
 }
 
+/// Sessions of the Gemma 4 MTP scratch pool: `max_concurrent`, capped at the
+/// 64 rows one batched draft / verify launch serves.
+#[cfg_attr(not(feature = "sycl"), allow(dead_code))]
+pub(crate) fn g4_mtp_pool_size(max_concurrent: usize) -> usize {
+    max_concurrent.min(64)
+}
+
 /// Lower bound of the paged KV pool in blocks (L5):
 /// `max(max_concurrent, 1) * fa_blocks * cushion_mul + 8`, at least 64. Value-identical for every model.
 #[cfg_attr(not(feature = "sycl"), allow(dead_code))]
@@ -6862,6 +7053,55 @@ pub(crate) fn kv_pool_lower_blocks(max_concurrent: usize, fa_blocks: usize, cush
 
 #[cfg(test)]
 mod tests {
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn df2_strict_route_and_mb_env_parse() {
+        assert_eq!(super::parse_df2_strict_route(None), Ok(false));
+        assert_eq!(super::parse_df2_strict_route(Some("")), Ok(false));
+        for v in ["1", "true", "TRUE", "On", "yes"] {
+            assert_eq!(super::parse_df2_strict_route(Some(v)), Ok(true), "{v}");
+        }
+        let e = super::parse_df2_strict_route(Some("0")).unwrap_err();
+        assert!(e.contains("LAIATH_DF2_STRICT_ROUTE"), "{e}");
+        assert_eq!(super::parse_mb_env("X_MB", None), Ok(None));
+        assert_eq!(super::parse_mb_env("X_MB", Some("512")), Ok(Some(512)));
+        assert!(super::parse_mb_env("X_MB", Some("2g")).unwrap_err().contains("X_MB"));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn df2_igpu_multislot_routes_ar() {
+        use super::df2_multislot_refusal as r;
+        assert!(!r(4, false, true, false)); // iGPU, mc > 1: routes to AR, no refusal
+        assert!(r(4, false, true, true)); // iGPU, mc > 1, strict route: refused
+        assert!(!r(1, false, true, true)); // solo never refused, strict or not
+        assert!(!r(1, false, false, false)); // solo never refused
+        assert!(r(2, false, false, false)); // non-iGPU without the ragged engine: refused
+        assert!(!r(4, true, false, true)); // ragged discrete GPU: unchanged
+        // Control: the old rule (refuse whenever mc > 1 without the ragged device) refuses the iGPU row.
+        let old = |mc: usize, ragged: bool| mc > 1 && !ragged;
+        assert!(old(4, false) && !r(4, false, true, false));
+    }
+
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn g4_mtp_pool_size_clamps_at_64() {
+        use super::g4_mtp_pool_size as size;
+        assert_eq!([size(4), size(64), size(65), size(200)], [4, 64, 64, 64]);
+    }
+
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
         model="model-agnostic", feature="none", exe="none", api="none",
@@ -7048,6 +7288,7 @@ mod tests {
         dspine_cascade_allowed, dspine_engine_active, dspine_pertok_bytes, dspine_pool_gate_line,
         dspine_slot_bytes, dspine_slot_count, kv_pool_line, kv_pool_lower_blocks, kv_pool_startup_line,
         llama_clamp_concurrency, llama_kv_block_bytes, llama_kv_format_gate,
+        arch_tag_refuses_radix, mg_caps_line, s1_clamp_concurrency, s1_kv_format_gate,
         mtp_head_pool_dims, resolve_draft_reuse_window, DSpineEngineFlag, DraftWindowKind,
     };
 
@@ -7295,6 +7536,38 @@ mod tests {
             assert!(e.contains("arch llama") && e.contains("bf16 KV only"), "{e}");
             assert_eq!(llama_kv_format_gate(false, fmt), Ok(()));
         }
+    }
+
+    /// muse-glimmer S1 rows: 52-layer block bytes, clamp to one session, bf16-only KV, the
+    /// `MG-CAPS` line and `arch_refuses_radix` (true for muse-glimmer, false for llama).
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Pre-Checkin,CI", tier="T1", status="active", needs_gpu="no",
+        model="model-agnostic", feature="none", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    fn muse_glimmer_kv_s1_rows() {
+        use laiath_cache::KvFormat;
+        // 52 layers x 2 (K,V) x 8 kv heads x 128 x page 64 x 2 bytes.
+        assert_eq!(llama_kv_block_bytes(52, 8, 128, 64, 2), 52 * 2 * 8 * 128 * 64 * 2);
+        let (n, line) = s1_clamp_concurrency(Some("muse-glimmer"), 4);
+        assert_eq!(n, 1);
+        assert_eq!(line.as_deref(), Some("max_concurrent clamped to 1 (arch muse-glimmer, stage S1)"));
+        assert_eq!(s1_clamp_concurrency(Some("muse-glimmer"), 1), (1, None));
+        assert_eq!(s1_clamp_concurrency(None, 4), (4, None));
+        assert_eq!(s1_kv_format_gate(Some("muse-glimmer"), KvFormat::Bf16), Ok(()));
+        for fmt in [KvFormat::TurboQuantK3V4, KvFormat::TurboQuantK8V4, KvFormat::OscarInt2] {
+            let e = s1_kv_format_gate(Some("muse-glimmer"), fmt).expect_err("non-bf16 rejected");
+            assert!(e.contains("arch muse-glimmer") && e.contains("bf16 KV only"), "{e}");
+            assert_eq!(s1_kv_format_gate(None, fmt), Ok(()));
+        }
+        assert_eq!(mg_caps_line(true), "MG-CAPS arch=muse-glimmer radix=off cascade=off");
+        assert_eq!(mg_caps_line(false), "MG-CAPS arch=muse-glimmer radix=on cascade=off");
+        use crate::model::config::ModelArch;
+        assert!(arch_tag_refuses_radix(ModelArch::MuseGlimmer));
+        assert!(!arch_tag_refuses_radix(ModelArch::Llama));
+        // The llama wrappers keep their text.
+        assert_eq!(llama_clamp_concurrency(true, 4).1.as_deref(), Some("max_concurrent clamped to 1 (arch llama, stage S1)"));
     }
 
     /// RT-1: the `[kv_pool]` startup line for a 136-block bf16 llama pool.
@@ -7616,7 +7889,6 @@ mod multicard_config_tests {
             dflash2_force_scheduler_env: false,
             gemma4: false,
             g4_mtp_loaded: false,
-            g4_pool_present: false,
             qwen_mtp_loaded: false,
             qwen_pool_present: false,
             mtp_scheduler_env: true,
@@ -7651,21 +7923,20 @@ mod multicard_config_tests {
             v(PrioBypassInputs { dspark_loaded: true, inkling2_loop: true, inkling_draft: true, ..none() }),
             ["inkling2_spec"]
         );
-        // Gemma 4 mc 1 (no pool) is a bypass; mc 2 with a pool and the scheduler env is not.
-        assert_eq!(
-            v(PrioBypassInputs { gemma4: true, g4_mtp_loaded: true, ..none() }),
-            ["gemma4_mtp_standalone"]
-        );
-        let g4_pool = PrioBypassInputs {
+        // Gemma 4 is a bypass only at pool size <= 1 and mc 1 (the standalone loop). At mc 2 it is
+        // not, with or without a pool or the scheduler env: such requests run in the scheduler.
+        let g4_mc2 = PrioBypassInputs {
             gemma4: true,
             g4_mtp_loaded: true,
-            g4_pool_present: true,
             max_concurrent: 2,
             mtp_pool_size: 2,
             ..none()
         };
-        assert!(prio_bypass_configs(&g4_pool).is_empty());
-        assert_eq!(v(PrioBypassInputs { mtp_scheduler_env: false, ..g4_pool }), ["gemma4_mtp_standalone"]);
+        assert!(prio_bypass_configs(&g4_mc2).is_empty());
+        assert!(v(PrioBypassInputs { mtp_scheduler_env: false, ..g4_mc2 }).is_empty());
+        let g4_mc1 = PrioBypassInputs { mtp_pool_size: 1, max_concurrent: 1, ..g4_mc2 };
+        assert_eq!(prio_bypass_configs(&g4_mc1), ["gemma4_mtp_standalone"]);
+        assert!(v(PrioBypassInputs { mtp_pool_size: 1, ..g4_mc2 }).is_empty());
         // Env rows.
         assert!(v(PrioBypassInputs {
             qwen4moe: true,

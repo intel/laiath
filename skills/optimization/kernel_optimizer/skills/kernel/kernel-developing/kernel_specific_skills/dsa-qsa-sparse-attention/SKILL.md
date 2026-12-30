@@ -205,6 +205,13 @@ Still gate on measured W; the structural group reuse applies regardless.
 
 Detailed correctness traps (`[t][g][d]` interleave, byte-granular SLM offsets, O(1)-per-block selection tables, streaming-softmax window lifecycle, reference evolution pair), the 5-step occupancy/operand-supply escalation ladder, and producer-side lightning indexer design live in [`references/correctness-traps-and-indexer.md`](references/correctness-traps-and-indexer.md).
 
+## 11. Prefill references (measured, B70)
+
+- Short context (selection ≈ whole prefix, 4K): [`references/prefill-short-context-paged-b70.md`](references/prefill-short-context-paged-b70.md).
+- Long context (31K): measure the selection union first; sparse FA over the 16-row union with NBlocks = 1
+  group loads (-13.5% e2e prefill); indexer score on DPAS with an exact bf16 split (330 -> 46 ms):
+  [`references/prefill-long-context-sparse-b70.md`](references/prefill-long-context-sparse-b70.md).
+
 ## Related Skills
 
 | Skill | When to use |

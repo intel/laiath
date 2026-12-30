@@ -26,6 +26,7 @@ use laiath_api::tool_parser::minicpm5_xml::MiniCpm5XmlToolCallParser;
 use laiath_api::tool_parser::qwen_xml::{build_tool_schemas, QwenXmlToolCallParser};
 use laiath_api::tool_parser::Gemma4ToolCallParser;
 use laiath_api::tool_parser::InvokeToolJsonParser;
+use laiath_api::tool_parser::RecipientHeaderParser;
 use laiath_api::tool_parser::ToolCallParser;
 use laiath_grammar::{GrammarSession, GrammarSystem};
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ const A7_TYPES: [&str; 10] = [
 /// Engine tool-format parsers. `tool_parser_enumeration_complete` fails when a new
 /// `impl ToolCallParser for` appears under src/tool_parser without being listed here,
 /// so a new format cannot be added without a round-trip row.
-const PARSERS: [&str; 4] = ["qwen_xml", "minicpm5_xml", "gemma4", "invoke_tool_json"];
+const PARSERS: [&str; 5] = ["qwen_xml", "minicpm5_xml", "gemma4", "invoke_tool_json", "recipient_header"];
 
 // ---------------------------------------------------------------------------
 // data loading
@@ -177,6 +178,7 @@ fn make_parser(parser: &str, schemas: Schemas) -> Box<dyn ToolCallParser> {
         "minicpm5_xml" => Box::new(MiniCpm5XmlToolCallParser::with_tool_schemas(schemas)),
         "gemma4" => Box::new(Gemma4ToolCallParser::with_tool_schemas(schemas)),
         "invoke_tool_json" => Box::new(InvokeToolJsonParser::with_tool_schemas(schemas)),
+        "recipient_header" => Box::new(RecipientHeaderParser::with_tool_schemas(schemas)),
         other => panic!("unknown parser {other}"),
     }
 }

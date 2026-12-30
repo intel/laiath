@@ -84,7 +84,7 @@ class D7ReadyList(Fixture):
         self.assertTrue(lines["t2"].endswith("SUBTASK: t2 WP-BRIEF: w/WP1.md"))
         # HOOK-CHANGE-TRIAGE 2026-12-23: _option_pipeline._READY_KIND_TOOL["validate"] now names executor for runs of 4 min or more, else runner (executor-vs-runner alignment); failure was "the validate line does not end with Agent(runner) with the subtask marker"; verdict: TEST-WRONG; evidence: .claude/hooks/_option_pipeline.py:4334; action: expected tool string updated.
         # HOOK-CHANGE-TRIAGE 2026-12-24: validate tool phrase drops the "4 min" figure (waiting-time playbook); verdict: TEST-WRONG; action: expected string updated.
-        self.assertTrue(lines["t" + "3"].endswith("Agent(executor (a run at or above the executor threshold) or runner) with SUBTASK: t" + "3"))
+        self.assertTrue(lines["t" + "3"].endswith("Agent(runner) with SUBTASK: t" + "3"))
         self.assertTrue(lines["t4"].endswith("subtasks.py set t4 in_progress"))
         self.assertTrue(lines["t5"].endswith("Agent(check) with SUBTASK: t5"))
 

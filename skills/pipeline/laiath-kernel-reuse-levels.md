@@ -3,6 +3,9 @@
 Used by `kernel-perf-optimization` Step 0b for every perf point, decode **and prefill**. It decides how
 much new kernel work an op gets; it never designs kernel internals (that is kernel_optimizer (KO), or
 `kernel-design-impl` reading KO skills). The decision may decline the lower levels, with a reason.
+The candidates of a perf-followup round are the open **mandatory items** (`laiath-optimization-mandatory-items.md`)
+plus the profiled hotspots; §5 sets their order, §6 the round's optimization batch (cost budget), §3 the item ledger
+that keeps G per item.
 
 ## 1. Scan (one candidate table per op)
 
@@ -60,12 +63,28 @@ the level, the KO skills to read (for G2–G3) or the contract (G4–G7).
   directly for a perf round. In a perf session the recorded `run` answer is the request for `Workflow()`
   (AGENTS.md hand-off duty (a)); no separate confirmation is asked.
 
-## 3. The ledger and the re-visit (every epic perf round)
+## 3. The ledger and the re-visit (every perf-followup round)
 
-Keep `perf-reuse-ledger.md` in the task directory, one row per op:
+Keep `perf-reuse-ledger.md` in the task directory, one row per **item**: an op, a mandatory item id (`PF-n`,
+`DC-n`, `SD-n`), or a new item found later (give it an id). It is the persistent ledger across rounds:
 
-| op | level | kernel / commit | measured % own roofline | target % | e2e ms left | round | reason | next level | contract |
-|---|---|---|---|---|---|---|---|---|---|
+| op | item | phase | level | G history | kernel / commit | measured % own roofline | target % | e2e ms left | round | reason | next level | contract |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+`level` is the item's current (highest) G, or `non-kernel`, or `n/a: <reason>`; `G history` lists the level per
+round, e.g. `r1 G1, r3 G5`. The first two columns keep the old reader working: `op` = what the round touched,
+`item` = the item id (same as `op` for a plain hotspot). Rules checked against this ledger (binding):
+
+- **First round: every mandatory item has a row** with a decision (G, `non-kernel` or `n/a` + reason), implemented
+  or not.
+- **Monotonic G**: an item's level never goes down. An item that was done at some G and still has headroom later is
+  re-opened **above** that G; the same or a lower G is refused. `non-kernel` items re-open as a kernel level or as a
+  second non-kernel change with a new reason. Exception, a bisect-revert (§6 step 5): an item reverted only as
+  part of a half that was later cleared, or whose failure did not reproduce, comes back at its previous G; an item the
+  bisect names as the cause re-opens above it.
+- **Combined items** (one change spanning several items or ops): every part's row gets the change's G = the highest
+  G among the parts.
+- **New items** (not on the mandatory list) get a row and a G when they are first chosen.
 
 Write or update the row when a round's result is known (integrated or not): the level tried, the result and the
 next level. `next level` is filled then: the level the op takes if it comes back. `contract` is the
@@ -100,3 +119,61 @@ rewritten after launch: a changed contract is a new run id.
 - HC up_collapse / combine_norm: G3, 70–90% → done.
 - A colleague's IQ4 kernel: G3, accepted on its harness number; the in-engine acceptance
   (`skills/kernel/kernel_validation_skill.md`) would have caught the 256-GRF loss in the same round.
+
+## 5. Order: mandatory items first, then together with the profile
+
+`laiath-optimization-mandatory-items.md` §2 (binding): open mandatory items may be taken first, without waiting
+for a profile (the symptom check and the gap check pick the G); otherwise open mandatory items and profiled hotspots
+compete by remaining e2e ms and the gap decides the G (§2 KO entry rule). Round 1 scans every mandatory item (§3).
+
+## 6. Optimization batch: cost budget 1.0, mini-tests, one full test
+
+An **optimization batch** is the set of items one `perf-followup` round implements; it ends with one full test.
+Terms: an *epic* is the whole task (`docs/architecture/epic-summary.md`: stages, each with a quality and a perf
+session); a perf session ends with the `perf-followup` loop of at most 5 prefill + 5 decode *rounds* (plateau 3,
+unchanged); each round has one optimization batch. Each batch has budget **1.0**:
+
+| item | cost |
+|---|---|
+| G0, G1 | 0.1 |
+| G2, G3 | 0.2 |
+| G4 | 0.5 |
+| G5, G6, G7 | 1.0 |
+| non-kernel work (pure host change, pipeline adjustment, host-side fusion, policy) | 0.5 |
+
+1. **Pack** items into the batch by the §5 order until the total would exceed 1.0 (a G5-G7 run fills a batch alone;
+   one G4 + up to five G0-G3 items; two non-kernel items; ...). A combined item costs the cost of its highest G.
+   **A KO item (G4-G7) is charged by what the run actually spent, not by its plan.** When the KO run ends, re-charge
+   it from its result's `budget_used` (KO attempt units): at most 2 (a lite-sized run) -> the G4 cost 0.5; more than
+   2 -> 1.0. The plan table keeps both (`planned G6 1.0 -> spent 2.0 units -> charged 0.5`), and the freed balance
+   goes back to this round's batch for the next items by the same packing rule. Example: a G6 run planned at budget
+   10 that ends at 2 (stopped, or its budget lowered) costs 0.5, leaving 0.5 for one G4 or up to five G0-G3 items.
+   **Changing a running KO run** (KO `workflow/user_discipline.md` Rule 16), softest first: (a) lower or raise its
+   budget by writing `{"budget": N, "by": ..., "reason": ...}` to `<RUN_DIR>/control.json` -- the round in flight
+   finishes, the run ends at `budget_used >= N` with the usual best-node pick and integration; (b) `{"stop": true}`
+   -- the round in flight finishes, then the best node is integrated and the run ends; (c) kill the workflow only
+   when it is truly urgent -- no wrap-up, the caller restores the clock and decides what to keep. Record which one
+   was used, and why, in the plan table and the ledger row.
+2. **Plan table** `<task>/perf-batch-r<round>.md`, written before the first item starts and filled as items finish:
+
+   | item | op / point | G | cost | mini-test | mini result | integrated | full-test result |
+   |---|---|---|---|---|---|---|---|
+
+   with a last line `total cost <sum> / 1.0`, the full test planned and, at the end, its result and any revert.
+   The OFFER record of the round (`decide.py record`) names the items and the total; ledger rows (§3) cite the
+   plan file.
+3. **Mini-test between items** (as light as possible, never the full e2e): kernel items - the ULT / bitwise or
+   tolerance contract of the changed op (rows test, R2R where it applies); host / pipeline items - one short-request
+   smoke plus the greedy-text md5 against the previous build (bitwise changes must keep it); policy items - unit
+   tests plus one forced-setting run. A failed mini-test drops or fixes that item before the next starts.
+4. **One full test at the end of the batch**: the perf points of the session, the per-round accuracy gate
+   (`.claude/agents/references/plan-epic-and-stage-modes.md`, perf session: md5 + equivalence tests for bitwise
+   batches, the near-tie logit flip check of `docs/features/model-forward-contract.md` §5.6 otherwise; no BFCL inside
+   a round) and the Step 4 review gate of `kernel-perf-optimization` (R2R >= 2x, full-domain check). Then
+   `epic.py perf-followup <child> --run-result ...` once for the round.
+5. **Full test failed: bisect-revert.** Revert half of the batch's items, rerun only the failing part of the full
+   test (perf points for a perf miss, the flip check for an accuracy miss; never BFCL), keep halving, then test the
+   remaining suspects one by one. Items sit behind default-off switches, so a bisect step flips switches on one
+   binary, no rebuild; a batch holds at most about six items, so two or three steps find the cause. Record each
+   revert in the plan table and the ledger (the reverted item keeps its G history; when it comes back it is
+   re-opened under the §3 rules, including the bisect exception).

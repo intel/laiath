@@ -34,6 +34,14 @@ mod raw {
             mixed: *mut f32, mixed_bf16: *mut u16, ntok: i32, hc: i32, n_embd: i32, low_rank: i32,
         ) -> i32;
         pub fn laiath_esimd_hc_lowrank_act(lo: *mut f32, lo_bf16: *mut u16, n: i32, hc: i32) -> i32;
+        pub fn laiath_esimd_hc_combine_norm_rms_moe(
+            res: *mut f32, s_blk: *const f32, down: *const f32, pos: *const i32, wgt: *const f32, inj_prev: *const f32,
+            gamma: *const f32, w_inject: *const u16, xn_bf16: *mut u16, inj_out: *mut f32, rms_out: *mut f32,
+            ntok: i32, hc: i32, n_embd: i32, eps: f32,
+        ) -> i32;
+        pub fn laiath_h_moe_defer_arm(on: i32);
+        pub fn laiath_h_moe_defer_pending(down: *mut *const f32, pos: *mut *const i32, wgt: *mut *const f32, m: *mut i32) -> i32;
+        pub fn laiath_h_moe_defer_flush(down: *const f32, pos: *const i32, wgt: *const f32, out: *mut f32, m: i32) -> i32;
         pub fn laiath_esimd_hc_pre(
             xn: *const f32, gate: *const f32, mixed_f32: *mut f32, mixed_bf16: *mut u16,
             ntok: i32, hc: i32, n_embd: i32,
@@ -212,5 +220,63 @@ pub unsafe fn laiath_esimd_hc_bcde_fused(
     let dur = crate::trace::now_ns() - t0;
     let shape = format!("ntok={ntok} hc={hc} n_embd={n_embd} low_rank={low_rank}");
     crate::trace::record("laiath_esimd_hc_bcde_fused", "f32,bf16", "f32", &shape, t0, dur);
+    rc
+}
+
+/// q4m-dec-H4 LAIATH_H_MOE_DEFER: a routed MoE prefill combine that was skipped (down rows f32, pos / wgt `[m, 8]`).
+#[derive(Clone, Copy, Debug)]
+pub struct MoeDeferred {
+    pub down: *const f32,
+    pub pos: *const i32,
+    pub wgt: *const f32,
+    pub m: usize,
+}
+
+/// Arm (`true`) the next routed MoE prefill call to skip its combine and record it (see esimd_hc_mix.cpp).
+#[cfg(feature = "sycl")]
+pub fn h_moe_defer_arm(on: bool) {
+    unsafe { raw::laiath_h_moe_defer_arm(on as i32) }
+}
+
+/// The record of the armed routed call (once), or `None` if it did not defer (then its `out` holds the combine).
+#[cfg(feature = "sycl")]
+pub fn h_moe_defer_pending() -> Option<MoeDeferred> {
+    let (mut d, mut p, mut w, mut m) = (std::ptr::null(), std::ptr::null(), std::ptr::null(), 0i32);
+    let h = unsafe { raw::laiath_h_moe_defer_pending(&mut d, &mut p, &mut w, &mut m) };
+    (h != 0).then_some(MoeDeferred { down: d, pos: p, wgt: w, m: m as usize })
+}
+
+/// Run a deferred combine into `out` (`[m, 2048]`, overwritten), the normal path's kernel. rc as the other entries.
+///
+/// # Safety
+/// `d` must come from [`h_moe_defer_pending`] with its scratch still intact; `out` must hold `m * 2048` f32.
+#[cfg(feature = "sycl")]
+pub unsafe fn h_moe_defer_flush(d: &MoeDeferred, out: *mut f32) -> i32 {
+    unsafe { raw::laiath_h_moe_defer_flush(d.down, d.pos, d.wgt, out, d.m as i32) }
+}
+
+/// [`laiath_esimd_hc_combine_norm_rms`] in COMBINE mode whose block_out is `fl(C + s_blk)`, C the deferred combine `d`.
+///
+/// # Safety
+/// As [`laiath_esimd_hc_combine_norm_rms`]; `d` as in [`h_moe_defer_flush`], `d.m == ntok`.
+#[cfg(feature = "sycl")]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn laiath_esimd_hc_combine_norm_rms_moe(
+    res: *mut f32, s_blk: *const f32, d: &MoeDeferred, inj_prev: *const f32, gamma: *const f32, w_inject: *const u16,
+    xn_bf16: *mut u16, inj_out: *mut f32, rms_out: *mut f32, ntok: i32, hc: i32, n_embd: i32, eps: f32,
+) -> i32 {
+    if d.m != ntok as usize {
+        return -4;
+    }
+    let t0 = crate::trace::enabled().then(crate::trace::now_ns);
+    let rc = unsafe {
+        raw::laiath_esimd_hc_combine_norm_rms_moe(
+            res, s_blk, d.down, d.pos, d.wgt, inj_prev, gamma, w_inject, xn_bf16, inj_out, rms_out, ntok, hc, n_embd, eps)
+    };
+    if let Some(t0) = t0 {
+        crate::trace::sync_if_enabled();
+        let dur = crate::trace::now_ns() - t0;
+        crate::trace::record("laiath_esimd_hc_combine_norm_rms_moe", "f32,bf16", "f32", &format!("ntok={ntok} hc={hc} n_embd={n_embd}"), t0, dur);
+    }
     rc
 }

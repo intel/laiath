@@ -3,8 +3,9 @@
 
 //! qwen4moe MoE expert-offload arm (task 12-10-qwen4-moe-offload-16g, WP3; contracts C-GATE, C-PTR, C-EQ, C-LOG).
 //!
-//! For an offloaded trunk layer (`Qwen4Offload::is_offloaded`) decode (m = 1) and MTP-verify rows (2 <= m <= 5) run
-//! the KD1 pair per band instead of the resident fused kernels:
+//! For an offloaded trunk layer (`Qwen4Offload::is_offloaded`) decode (m = 1) and verify rows (2 <= m <= 5 per call;
+//! a wider verify runs one call per range of at most 5 rows, `moe_offload_rows`) run the KD1 pair per band instead of
+//! the resident fused kernels:
 //!
 //! 1. `laiath_qwen4moe_moe_{iq4xs,q4k,q5k}_route`: router + top-8 + shared-expert by-products into the scratch.
 //! 2. Blocking D2H of `topk_idx` (m*k), which retires the route kernel on the in-order queue.
@@ -86,13 +87,20 @@ impl Band {
     }
 }
 
-/// C-LOG: one `[q4m_offload] layer=<L> route=<r> phase=<p>` line per (layer, route, phase), `phase` decode or verify.
+/// C-LOG: one `[q4m_offload] layer=<L> route=<r> phase=<p>` line per (layer, route, phase), `phase` decode, verify or
+/// prefill (the on-demand arm of a short prefill chunk; it has its own slot so it does not hide the decode line).
 fn note_route(il: usize, band: Band, phase: &str) {
-    static SEEN: [AtomicU64; 6] = [
+    static SEEN: [AtomicU64; 9] = [
+        AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
         AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
         AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
     ];
-    let slot = &SEEN[band as usize * 2 + (phase == "verify") as usize];
+    let phase_slot = match phase {
+        "verify" => 1,
+        "prefill" => 2,
+        _ => 0,
+    };
+    let slot = &SEEN[band as usize * 3 + phase_slot];
     if il < 64 {
         let bit = 1u64 << il;
         if slot.fetch_or(bit, Ordering::Relaxed) & bit != 0 {
@@ -130,7 +138,9 @@ fn bubble_line() -> String {
 /// Request-end print of the bubble totals (called from `log_stream_tier_stats`); silent when no offloaded call ran.
 pub(crate) fn print_bubble() {
     if BUBBLE_CALLS.load(Ordering::Relaxed) > 0 {
-        eprintln!("{}", bubble_line());
+        let line = bubble_line();
+        eprintln!("{line}");
+        crate::model::expert_ssd_store::publish_stream_line("bubble", &line);
     }
 }
 
@@ -317,8 +327,10 @@ type JoinHook = Box<dyn Fn(usize, &[usize], &[(usize, *const u8)]) + Send>;
 #[cfg(test)]
 static JOIN_HOOK: std::sync::Mutex<Option<JoinHook>> = std::sync::Mutex::new(None);
 
-/// MoE of offloaded layer `il` over `m` rows (1..=5) at `x` into `out` (routed + gated shared expert, no residual).
-/// `phase` is `decode` or `verify` (C-LOG only). With a stream CPU runtime the host-tier experts of an active layer
+/// MoE of offloaded layer `il` over `m` rows (1..=5; more rows: [`moe_offload_rows`]) at `x` into `out` (routed +
+/// gated shared expert, no residual).
+/// `phase` is `decode`, `verify` or `prefill` (the on-demand arm of a short prefill chunk; the caller feeds the CPU stream
+/// boundary once per layer through [`prefill_cpu_boundary`]). With a stream CPU runtime the host-tier experts of an active layer
 /// are computed on the CPU (every m in 1..=MOE_OFFLOAD_M_MAX: AR decode and MTP verify), else today's statements run unchanged.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn moe_offload(
@@ -326,6 +338,41 @@ pub(super) fn moe_offload(
     s: &mut Qwen4MoeMoeScratch, phase: &str,
 ) -> Result<()> {
     offload_core(moe, weights, il, x, out, m, s, phase, None).map(|_| ())
+}
+
+/// [`moe_offload`] over any `m >= 1` rows: one call per range of at most `MOE_OFFLOAD_M_MAX` rows (the KD1 pair takes
+/// 1..=5). Rows are independent of the call width (C-EQ; test `offload_verify_wide_rows_match_single_rows`), so the
+/// split changes no output bit. The ranges
+/// share the scratch of `s` one after another: each call's blocking top-k D2H retires the previous range's experts
+/// kernel on the in-order queue before its record table and pool fetch replace the previous ones.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn moe_offload_rows(
+    moe: &MoeWeights, weights: &ModelWeights, il: usize, x: *const f32, out: *mut f32, m: usize,
+    s: &mut Qwen4MoeMoeScratch, phase: &str,
+) -> Result<()> {
+    if m == 0 {
+        bail!("qwen4moe offload layer={il}: m=0");
+    }
+    let hidden = weights.hidden_size;
+    for (r0, len) in kd1::q4m_rows_ranges(m, Some(kd1::MOE_OFFLOAD_M_MAX)) {
+        // SAFETY: r0 + len <= m, and `x` / `out` hold m rows of `hidden` f32 (the caller's contract).
+        let (xt, ot) = unsafe { (x.add(r0 * hidden), out.add(r0 * hidden)) };
+        moe_offload(moe, weights, il, xt, ot, len, s, phase)?;
+    }
+    Ok(())
+}
+
+/// The CPU stream boundary of layer `il` for one on-demand prefill chunk: called once before the chunk's `moe_offload`
+/// ranges, so the chunk counts as one forward per layer, like a decode or verify call. No-op without a stream runtime.
+pub(super) fn prefill_cpu_boundary(weights: &ModelWeights, il: usize) -> Result<()> {
+    use crate::model::cpu_expert::{self, CpuMode};
+    if cpu_expert::rt().is_some_and(|r| r.mode() == CpuMode::Stream) {
+        weights.with_decode_ssd_pool(|p| {
+            p.cpu_stream_boundary(il);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// `moe_offload` with the split decided by the caller (tests: a0 `combine: false`, a1 `combine: true`, the GPU-only
@@ -458,10 +505,13 @@ fn offload_core(
         }
         None => match stream_rt {
             Some(r) => {
-                weights.with_decode_ssd_pool(|p| {
-                    p.cpu_stream_boundary(il);
-                    Ok(())
-                })?;
+                // A prefill chunk spans several calls per layer: `prefill_cpu_boundary` feeds it once.
+                if phase != "prefill" {
+                    weights.with_decode_ssd_pool(|p| {
+                        p.cpu_stream_boundary(il);
+                        Ok(())
+                    })?;
+                }
                 (band == Band::Q4k && !legacy && r.cpu.layer_active(il), r.cpu.diag() != CpuDiag::NoCombine)
             }
             None => (false, true),
@@ -753,10 +803,39 @@ mod tests {
         v
     }
 
+    /// Requests the exact qwen4moe verify kernels (`q4m_request_exact_verify`) for the test `name`. When a knob was
+    /// already read in this process, the test runs alone in exactly one child of this binary (guard env
+    /// `Q4M_EXACT_VERIFY_CHILD=1`; the child never spawns again), where the request comes before any kernel. Returns
+    /// true when the caller runs its body inline, false when the child ran it and passed.
+    fn exact_verify_or_child(name: &str) -> bool {
+        let child = std::env::var("Q4M_EXACT_VERIFY_CHILD").ok().as_deref() == Some("1");
+        let latched = laiath_kernels::qwen4moe::q4m_request_exact_verify();
+        if latched == 0 {
+            return true;
+        }
+        assert!(!child, "child: {latched} exact-verify knob read(s) before the request");
+        let exe = std::env::current_exe().expect("current_exe");
+        // The child inherits the environment, `LAIATH_Q4M_GGUF` included.
+        let out = std::process::Command::new(exe)
+            .args(["--exact", name, "--include-ignored", "--test-threads=1", "--nocapture"])
+            .env("Q4M_EXACT_VERIFY_CHILD", "1")
+            .output()
+            .expect("spawn child");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        println!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "exact-verify child of {name} failed: {:?}", out.status);
+        assert!(stdout.contains("test result: ok. 1 passed"), "child did not run {name}");
+        false
+    }
+
     /// R5 / R6 / U2: per band (layers 0 IQ4_XS, 8 Q4_K, 32 Q5_K) the offload arm over the PRODUCTION store equals the
     /// resident fused kernels bit for bit: m = 1 (output, `topk_idx`, `topk_wgt`) and m = 3 against both the m-row
     /// fused kernel and the m = 1 kernel per row (the two `moe_verify_rows` modes of `LAIATH_Q4M_VERIFY_MOE_MROW`).
     /// Control: another input row changes the output.
+    /// The m-row reference must be the exact m-row kernel: on a dGPU the default m-row kernels take the relaxed
+    /// union-major FMA path (tolerance contract vs m = 1, not bits; `LAIATH_Q4M_MOE_*ROWS_FMA`), so the test requests
+    /// the exact verify kernels for its process before any kernel reads those knobs. Each knob is read once per process:
+    /// when an earlier test of this binary already read one, the test runs in a child process of this binary instead.
     #[laiath_test_macros::laiath_test(
         wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
         model="model-agnostic", feature="moe-ssd-offload", exe="none", api="none",
@@ -768,6 +847,9 @@ mod tests {
         let path = std::env::var("LAIATH_Q4M_GGUF").expect("LAIATH_Q4M_GGUF must name the first GGUF shard");
         let gguf = GgufFile::open(&path).expect("open gguf");
         let _g = crate::model::forward::qwen4moe_prefill::QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !exact_verify_or_child("model::forward::qwen4moe_moe_offload::tests::offload_arm_bitequal_resident_per_band") {
+            return;
+        }
         let gpu = GpuDevice::init().expect("GPU init");
 
         // Offload on, no substitution; a small host pool (about 1000 slots) fits the 16 GiB box.
@@ -1026,6 +1108,97 @@ mod tests {
                 .with_decode_ssd_pool(|p| Ok((0..self.ne).map(|e| p.contains(il, e)).collect()))
                 .expect("residency")
         }
+    }
+
+    /// (floats that differ in bits, max |a - b|) of two equal-length slices.
+    fn diff_stats(a: &[f32], b: &[f32]) -> (usize, f32) {
+        a.iter().zip(b).fold((0, 0f32), |(n, mx), (x, y)| {
+            if x.to_bits() == y.to_bits() { (n, mx) } else { (n + 1, mx.max((x - y).abs())) }
+        })
+    }
+
+    /// Wide verify under offload, per band (layers 0 IQ4_XS, 8 Q4_K, 32 Q5_K): `moe_verify_rows` over every
+    /// m in 2..=VERIFY_M_MAX completes, including m > MOE_OFFLOAD_M_MAX (a DFlash2 verify is up to 8 rows), and
+    /// (a) for m > 5 equals direct `moe_offload` calls over the ranges (0, 5), (5, m - 5) bit for bit (no row dropped
+    /// or reordered, the ranges share the scratch safely); (b) row t equals the offload pair on row t alone (m = 1)
+    /// bit for bit (C-EQ). Diagnostic only: bits and max |diff| against the resident m = 1 fused kernel per row.
+    /// Control: one direct `moe_offload` wider than 5 rows is still refused (the call the old verify made).
+    #[laiath_test_macros::laiath_test(
+        wl="ALL", suite="Nightly", tier="T1", status="ignored", needs_gpu="inference",
+        model="model-agnostic", feature="moe-ssd-offload", exe="none", api="none",
+        judgment="deterministic-assert",
+    )]
+    #[test]
+    #[ignore]
+    fn offload_verify_wide_rows_match_single_rows() {
+        let _g = crate::model::forward::qwen4moe_prefill::QWEN4MOE_GPU_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let r = rig(false, "WIDE", "offload_verify_wide_rows_match_single_rows");
+        let (w, hidden) = (&r.weights, r.hidden);
+        let mmax = crate::model::forward::qwen4moe_verify::VERIFY_M_MAX;
+        let cap = kd1::MOE_OFFLOAD_M_MAX;
+        assert!(mmax > cap, "the wide rows must exceed the offload kernel row cap");
+        let seeds: Vec<u32> = (1..=mmax as u32).collect();
+        let x = r.upload(&seeds);
+        let (mut s_w, mut s_1, mut s_ref) = (r.scratch(), r.scratch(), r.scratch());
+        let (o_w, o_split, o_1, o_ref) = (r.out(mmax), r.out(mmax), r.out(mmax), r.out(mmax));
+        let mut fails = Vec::new();
+        for (il, want_dtype) in [(0usize, DTYPE_IQ4_XS), (8, DTYPE_Q4_K), (32, DTYPE_Q5_K)] {
+            assert!(w.qwen4_offload.as_ref().unwrap().is_offloaded(il, &w.layers), "layer {il} must be offloaded");
+            let moe_off = &w.layers[il].moe;
+            assert_eq!(moe_off.gate_exp_dtype, want_dtype, "layer {il} gate dtype");
+            let row_ptrs = |t: usize, o: &DeviceBuffer<f32>| unsafe { (x.as_ptr().add(t * hidden), o.as_mut_ptr().add(t * hidden)) };
+            // References: the offload pair on each row alone, and the resident m = 1 fused kernel on each row.
+            let mut layer = w.load_layer(il, &r.gpu).expect("load resident layer");
+            ensure_bf16(&r.gpu, &mut layer.moe);
+            for t in 0..mmax {
+                let (xt, ot) = row_ptrs(t, &o_1);
+                moe_offload(moe_off, w, il, xt, ot, 1, &mut s_1, "decode").expect("offload m=1");
+                let (xt, ot) = row_ptrs(t, &o_ref);
+                let rc = match want_dtype {
+                    DTYPE_IQ4_XS => moe_iq4xs_decode_fused(&layer.moe, w, il, xt, ot, &mut s_ref),
+                    DTYPE_Q4_K => moe_q4k_decode_fused(&layer.moe, w, il, xt, ot, &mut s_ref),
+                    _ => moe_q5k_decode_fused(&layer.moe, w, il, xt, ot, &mut s_ref),
+                };
+                rc.expect("resident m=1");
+            }
+            r.gpu.sync();
+            let (one, res) = (read(&o_1, mmax * hidden), read(&o_ref, mmax * hidden));
+            for t in 0..mmax {
+                assert!(one[t * hidden..(t + 1) * hidden].iter().any(|v| *v != 0.0), "layer {il} row {t}: offload m=1 row is all zero");
+            }
+            for m in 2..=mmax {
+                moe_verify_rows(w, il, x.as_ptr(), o_w.as_mut_ptr(), m, &mut s_w)
+                    .unwrap_or_else(|e| panic!("layer {il} m={m}: wide offload verify failed: {e}"));
+                r.gpu.sync();
+                let got = read(&o_w, m * hidden);
+                assert!(got.iter().all(|v| v.is_finite()), "layer {il} m={m}: non-finite output");
+                let split = if m > cap {
+                    let (x0, o0) = row_ptrs(0, &o_split);
+                    moe_offload(moe_off, w, il, x0, o0, cap, &mut s_1, "verify").expect("direct range 0");
+                    let (x5, o5) = row_ptrs(cap, &o_split);
+                    moe_offload(moe_off, w, il, x5, o5, m - cap, &mut s_1, "verify").expect("direct range 1");
+                    r.gpu.sync();
+                    let (n, mx) = diff_stats(&got, &read(&o_split, m * hidden));
+                    if n != 0 {
+                        fails.push(format!("layer {il} m={m}: wide != direct ranges ({n} floats, max {mx:e})"));
+                    }
+                    format!("{n}/{mx:e}")
+                } else {
+                    "-".to_string()
+                };
+                let (n1, m1) = diff_stats(&got, &one[..m * hidden]);
+                if n1 != 0 {
+                    fails.push(format!("layer {il} m={m}: wide != offload m=1 per row ({n1} floats, max {m1:e})"));
+                }
+                let (nr, mr) = diff_stats(&got, &res[..m * hidden]);
+                println!("WIDE layer={il} m={m} vs_ranges={split} vs_offload_m1={n1}/{m1:e} vs_resident_m1={nr}/{mr:e}");
+            }
+            let err = moe_offload(moe_off, w, il, x.as_ptr(), o_w.as_mut_ptr(), mmax, &mut s_w, "verify")
+                .expect_err("a direct call wider than the kernel cap must be refused");
+            assert!(err.to_string().contains(&format!("m={mmax} outside 1..={cap}")), "{err}");
+            println!("WIDE layer={il} control: direct m={mmax} refused: {err}");
+        }
+        assert!(fails.is_empty(), "WIDE failures:\n{}", fails.join("\n"));
     }
 
     fn subs() -> u64 {

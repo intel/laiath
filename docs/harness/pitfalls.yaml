@@ -1,0 +1,214 @@
+{
+ "schema": "laiath.pitfalls/v1",
+ "pitfalls": [
+  {
+   "id": "P-LAUNCH-LIBPATH",
+   "stages": [
+    "server-launch",
+    "remote-box"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "(^|[;&|(]\\s*)(exec |nohup |\\w+=\\S+ )*(\\S*/)?laiath-api(\\.exe)?(\\s|$)|cargo\\s+run\\b[^\\n;&|]*laiath-api|target/release/laiath-api",
+    "absent_re": "(^|[;&|]\\s*)(bash |sh |exec )?\\S*tools/server/laiath_server\\.sh\\s+(start|probe|smoke|stop)|source\\s+\\S*lib_laiath_server\\.sh[\\s\\S]*\\blaiath_(start|smoke|probe_once)\\b"
+   },
+   "signature": "error while loading shared libraries: liblaiath_kernels",
+   "prevention": "Start the server through tools/server/laiath_server.sh (start|smoke) or lib_laiath_server.sh; never hand-write a laiath-api launch, the library path is baked in there.",
+   "fix": "Launch again through laiath_server.sh start; a bare binary needs LD_LIBRARY_PATH set to the directory holding liblaiath_kernels.so.",
+   "evidence": [
+    {
+     "task": "12-28-qwen4-postvision-verify",
+     "date": "2026-12-28",
+     "note": "debug-graph exp-2: laiath-api exit 127, liblaiath_kernels.so not found in all 4 stages (run_stage.sh lacked the library path)"
+    }
+   ],
+   "frozen_by": "twice",
+   "owner_doc": ".claude/commands/laiath/start-laiath-api.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "cd ~/q4pv && ./laiath-api --model m.gguf --port 8080 > server.log 2>&1"
+   },
+   "sample_signature": "./laiath-api: error while loading shared libraries: liblaiath_kernels.so: cannot open shared object file",
+   "dispatch": {
+    "agents": [
+     "debug",
+     "runner",
+     "executor",
+     "implement",
+     "check"
+    ],
+    "prompt_re": "(?i)(laiath-api|start (the )?server|launch (the )?server|laiath_server|--port)"
+   }
+  },
+  {
+   "id": "P-MODEL-ID-UNSERVED",
+   "stages": [
+    "probe"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "(?s)(?=.*/v1/chat/completions)(?=.*[\\\"']?model[\\\"']?\\s*[:=]\\s*\\\\?[\\\"']default\\\\?[\\\"'])"
+   },
+   "signature": "model_not_found",
+   "prevention": "Read the served model id from GET /v1/models (laiath_server.sh probe does) and send that id; the literal model id default is not served.",
+   "fix": "Re-send with the id /v1/models lists and abort the probe on the first non-200 of a baseline request.",
+   "evidence": [
+    {
+     "task": "12-28-qwen4-postvision-verify",
+     "date": "2026-12-28",
+     "note": "debug-graph exp-2b: all 65 requests 404 model_not_found for model default; server served the GGUF stem"
+    },
+    {
+     "task": "12-18-i312-longturn-bench",
+     "date": "2026-12-18",
+     "note": "same model-404 class in a long-turn bench brief"
+    }
+   ],
+   "frozen_by": "cost-30min",
+   "owner_doc": ".claude/commands/laiath/start-laiath-api.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "curl -s localhost:8080/v1/chat/completions -d '{\"model\": \"default\", \"messages\": []}'"
+   },
+   "sample_signature": "{\"error\": {\"code\": \"model_not_found\", \"message\": \"model default not found\"}}",
+   "dispatch": {
+    "agents": [
+     "debug",
+     "runner",
+     "executor",
+     "implement",
+     "check"
+    ],
+    "prompt_re": "(?i)(/v1/(chat|completions)|probe|curl .*8080|laiath-api|sweep)"
+   }
+  },
+  {
+   "id": "P-SMOKE-FIRST",
+   "stages": [
+    "long-run",
+    "server-launch"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "(^|[;&|]\\s*)(bash |sh )?\\S*(run_all|run_sweep|sweep)\\S*\\.sh\\b|validation_status\\.py\\s+run\\b",
+    "absent_re": "(^|[;&|]\\s*)(bash |sh )?\\S*tools/server/laiath_server\\.sh\\s+smoke"
+   },
+   "prevention": "Before a sweep over a few minutes run one foreground laiath_server.sh smoke (start, one request of each kind, stop); it writes the marker the sweep needs.",
+   "fix": "Run laiath_server.sh smoke in the foreground, fix what it prints, then start the sweep.",
+   "evidence": [
+    {
+     "task": "12-28-qwen4-postvision-verify",
+     "date": "2026-12-28",
+     "note": "two failed sweeps (about 1 and 4 minutes plus server loads) each caught by a one-request smoke"
+    }
+   ],
+   "frozen_by": "twice",
+   "owner_doc": ".claude/commands/laiath/start-laiath-api.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "bash ~/q4pv/run_all.sh > ~/q4pv/logs/run_all.out 2>&1"
+   },
+   "dispatch": {
+    "agents": [
+     "debug",
+     "runner",
+     "executor",
+     "implement",
+     "check"
+    ],
+    "prompt_re": "(?i)(sweep|laiath-api|start (the )?server|launch (the )?server)"
+   }
+  },
+  {
+   "id": "P-DISK-QUOTA",
+   "stages": [
+    "disk"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*\\s"
+   },
+   "signature": "EDQUOT|No space left on device|Disk quota",
+   "prevention": "On a disk or quota error run one df -h of the failing directory and report; deleting files or clearing caches to make room is not the agent's call.",
+   "fix": "Run df -h <dir> once, then report the full directory to main.",
+   "evidence": [
+    {
+     "task": "runner-error-playbook",
+     "date": "2026-12-28",
+     "note": "playbook row E8"
+    }
+   ],
+   "frozen_by": "twice",
+   "owner_doc": "docs/harness/runner-error-playbook.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "playbook": "E8",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "rm -rf ~/.cache/old-run"
+   },
+   "sample_signature": "write error: No space left on device"
+  },
+  {
+   "id": "P-DEVICE-NOT-READY",
+   "stages": [
+    "device",
+    "server-launch"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "\\b(pkill|killall)\\b[^\\n]*laiath|\\bkill\\s+-9\\b"
+   },
+   "signature": "SERVER_NOT_READY|\\bTDR\\b|level_zero[^\\n]*(missing|not found)",
+   "prevention": "Kill only a server you started yourself, by its own pid; a restart of a server you did not launch is not the agent's call.",
+   "fix": "Apply the card's server and TDR sections as written; report device state instead of restarting.",
+   "evidence": [
+    {
+     "task": "runner-error-playbook",
+     "date": "2026-12-28",
+     "note": "playbook row E14"
+    }
+   ],
+   "frozen_by": "twice",
+   "owner_doc": "docs/harness/runner-error-playbook.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "playbook": "E14",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "pkill -f laiath-api"
+   },
+   "sample_signature": "SERVER_NOT_READY exit=1"
+  },
+  {
+   "id": "P-ENV-MISSING-TOOL",
+   "stages": [
+    "build"
+   ],
+   "trigger": {
+    "tool": "Bash",
+    "command_re": "\\b(pip3?|apt(-get)?|rustup|winget)\\s+install\\b"
+   },
+   "signature": "No such file or directory|command not found|ModuleNotFoundError",
+   "prevention": "Never install to close a missing path or tool; use the documented location (.venv/bin/python, the cargo env, cd laiath) once, else report.",
+   "fix": "Use the documented location once; if still missing report it as blocked.",
+   "evidence": [
+    {
+     "task": "runner-error-playbook",
+     "date": "2026-12-28",
+     "note": "playbook row E7"
+    }
+   ],
+   "frozen_by": "twice",
+   "owner_doc": "docs/harness/runner-error-playbook.md",
+   "owner_test": ".claude/hooks/tests/core_gates/test_pitfalls_registry.py",
+   "playbook": "E7",
+   "sample_trigger": {
+    "tool": "Bash",
+    "command": "pip install pyyaml"
+   },
+   "sample_signature": "bash: cargo: command not found"
+  }
+ ]
+}

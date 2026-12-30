@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use laiath_model::gguf::{GgufFile, GgufValue};
-use laiath_model::jinja_render::{build_environment, message_value_with_json_extras, render_values_with_bos_extra};
+use laiath_model::jinja_render::{build_environment, message_value_with_json_extras, pin_strftime_now, render_values_with_bos_extra};
 use laiath_model::tokenizer::{ChatMessage, Tokenizer, ToolCallPayload};
 use serde_json::Value;
 
@@ -164,7 +164,9 @@ fn engine_render(env: &minijinja::Environment<'static>, req: &Value, bos: Option
 
 /// Byte-compare every golden cell; returns the diff of the first mismatch and the cell count.
 fn compare_render(template_src: &str, corpus_src: &str, goldens_src: &str, bos: Option<&str>) -> Result<(Option<Diff>, usize), String> {
-    let env = build_environment(template_src).map_err(|e| format!("template does not compile: {e}"))?;
+    let mut env = build_environment(template_src).map_err(|e| format!("template does not compile: {e}"))?;
+    // goldens are rendered with strftime_now pinned to 2026-01-01 (gen_render_goldens.py `_FIXED_NOW`)
+    pin_strftime_now(&mut env, 2026, 1, 1);
     let corpus: Vec<Value> = corpus_src
         .lines()
         .filter(|l| !l.trim().is_empty())

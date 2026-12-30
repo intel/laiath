@@ -38,10 +38,10 @@ line, continue. This limits this card only and never limits research or doc load
 ## B · Harness key points (AGENTS.md)
 
 - **Phases:** Brainstorm → Research → Design (`plan`: implementation plan + validation test set, S-591) → Implement → Review (`check` review with the design-alignment checklist, in parallel with tier0; `plan` re-spawned only on `contract-wrong`) → Validate (prep → tier0 → tier1 → tier2) → Check gate → Finish.
-- **Main agent = orchestrator only.** Route work to subagents (`scope`, `plan`, `implement`, `check`, `debug`, `research`, `red-team`, `task-done-audit`, `runner`, `executor`). Execution agent by expected duration: `executor` (haiku) for a run at or above the executor threshold, else `runner`; rule: `docs/harness/executor-vs-runner.md`; Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. All SYCL-ESIMD kernel design/impl → `kernel-design-impl` (`INDEX-kernel` only); root-cause diagnosis ALWAYS goes to `debug` (kernel or not).
-- **Tiered routing.** `plan` / `debug` / `check` / `red-team` / `task-done-audit` / `kernel-design-impl` → **opus**; `research` / `implement` / `kernel-implement` → **sonnet**; `runner` → **haiku**; `runner` defaults to haiku (judgment-free, below the executor threshold); main passes `model: "sonnet"` up front for the sonnet-required classes of `docs/harness/executor-vs-runner.md` section 4 (environment setup, download, server or GPU start and stop, remote box, multi-command); `executor` is always haiku. Route by the **most-expensive decision** in a prompt, not its surface verb — split bundled retrieval (`research`, sonnet) from causal/design verdicts (`debug`/`plan`, opus). Tripwire verbs requiring opus: *characterize, analyze, classify, assess, explain why, root-cause, decide, recommend, design.*
+- **Main agent = orchestrator only.** Route work to subagents (`scope`, `plan`, `implement`, `check`, `debug`, `research`, `red-team`, `task-done-audit`, `runner`). Every execution run (GPU run, probe, test, benchmark, build, sweep, remote run) goes to `runner`, whatever its duration or mode; rule: `docs/harness/executor-vs-runner.md`; Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. All SYCL-ESIMD kernel design/impl → `kernel-design-impl` (`INDEX-kernel` only); root-cause diagnosis ALWAYS goes to `debug` (kernel or not).
+- **Tiered routing.** `plan` / `debug` / `check` / `red-team` / `task-done-audit` / `kernel-design-impl` → **opus**; `research` / `implement` / `kernel-implement` → **sonnet**; `runner` → **haiku**; `runner` defaults to haiku (judgment-free); main passes `model: "sonnet"` up front for the sonnet-required classes of `docs/harness/executor-vs-runner.md` section 4 (environment setup, download, server or GPU start and stop, remote box, multi-command). Route by the **most-expensive decision** in a prompt, not its surface verb — split bundled retrieval (`research`, sonnet) from causal/design verdicts (`debug`/`plan`, opus). Tripwire verbs requiring opus: *characterize, analyze, classify, assess, explain why, root-cause, decide, recommend, design.*
 - **Distrust the failure signal before asking "why did it fail".** A strong model fed a false premise produces confident-wrong hypotheses (e.g. a gate checking ELF `__llvm_covmap` on Windows PE `.lcovmap`). Verify the symptom against raw ground truth before theorizing about causes — a detector/test/gate can itself be wrong.
-- **Feed `debug`/`kernel-design-impl` RAW evidence via file paths, never pre-digested summaries or pasted walls.** None of `runner`, `executor` or `main` may launder hypotheses ("suggests X", "may indicate Y") into handoffs. Write full logs/stderr/dumps to scratch files under `.laiath/tmp/` and pass the file path + brief orientation so recipients `Read`/`Grep` on demand without context bloat or tail truncation.
+- **Feed `debug`/`kernel-design-impl` RAW evidence via file paths, never pre-digested summaries or pasted walls.** Neither `runner` nor `main` may launder hypotheses ("suggests X", "may indicate Y") into handoffs. Write full logs/stderr/dumps to scratch files under `.laiath/tmp/` and pass the file path + brief orientation so recipients `Read`/`Grep` on demand without context bloat or tail truncation.
 - **A dispatch prompt lists conflicts, it does not settle them.** A dispatch prompt lists each conflict between sources as an item for the agent to settle (the two statements, each with its file and line), never as a decided outcome such as "the scope file wins"; the agent that reads both sources decides and records the reason. A conflict main has already decided is stated once as a recorded decision with its record, not as an instruction to follow.
 - **More GPU boxes:** a sweep on a task whose `gpu-target.json` lists `boxes` gets one execution agent per box (owner: validation-testset §8 Boxes and shared sweeps rule 7); a `MULTIBOX-IDLE` or `MULTIBOX-DISPATCH` line names the idle box's command.
 - **Feature-enable close-out & validation test set.** `check` review audits the diff against WP briefs and `<task>/design-alignment.md` (`plan` re-spawns only on `contract-wrong`). Validation runs `prep → tier0 → tier1 → tier2`; `tier1`/`tier2` run only after `tier0` PASS at the same commit, and a task is not done until `tier1` and `tier2` PASS at HEAD.
@@ -101,7 +101,7 @@ of VRAM), so the next build / run / agent OOMs or silently falls back to a worse
 path. Shut it down via `stop-laiath-api` (don't hand-roll a kill), and confirm no
 `laiath-api.exe` lingers before launching the next.
 
-**Never fan out two server-touching `runner`/`executor`/`kernel-design-impl` dispatches in
+**Never fan out two server-touching `runner`/`kernel-design-impl` dispatches in
 parallel — the box only fits ONE loaded `laiath-api` (~12-13GB each).**
 Observed failure: two repro dispatches sent together both silently stalled
 30+ min; `tasklist` found two orphaned `laiath-api.exe` (~27GB, zero GPU
@@ -109,14 +109,14 @@ activity). Serialize: confirm zero `laiath-api.exe` before each launch, run
 one to completion + confirmed shutdown, then start the next — even when the
 two repros are logically independent (e.g. two different models).
 
-**Model for execution agents:** `runner` defaults to haiku (judgment-free, below the executor threshold); main may pass an explicit `model: "sonnet"` for a command whose output needs more care; `executor` is always haiku. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. The routing key is the expected duration (rule: `docs/harness/executor-vs-runner.md`); duration unknown -> `runner`.
+**Model for execution agents:** `runner` defaults to haiku (judgment-free); main may pass an explicit `model: "sonnet"` for a command whose output needs more care. Waiting rule (cache TTL, wait caps, poll or end the turn): docs/harness/waiting-time-playbook.md. Every execution run (GPU run, probe, test, benchmark, build, sweep, remote run) goes to `runner`, whatever its duration or mode; rule: `docs/harness/executor-vs-runner.md`.
 
-**Every GPU-touching `runner`/`executor`/`kernel-design-impl` run must check for a fresh TDR
+**Every GPU-touching `runner`/`kernel-design-impl` run must check for a fresh TDR
 dump before returning its report** (mandatory hard boundary, baked into both
 agents' frontmatter): `C:\Windows\LiveKernelReports\WATCHDOG\*.dmp` AND
 `C:\ProgramData\Microsoft\Windows\WER\ReportQueue\Kernel_141_*` (WER migrates
 dumps out of WATCHDOG before you look, so check both, not just the first).
-`runner` and `executor` report the dump's existence + path ONLY. `kernel-design-impl`'s own
+`runner` report the dump's existence + path ONLY. `kernel-design-impl`'s own
 mechanical reproduce step (Issue-Debug workflow step 1) likewise reports
 existence + path only, deferring interpretation to `debug` (step 2) — neither
 runs the `gather-tdr-info` skill itself, even though the script

@@ -129,6 +129,7 @@ def write_fixtures(out, geometry=False):
 
 
 VIDEO_FRAMES = 4  # two temporal groups at temporal_patch_size 2 (Qwen4 / Qwen3.6 video_frames fixture)
+MAX_VIDEO_FRAMES = 768  # laiath-api schema.rs MAX_VIDEO_FRAMES
 VIDEO_SIDE = 320  # multiple of patch*merge for both families (40 and 32)
 VIDEO_PROMPT = "What colour is this video? Answer with one word."
 VIDEO_REGEX = "(?i)\\bred\\b"
@@ -142,7 +143,7 @@ def write_q4v_fixtures(out, frames=VIDEO_FRAMES):
     names = []
     for k in range(frames):
         name = f"vid{k}"
-        save_png(Img(VIDEO_SIDE, VIDEO_SIDE, lambda x, y, k=k: (220 - 6 * k, 20 + 4 * k, 20)), os.path.join(out, name + ".png"))
+        save_png(Img(VIDEO_SIDE, VIDEO_SIDE, lambda x, y, k=k: (220 - 6 * (k % 8), 20 + 4 * (k % 8), 20 + (k // 8) % 200)), os.path.join(out, name + ".png"))
         names.append(name)
     save_png(Img(VIDEO_SIDE, VIDEO_SIDE, lambda x, y: (255, 255, 255)), os.path.join(out, "blank.png"))
     video = {"name": "video4", "prompt": VIDEO_PROMPT, "expect_regex": VIDEO_REGEX, "frames": names, "fps": 2.0}
@@ -156,11 +157,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True)
     ap.add_argument("--q4v", action="store_true", help="also write the 4-frame video list, video.json and blank.png (Qwen4 vision legs)")
+    ap.add_argument("--frames", type=int, default=VIDEO_FRAMES, help="frame count of the --q4v video (1..768, the API limit)")
     ap.add_argument("--geometry", action="store_true", help="also write img_pad.png, img_rgba.png and geometry.json (RT-42)")
     a = ap.parse_args(argv)
     fixtures, rows = write_fixtures(a.out, a.geometry)
     if a.q4v:
-        write_q4v_fixtures(a.out)
+        if not 1 <= a.frames <= MAX_VIDEO_FRAMES:
+            ap.error(f"--frames must be in 1..{MAX_VIDEO_FRAMES}")
+        write_q4v_fixtures(a.out, a.frames)
     total = sum(n_merged(s, s) for _, s, _, _ in SQUARES) + sum(r["n_merged"] for r in rows)
     print(f"FIXTURES dir={a.out} images={len(fixtures) + len(rows)} n_merged_total={total} ok")
     return 0

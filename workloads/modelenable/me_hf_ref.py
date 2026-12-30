@@ -7,6 +7,10 @@ one decoder layer resident at a time, so a box that cannot hold the model can te
 
   available --hf-dir <d>                       HF_REF level=full|none reason=<...>
   logits --hf-dir <d> --ids <json|@file> --out <dir> C-LOGITS dir per sequence + layer_<i>.f32 (last real token)
+
+torch / transformers / safetensors are imported inside the functions that compute, so `LAIATH_ME_REF_CACHE_ONLY=1`
+(muse_glimmer, serves `$LAIATH_ME_REF_CACHE` entries only, reads nothing from --hf-dir) imports none of them.
+`LAIATH_ME_REF_WEIGHTS` (`bf16` default, or `gguf:<path>`) selects the muse_glimmer weight source.
 """
 from __future__ import annotations
 
@@ -14,7 +18,9 @@ import argparse
 import contextlib
 import hashlib
 import json
+import importlib.util
 import os
+import re
 import shutil
 import sys
 import time
@@ -22,11 +28,14 @@ from pathlib import Path
 
 try:
     import numpy as np
-    import torch
-    import transformers
-    from safetensors import safe_open
 except ImportError as e:  # the caller reports it; the selftest prints SKIP before importing this module
     raise SystemExit(f"me_hf_ref: {e}")
+
+HERE = Path(__file__).resolve().parent
+MUSE_TYPE = "muse_glimmer"
+MUSE_MODULE = "hf_ref_muse_glimmer"
+CACHE_ONLY_ENV = "LAIATH_ME_REF_CACHE_ONLY"
+WEIGHTS_ENV = "LAIATH_ME_REF_WEIGHTS"
 
 
 class RefError(Exception):
@@ -71,6 +80,7 @@ def precheck(hf_dir):
         dt = dt or src.get("torch_dtype") or src.get("dtype")
     if str(dt).replace("torch.", "") != "bfloat16":
         return None, f"dtype-{dt}"
+    import transformers
     arch = (raw.get("architectures") or [None])[0]
     if not arch or not (hasattr(transformers, arch) or _auto_map_ref(raw, arch)):
         return None, f"no-transformers-class {arch}"
@@ -95,6 +105,7 @@ def _auto_map_ref(raw, arch):
 
 def _default_rope(config, device=None, seq_len=None):
     """`default` rope init for transformers 5, where the remote code still looks it up."""
+    import torch
     params = getattr(config, "rope_parameters", None) or {}
     base = params.get("rope_theta", getattr(config, "rope_theta", 10000.0))
     factor = params.get("partial_rotary_factor", getattr(config, "partial_rotary_factor", 1.0))
@@ -119,6 +130,7 @@ def _rope_shims(cls):
 def load_config_and_class(hf_dir):
     """(config, model class). A class in `transformers` keeps the native path; otherwise the checkpoint's auto_map
     remote-code class and its config are loaded and the rope shims applied (C-HFREF)."""
+    import transformers
     raw = _read_config(hf_dir) or {}
     arch = (raw.get("architectures") or [None])[0]
     if arch and hasattr(transformers, arch):
@@ -135,6 +147,7 @@ def load_config_and_class(hf_dir):
 
 def checkpoint_keys(hf_dir):
     """{key: shard file name} from the index, or from the header of a single model.safetensors."""
+    from safetensors import safe_open
     d = Path(hf_dir)
     idx = d / "model.safetensors.index.json"
     if idx.is_file():
@@ -143,8 +156,10 @@ def checkpoint_keys(hf_dir):
         return {k: "model.safetensors" for k in f.keys()}
 
 
-def build_meta(hf_dir, dtype=torch.float32):
+def build_meta(hf_dir, dtype=None):
     """(model on meta, {param name: checkpoint key}, [names without a key], checkpoint key map)."""
+    import torch
+    dtype = dtype or torch.float32
     cfg, cls = load_config_and_class(hf_dir)
     with torch.device("meta"):
         model = cls._from_config(cfg, dtype=dtype)
@@ -163,6 +178,7 @@ def build_meta(hf_dir, dtype=torch.float32):
 
 
 def find_decoder(model, keymap, n_layers):
+    import torch
     found = []
     names = list(model.state_dict())
     for name, m in model.named_modules():
@@ -190,6 +206,10 @@ def cache_key(hf_dir, ids):
 
 
 def normalize_ids(obj):
+    """Id lists: one list, a list of lists, or the refseq object {"sequences": [...]} whose entries flatten to exactly
+    `prompt_ids + continuation_ids` (the `full` list of me_2b's 2b2 loop)."""
+    if isinstance(obj, dict) and isinstance(obj.get("sequences"), list):
+        obj = [s["prompt_ids"] + s["continuation_ids"] if isinstance(s, dict) else s for s in obj["sequences"]]
     if obj and isinstance(obj[0], int):
         obj = [obj]
     if not obj or any(not s or any(not isinstance(t, int) for t in s) for s in obj):
@@ -198,7 +218,9 @@ def normalize_ids(obj):
 
 
 class Streamer:
-    def __init__(self, hf_dir, dtype=torch.float32):
+    def __init__(self, hf_dir, dtype=None):
+        import torch
+        dtype = dtype or torch.float32
         self.hf_dir, self.dtype = Path(hf_dir), dtype
         self.model, self.keymap, missing, self.ckpt = build_meta(hf_dir, dtype)
         if missing:
@@ -217,6 +239,7 @@ class Streamer:
         self.stack.close()
 
     def _tensor(self, key):
+        from safetensors import safe_open
         shard = self.ckpt[key]
         if shard not in self.shards:
             self.shards[shard] = self.stack.enter_context(safe_open(str(self.hf_dir / shard), framework="pt"))
@@ -229,6 +252,7 @@ class Streamer:
     def _rebuild_buffers(self):
         """Non-persistent buffers (rotary inv_freq, ...) are not in the checkpoint: put them on CPU and let the model's
         own initialize_weights compute them, as from_pretrained does."""
+        import torch
         for name, b in list(self.model.named_non_persistent_buffers()):
             if b.is_meta:
                 parent, _, leaf = name.rpartition(".")
@@ -275,6 +299,7 @@ class Streamer:
         return post
 
     def run(self, seqs, pad_id):
+        import torch
         n, width = len(seqs), max(len(s) for s in seqs)
         ids = torch.full((n, width), pad_id, dtype=torch.long)
         mask = torch.zeros((n, width), dtype=torch.long)
@@ -287,22 +312,177 @@ class Streamer:
         return out.logits.float().numpy()
 
 
+def write_seq_dump(d, j, n_tokens, logits, hidden):
+    """C-LOGITS dir `d` of sequence `j`: `logits[:n_tokens]` rows + one layer_<i>.f32 per entry of `hidden` (last token)."""
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    rows = np.ascontiguousarray(logits[:n_tokens], dtype="<f4")
+    rows.tofile(d / "logits.bin")
+    nv = rows.shape[1]
+    with open(d / "logits.jsonl", "w", encoding="utf-8") as f:
+        for p in range(n_tokens):
+            f.write(json.dumps({"phase": "prefill", "seq": j, "pos": p, "row": p, "n_vocab": nv, "chunk": 0,
+                                "chosen": int(rows[p].argmax())}) + "\n")
+    for i, h in enumerate(hidden):
+        np.asarray(h, dtype="<f4").tofile(d / f"layer_{i}.f32")
+
+
 def write_dump(out_dir, seqs, logits, hidden, n_layers):
     for j, s in enumerate(seqs):
-        d = Path(out_dir) / str(j)
-        d.mkdir(parents=True, exist_ok=True)
-        rows = np.ascontiguousarray(logits[j, :len(s)], dtype="<f4")
-        rows.tofile(d / "logits.bin")
-        nv = rows.shape[1]
-        with open(d / "logits.jsonl", "w", encoding="utf-8") as f:
-            for p in range(len(s)):
-                f.write(json.dumps({"phase": "prefill", "seq": j, "pos": p, "row": p, "n_vocab": nv, "chunk": 0,
-                                    "chosen": int(rows[p].argmax())}) + "\n")
-        for i in range(n_layers):
-            np.asarray(hidden[i][j], dtype="<f4").tofile(d / f"layer_{i}.f32")
+        write_seq_dump(Path(out_dir) / str(j), j, len(s), logits[j], [hidden[i][j] for i in range(n_layers)])
+
+
+# ---- muse_glimmer: box-independent per-sequence cache, optional cache-only (torch-free) mode ----
+
+def cache_only():
+    return os.environ.get(CACHE_ONLY_ENV) == "1"
+
+
+def is_muse_dir(hf_dir):
+    raw = _read_config(hf_dir)
+    return isinstance(raw, dict) and raw.get("model_type") == MUSE_TYPE
+
+
+def _muse_path():
+    return HERE / f"{MUSE_MODULE}.py"
+
+
+def _load_muse():
+    """The reference module of the muse_glimmer forward, loaded from HERE (it imports torch itself)."""
+    path = _muse_path()
+    if not path.is_file():
+        raise RefError(f"{path.name} missing")
+    spec = importlib.util.spec_from_file_location(MUSE_MODULE, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[MUSE_MODULE] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def weights_id(weights):
+    """`bf16` | `gguf:<file basename>` (the weights_source_id of the module; no directory enters the cache key)."""
+    if weights == "bf16":
+        return "bf16"
+    if weights.startswith("gguf:") and len(weights) > 5:
+        return "gguf:" + re.split(r"[\\/]", weights[5:])[-1]
+    raise RefError(f"{WEIGHTS_ENV} must be bf16 or gguf:<path>, got {weights!r}")
+
+
+def module_sha256():
+    """sha256 of the reference module text with line ends normalized (a CRLF checkout and an LF copy shipped to another
+    box hash equal)."""
+    p = _muse_path()
+    if not p.is_file():
+        raise RefError(f"{p.name} missing")
+    return hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def muse_cache_key(wid, ids):
+    """One cache entry per sequence: sha256(module text, weights source id, that sequence's full ids). No path and no
+    config.json read (its sha256 goes into the entry's summary.json instead)."""
+    h = hashlib.sha256(module_sha256().encode())
+    h.update(b"\0" + wid.encode() + b"\0")
+    h.update(json.dumps(ids, separators=(",", ":")).encode())
+    return h.hexdigest()
+
+
+def _copy_entry(entry, out_j, j):
+    out_j.mkdir(parents=True, exist_ok=True)
+    for f in entry.iterdir():
+        if f.name in ("summary.json", "logits.jsonl"):
+            continue
+        shutil.copy2(f, out_j / f.name)
+    lines = []
+    for line in (entry / "logits.jsonl").read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            rec["seq"] = j
+            lines.append(json.dumps(rec))
+    (out_j / "logits.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _store_entry(cache, key, out_j, summary):
+    tmp = Path(cache) / (key + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(out_j, tmp)
+    (tmp / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    final = Path(cache) / key
+    shutil.rmtree(final, ignore_errors=True)
+    tmp.rename(final)
+
+
+def muse_available(a):
+    wid = weights_id(os.environ.get(WEIGHTS_ENV, "bf16"))
+    if cache_only():
+        cache = os.environ.get("LAIATH_ME_REF_CACHE")
+        sha = module_sha256()
+        for f in sorted(Path(cache).glob("*/summary.json")) if cache and Path(cache).is_dir() else []:
+            s = json.loads(f.read_text(encoding="utf-8"))
+            if s.get("module_sha256") == sha and s.get("weights_source_id") == wid:
+                print("HF_REF level=full reason=cache")
+                return 0
+        print("HF_REF level=none reason=cache-empty")
+        return 0
+    reason = _load_muse().available(a.hf_dir)
+    print("HF_REF level=full reason=ok" if reason is None else f"HF_REF level=none reason={reason}")
+    return 0
+
+
+def muse_logits(a, seqs):
+    weights = os.environ.get(WEIGHTS_ENV, "bf16")
+    wid = weights_id(weights)
+    cache = os.environ.get("LAIATH_ME_REF_CACHE")
+    only = cache_only()
+    if only and not cache:
+        raise RefError(f"{CACHE_ONLY_ENV}=1 needs LAIATH_ME_REF_CACHE")
+    keys = [muse_cache_key(wid, s) for s in seqs]
+    hits = [bool(cache) and (Path(cache) / k / "summary.json").is_file() for k in keys]
+    out = Path(a.out)
+    if only and not all(hits):
+        miss = next(k for k, h in zip(keys, hits) if not h)
+        print(f"HF_REF level=none reason=cache-miss {miss}")  # rc 0: 2b2 reports NOT_RUN, never PASS
+        return 0
+    t0 = time.time()
+    layers, peak_gb = 0, 0.0
+    for j, (k, h) in enumerate(zip(keys, hits)):
+        if h:
+            entry = Path(cache) / k
+            _copy_entry(entry, out / str(j), j)
+            s = json.loads((entry / "summary.json").read_text(encoding="utf-8"))
+            layers, peak_gb = max(layers, s.get("layers", 0)), max(peak_gb, s.get("peak_layer_gb", 0.0))
+            print(f"HF_REF level=full reason=cache {k} weights={wid.split(':')[0]}")
+    todo = [j for j, h in enumerate(hits) if not h]
+    if todo:
+        mod = _load_muse()
+        reason = mod.available(a.hf_dir)
+        if reason:
+            raise RefError(reason)
+        vocab = mod.load_cfg(a.hf_dir).vocab
+        for j in todo:  # judged per sequence, not over the padded whole
+            gb = len(seqs[j]) * vocab * 4 / 2**30
+            if gb > a.max_logits_gb:
+                raise RefError(f"logits of sequence {j} would take {gb:.1f} GiB > --max-logits-gb {a.max_logits_gb}")
+        cfg_file = Path(a.hf_dir) / "config.json"
+        cfg_sha = hashlib.sha256(cfg_file.read_bytes()).hexdigest() if cfg_file.is_file() else None
+        for jj, logits, hidden, peak in mod.iter_logits(a.hf_dir, [seqs[j] for j in todo], weights):
+            j = todo[jj]
+            write_seq_dump(out / str(j), j, len(seqs[j]), logits, hidden)  # rows written as produced
+            layers, peak_gb = len(hidden), max(peak_gb, round(peak / 2**30, 3))
+            if cache:
+                Path(cache).mkdir(parents=True, exist_ok=True)
+                _store_entry(cache, keys[j], out / str(j),
+                             {"sequences": 1, "positions": len(seqs[j]), "layers": len(hidden),
+                              "peak_layer_gb": round(peak / 2**30, 3), "module_sha256": module_sha256(),
+                              "weights_source_id": wid, "config_sha256": cfg_sha})
+                print(f"HF_REF cache-written key={keys[j]} weights={wid.split(':')[0]}")
+    print("HF_REF logits sequences={} positions={} layers={} secs={:.1f} peak_layer_gb={} cached={}".format(
+        len(seqs), sum(len(x) for x in seqs), layers, time.time() - t0, peak_gb, sum(hits)))
+    return 0
 
 
 def cmd_available(a):
+    if cache_only() or is_muse_dir(a.hf_dir):
+        return muse_available(a)
     q4 = _qwen4moe(a.hf_dir)
     if q4 is not None:
         reason = q4.available(a.hf_dir)
@@ -327,6 +507,8 @@ def cmd_available(a):
 def cmd_logits(a):
     raw = Path(a.ids[1:]).read_text(encoding="utf-8") if a.ids.startswith("@") else a.ids
     seqs = normalize_ids(json.loads(raw))
+    if cache_only() or is_muse_dir(a.hf_dir):
+        return muse_logits(a, seqs)
     key = cache_key(a.hf_dir, seqs)
     cache = os.environ.get("LAIATH_ME_REF_CACHE")
     hit = Path(cache) / key if cache else None

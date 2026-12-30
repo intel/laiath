@@ -8,13 +8,16 @@
 // bw_esimd_read_probe (few long-lived streaming threads).
 //
 // Build: icpx -fsycl -O3 -fsycl-targets=<target> bw_oneshot_probe.cpp -o bw_oneshot_probe
-// Run:   ./bw_oneshot_probe [GiB=2]
+// Run:   ./bw_oneshot_probe [GiB=2] [fill=const|rand]
+//        const = q.memset(1) (compressible on Xe2+ dGPUs, reads can look faster than DRAM);
+//        rand  = device-side splitmix64 hash of the index (incompressible). Grade on rand.
 // Output: "RESULT <variant> <GB/s>"
 
 #include <sycl/sycl.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <vector>
+#include <string>
 
 using namespace sycl;
 
@@ -28,7 +31,7 @@ struct OneShot {
     uint32_t x = v[0];
 #pragma unroll
     for (int k = 1; k < VEC; k++) x ^= v[k];
-    if (x == 0x9E3779B9u) sink[i & 1023] = x;   // never true for the fill pattern
+    if (x == 0x9E3779B9u) sink[i & 1023] = x;   // rarely true; the store only keeps the load alive
   }
 };
 
@@ -54,7 +57,18 @@ int main(int argc, char** argv) {
   size_t bytes = gib << 30;
   auto* src = malloc_device<uint32_t>(bytes / 4, q);
   auto* sink = malloc_device<uint32_t>(1024, q);
-  q.memset(src, 1, bytes).wait();
+  const bool rnd = argc > 2 && std::string(argv[2]) == "rand";
+  if (rnd) {
+    uint64_t* s64 = reinterpret_cast<uint64_t*>(src);
+    q.parallel_for(range<1>(bytes / 8), [=](id<1> i) {
+      uint64_t z = (uint64_t)i[0] + 0x9E3779B97F4A7C15ull;
+      z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+      s64[i] = z ^ (z >> 31);
+    }).wait();
+  } else {
+    q.memset(src, 1, bytes).wait();
+  }
+  printf("fill=%s GiB=%zu\n", rnd ? "rand" : "const", gib);
   run<32, 4, 256>(q, src, sink, bytes, "sg32_16B_wg256");
   run<16, 8, 256>(q, src, sink, bytes, "sg16_32B_wg256");
   run<16, 4, 256>(q, src, sink, bytes, "sg16_16B_wg256");
